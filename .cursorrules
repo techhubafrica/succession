@@ -1,0 +1,10 @@
+# Aegis
+
+- Read ARCHITECTURE.md before changing domain behaviour.
+- Never branch UI or business rules on a sector name. Differences live in an Industry Pack or a widget config.
+- Leave and performance rules stay compatible with the modelled system: accrual, weekend exclusion, probation, the supervisor-then-HR chain, weighted KPIs, and the appraisal stages.
+- AutoPilot may draft and may prepare an approval. It must never decline leave or decide promotion, discipline or termination.
+- Every new server mutation checks the role, writes an audit row, and returns loading, empty and error states in the UI.
+- Colours come from CSS variables. Do not hard-code a palette inside a component.
+- Respect prefers-reduced-motion. Keep text contrast at WCAG AA where the brand studio can check it.
+- Do not commit data/aegis.json or secrets.

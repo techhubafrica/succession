@@ -1,0 +1,1436 @@
+"use server";
+
+import { randomBytes } from "crypto";
+import { z } from "zod";
+import { appendAudit, readStore, resetStore, updateStore } from "./store";
+import { clearSession, getSession, setSession } from "./session";
+import { hashPassword, verifyPassword } from "./password";
+import { can } from "./permissions";
+import { getPack } from "./packs";
+import { sectorBySlug } from "./sectors";
+import {
+  buildSteps,
+  currentStep,
+  requestStatusAfter,
+  suggestCoverage,
+  validateLeave,
+} from "./leave-engine";
+import { gradeFromScore, nextStage, weightedScore } from "./performance-engine";
+import { assessSuccessor } from "./succession-engine";
+import type { CompetencyLevel, DevelopmentPlan } from "./types";
+import { portalCodeFor } from "./portal";
+import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
+import type { DirectMessage, Role, SessionUser, Snapshot, User, WorkflowRule } from "./types";
+
+const attempts = new Map<string, { count: number; until?: number }>();
+
+function sessionUser(user: User): SessionUser {
+  return { id: user.id, username: user.username, displayName: user.displayName, role: user.role, personId: user.personId };
+}
+
+function accountClosed(snapshot: Snapshot, user: { id: string; personId?: string }) {
+  const account = snapshot.users.find((row) => row.id === user.id);
+  const linked = snapshot.people.find((row) => row.id === user.personId);
+  return Boolean(account?.blocked || linked?.status === "separated");
+}
+
+async function actor() {
+  const session = await getSession();
+  if (!session) throw new Error("Sign in required.");
+  const snapshot = await readStore();
+  if (accountClosed(snapshot, session)) {
+    await clearSession();
+    throw new Error("This account is closed. The institution has removed your access.");
+  }
+  return session;
+}
+
+function person(snapshot: Snapshot, id?: string) {
+  return snapshot.people.find((p) => p.id === id);
+}
+
+function notice(snapshot: Snapshot, userId: string, title: string, body: string, href?: string) {
+  snapshot.notices.unshift({ id: `nt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, userId, title, body, at: new Date().toISOString(), read: false, href });
+}
+
+export async function loginAction(formData: FormData) {
+  const username = String(formData.get("username") ?? "").trim().toLowerCase();
+  const password = String(formData.get("password") ?? "");
+  const gate = attempts.get(username);
+  if (gate?.until && gate.until > Date.now()) {
+    return { ok: false, error: "This account is locked for a few minutes after repeated attempts." };
+  }
+  const snapshot = await readStore();
+  const user = snapshot.users.find((u) => u.username.toLowerCase() === username);
+  if (!user || !verifyPassword(password, user.passwordHash)) {
+    const count = (gate?.count ?? 0) + 1;
+    attempts.set(username, { count, until: count >= 5 ? Date.now() + 10 * 60 * 1000 : undefined });
+    if (user) {
+      await updateStore((draft) => {
+        draft.sessions = draft.sessions ?? [];
+        draft.sessions.unshift({ id: `ses-${Date.now()}`, userId: user.id, at: new Date().toISOString(), result: count >= 5 ? "locked" : "failed", note: "Password refused." });
+        draft.sessions = draft.sessions.slice(0, 40);
+      });
+    }
+    return { ok: false, error: "Those credentials do not match a workspace account." };
+  }
+  const linked = snapshot.people.find((row) => row.id === user.personId);
+  if (user.blocked || linked?.status === "separated") {
+    return { ok: false, error: "This account is closed. The institution has removed your access." };
+  }
+  const door = String(formData.get("door") ?? "workspace");
+  if (user.platformRole && user.platformRole !== "super_admin") {
+    return { ok: false, error: "Only the super administrator signs in to the platform." };
+  }
+  if (door === "platform" && user.platformRole !== "super_admin") {
+    return { ok: false, error: "This page is for the super administrator. Institution accounts use the workspace sign-in." };
+  }
+  if (door !== "platform" && user.platformRole === "super_admin") {
+    return { ok: false, error: "The super administrator uses the platform sign-in." };
+  }
+  const otp = String(formData.get("otp") ?? "").trim();
+  if (user.mfaEnabled && otp !== "246810") {
+    return { ok: false, mfa: true, error: "Enter the authenticator code for this account." };
+  }
+  attempts.delete(username);
+  await updateStore((draft) => {
+    draft.sessions = draft.sessions ?? [];
+    draft.sessions.unshift({ id: `ses-${Date.now()}`, userId: user.id, at: new Date().toISOString(), result: "success", note: user.platformRole ? "Platform console. Employee records were not opened." : "Organisation workspace." });
+    draft.sessions = draft.sessions.slice(0, 40);
+  });
+  await setSession(sessionUser(user));
+  return { ok: true, role: user.role };
+}
+
+export async function logoutAction() {
+  await clearSession();
+}
+
+export async function resetDemoAction() {
+  const session = await actor();
+  if (!can(session.role, "tenant.manage") && session.role !== "institution_admin") {
+    return { ok: false, error: "Only an administrator can reset the demo." };
+  }
+  const snapshot = await resetStore();
+  return { ok: true, snapshot };
+}
+
+const leaveSchema = z.object({
+  typeKey: z.string().min(1),
+  start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  halfDay: z.boolean(),
+  reason: z.string().min(3).max(500),
+  handoff: z.string().max(500).optional(),
+  relieverId: z.string().optional(),
+  attachmentName: z.string().max(120).optional(),
+});
+
+export async function submitLeaveAction(input: z.infer<typeof leaveSchema>) {
+  const session = await actor();
+  if (!can(session.role, "leave.request") || !session.personId) return { ok: false, error: "You cannot request leave from this role." };
+  const parsed = leaveSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Check the dates and the reason." };
+  const asOf = new Date().toISOString().slice(0, 10);
+  let createdId = "";
+  const snapshot = await updateStore((draft) => {
+    const self = person(draft, session.personId);
+    const type = draft.leaveTypes.find((t) => t.key === parsed.data.typeKey);
+    if (!self || !type) throw new Error("Leave type is not available.");
+    const check = validateLeave({
+      snapshot: draft,
+      person: self,
+      type,
+      start: parsed.data.start,
+      end: parsed.data.end,
+      halfDay: parsed.data.halfDay,
+      relieverId: parsed.data.relieverId,
+      attachmentName: parsed.data.attachmentName,
+      asOf,
+    });
+    if (!check.ok) throw new Error(check.errors[0]);
+    const pack = getPack(draft.tenant.packSlug);
+    const steps = buildSteps({ ...pack, workflow: draft.tenant.workflow?.length ? draft.tenant.workflow : pack.workflow }, self, draft.people, type.key, check.days, draft.units);
+    createdId = `lv-${Date.now()}`;
+    const prompt = pack.handoff[type.key] ?? pack.handoff.default;
+    draft.requests.unshift({
+      id: createdId,
+      personId: self.id,
+      typeKey: type.key,
+      start: parsed.data.start,
+      end: parsed.data.end,
+      days: check.days,
+      halfDay: parsed.data.halfDay,
+      reason: parsed.data.reason,
+      handoff: { [type.key]: parsed.data.handoff || prompt },
+      relieverId: parsed.data.relieverId,
+      attachmentName: parsed.data.attachmentName,
+      status: steps.length ? "in_review" : "approved",
+      steps,
+      submittedAt: new Date().toISOString(),
+      pauseKpi: type.protected || pack.protectedLeaveKeys.includes(type.key),
+    });
+    const cover = suggestCoverage(draft, self, parsed.data.start, parsed.data.end)[0];
+    if (cover) {
+      draft.ai.unshift({
+        id: `ai-${Date.now()}`,
+        kind: "coverage",
+        title: `Cover for ${self.firstName} ${self.lastName}`,
+        summary: `${cover.name} is the strongest cover at ${cover.confidence}% confidence.`,
+        reasoning: cover.reasons,
+        confidence: cover.confidence,
+        sources: ["Roster", "Skills", "Credentials", "Approved leave"],
+        status: "pending",
+        relatedId: createdId,
+        suggestion: { relieverId: cover.personId },
+        createdAt: new Date().toISOString(),
+      });
+    }
+    const holder = steps[0]?.assigneeId;
+    const holderUser = draft.users.find((u) => u.personId === holder);
+    if (holderUser) notice(draft, holderUser.id, "Leave is with you", `${self.firstName} requested ${type.name.toLowerCase()} leave.`, "/app/leave");
+    notice(draft, session.id, "Leave submitted", "You can follow every step from the tracker.", "/app/leave");
+    appendAudit(draft, { actor: session.displayName, action: "LEAVE_SUBMITTED", entity: `leave:${createdId}`, after: `${type.name} ${parsed.data.start}` });
+  }).catch((error: Error) => ({ error: error.message }) as const);
+
+  if ("error" in snapshot && snapshot.error) return { ok: false, error: snapshot.error };
+  return { ok: true, snapshot: snapshot as Snapshot };
+}
+
+export async function decideLeaveAction(requestId: string, decision: "approved" | "declined", comment: string) {
+  const session = await actor();
+  if (!can(session.role, "leave.approve")) return { ok: false, error: "You cannot decide leave." };
+  if (decision === "declined" && comment.trim().length < 3) return { ok: false, error: "A decline needs a reason the person can act on." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const request = draft.requests.find((r) => r.id === requestId);
+      if (!request) throw new Error("Request not found.");
+      const step = currentStep(request);
+      if (!step) throw new Error("This request has already finished its route.");
+      const me = person(draft, session.personId);
+      const allowed = step.assigneeId === session.personId || (session.role === "hr" && (step.role === "hr" || step.role === "regional_hr")) || (session.role === "institution_admin" && step.role === "executive");
+      if (!allowed) throw new Error("This step is not yours.");
+      step.decision = decision;
+      step.decidedAt = new Date().toISOString();
+      step.comment = comment;
+      if (decision === "declined") request.status = "declined";
+      else request.status = requestStatusAfter(request.steps, request.start, request.end, new Date().toISOString().slice(0, 10));
+      if (!request.balancePosted && (request.status === "approved" || request.status === "in_progress" || request.status === "completed")) {
+        const year = Number(request.start.slice(0, 4));
+        let balance = draft.balances.find((b) => b.personId === request.personId && b.typeKey === request.typeKey && b.year === year);
+        if (!balance) {
+          balance = { personId: request.personId, typeKey: request.typeKey, year, opening: 0, carried: 0, used: 0, encashed: 0 };
+          draft.balances.push(balance);
+        }
+        balance.used = Math.round((balance.used + request.days) * 100) / 100;
+        request.balancePosted = true;
+      }
+      const owner = draft.users.find((u) => u.personId === request.personId);
+      if (owner) notice(draft, owner.id, decision === "approved" ? "Leave moved forward" : "Leave was declined", comment || "Open the tracker for the reason.", "/app/leave");
+      const nxt = currentStep(request);
+      const nextUser = draft.users.find((u) => u.personId === nxt?.assigneeId);
+      if (nextUser) notice(draft, nextUser.id, "Leave reached your step", "A request is waiting in your queue.", "/app/leave");
+      appendAudit(draft, { actor: me ? `${me.firstName} ${me.lastName}` : session.displayName, action: decision === "approved" ? "LEAVE_APPROVED" : "LEAVE_DECLINED", entity: `leave:${request.id}`, after: request.status });
+    });
+    return { ok: true, snapshot };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not decide." };
+  }
+}
+
+export async function nudgeLeaveAction(requestId: string) {
+  const session = await actor();
+  try {
+    const snapshot = await updateStore((draft) => {
+      const request = draft.requests.find((r) => r.id === requestId);
+      if (!request || request.personId !== session.personId) throw new Error("You can nudge only your own request.");
+      const step = currentStep(request);
+      if (!step) throw new Error("Nobody is holding this request.");
+      step.nudgedAt = new Date().toISOString();
+      const holder = draft.users.find((u) => u.personId === step.assigneeId);
+      if (holder) notice(draft, holder.id, "A gentle nudge", `${session.displayName} asked for a look at their leave.`, "/app/leave");
+      appendAudit(draft, { actor: session.displayName, action: "LEAVE_NUDGED", entity: `leave:${request.id}` });
+    });
+    return { ok: true, snapshot };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not nudge." };
+  }
+}
+
+export async function confirmReturnAction(requestId: string) {
+  const session = await actor();
+  try {
+    const snapshot = await updateStore((draft) => {
+      const request = draft.requests.find((r) => r.id === requestId);
+      if (!request) throw new Error("Request not found.");
+      const manager = request.personId === session.personId || person(draft, request.personId)?.supervisorId === session.personId;
+      if (!manager && !can(session.role, "leave.admin")) throw new Error("Only the person or their manager can confirm the return.");
+      request.returnConfirmedAt = new Date().toISOString();
+      request.status = "completed";
+      draft.checkins.unshift({
+        id: `c-${Date.now()}`,
+        personId: request.personId,
+        managerId: person(draft, request.personId)?.supervisorId ?? request.personId,
+        date: new Date().toISOString().slice(0, 10),
+        kind: "return",
+        notes: "Welcome back. What you missed is on the team board. Protected-leave clock, if any, has resumed.",
+      });
+      appendAudit(draft, { actor: session.displayName, action: "LEAVE_RETURN_CONFIRMED", entity: `leave:${request.id}` });
+    });
+    return { ok: true, snapshot };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not confirm." };
+  }
+}
+
+export async function updateKpiAction(kpiId: string, actual: number) {
+  const session = await actor();
+  if (!can(session.role, "kpi.edit") && !can(session.role, "kpi.view")) return { ok: false, error: "You cannot update this KPI." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const kpi = draft.kpis.find((k) => k.id === kpiId);
+      if (!kpi) throw new Error("KPI not found.");
+      const self = kpi.personId === session.personId;
+      const manages = person(draft, kpi.personId)?.supervisorId === session.personId;
+      if (!self && !manages && !can(session.role, "kpi.edit")) throw new Error("Outside your scope.");
+      kpi.actual = actual;
+      appendAudit(draft, { actor: session.displayName, action: "KPI_ACTUAL_UPDATED", entity: `kpi:${kpi.id}`, after: String(actual) });
+    });
+    return { ok: true, snapshot };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not update." };
+  }
+}
+
+export async function advanceAppraisalAction(appraisalId: string, score: number | null, comments: string) {
+  const session = await actor();
+  try {
+    const snapshot = await updateStore((draft) => {
+      const appraisal = draft.appraisals.find((a) => a.id === appraisalId);
+      if (!appraisal) throw new Error("Appraisal not found.");
+      const subject = person(draft, appraisal.personId);
+      if (appraisal.stage === "self") {
+        if (session.personId !== appraisal.personId) throw new Error("Self review belongs to the associate.");
+        appraisal.selfScore = score ?? appraisal.selfScore;
+        appraisal.selfComments = comments;
+      } else if (appraisal.stage === "supervisor") {
+        if (subject?.supervisorId !== session.personId && !can(session.role, "appraisal.review")) throw new Error("Supervisor stage.");
+        appraisal.managerScore = score ?? appraisal.managerScore;
+        appraisal.managerComments = comments;
+      } else if (appraisal.stage === "reviewer") {
+        if (subject?.reviewerId !== session.personId && !can(session.role, "appraisal.review")) throw new Error("Reviewer stage.");
+        appraisal.reviewerScore = score ?? appraisal.reviewerScore;
+        appraisal.reviewerComments = comments;
+      } else if (appraisal.stage === "hr") {
+        if (!can(session.role, "appraisal.hr")) throw new Error("HR stage.");
+        appraisal.hrComments = comments;
+      } else if (appraisal.stage === "executive") {
+        if (!can(session.role, "appraisal.finalize")) throw new Error("Executive stage.");
+        appraisal.executiveComments = comments;
+      } else throw new Error("This appraisal is already final.");
+      const upcoming = nextStage(appraisal.stage);
+      if (!upcoming) throw new Error("Nothing further to do.");
+      appraisal.stage = upcoming;
+      if (upcoming === "finalized") {
+        const kpis = draft.kpis.filter((k) => k.personId === appraisal.personId);
+        const fromKpis = kpis.length ? weightedScore(kpis) : appraisal.reviewerScore ?? appraisal.managerScore ?? appraisal.selfScore ?? 0;
+        appraisal.finalScore = Math.round((((appraisal.reviewerScore ?? appraisal.managerScore ?? fromKpis) + fromKpis) / 2) * 100) / 100;
+        appraisal.grade = gradeFromScore(appraisal.finalScore);
+      }
+      appendAudit(draft, { actor: session.displayName, action: "APPRAISAL_ADVANCED", entity: `appraisal:${appraisal.id}`, after: appraisal.stage });
+    });
+    return { ok: true, snapshot };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not advance." };
+  }
+}
+
+export async function decideAiAction(id: string, status: "approved" | "rejected") {
+  const session = await actor();
+  if (!can(session.role, "ai.review")) return { ok: false, error: "AI suggestions wait for HR or an admin." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const item = draft.ai.find((entry) => entry.id === id);
+      if (!item || item.status !== "pending") throw new Error("That suggestion is no longer waiting.");
+      if (item.kind === "coverage" && status === "approved" && item.relatedId && item.suggestion?.relieverId) {
+        const request = draft.requests.find((r) => r.id === item.relatedId);
+        if (request && ["declined", "cancelled", "completed"].includes(request.status)) throw new Error("The leave is no longer open.");
+        if (request) request.relieverId = item.suggestion.relieverId;
+      }
+      if (item.kind === "successor" && status === "approved" && item.relatedId && item.suggestion?.personId) {
+        const role = draft.roles.find((r) => r.id === item.relatedId);
+        if (role && !role.successors.some((s) => s.personId === item.suggestion?.personId)) {
+          role.successors.push({ personId: item.suggestion.personId, readiness: "ready_3_5", note: "Added from an approved AutoPilot suggestion." });
+        }
+      }
+      item.status = status;
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: status === "approved" ? "AI_APPROVED" : "AI_REJECTED",
+        entity: `ai:${item.id}`,
+        after: item.summary,
+      });
+    });
+    return { ok: true, snapshot };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not decide." };
+  }
+}
+
+const brandSchema = z.object({
+  brandName: z.string().max(80).optional(),
+  primary: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  secondary: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  radius: z.string().max(12).optional(),
+  welcome: z.string().max(240).optional(),
+  logoDataUrl: z.string().max(1_800_000).optional(),
+});
+
+export async function saveBrandAction(input: z.infer<typeof brandSchema>) {
+  const session = await actor();
+  if (!can(session.role, "brand.edit")) return { ok: false, error: "Brand studio is for the institution admin." };
+  const parsed = brandSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Check the colours. SVG uploads are not accepted." };
+  if (parsed.data.logoDataUrl && !parsed.data.logoDataUrl.startsWith("data:image/")) {
+    return { ok: false, error: "Logo must be a PNG, JPEG or WebP." };
+  }
+  if (parsed.data.logoDataUrl?.includes("svg")) return { ok: false, error: "SVG logos are refused. Export a PNG." };
+  const snapshot = await updateStore((draft) => {
+    if (parsed.data.brandName) draft.tenant.name = parsed.data.brandName;
+    if (parsed.data.welcome) draft.tenant.welcome = parsed.data.welcome;
+    draft.tenant.brand = {
+      ...draft.tenant.brand,
+      brandName: parsed.data.brandName || draft.tenant.brand.brandName,
+      primary: parsed.data.primary,
+      secondary: parsed.data.secondary,
+      accent: parsed.data.accent,
+      radius: parsed.data.radius,
+      logoDataUrl: parsed.data.logoDataUrl ?? draft.tenant.brand.logoDataUrl,
+    };
+    appendAudit(draft, { actor: session.displayName, action: "BRAND_PUBLISHED", entity: "tenant", after: draft.tenant.name });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function saveTermsAction(terms: Record<string, string>) {
+  const session = await actor();
+  if (!can(session.role, "brand.edit")) return { ok: false, error: "Only an admin can rename the workspace." };
+  const snapshot = await updateStore((draft) => {
+    draft.tenant.terms = terms;
+    appendAudit(draft, { actor: session.displayName, action: "TERMS_UPDATED", entity: "tenant" });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function savePrefsAction(prefs: { mode?: "light" | "dark"; locale?: "en" | "fr" | "es" | "pt" | "de" | "ar" | "sw" | "ha" | "yo" | "zh"; density?: "compact" | "comfortable" | "spacious" }) {
+  const session = await actor();
+  const snapshot = await updateStore((draft) => {
+    draft.prefs[session.id] = { ...draft.prefs[session.id], ...prefs };
+  });
+  return { ok: true, snapshot };
+}
+
+const STAFF_ROLES: Role[] = ["employee", "supervisor", "branch_manager", "regional_director", "hr"];
+
+function unitTreeIds(snapshot: Snapshot, rootId: string) {
+  const ids = new Set<string>([rootId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const unit of snapshot.units) {
+      if (unit.parentId && ids.has(unit.parentId) && !ids.has(unit.id)) {
+        ids.add(unit.id);
+        grew = true;
+      }
+    }
+  }
+  return ids;
+}
+
+export async function assignHeadAction(unitId: string, personId: string) {
+  const session = await actor();
+  if (!can(session.role, "org.manage")) return { ok: false, error: "You cannot change who leads a unit." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const unit = draft.units.find((item) => item.id === unitId && !item.archived);
+      if (!unit) throw new Error("That part of the organisation was not found.");
+      const next = personId ? draft.people.find((item) => item.id === personId) : undefined;
+      if (personId && !next) throw new Error("Choose a person who is already in the institution.");
+      const before = draft.people.find((item) => item.id === unit.headId);
+      unit.headId = next?.id;
+      const tree = unitTreeIds(draft, unit.id);
+      const note = next ? `${next.firstName} ${next.lastName} now leads ${unit.name}.` : `${unit.name} has no lead assigned.`;
+      for (const personRow of draft.people.filter((item) => tree.has(item.unitId))) {
+        const account = draft.users.find((item) => item.personId === personRow.id);
+        if (account) notice(draft, account.id, `${unit.kind} lead updated`, note, "/app");
+      }
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "UNIT_HEAD_CHANGED",
+        entity: `unit:${unit.id}`,
+        before: before ? `${before.firstName} ${before.lastName}` : "vacant",
+        after: next ? `${next.firstName} ${next.lastName}` : "vacant",
+      });
+    });
+    return { ok: true, snapshot };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function createInvitesAction(input: { emails: string[]; role: Role; unitId?: string; supervisorId?: string; title?: string }) {
+  const session = await actor();
+  if (!can(session.role, "invites.manage") && !can(session.role, "people.edit")) return { ok: false, error: "You cannot invite people from this role." };
+  if (!STAFF_ROLES.includes(input.role)) return { ok: false, error: "Choose a staff role that exists in this institution." };
+  const emails = [...new Set(input.emails.map((email) => email.trim().toLowerCase()).filter((email) => email.includes("@")))];
+  if (!emails.length) return { ok: false, error: "Add at least one work email." };
+  const snapshot = await updateStore((draft) => {
+    draft.invites ??= [];
+    for (const email of emails) {
+      if (draft.users.some((user) => user.email.toLowerCase() === email)) continue;
+      const pending = draft.invites.find((invite) => invite.email === email && invite.status === "pending");
+      if (pending) {
+        pending.role = input.role;
+        pending.unitId = input.unitId || undefined;
+        pending.supervisorId = input.supervisorId || undefined;
+        pending.title = input.title || pending.title;
+        continue;
+      }
+      draft.invites.unshift({
+        id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        token: randomBytes(9).toString("hex"),
+        email,
+        role: input.role,
+        unitId: input.unitId || undefined,
+        supervisorId: input.supervisorId || undefined,
+        title: input.title?.trim() || "Team member",
+        status: "pending",
+        createdAt: new Date().toISOString(),
+      });
+    }
+    appendAudit(draft, { actor: session.displayName, action: "INVITES_CREATED", entity: "people", after: emails.join(", ") });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function markInvitesSentAction(ids: string[]) {
+  const session = await actor();
+  if (!can(session.role, "invites.manage") && !can(session.role, "people.edit")) return { ok: false, error: "You cannot send invitations from this role." };
+  const snapshot = await updateStore((draft) => {
+    const now = new Date().toISOString();
+    for (const invite of draft.invites ?? []) {
+      if (ids.includes(invite.id) && invite.status === "pending") invite.sentAt = now;
+    }
+    appendAudit(draft, { actor: session.displayName, action: "INVITES_SENT", entity: "people", after: `${ids.length} links` });
+  });
+  return { ok: true, snapshot };
+}
+
+const joinSchema = z.object({
+  token: z.string().min(6),
+  firstName: z.string().min(1).max(60),
+  lastName: z.string().min(1).max(60),
+  username: z.string().min(3).max(40),
+  password: z.string().min(8).max(80),
+  unitId: z.string().min(1),
+  supervisorId: z.string().optional(),
+});
+
+export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
+  const parsed = joinSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Fill every required field. The password needs 8 characters." };
+  const { hashPassword } = await import("./password");
+  try {
+    const snapshot = await updateStore((draft) => {
+      const invite = (draft.invites ?? []).find((item) => item.token === parsed.data.token);
+      if (!invite || invite.status !== "pending") throw new Error("This invitation is no longer open.");
+      const username = parsed.data.username.trim().toLowerCase();
+      if (draft.users.some((user) => user.username === username)) throw new Error("That username is already in use.");
+      if (draft.users.some((user) => user.email.toLowerCase() === invite.email)) throw new Error("This email already has an account.");
+      if (draft.people.some((row) => row.email.toLowerCase() === invite.email && row.status === "separated")) {
+        throw new Error("This person has been removed from the institution.");
+      }
+      const unit = draft.units.find((item) => item.id === parsed.data.unitId && !item.archived);
+      if (!unit) throw new Error("Choose a branch or department that belongs to this institution.");
+      const supervisor = parsed.data.supervisorId ? draft.people.find((item) => item.id === parsed.data.supervisorId) : undefined;
+      if (parsed.data.supervisorId && !supervisor) throw new Error("Choose a supervisor from this institution.");
+      const personId = `p-${Date.now()}`;
+      draft.people.push({
+        id: personId,
+        staffId: `ST-${Date.now().toString().slice(-6)}`,
+        firstName: parsed.data.firstName.trim(),
+        lastName: parsed.data.lastName.trim(),
+        email: invite.email,
+        title: invite.title || "Team member",
+        unitId: unit.id,
+        role: invite.role,
+        supervisorId: supervisor?.id,
+        hiredOn: new Date().toISOString().slice(0, 10),
+        status: "active",
+        potential: 2,
+        skills: [],
+        credentials: [],
+      });
+      const userId = `user-${personId}`;
+      draft.users.push({
+        id: userId,
+        username,
+        email: invite.email,
+        passwordHash: hashPassword(parsed.data.password),
+        role: invite.role,
+        personId,
+        displayName: `${parsed.data.firstName.trim()} ${parsed.data.lastName.trim()}`,
+        failedAttempts: 0,
+        portalCode: portalCodeFor(username),
+      });
+      invite.status = "registered";
+      invite.registeredUserId = userId;
+      invite.unitId = unit.id;
+      invite.supervisorId = supervisor?.id;
+      for (const admin of draft.users.filter((user) => user.role === "institution_admin" || user.role === "hr" || user.role === "super_admin")) {
+        notice(draft, admin.id, "Invitation accepted", `${parsed.data.firstName} ${parsed.data.lastName} joined ${draft.tenant.name}.`, "/app/invites");
+      }
+      appendAudit(draft, { actor: `${parsed.data.firstName} ${parsed.data.lastName}`, action: "INVITE_ACCEPTED", entity: `person:${personId}`, after: invite.email });
+    });
+    const user = snapshot.users.find((item) => item.username === parsed.data.username.trim().toLowerCase());
+    if (user) await setSession(sessionUser(user));
+    return { ok: true, snapshot };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function createUnitAction(name: string, parentId: string, kind: string) {
+  const session = await actor();
+  if (!can(session.role, "org.manage")) return { ok: false, error: "You cannot change the organisation." };
+  const snapshot = await updateStore((draft) => {
+    draft.units.push({ id: `u-${Date.now()}`, parentId, name, kind });
+    appendAudit(draft, { actor: session.displayName, action: "UNIT_CREATED", entity: "org", after: name });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function renameUnitAction(id: string, name: string) {
+  const session = await actor();
+  if (!can(session.role, "org.manage")) return { ok: false, error: "You cannot change the organisation." };
+  const snapshot = await updateStore((draft) => {
+    const unit = draft.units.find((u) => u.id === id);
+    if (!unit) throw new Error("Unit not found.");
+    const before = unit.name;
+    unit.name = name;
+    appendAudit(draft, { actor: session.displayName, action: "UNIT_RENAMED", entity: `unit:${id}`, before, after: name });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function mergeUnitsAction(sourceId: string, targetId: string) {
+  const session = await actor();
+  if (!can(session.role, "org.manage")) return { ok: false, error: "You cannot merge units." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const source = draft.units.find((u) => u.id === sourceId);
+      const target = draft.units.find((u) => u.id === targetId);
+      if (!source || !target || source.id === target.id) throw new Error("Choose two different units.");
+      const moved = draft.people.filter((p) => p.unitId === source.id);
+      moved.forEach((p) => (p.unitId = target.id));
+      draft.units.forEach((u) => {
+        if (u.parentId === source.id) u.parentId = target.id;
+      });
+      source.archived = true;
+      appendAudit(draft, { actor: session.displayName, action: "UNIT_MERGED", entity: `unit:${source.id}`, after: `${moved.length} people moved to ${target.name}` });
+    });
+    return { ok: true, snapshot };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not merge." };
+  }
+}
+
+const importRow = z.object({
+  staffId: z.string().min(2),
+  firstName: z.string().min(1),
+  lastName: z.string().min(1),
+  email: z.string().email(),
+  title: z.string().min(2),
+  unitId: z.string().min(1),
+  role: z.string().optional(),
+  supervisorId: z.string().optional(),
+});
+
+const IMPORT_ROLES = new Set<Role>(["employee", "supervisor", "branch_manager", "regional_director", "hr"]);
+
+function resolveUnit(snapshot: Snapshot, token: string, allowed: Set<string> | null) {
+  const query = token.trim().toLowerCase();
+  const unit = snapshot.units.find((item) => !item.archived && (item.id.toLowerCase() === query || item.name.toLowerCase() === query));
+  if (!unit) return { error: `No unit named “${token.trim()}”. Use a branch, department, or team that already exists.` };
+  if (allowed && !allowed.has(unit.id)) return { error: `${unit.name} is outside your branch.` };
+  return { unit };
+}
+
+export async function importPeopleAction(rows: z.infer<typeof importRow>[], options?: { invite?: boolean }) {
+  const session = await actor();
+  if (!can(session.role, "people.import") && !can(session.role, "people.edit")) {
+    return { ok: false, error: "Import is for a platform admin, HR, or a branch manager." };
+  }
+  if (!rows.length) return { ok: false, error: "The file has no employee rows." };
+  const errors: string[] = [];
+  const parsedRows: z.infer<typeof importRow>[] = [];
+  rows.forEach((row, index) => {
+    const parsed = importRow.safeParse({
+      ...row,
+      email: row.email?.trim().toLowerCase(),
+      staffId: row.staffId?.trim(),
+      firstName: row.firstName?.trim(),
+      lastName: row.lastName?.trim(),
+      title: row.title?.trim(),
+      unitId: row.unitId?.trim(),
+      role: row.role?.trim().toLowerCase() || undefined,
+    });
+    if (!parsed.success) errors.push(`Row ${index + 2} is incomplete. It needs a staff id, name, email, title, and unit.`);
+    else if (parsed.data.role && !IMPORT_ROLES.has(parsed.data.role as Role)) errors.push(`Row ${index + 2} has a role Aegis does not import. Use employee, supervisor, branch_manager, regional_director, or hr.`);
+    else parsedRows.push(parsed.data);
+  });
+  if (!parsedRows.length) return { ok: false, error: errors[0] ?? "Nothing in that file could be read." };
+  let imported = 0;
+  let skipped = 0;
+  let invited = 0;
+  try {
+    const snapshot = await updateStore((draft) => {
+      const allowed = managedUnitIds(draft, session);
+      parsedRows.forEach((row, index) => {
+        const found = resolveUnit(draft, row.unitId, allowed);
+        if (!found.unit) {
+          errors.push(`Row ${index + 2}: ${found.error}`);
+          return;
+        }
+        const email = row.email.toLowerCase();
+        if (draft.people.some((person) => person.email.toLowerCase() === email || person.staffId.toLowerCase() === row.staffId.toLowerCase())) {
+          skipped += 1;
+          return;
+        }
+        const role = (row.role && IMPORT_ROLES.has(row.role as Role) ? row.role : "employee") as Role;
+        const id = `p-${Date.now()}-${index}-${row.staffId.replace(/\s+/g, "")}`;
+        const supervisor = row.supervisorId && draft.people.some((person) => person.id === row.supervisorId && person.status !== "separated") ? row.supervisorId : undefined;
+        draft.people.push({
+          id,
+          staffId: row.staffId,
+          firstName: row.firstName,
+          lastName: row.lastName,
+          email,
+          title: row.title,
+          unitId: found.unit.id,
+          role,
+          supervisorId: supervisor,
+          reviewerId: supervisor,
+          hiredOn: new Date().toISOString().slice(0, 10),
+          status: "active",
+          potential: 2,
+          skills: [],
+          credentials: [],
+          history: [{ title: row.title, unit: found.unit.name, from: new Date().toISOString().slice(0, 10) }],
+        });
+        imported += 1;
+        if (options?.invite && !draft.users.some((user) => user.email.toLowerCase() === email)) {
+          draft.invites ??= [];
+          if (!draft.invites.some((invite) => invite.email === email && invite.status === "pending")) {
+            draft.invites.unshift({
+              id: `inv-${id}`,
+              token: randomBytes(9).toString("hex"),
+              email,
+              role,
+              unitId: found.unit.id,
+              title: row.title,
+              status: "pending",
+              createdAt: new Date().toISOString(),
+              sentAt: new Date().toISOString(),
+            });
+            invited += 1;
+          }
+        }
+      });
+      if (!imported && errors.length) throw new Error(errors[0]);
+      appendAudit(draft, { actor: session.displayName, action: "PEOPLE_IMPORTED", entity: "people", after: `${imported} added, ${skipped} already present` });
+    });
+    const note = errors[0];
+    return { ok: true, snapshot, imported, skipped, invited, error: note };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Import failed." };
+  }
+}
+
+export async function registerAction(input: { org: string; sectorSlug: string; adminName: string; email: string; username: string; password: string; primary: string; country?: string }) {
+  if (input.password.length < 8) return { ok: false, error: "Use at least 8 characters." };
+  const sector = sectorBySlug(input.sectorSlug) ?? sectorBySlug("other")!;
+  const pack = getPack(sector.packSlug);
+  const { hashPassword } = await import("./password");
+  try {
+    const snapshot = await updateStore((draft) => {
+      if (draft.users.some((u) => u.username.toLowerCase() === input.username.toLowerCase())) throw new Error("That username is already on this workspace.");
+      draft.tenant.name = input.org;
+      if (input.country) draft.tenant.country = input.country;
+      draft.tenant.sectorLabel = sector.name;
+      draft.tenant.sectorTags = [sector.slug];
+      draft.tenant.packSlug = pack.slug;
+      draft.tenant.packVersion = pack.version;
+      draft.tenant.brand = { ...draft.tenant.brand, primary: input.primary, brandName: input.org };
+      draft.tenant.welcome = `${input.org} is open. Invite your people, then the chairs and the leave chain belong to them.`;
+      const stamp = Date.now();
+      const orgId = `u-org-${stamp}`;
+      const countryId = `u-country-${stamp}`;
+      const regionId = `u-region-${stamp}`;
+      const branchId = `u-branch-${stamp}`;
+      const deskId = `u-desk-${stamp}`;
+      const names = input.adminName.trim().split(/\s+/);
+      const personId = `p-${stamp}`;
+      draft.units = [
+        { id: orgId, parentId: null, name: input.org, kind: "organisation", headId: personId },
+        { id: countryId, parentId: orgId, name: input.country?.trim() || "Country", kind: "country", headId: personId },
+        { id: regionId, parentId: countryId, name: "Head region", kind: "region" },
+        { id: branchId, parentId: regionId, name: "Head office", kind: "branch" },
+        { id: deskId, parentId: branchId, name: "People", kind: "department", headId: personId },
+      ];
+      draft.people = [{
+        id: personId,
+        staffId: "AD-0001",
+        firstName: names[0] || "Admin",
+        lastName: names.slice(1).join(" ") || "Account",
+        email: input.email,
+        title: "Institution admin",
+        unitId: orgId,
+        role: "institution_admin",
+        hiredOn: new Date().toISOString().slice(0, 10),
+        status: "active",
+        potential: 3,
+        skills: [],
+        credentials: [],
+      }];
+      draft.users = [{
+        id: `user-${stamp}`,
+        username: input.username.toLowerCase(),
+        email: input.email,
+        passwordHash: hashPassword(input.password),
+        role: "institution_admin",
+        personId,
+        displayName: input.adminName,
+        failedAttempts: 0,
+        portalCode: portalCodeFor(input.username),
+      }];
+      draft.balances = [];
+      draft.requests = [];
+      draft.objectives = [];
+      draft.goals = [];
+      draft.kpis = [];
+      draft.appraisals = [];
+      draft.checkins = [];
+      draft.roles = [];
+      draft.nineBox = [];
+      draft.kudos = [];
+      draft.transfers = [];
+      draft.delegations = [];
+      draft.pips = [];
+      draft.assessments = [];
+      draft.feedback360 = [];
+      draft.surveys = [];
+      draft.promotions = [];
+      draft.talentPool = [];
+      draft.wellbeing = [];
+      draft.ai = [];
+      draft.notices = [];
+      draft.invites = [];
+      appendAudit(draft, { actor: input.adminName, action: "TENANT_CONFIGURED", entity: "tenant", after: `${input.org} · ${pack.name}` });
+    });
+    const user = snapshot.users.find((u) => u.username === input.username.toLowerCase());
+    if (user) await setSession(sessionUser(user));
+    return { ok: true, snapshot };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not open the workspace." };
+  }
+}
+
+export async function bookDemoAction(input: { name: string; email: string; organisation: string; sector: string; size: string; note: string }) {
+  if (!input.email.includes("@") || input.name.length < 2) return { ok: false, error: "Name and a real email, please." };
+  await updateStore((draft) => {
+    draft.leads.unshift({ id: `lead-${Date.now()}`, ...input, at: new Date().toISOString() });
+  });
+  return { ok: true };
+}
+
+export async function markNoticesReadAction() {
+  const session = await actor();
+  const snapshot = await updateStore((draft) => {
+    draft.notices.forEach((n) => {
+      if (n.userId === session.id) n.read = true;
+    });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function saveWorkflowAction(rules: WorkflowRule[]) {
+  const session = await actor();
+  if (!can(session.role, "workflow.edit")) return { ok: false, error: "Workflows are edited by HR." };
+  if (!rules.length || rules.some((rule) => rule.steps.length === 0)) return { ok: false, error: "Every rule needs at least one approver." };
+  const snapshot = await updateStore((draft) => {
+    draft.tenant.workflow = rules;
+    appendAudit(draft, { actor: session.displayName, action: "WORKFLOW_PUBLISHED", entity: "leave", after: `${rules.length} rules` });
+  });
+  return { ok: true, snapshot };
+}
+
+function fail(error: unknown) {
+  return { ok: false as const, error: error instanceof Error ? error.message : "That did not save." };
+}
+
+function canApproveSuccession(role: Role) {
+  return role === "hr" || role === "institution_admin" || role === "super_admin";
+}
+
+export async function nominateSuccessorAction(roleId: string, personId: string, note: string) {
+  const session = await actor();
+  if (!can(session.role, "succession.edit")) return { ok: false, error: "Only HR and managers edit the slate." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const role = draft.roles.find((r) => r.id === roleId);
+      const nominee = draft.people.find((p) => p.id === personId);
+      if (!role || !nominee) throw new Error("Choose a chair and a person.");
+      if (nominee.id === role.holderId) throw new Error("The person in the chair cannot be their own successor.");
+      if (nominee.credentials.some((c) => c.status === "expired" || c.status === "missing")) {
+        throw new Error(`${nominee.firstName} is blocked. An expired or missing credential cannot sit on a promotion slate.`);
+      }
+      const existing = role.successors.find((s) => s.personId === personId);
+      if (existing) existing.note = note || existing.note;
+      else role.successors.push({ personId, readiness: "ready_3_5", provisional: true, note: note || "Nominated. Readiness waits on an approved assessment." });
+      appendAudit(draft, { actor: session.displayName, action: "SUCCESSOR_NOMINATED", entity: `role:${roleId}`, after: nominee.firstName });
+    });
+    return { ok: true, snapshot };
+  } catch (error) { return fail(error); }
+}
+
+export async function addRequirementAction(roleId: string, label: string, kind: "competency" | "qualification", required: string, weight: number) {
+  const session = await actor();
+  if (!canApproveSuccession(session.role)) return { ok: false, error: "HR sets the competency profile for a position." };
+  const name = label.trim();
+  if (name.length < 3) return { ok: false, error: "Name the requirement." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const role = draft.roles.find((item) => item.id === roleId);
+      if (!role) throw new Error("Choose a position.");
+      const key = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 40);
+      role.requirements = role.requirements ?? [];
+      if (role.requirements.some((item) => item.key === key)) throw new Error("That requirement is already on this position.");
+      const levels: CompetencyLevel[] = ["basic", "intermediate", "advanced", "expert"];
+      role.requirements.push({
+        key,
+        label: name,
+        kind,
+        required: kind === "qualification" ? "required" : (levels.includes(required as CompetencyLevel) ? required as CompetencyLevel : "intermediate"),
+        weight: Math.min(80, Math.max(5, Math.round(weight || 15))),
+      });
+      appendAudit(draft, { actor: session.displayName, action: "REQUIREMENT_ADDED", entity: `role:${roleId}`, after: name });
+    });
+    return { ok: true, snapshot };
+  } catch (error) { return fail(error); }
+}
+
+export async function rateCompetencyAction(roleId: string, personId: string, key: string, level: CompetencyLevel) {
+  const session = await actor();
+  if (!can(session.role, "succession.edit")) return { ok: false, error: "Managers and HR record assessments." };
+  const levels: CompetencyLevel[] = ["basic", "intermediate", "advanced", "expert"];
+  if (!levels.includes(level)) return { ok: false, error: "Choose a level." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const role = draft.roles.find((item) => item.id === roleId);
+      const requirement = role?.requirements?.find((item) => item.key === key && item.kind === "competency");
+      if (!role || !requirement) throw new Error("That competency is not on this position.");
+      draft.competencyRatings = draft.competencyRatings ?? [];
+      const existing = draft.competencyRatings.find((item) => item.personId === personId && item.roleId === roleId && item.key === key);
+      if (existing) {
+        existing.level = level;
+        existing.assessedOn = new Date().toISOString().slice(0, 10);
+        existing.assessor = session.displayName;
+        existing.status = "draft";
+      } else {
+        draft.competencyRatings.push({
+          id: `rate-${Date.now()}-${key}`,
+          personId,
+          roleId,
+          key,
+          level,
+          assessedOn: new Date().toISOString().slice(0, 10),
+          assessor: session.displayName,
+          status: "draft",
+        });
+      }
+      appendAudit(draft, { actor: session.displayName, action: "COMPETENCY_RATED", entity: `role:${roleId}`, after: `${key} ${level}` });
+    });
+    return { ok: true, snapshot };
+  } catch (error) { return fail(error); }
+}
+
+export async function approveAssessmentAction(roleId: string, personId: string) {
+  const session = await actor();
+  if (!canApproveSuccession(session.role)) return { ok: false, error: "HR approves assessments. A manager can draft them." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const role = draft.roles.find((item) => item.id === roleId);
+      const person = draft.people.find((item) => item.id === personId);
+      if (!role || !person) throw new Error("Choose a position and a person.");
+      const needed = (role.requirements ?? []).filter((item) => item.kind === "competency");
+      const ratings = (draft.competencyRatings ?? []).filter((item) => item.personId === personId && item.roleId === roleId);
+      if (!needed.length || needed.some((item) => !ratings.some((rating) => rating.key === item.key))) {
+        throw new Error("Rate every competency before approval.");
+      }
+      for (const rating of ratings) if (needed.some((item) => item.key === rating.key)) rating.status = "approved";
+      const owner = draft.users.find((user) => user.personId === personId);
+      if (owner) notice(draft, owner.id, "Assessment approved", `${role.title} competencies were approved.`, "/app/succession");
+      appendAudit(draft, { actor: session.displayName, action: "ASSESSMENT_APPROVED", entity: `role:${roleId}`, after: person.firstName });
+    });
+    return { ok: true, snapshot };
+  } catch (error) { return fail(error); }
+}
+
+export async function applyReadinessAction(roleId: string, personId: string) {
+  const session = await actor();
+  if (!canApproveSuccession(session.role)) return { ok: false, error: "HR records readiness after the assessment is approved." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const role = draft.roles.find((item) => item.id === roleId);
+      const person = draft.people.find((item) => item.id === personId);
+      if (!role || !person) throw new Error("Choose a position and a person.");
+      const result = assessSuccessor(role, person, draft.competencyRatings ?? []);
+      if (result.readiness === "not_assessed") throw new Error(result.reason);
+      let row = role.successors.find((item) => item.personId === personId);
+      if (!row) {
+        row = { personId, readiness: "ready_3_5", note: "", provisional: true };
+        role.successors.push(row);
+      }
+      row.readiness = result.readiness;
+      row.provisional = false;
+      row.note = result.reason;
+      row.developmentPlan = result.gaps.map((gap) => `${gap.label}: ${gap.actual} → ${gap.required}`).join(". ");
+      appendAudit(draft, { actor: session.displayName, action: "READINESS_RECORDED", entity: `role:${roleId}`, after: `${person.firstName} ${result.readiness}` });
+    });
+    return { ok: true, snapshot };
+  } catch (error) { return fail(error); }
+}
+
+export async function addDevelopmentPlanAction(roleId: string, personId: string, kind: DevelopmentPlan["kind"], title: string) {
+  const session = await actor();
+  if (!can(session.role, "succession.edit")) return { ok: false, error: "Managers and HR write development plans." };
+  if (title.trim().length < 3) return { ok: false, error: "Name the development activity." };
+  const snapshot = await updateStore((draft) => {
+    draft.developmentPlans = draft.developmentPlans ?? [];
+    draft.developmentPlans.unshift({
+      id: `dp-${Date.now()}`,
+      personId,
+      roleId,
+      kind,
+      title: title.trim(),
+      status: "planned",
+      progress: 0,
+    });
+    const owner = draft.users.find((user) => user.personId === personId);
+    if (owner) notice(draft, owner.id, "Development plan", title.trim(), "/app/succession");
+    appendAudit(draft, { actor: session.displayName, action: "DEVELOPMENT_PLANNED", entity: `role:${roleId}`, after: title.trim() });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function advanceDevelopmentAction(id: string) {
+  const session = await actor();
+  if (!can(session.role, "succession.edit")) return { ok: false, error: "Managers and HR update development progress." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const plan = (draft.developmentPlans ?? []).find((item) => item.id === id);
+      if (!plan) throw new Error("That plan is gone.");
+      plan.progress = Math.min(100, plan.progress + 25);
+      plan.status = plan.progress >= 100 ? "completed" : "in_progress";
+      appendAudit(draft, { actor: session.displayName, action: "DEVELOPMENT_UPDATED", entity: `plan:${id}`, after: `${plan.progress}%` });
+    });
+    return { ok: true, snapshot };
+  } catch (error) { return fail(error); }
+}
+
+export async function appointPersonAction(roleId: string, personId: string) {
+  const session = await actor();
+  if (!canApproveSuccession(session.role)) return { ok: false, error: "HR approves appointments. Readiness alone does not appoint anyone." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const role = draft.roles.find((item) => item.id === roleId);
+      const person = draft.people.find((item) => item.id === personId);
+      if (!role || !person) throw new Error("Choose a position and a person.");
+      const slate = role.successors.find((item) => item.personId === personId && !item.provisional);
+      const result = assessSuccessor(role, person, draft.competencyRatings ?? []);
+      if (!slate || slate.readiness !== "ready_now" || result.readiness !== "ready_now") {
+        throw new Error("Only someone whose approved assessment is Ready now can be appointed.");
+      }
+      draft.appointments = draft.appointments ?? [];
+      let appointment = draft.appointments.find((item) => item.roleId === roleId && item.status !== "appointed" && item.status !== "closed");
+      if (!appointment) {
+        appointment = { id: `apt-${Date.now()}`, roleId, status: "in_review", candidateIds: [], note: "Appointment review." };
+        draft.appointments.unshift(appointment);
+      }
+      appointment.status = "appointed";
+      appointment.appointedId = personId;
+      appointment.candidateIds = Array.from(new Set([...appointment.candidateIds, personId]));
+      appointment.note = `${person.firstName} ${person.lastName} appointed to ${role.title} after a Ready now assessment.`;
+      role.holderId = personId;
+      const owner = draft.users.find((user) => user.personId === personId);
+      if (owner) notice(draft, owner.id, "Appointment", appointment.note, "/app/succession");
+      appendAudit(draft, { actor: session.displayName, action: "APPOINTMENT_APPROVED", entity: `role:${roleId}`, after: person.firstName });
+    });
+    return { ok: true, snapshot };
+  } catch (error) { return fail(error); }
+}
+
+export async function addTransferAction(roleId: string, personId: string, task: string) {
+  const session = await actor();
+  if (!can(session.role, "succession.edit")) return { ok: false, error: "Knowledge transfer is edited by managers." };
+  if (task.trim().length < 3) return { ok: false, error: "Name the task." };
+  const snapshot = await updateStore((draft) => {
+    draft.transfers.unshift({ id: `tt-${Date.now()}`, roleId, personId, task: task.trim(), done: false });
+    appendAudit(draft, { actor: session.displayName, action: "TRANSFER_ADDED", entity: `role:${roleId}`, after: task });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function toggleTransferAction(id: string) {
+  const session = await actor();
+  const snapshot = await updateStore((draft) => {
+    const task = draft.transfers.find((t) => t.id === id);
+    if (!task) throw new Error("Task missing.");
+    task.done = !task.done;
+    appendAudit(draft, { actor: session.displayName, action: "TRANSFER_UPDATED", entity: `task:${id}`, after: task.done ? "done" : "open" });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function giveKudoAction(toId: string, badge: string, message: string, points: number) {
+  const session = await actor();
+  if (!session.personId) return { ok: false, error: "Recognition is given by a person, not a system account." };
+  if (message.trim().length < 3) return { ok: false, error: "Say what they did." };
+  const snapshot = await updateStore((draft) => {
+    draft.kudos.unshift({ id: `ku-${Date.now()}`, toId, fromId: session.personId!, badge, message, points, at: new Date().toISOString() });
+    const owner = draft.users.find((u) => u.personId === toId);
+    if (owner) notice(draft, owner.id, "You were recognised", message, "/app/talent");
+    appendAudit(draft, { actor: session.displayName, action: "RECOGNITION_GIVEN", entity: `person:${toId}`, after: badge });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function addDelegationAction(toId: string, start: string, end: string, scope: string) {
+  const session = await actor();
+  if (!can(session.role, "leave.approve") || !session.personId) return { ok: false, error: "Only an approver can delegate." };
+  const snapshot = await updateStore((draft) => {
+    draft.delegations.unshift({ id: `dg-${Date.now()}`, fromId: session.personId!, toId, start, end, scope });
+    appendAudit(draft, { actor: session.displayName, action: "LEAVE_DELEGATED", entity: "delegation", after: scope });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function respondSurveyAction(surveyId: string, score: number, comment: string) {
+  const session = await actor();
+  if (!session.personId) return { ok: false, error: "Sign in as a person to answer." };
+  const snapshot = await updateStore((draft) => {
+    const survey = draft.surveys.find((s) => s.id === surveyId);
+    if (!survey) throw new Error("Survey closed.");
+    const mine = survey.responses.find((r) => r.personId === session.personId);
+    if (mine) { mine.score = score; mine.comment = comment; }
+    else survey.responses.push({ personId: session.personId!, score, comment });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function addWellbeingAction(kind: "pulse" | "indicator" | "anonymous", body: string) {
+  const session = await actor();
+  if (body.trim().length < 3) return { ok: false, error: "Write a little more." };
+  const snapshot = await updateStore((draft) => {
+    draft.wellbeing.unshift({ id: `w-${Date.now()}`, personId: kind === "anonymous" ? undefined : session.personId, kind, body, at: new Date().toISOString() });
+    appendAudit(draft, { actor: kind === "anonymous" ? "Anonymous" : session.displayName, action: "WELLBEING_NOTED", entity: "wellbeing" });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function decidePromotionAction(id: string, status: "approved" | "declined") {
+  const session = await actor();
+  if (!can(session.role, "appraisal.hr") && !can(session.role, "appraisal.finalize")) return { ok: false, error: "Promotions wait for HR or an executive." };
+  const snapshot = await updateStore((draft) => {
+    const row = draft.promotions.find((p) => p.id === id);
+    if (!row) throw new Error("Recommendation missing.");
+    row.status = status;
+    appendAudit(draft, { actor: session.displayName, action: status === "approved" ? "PROMOTION_APPROVED" : "PROMOTION_DECLINED", entity: `promotion:${id}` });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function moveNineBoxAction(personId: string, performance: "low" | "medium" | "high", potential: "low" | "medium" | "high") {
+  const session = await actor();
+  if (!can(session.role, "succession.edit")) return { ok: false, error: "The 9-box is moved by HR and managers." };
+  const snapshot = await updateStore((draft) => {
+    const box = draft.nineBox.find((b) => b.personId === personId);
+    if (!box) draft.nineBox.push({ personId, performance, potential, note: "Placed in a live review." });
+    else { box.performance = performance; box.potential = potential; }
+    appendAudit(draft, { actor: session.displayName, action: "NINE_BOX_MOVED", entity: `person:${personId}`, after: `${performance}/${potential}` });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function addGoalAction(title: string, pillar: string) {
+  const session = await actor();
+  if (!session.personId) return { ok: false, error: "Goals belong to a person." };
+  const snapshot = await updateStore((draft) => {
+    draft.goals.unshift({ id: `g-${Date.now()}`, personId: session.personId!, title, pillar, category: "LEARNING_GROWTH", year: 2026, status: "active" });
+    appendAudit(draft, { actor: session.displayName, action: "GOAL_CREATED", entity: "goal", after: title });
+  });
+  return { ok: true, snapshot };
+}
+
+function canInvite(role: Role) {
+  return can(role, "invites.manage") || can(role, "people.edit");
+}
+
+export async function inviteDirectoryAction(input: { unitId?: string; audience: "workforce" | Role }) {
+  const session = await actor();
+  if (!canInvite(session.role)) return { ok: false, error: "You cannot send invitations from this role." };
+  const audience = input.audience;
+  if (audience !== "workforce" && !STAFF_ROLES.includes(audience)) return { ok: false, error: "Choose the whole workforce or one role." };
+  let prepared = 0;
+  try {
+    const snapshot = await updateStore((draft) => {
+      const managed = managedUnitIds(draft, session);
+      let unitIds: Set<string> | null = managed;
+      if (input.unitId) {
+        if (managed && !managed.has(input.unitId)) throw new Error("That part of the institution is outside your view.");
+        unitIds = unitTreeIds(draft, input.unitId);
+        if (managed) unitIds = new Set([...unitIds].filter((id) => managed.has(id)));
+      }
+      const people = draft.people.filter((row) => {
+        if (row.status === "separated") return false;
+        if (unitIds && !unitIds.has(row.unitId)) return false;
+        return matchesInviteAudience(row, audience);
+      });
+      if (!people.length) throw new Error("Nobody in that selection is waiting in the directory.");
+      draft.invites ??= [];
+      const now = new Date().toISOString();
+      for (const row of people) {
+        const email = row.email.toLowerCase();
+        const existingUser = draft.users.find((user) => user.email.toLowerCase() === email || user.personId === row.id);
+        if (existingUser && !existingUser.blocked) continue;
+        const pending = draft.invites.find((invite) => invite.email === email && invite.status === "pending");
+        if (pending) {
+          pending.role = row.role === "institution_admin" || row.role === "auditor" || row.role === "super_admin" ? "employee" : row.role;
+          pending.unitId = row.unitId;
+          pending.supervisorId = row.supervisorId;
+          pending.title = row.title;
+          pending.sentAt = now;
+          prepared += 1;
+          continue;
+        }
+        const role = STAFF_ROLES.includes(row.role) ? row.role : "employee";
+        draft.invites.unshift({
+          id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          token: randomBytes(9).toString("hex"),
+          email,
+          role,
+          unitId: row.unitId,
+          supervisorId: row.supervisorId,
+          title: row.title,
+          status: "pending",
+          createdAt: now,
+          sentAt: now,
+        });
+        prepared += 1;
+      }
+      if (!prepared) throw new Error("Everyone in that selection already has an open account.");
+      appendAudit(draft, { actor: session.displayName, action: "INVITES_FROM_DIRECTORY", entity: "people", after: `${prepared} from ${audience}` });
+    });
+    return { ok: true, snapshot, prepared };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function updateProfileAction(input: { displayName?: string; avatarDataUrl?: string; currentPassword?: string; nextPassword?: string }) {
+  const session = await actor();
+  const name = input.displayName?.trim();
+  if (name && name.length < 2) return { ok: false, error: "Use the name people should see." };
+  if (input.avatarDataUrl && input.avatarDataUrl.length > 380_000) return { ok: false, error: "Choose a smaller photo." };
+  if (input.nextPassword && input.nextPassword.length < 8) return { ok: false, error: "The new password needs 8 characters." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const account = draft.users.find((user) => user.id === session.id);
+      if (!account) throw new Error("Account missing.");
+      if (input.nextPassword) {
+        if (!input.currentPassword || !verifyPassword(input.currentPassword, account.passwordHash)) throw new Error("The current password does not match.");
+        account.passwordHash = hashPassword(input.nextPassword);
+      }
+      if (name) {
+        account.displayName = name;
+        const linked = draft.people.find((row) => row.id === account.personId);
+        if (linked) {
+          const parts = name.split(/\s+/);
+          linked.firstName = parts[0] ?? linked.firstName;
+          linked.lastName = parts.slice(1).join(" ") || linked.lastName;
+        }
+      }
+      if (input.avatarDataUrl) {
+        account.avatarDataUrl = input.avatarDataUrl;
+        const linked = draft.people.find((row) => row.id === account.personId);
+        if (linked) linked.avatarDataUrl = input.avatarDataUrl;
+      }
+      appendAudit(draft, { actor: account.displayName, action: "PROFILE_UPDATED", entity: `user:${account.id}` });
+    });
+    return { ok: true, snapshot };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function separatePersonAction(personId: string) {
+  const session = await actor();
+  if (!can(session.role, "people.remove")) return { ok: false, error: "You cannot remove people from this role." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const target = draft.people.find((row) => row.id === personId);
+      if (!target) throw new Error("That person is not in the directory.");
+      if (target.id === session.personId) throw new Error("You cannot remove your own access.");
+      const visible = peopleInScope(draft, session).some((row) => row.id === target.id);
+      if (!visible) throw new Error("That person is outside the people you monitor.");
+      if ((target.role === "institution_admin" || target.role === "super_admin") && !["institution_admin", "super_admin", "hr"].includes(session.role)) {
+        throw new Error("Only HR or an institution admin can remove an executive.");
+      }
+      target.status = "separated";
+      for (const account of draft.users.filter((user) => user.personId === target.id || user.email.toLowerCase() === target.email.toLowerCase())) {
+        account.blocked = true;
+        account.blockedReason = "Removed from the institution";
+      }
+      draft.invites = (draft.invites ?? []).filter((invite) => invite.email.toLowerCase() !== target.email.toLowerCase() || invite.status === "registered");
+      appendAudit(draft, { actor: session.displayName, action: "PERSON_REMOVED", entity: `person:${target.id}`, after: target.email });
+    });
+    return { ok: true, snapshot };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function sendMessageAction(input: { audience: MessageAudience; body: string; toUserId?: string }) {
+  const session = await actor();
+  if (!can(session.role, "messages.use")) return { ok: false, error: "Messaging is not open for this role." };
+  const body = input.body.trim();
+  if (body.length < 2) return { ok: false, error: "Write the message first." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const allowed = messageRecipients(draft, session, input.audience);
+      const targets = input.toUserId ? allowed.filter((user) => user.id === input.toUserId) : allowed;
+      if (!targets.length) throw new Error("Nobody in that group can receive a message from you.");
+      draft.messages ??= [];
+      const at = new Date().toISOString();
+      for (const target of targets) {
+        const message: DirectMessage = {
+          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          fromUserId: session.id,
+          toUserId: target.id,
+          body,
+          at,
+          read: false,
+        };
+        draft.messages.unshift(message);
+        notice(draft, target.id, `Message from ${session.displayName}`, body.slice(0, 140), "/app/messages");
+      }
+      appendAudit(draft, { actor: session.displayName, action: "MESSAGE_SENT", entity: "messages", after: `${targets.length} recipient${targets.length === 1 ? "" : "s"}` });
+    });
+    return { ok: true, snapshot };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function markMessagesReadAction(peerId: string) {
+  const session = await actor();
+  const snapshot = await updateStore((draft) => {
+    for (const message of draft.messages ?? []) {
+      if (message.toUserId === session.id && message.fromUserId === peerId) message.read = true;
+    }
+  });
+  return { ok: true, snapshot };
+}
+
+export async function deleteEntryAction(kind: "unit" | "goal" | "kudo" | "delegation" | "wellbeing" | "invite" | "message" | "transfer" | "leave" | "feedback", id: string) {
+  const session = await actor();
+  try {
+    const snapshot = await updateStore((draft) => {
+      if (kind === "unit") {
+        if (!can(session.role, "org.manage")) throw new Error("You cannot delete a unit.");
+        const unit = draft.units.find((row) => row.id === id);
+        if (!unit) throw new Error("That unit is already gone.");
+        if (!unit.parentId) throw new Error("The institution itself stays. Delete a section inside it.");
+        const managed = managedUnitIds(draft, session);
+        if (managed && !managed.has(unit.id)) throw new Error("That unit is outside your area.");
+        draft.units.forEach((row) => {
+          if (row.parentId === unit.id) row.parentId = unit.parentId;
+        });
+        draft.people.forEach((row) => {
+          if (row.unitId === unit.id && unit.parentId) row.unitId = unit.parentId;
+        });
+        draft.units = draft.units.filter((row) => row.id !== unit.id);
+      } else if (kind === "goal") {
+        const goal = draft.goals.find((row) => row.id === id);
+        if (!goal) throw new Error("That goal is already gone.");
+        if (goal.personId !== session.personId && !can(session.role, "people.edit")) throw new Error("You can delete your own goals.");
+        draft.goals = draft.goals.filter((row) => row.id !== id);
+      } else if (kind === "kudo") {
+        const kudo = draft.kudos.find((row) => row.id === id);
+        if (!kudo) throw new Error("That note is already gone.");
+        if (kudo.fromId !== session.personId && !can(session.role, "people.edit")) throw new Error("You can delete recognition you gave.");
+        draft.kudos = draft.kudos.filter((row) => row.id !== id);
+      } else if (kind === "delegation") {
+        const row = draft.delegations.find((item) => item.id === id);
+        if (!row) throw new Error("That delegation is already gone.");
+        if (row.fromId !== session.personId && !can(session.role, "leave.admin")) throw new Error("You can delete a delegation you created.");
+        draft.delegations = draft.delegations.filter((item) => item.id !== id);
+      } else if (kind === "wellbeing") {
+        const row = draft.wellbeing.find((item) => item.id === id);
+        if (!row) throw new Error("That note is already gone.");
+        const mine = row.personId && row.personId === session.personId;
+        if (!mine && !can(session.role, "people.edit") && !can(session.role, "insights.view")) throw new Error("You can delete your own note.");
+        draft.wellbeing = draft.wellbeing.filter((item) => item.id !== id);
+      } else if (kind === "invite") {
+        if (!canInvite(session.role)) throw new Error("You cannot delete invitations.");
+        draft.invites = (draft.invites ?? []).filter((invite) => invite.id !== id);
+      } else if (kind === "message") {
+        const row = (draft.messages ?? []).find((item) => item.id === id);
+        if (!row) throw new Error("That message is already gone.");
+        if (row.fromUserId !== session.id && row.toUserId !== session.id) throw new Error("That message is not yours.");
+        draft.messages = (draft.messages ?? []).filter((item) => item.id !== id);
+      } else if (kind === "transfer") {
+        if (!can(session.role, "succession.edit")) throw new Error("You cannot delete a transfer task.");
+        draft.transfers = draft.transfers.filter((row) => row.id !== id);
+      } else if (kind === "leave") {
+        const row = draft.requests.find((item) => item.id === id);
+        if (!row) throw new Error("That request is already gone.");
+        const owner = row.personId === session.personId;
+        if (!owner && !can(session.role, "leave.admin")) throw new Error("You can withdraw your own request.");
+        if (["completed", "in_progress"].includes(row.status) && !can(session.role, "leave.admin")) throw new Error("Leave that has started stays on the record.");
+        row.status = "cancelled";
+      } else if (kind === "feedback") {
+        const row = draft.feedback360.find((item) => item.id === id);
+        if (!row) throw new Error("That feedback is already gone.");
+        if (row.raterId !== session.personId && !can(session.role, "appraisal.hr")) throw new Error("You can delete feedback you wrote.");
+        draft.feedback360 = draft.feedback360.filter((item) => item.id !== id);
+      }
+      appendAudit(draft, { actor: session.displayName, action: "ENTRY_DELETED", entity: `${kind}:${id}` });
+    });
+    return { ok: true, snapshot };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function addFeedbackAction(subjectId: string, score: number, comments: string, relationship: string) {
+  const session = await actor();
+  if (!session.personId) return { ok: false, error: "Feedback comes from a person." };
+  const snapshot = await updateStore((draft) => {
+    draft.feedback360.unshift({ id: `f-${Date.now()}`, subjectId, raterId: session.personId!, relationship, score, comments });
+    appendAudit(draft, { actor: session.displayName, action: "FEEDBACK_360", entity: `person:${subjectId}` });
+  });
+  return { ok: true, snapshot };
+}

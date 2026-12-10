@@ -1,0 +1,28 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { JoinView } from "@/components/auth/join-view";
+import { readStore } from "@/lib/store";
+
+export const metadata: Metadata = { title: "Join your institution" };
+export const dynamic = "force-dynamic";
+
+export default async function Page({ params }: { params: Promise<{ token: string }> }) {
+  const { token } = await params;
+  const snapshot = await readStore();
+  const invite = snapshot.invites?.find((item) => item.token === token);
+  if (!invite) notFound();
+  return (
+    <JoinView
+      company={snapshot.tenant.name}
+      email={invite.email}
+      token={invite.token}
+      status={invite.status}
+      title={invite.title}
+      role={invite.role}
+      suggestedUnitId={invite.unitId}
+      suggestedSupervisorId={invite.supervisorId}
+      units={snapshot.units.filter((unit) => !unit.archived).map((unit) => ({ id: unit.id, parentId: unit.parentId, name: unit.name, kind: unit.kind }))}
+      people={snapshot.people.map((person) => ({ id: person.id, name: `${person.firstName} ${person.lastName}`, title: person.title, unitId: person.unitId, role: person.role }))}
+    />
+  );
+}

@@ -1,0 +1,145 @@
+"use client";
+
+import { useState } from "react";
+import { decideLeaveAction, decidePromotionAction, saveWorkflowAction } from "@/lib/actions";
+import { saveCycleAction } from "@/lib/suite-actions";
+import { Face, LineTabs, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
+import { fullName } from "@/lib/scope";
+import { canApprovePlan } from "@/lib/suite";
+import { useWorkspace } from "@/components/workspace/state";
+import type { ApproverRole, WorkflowRule } from "@/lib/types";
+
+const ROLES: ApproverRole[] = ["supervisor", "branch_manager", "regional_hr", "hr", "executive"];
+
+export function WorkflowScreen() {
+  const { data, setData, user, pack } = useWorkspace();
+  const [rules, setRules] = useState<WorkflowRule[]>(data.tenant.workflow?.length ? data.tenant.workflow : pack.workflow);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState("pending");
+
+  function move(ruleId: string, index: number, dir: -1 | 1) {
+    setRules(rules.map((rule) => {
+      if (rule.id !== ruleId) return rule;
+      const steps = [...rule.steps];
+      const next = index + dir;
+      if (next < 0 || next >= steps.length) return rule;
+      [steps[index], steps[next]] = [steps[next], steps[index]];
+      return { ...rule, steps };
+    }));
+  }
+
+  const pendingLeave = data.requests.filter((request) => ["submitted", "in_review", "in_progress"].includes(request.status));
+  const pendingPlans = data.cycles.filter((cycle) => cycle.status === "in_review" || cycle.status === "open");
+  const pendingPromotions = data.promotions.filter((row) => row.status === "pending");
+  const pendingCount = pendingLeave.length + pendingPlans.length + pendingPromotions.length;
+
+  async function apply(result: { ok: boolean; error?: string; snapshot?: typeof data }) {
+    if (!result.ok || !result.snapshot) setError(result.error ?? "Could not update that item.");
+    else { setError(""); setData(result.snapshot); }
+  }
+
+  return (
+    <div className="console-page">
+      <PageHead title="Approvals" subtitle="New requests use the chain you publish. Requests already on the road keep the chain they started with." />
+      <StatTiles items={[
+        { label: "Leave waiting", value: String(pendingLeave.length), tone: pendingLeave.length ? "amber" : "green" },
+        { label: "Plans in motion", value: String(pendingPlans.length), tone: "blue" },
+        { label: "Promotions", value: String(pendingPromotions.length), tone: pendingPromotions.length ? "amber" : "green" },
+        { label: "Chains", value: String(rules.length), tone: "blue" },
+      ]} />
+      <LineTabs value={tab} onChange={setTab} tabs={[{ id: "pending", label: `Pending (${pendingCount})` }, { id: "history", label: "History" }, { id: "chains", label: "Chains" }]} />
+      {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
+      {tab === "pending" && (
+        <Panel>
+          {pendingLeave.map((request) => {
+            const owner = data.people.find((person) => person.id === request.personId);
+            return (
+              <article key={request.id} className="approval-card">
+                <Face name={fullName(owner)} size={40} />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold capitalize">{request.typeKey} leave request</p>
+                  <p className="text-sm text-[var(--muted)]">{fullName(owner)} · {request.days} days · {ago(request.start)}</p>
+                </div>
+                <button type="button" className="btn slim" onClick={() => decideLeaveAction(request.id, "approved", "Approved.").then(apply)}>Approve</button>
+                <button type="button" className="btn ghost slim" onClick={() => {
+                  const comment = window.prompt("Reason for rejection") ?? "";
+                  if (comment.trim().length >= 3) decideLeaveAction(request.id, "declined", comment).then(apply);
+                }}>Reject</button>
+              </article>
+            );
+          })}
+          {pendingPlans.map((cycle) => (
+            <article key={cycle.id} className="approval-card">
+              <Face name={cycle.name} size={40} mark="place" />
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold">Succession plan</p>
+                <p className="text-sm text-[var(--muted)]">{cycle.name} · {cycle.status.replaceAll("_", " ")}</p>
+              </div>
+              {canApprovePlan(data, user) && cycle.status === "in_review" && (
+                <button type="button" className="btn slim" onClick={() => saveCycleAction({ id: cycle.id, status: "approved" }).then(apply)}>Approve</button>
+              )}
+            </article>
+          ))}
+          {pendingPromotions.map((row) => (
+            <article key={row.id} className="approval-card">
+              <Face name={fullName(data.people.find((person) => person.id === row.personId))} size={40} />
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold">Promotion</p>
+                <p className="text-sm text-[var(--muted)]">{fullName(data.people.find((person) => person.id === row.personId))} · {row.fromTitle} → {row.toTitle}</p>
+              </div>
+              <button type="button" className="btn slim" onClick={() => decidePromotionAction(row.id, "approved").then(apply)}>Approve</button>
+              <button type="button" className="btn ghost slim" onClick={() => decidePromotionAction(row.id, "declined").then(apply)}>Reject</button>
+            </article>
+          ))}
+          {pendingCount === 0 && <p className="text-sm text-[var(--muted)]">Nothing is waiting.</p>}
+        </Panel>
+      )}
+      {tab === "history" && (
+        <Panel title="Decided">
+          <ul className="space-y-2 text-sm">
+            {data.requests.filter((request) => ["approved", "declined", "completed"].includes(request.status)).slice(0, 12).map((request) => (
+              <li key={request.id}>{fullName(data.people.find((person) => person.id === request.personId))} · {request.typeKey} · {request.status}</li>
+            ))}
+            {data.cycles.filter((cycle) => cycle.status === "approved" || cycle.status === "archived").map((cycle) => <li key={cycle.id}>{cycle.name} · {cycle.status}</li>)}
+          </ul>
+        </Panel>
+      )}
+      {tab === "chains" && (
+      <div className="grid gap-4">
+        <Panel title="Succession plan chain" className="text-sm">
+          <p className="mt-2">Department head nominates. HR reviews. {data.tenant.settings?.approvalOwner === "committee" ? "The succession committee" : "Executive management"} approves. Rejection sends the plan back to nominations. Delegation for leave sits on the leave desk. A plan approval never appoints the successor.</p>
+          <ol className="mt-3 space-y-1">
+            <li>1. Department head nominates</li>
+            <li>2. HR officer reviews the record</li>
+            <li>3. HR manager reviews assessments</li>
+            <li>4. {data.tenant.settings?.approvalOwner === "committee" ? "Succession committee recommends and approves" : "Succession committee recommends, executive management approves"}</li>
+          </ol>
+        </Panel>
+      {rules.map((rule) => (
+        <Panel key={rule.id} title={rule.label}>
+          <p className="text-xs text-[var(--muted)]">{rule.typeKeys?.join(", ") || "any type"}{rule.maxDays != null ? ` · up to ${rule.maxDays} days` : ""}{rule.minDays != null ? ` · from ${rule.minDays} days` : ""}</p>
+          <ol className="mt-3 space-y-2">
+            {rule.steps.map((step, index) => (
+              <li key={step + index} className="flex items-center gap-2 text-sm">
+                <span className="chip">{index + 1}</span>
+                <select className="field" value={step} aria-label={`Step ${index + 1}`} onChange={(e) => setRules(rules.map((item) => item.id === rule.id ? { ...item, steps: item.steps.map((s, i) => i === index ? e.target.value as ApproverRole : s) } : item))}>
+                  {ROLES.map((role) => <option key={role} value={role}>{role.replaceAll("_", " ")}</option>)}
+                </select>
+                <button className="chip" type="button" onClick={() => move(rule.id, index, -1)}>Up</button>
+                <button className="chip" type="button" onClick={() => move(rule.id, index, 1)}>Down</button>
+              </li>
+            ))}
+          </ol>
+        </Panel>
+      ))}
+      {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
+      <button className="btn" onClick={async () => {
+        const result = await saveWorkflowAction(rules);
+        if (!result.ok || !result.snapshot) setError(result.error ?? "Could not publish.");
+        else { setError(""); setData(result.snapshot); }
+      }}>Publish chain</button>
+    </div>
+    )}
+    </div>
+  );
+}

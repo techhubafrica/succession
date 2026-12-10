@@ -1,0 +1,673 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import {
+  addDevelopmentPlanAction,
+  addRequirementAction,
+  addTransferAction,
+  advanceDevelopmentAction,
+  appointPersonAction,
+  approveAssessmentAction,
+  applyReadinessAction,
+  deleteEntryAction,
+  moveNineBoxAction,
+  nominateSuccessorAction,
+  rateCompetencyAction,
+  toggleTransferAction,
+} from "@/lib/actions";
+import { can } from "@/lib/permissions";
+import { useProfile } from "@/components/workspace/person-sheet";
+import { fullName, peopleInScope } from "@/lib/scope";
+import { rolesInScope, visiblePulses } from "@/lib/cascade";
+import { Cascade, Metrics } from "@/components/workspace/command";
+import {
+  actingToday,
+  assessSuccessor,
+  benchScore,
+  bestLane,
+  commandChain,
+  credentialGaps,
+  hasReadyNow,
+  isSinglePoint,
+  LEVEL_LABEL,
+  matchSuccessor,
+  pipeline,
+  readinessHorizon,
+  riskIndex,
+  successionHealth,
+} from "@/lib/succession-engine";
+import { Face, PageHead, Panel } from "@/components/workspace/console";
+import { CycleBar } from "@/components/workspace/suite-screens";
+import { Stage } from "@/components/workspace/stage";
+import { useWorkspace } from "@/components/workspace/state";
+import type { CompetencyLevel, CriticalRole, Snapshot } from "@/lib/types";
+
+const BANDS = ["low", "medium", "high"] as const;
+const LABELS: Record<string, string> = {
+  ready_now: "Ready now",
+  ready_1_2: "1–2 years",
+  ready_3_5: "3–5 years",
+  not_assessed: "Not assessed",
+  open: "No name yet",
+};
+const LANES = [
+  { key: "ready_now", title: "Can sit tomorrow", hint: "Approved assessment, every requirement met" },
+  { key: "ready_1_2", title: "One to two years", hint: "No gap larger than one level" },
+  { key: "ready_3_5", title: "Three to five years", hint: "A competency is two or more levels short" },
+  { key: "open", title: "No confirmed successor", hint: "A nomination is not a readiness decision" },
+] as const;
+const STEPS = [
+  { id: "register", n: "01", title: "Register", hint: "The employee record" },
+  { id: "critical", n: "02", title: "Critical roles", hint: "Positions that matter" },
+  { id: "nominate", n: "03", title: "Nominate", hint: "Potential successors" },
+  { id: "assess", n: "04", title: "Assess", hint: "Competencies" },
+  { id: "readiness", n: "05", title: "Readiness", hint: "Approved criteria" },
+  { id: "develop", n: "06", title: "Develop", hint: "Close the gaps" },
+  { id: "monitor", n: "07", title: "Monitor", hint: "Review the bench" },
+  { id: "appoint", n: "08", title: "Appoint", hint: "Fill the vacancy" },
+] as const;
+const LEVELS: CompetencyLevel[] = ["basic", "intermediate", "advanced", "expert"];
+
+export function SuccessionScreen() {
+  const { data, setData, user, pack, copy } = useWorkspace();
+  const openProfile = useProfile();
+  const allowed = can(user.role, "succession.view");
+  const edit = can(user.role, "succession.edit") && user.role !== "auditor";
+  const approve = user.role === "hr" || user.role === "institution_admin" || user.role === "super_admin";
+  const people = peopleInScope(data, user);
+  const mine = data.goals.filter((goal) => goal.personId === user.personId && goal.readiness);
+  const [step, setStep] = useState<(typeof STEPS)[number]["id"]>("readiness");
+  const [error, setError] = useState("");
+  const roles = rolesInScope(data, user);
+  const health = successionHealth(roles);
+  const [roleId, setRoleId] = useState(roles.find((role) => role.id === "cr-finance")?.id ?? roles[0]?.id ?? "");
+  const role = roles.find((item) => item.id === roleId) ?? roles[0];
+
+  async function apply(result: { ok: boolean; error?: string; snapshot?: typeof data }) {
+    if (!result.ok || !result.snapshot) setError(result.error ?? "That did not save.");
+    else {
+      setError("");
+      setData(result.snapshot);
+    }
+  }
+
+  if (!allowed) {
+    return (
+      <div className="room-hero">
+        <p className="kicker">Your path</p>
+        <h1 className="display text-4xl">{copy("ui.yourPath")}</h1>
+        <p className="mt-2 max-w-xl text-sm text-[var(--muted)]">Other people’s assessments stay with managers. What you see is the development asked of you.</p>
+        <ul className="mt-6 space-y-3">
+          {mine.map((goal) => <li key={goal.id} className="glass p-4">{goal.title}</li>)}
+          {(data.developmentPlans ?? []).filter((plan) => plan.personId === user.personId).map((plan) => (
+            <li key={plan.id} className="glass p-4">
+              <p className="font-semibold">{plan.title}</p>
+              <p className="mt-1 text-sm text-[var(--muted)]">{plan.kind} · {plan.progress}%</p>
+            </li>
+          ))}
+          {mine.length === 0 && <li className="text-[var(--muted)]">No readiness goals are assigned to you yet.</li>}
+        </ul>
+      </div>
+    );
+  }
+
+  const cycle = data.cycles[0];
+  const successors = roles.flatMap((item) => item.successors.map((row) => ({ ...row, role: item.title }))).sort((a, b) => (a.rank ?? 9) - (b.rank ?? 9)).slice(0, 5);
+  const stage = cycle?.status === "approved" ? 4 : cycle?.status === "in_review" ? 3 : cycle?.status === "open" ? 2 : 1;
+  return (
+    <div className="console-page studio-page">
+      <PageHead
+        title="Succession Planning"
+        subtitle="Nomination does not make someone ready. A person still decides."
+        actions={(
+          <>
+            <span className="pill">{cycle?.period ?? data.tenant.settings?.planningPeriod ?? "Current"}</span>
+            <a className="btn" href="#planning-cycles">New Cycle</a>
+          </>
+        )}
+      />
+      <div className="stepper">
+        {["Nominate", "Assess", "Evaluate", "Approve"].map((label, index) => (
+          <span key={label} className={index + 1 < stage ? "done" : index + 1 === stage ? "now" : ""}>{index + 1 < stage ? "✓" : index + 1} {label}</span>
+        ))}
+      </div>
+      <div className="grid gap-3 lg:grid-cols-[0.8fr_1.2fr]">
+        <Panel title="Critical Positions">
+          <p className="text-5xl font-bold tracking-tight">{health.critical}</p>
+          <p className="mt-2 text-sm text-[var(--muted)]">Chairs that need a named successor. Coverage is {health.coverage}%.</p>
+        </Panel>
+        <Panel title="Top Successors">
+          {successors.map((row) => {
+            const person = data.people.find((item) => item.id === row.personId);
+            return (
+            <button key={row.role + row.personId} type="button" className="contact-row" onClick={() => person && openProfile(person.id)}>
+              <Face name={fullName(person)} src={person?.avatarDataUrl} size={36} />
+              <div className="min-w-0 flex-1">
+                <p>{fullName(person)}</p>
+                <span>{row.role}</span>
+              </div>
+              <span className={`pill ${row.readiness === "ready_now" ? "ok" : "wait"}`}>{LABELS[row.readiness] ?? row.readiness}</span>
+            </button>
+            );
+          })}
+          {successors.length === 0 && <p className="text-sm text-[var(--muted)]">No names on the slates in view.</p>}
+        </Panel>
+      </div>
+      <div id="planning-cycles">
+        <CycleBar />
+      </div>
+      <Metrics items={[
+        { tone: "teal", label: "Ready now", value: `${Math.round((health.coverage / 100) * health.critical)} of ${health.critical}`, note: "Critical chairs with an approved ready-now successor" },
+        { tone: "ink", label: "Bench strength", value: health.bench.toFixed(2), note: "Confirmed names only. A nomination does not count." },
+        { tone: "rose", label: "Single points", value: String(health.failures.length), note: "Impact 4 or 5, and nobody ready now" },
+        { tone: "amber", label: "Names per chair", value: health.ratio.toFixed(2), note: "Confirmed successors, averaged" },
+      ]} />
+      <div className="process" role="tablist" aria-label="Succession process">
+        {STEPS.map((item) => (
+          <button key={item.id} type="button" role="tab" aria-selected={step === item.id} className={step === item.id ? "on" : ""} onClick={() => setStep(item.id)}>
+            <small>{item.n}</small>
+            {item.title}
+            <em>{item.hint}</em>
+          </button>
+        ))}
+      </div>
+      {error && <p className="text-sm text-[var(--danger)]" role="alert">{error}</p>}
+      {role && (
+        <label className="field-label max-w-md">Position in focus
+          <select className="field" value={role.id} onChange={(event) => setRoleId(event.target.value)}>
+            {roles.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+          </select>
+        </label>
+      )}
+      <Stage tab={step}>
+        {step === "register" && <Register people={people} />}
+        {step === "critical" && role && <Critical role={role} edit={approve} onSave={apply} />}
+        {step === "nominate" && role && <Nominate role={role} edit={edit} onSave={apply} />}
+        {step === "assess" && role && <Assess role={role} edit={edit} approve={approve} onSave={apply} />}
+        {step === "readiness" && role && <Readiness role={role} approve={approve} onSave={apply} />}
+        {step === "develop" && role && <Develop role={role} edit={edit} onSave={apply} />}
+        {step === "monitor" && <Monitor roles={roles} onPick={setRoleId} />}
+        {step === "appoint" && role && <Appoint role={role} approve={approve} onSave={apply} />}
+      </Stage>
+    </div>
+  );
+}
+
+function Register({ people }: { people: ReturnType<typeof peopleInScope> }) {
+  const { data } = useWorkspace();
+  const openProfile = useProfile();
+  const active = people.filter((person) => person.status !== "separated");
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-[var(--muted)]">HR registers the person first: history, qualifications, skills, department and the job they hold now. Succession reads that record. It does not invent one.</p>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {active.slice(0, 6).map((person) => {
+          const unit = data.units.find((item) => item.id === person.unitId);
+          return (
+            <button key={person.id} type="button" className="person-card" onClick={() => openProfile(person.id)}>
+              <Face name={fullName(person)} src={person.avatarDataUrl} size={48} />
+              <p className="font-semibold">{fullName(person)}</p>
+              <p className="text-sm text-[var(--muted)]">{person.title} · {unit?.name}</p>
+              <p className="mt-2 text-xs">Skills: {person.skills.join(", ") || "None recorded"}</p>
+              <p className="mt-1 text-xs">Qualifications: {person.credentials.map((item) => `${item.label} (${item.status})`).join(", ") || "None"}</p>
+              {person.history?.[0] && <p className="mt-1 text-xs text-[var(--muted)]">Since {person.history[0].from}: {person.history.map((stint) => stint.title).join(" → ")}</p>}
+            </button>
+          );
+        })}
+      </div>
+      <Link href="/app/people" className="btn slim">Open the employee register</Link>
+    </div>
+  );
+}
+
+function Critical({ role, edit, onSave }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+  const { data } = useWorkspace();
+  const holder = data.people.find((person) => person.id === role.holderId);
+  return (
+    <div className="space-y-4">
+      <article className="glass p-4">
+        <p className="text-xs uppercase tracking-wider text-[var(--muted)]">Impact {role.impact} · vacancy risk {role.vacancy} · risk index {riskIndex(role)}</p>
+        <h2 className="mt-1 text-xl font-semibold">{role.title}</h2>
+        <p className="text-sm text-[var(--muted)]">{holder ? `Held by ${fullName(holder)}` : "Vacant"} · {data.units.find((unit) => unit.id === role.unitId)?.name}</p>
+        <p className="mt-3 text-sm">A position is critical when operations or leadership fail if it is empty. The profile below is the approved bar. People are measured against it.</p>
+      </article>
+      <div className="glass overflow-auto p-4">
+        <table className="stat-table">
+          <thead><tr><th>Requirement</th><th>Kind</th><th>Required level</th><th>Weight</th></tr></thead>
+          <tbody>
+            {(role.requirements ?? []).map((item) => (
+              <tr key={item.key}>
+                <td>{item.label}</td>
+                <td>{item.kind}</td>
+                <td>{item.required === "required" ? "Required" : LEVEL_LABEL[item.required]}</td>
+                <td>{item.weight}</td>
+              </tr>
+            ))}
+            {(role.requirements ?? []).length === 0 && <tr><td colSpan={4}>No profile yet. Readiness cannot be calculated.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {edit && (
+        <form className="stack-actions glass grid gap-2 p-4 sm:grid-cols-2" onSubmit={(event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          addRequirementAction(role.id, String(form.get("label")), form.get("kind") === "qualification" ? "qualification" : "competency", String(form.get("required")), Number(form.get("weight"))).then(onSave);
+          event.currentTarget.reset();
+        }}>
+          <input name="label" className="field" placeholder="Competency or qualification" required />
+          <select name="kind" className="field" defaultValue="competency">
+            <option value="competency">Competency</option>
+            <option value="qualification">Qualification</option>
+          </select>
+          <select name="required" className="field" defaultValue="advanced">
+            {LEVELS.map((level) => <option key={level} value={level}>{LEVEL_LABEL[level]}</option>)}
+          </select>
+          <input name="weight" type="number" min={5} max={80} defaultValue={15} className="field" aria-label="Weight" />
+          <button className="btn sm:col-span-2">Add to the position profile</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function Nominate({ role, edit, onSave }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+  const { data } = useWorkspace();
+  const matches = matchSuccessor(data, role);
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <article className="glass p-4">
+        <h2 className="font-semibold">On the slate</h2>
+        <p className="mt-1 text-sm text-[var(--muted)]">A name here is a candidate. It is not a readiness class.</p>
+        <ul className="mt-3 space-y-3 text-sm">
+          {role.successors.map((row) => {
+            const person = data.people.find((item) => item.id === row.personId);
+            return (
+              <li key={row.personId} className="rounded-xl border border-[var(--line)] p-3">
+                <p className="font-semibold">{fullName(person)}</p>
+                <p className="mt-1 text-[var(--muted)]">{row.provisional ? "Nominated — awaiting assessment" : LABELS[row.readiness]}</p>
+                <p className="mt-1">{row.note}</p>
+              </li>
+            );
+          })}
+          {role.successors.length === 0 && <li className="text-[var(--danger)]">Nobody is nominated for this position.</li>}
+        </ul>
+      </article>
+      <article className="glass p-4">
+        <h2 className="font-semibold">Who to look at</h2>
+        <p className="mt-1 text-sm text-[var(--muted)]">The rank is a suggestion from performance, place and credentials. Someone still nominates them.</p>
+        <ul className="mt-3 space-y-3 text-sm">
+          {matches.map((row) => (
+            <li key={row.person.id} className="rounded-xl border border-[var(--line)] p-3">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-semibold">{fullName(row.person)}</span>
+                <span>{row.score}</span>
+              </div>
+              <p className="mt-1 text-[var(--muted)]">{row.reasons.join(" ")}</p>
+              {edit && !role.successors.some((item) => item.personId === row.person.id) && (
+                <button className="btn slim mt-3" onClick={() => nominateSuccessorAction(role.id, row.person.id, row.reasons[0] ?? "Nominated from the bench.").then(onSave)}>Nominate</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </article>
+    </div>
+  );
+}
+
+function Assess({ role, edit, approve, onSave }: { role: CriticalRole; edit: boolean; approve: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+  const { data } = useWorkspace();
+  const nominees = role.successors.map((row) => data.people.find((person) => person.id === row.personId)).filter((person): person is NonNullable<typeof person> => Boolean(person));
+  const [personId, setPersonId] = useState(nominees[0]?.id ?? "");
+  const person = nominees.find((item) => item.id === personId) ?? nominees[0];
+  const ratings = (data.competencyRatings ?? []).filter((rating) => rating.roleId === role.id && rating.personId === person?.id);
+  const competencies = (role.requirements ?? []).filter((item) => item.kind === "competency");
+  if (!person) return <p className="text-sm text-[var(--muted)]">Nominate someone before you assess them.</p>;
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-[var(--muted)]">Rate each competency against the position. Saving a rating keeps it as a draft. HR approves the set. Qualifications come from the employee register, not from this form.</p>
+      <label className="field-label max-w-sm">Employee
+        <select className="field" value={person.id} onChange={(event) => setPersonId(event.target.value)}>
+          {nominees.map((item) => <option key={item.id} value={item.id}>{fullName(item)}</option>)}
+        </select>
+      </label>
+      <div className="grid gap-3">
+        {competencies.map((requirement) => {
+          const rating = ratings.find((item) => item.key === requirement.key);
+          return (
+            <article key={requirement.key} className="glass flex flex-wrap items-center justify-between gap-3 p-4">
+              <div>
+                <p className="font-semibold">{requirement.label}</p>
+                <p className="text-sm text-[var(--muted)]">Required {requirement.required === "required" ? "Required" : LEVEL_LABEL[requirement.required]} · {rating ? `${LEVEL_LABEL[rating.level]} · ${rating.status}` : "Not rated"}</p>
+              </div>
+              {edit && (
+                <select className="field max-w-[12rem]" aria-label={requirement.label} value={rating?.level ?? ""} onChange={(event) => rateCompetencyAction(role.id, person.id, requirement.key, event.target.value as CompetencyLevel).then(onSave)}>
+                  <option value="" disabled>Choose a level</option>
+                  {LEVELS.map((level) => <option key={level} value={level}>{LEVEL_LABEL[level]}</option>)}
+                </select>
+              )}
+            </article>
+          );
+        })}
+      </div>
+      <article className="glass p-4 text-sm">
+        <p className="font-semibold">Qualifications on the register</p>
+        <ul className="mt-2 space-y-1">
+          {(role.requirements ?? []).filter((item) => item.kind === "qualification").map((item) => {
+            const credential = person.credentials.find((row) => row.key === item.key);
+            return <li key={item.key}>{item.label}: {credential ? credential.status : "not held"}</li>;
+          })}
+        </ul>
+      </article>
+      {approve && <button className="btn" onClick={() => approveAssessmentAction(role.id, person.id).then(onSave)}>Approve this assessment</button>}
+    </div>
+  );
+}
+
+function Readiness({ role, approve, onSave }: { role: CriticalRole; approve: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+  const { data } = useWorkspace();
+  const rows = useMemo(() => role.successors.map((successor) => {
+    const person = data.people.find((item) => item.id === successor.personId);
+    if (!person) return null;
+    const result = assessSuccessor(role, person, data.competencyRatings ?? []);
+    return { person, successor, result };
+  }).filter((row): row is NonNullable<typeof row> => Boolean(row)), [data.competencyRatings, data.people, role]);
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-[var(--muted)]">The percentage is evidence. The class is the rule: Ready now means every requirement is met, 1–2 years means no gap larger than one level, and 3–5 years means a competency is two or more levels short. HR records the class. The form does not assign it on nomination.</p>
+      <div className="glass overflow-auto p-4">
+        <table className="stat-table">
+          <thead>
+            <tr><th>Employee</th><th>Fit</th><th>Readiness</th><th>What to improve</th><th></th></tr>
+          </thead>
+          <tbody>
+            {rows.map(({ person, successor, result }) => (
+              <tr key={person.id}>
+                <td>
+                  <strong>{fullName(person)}</strong>
+                  {successor.provisional && <span className="mt-1 block text-xs text-[var(--muted)]">Slate not yet recorded</span>}
+                </td>
+                <td>
+                  {result.complete ? `${result.fit}%` : "—"}
+                  {result.complete && <span className="fit"><i style={{ width: `${result.fit}%` }} /></span>}
+                </td>
+                <td><span className={`ready ready-${result.readiness}`}>{LABELS[result.readiness]}</span></td>
+                <td className="max-w-xs text-sm">{result.gaps.length ? result.gaps.map((gap) => `${gap.label}: ${gap.actual} → ${gap.required}`).join("; ") : result.reason}</td>
+                <td>
+                  {approve && result.complete && (successor.provisional || successor.readiness !== result.readiness) && (
+                    <button className="btn slim" onClick={() => applyReadinessAction(role.id, person.id).then(onSave)}>Record</button>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {rows.length === 0 && <tr><td colSpan={5}>Nominate and assess people before readiness can be shown.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {rows[0] && (
+        <div className="grid gap-3 lg:grid-cols-3">
+          {rows.map(({ person, result }) => (
+            <article key={person.id} className="person-card">
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="font-semibold">{fullName(person)}</h3>
+                <span className={`ready ready-${result.readiness}`}>{LABELS[result.readiness]}</span>
+              </div>
+              <p className="mt-2 text-sm text-[var(--muted)]">{result.reason}</p>
+              <ul className="mt-3 space-y-1 text-sm">
+                {result.rows.map((row) => (
+                  <li key={row.key} className={row.met ? "" : "text-[var(--danger)]"}>{row.label}: {row.actual} {row.met ? "meets" : `needs ${row.required}`}</li>
+                ))}
+              </ul>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Develop({ role, edit, onSave }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+  const { data, copy } = useWorkspace();
+  const plans = (data.developmentPlans ?? []).filter((plan) => plan.roleId === role.id);
+  const people = role.successors.map((row) => data.people.find((person) => person.id === row.personId)).filter((person): person is NonNullable<typeof person> => Boolean(person));
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-[var(--muted)]">Plans exist for the gaps: training, mentorship, a certification, or a leadership assignment. Progress is reviewed. It does not rewrite the readiness class.</p>
+      <div className="grid gap-3">
+        {plans.map((plan) => {
+          const person = data.people.find((item) => item.id === plan.personId);
+          return (
+            <article key={plan.id} className="glass p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="text-xs uppercase tracking-wider text-[var(--muted)]">{plan.kind} · {fullName(person)}</p>
+                  <h3 className="font-semibold">{plan.title}</h3>
+                </div>
+                <span className="chip text-xs">{plan.status.replace("_", " ")} · {plan.progress}%</span>
+              </div>
+              <span className="fit mt-3"><i style={{ width: `${plan.progress}%` }} /></span>
+              {plan.due && <p className="mt-2 text-xs text-[var(--muted)]">Due {plan.due}</p>}
+              {edit && plan.progress < 100 && <button className="btn ghost slim mt-3" onClick={() => advanceDevelopmentAction(plan.id).then(onSave)}>Record progress</button>}
+            </article>
+          );
+        })}
+        {plans.length === 0 && <p className="text-sm text-[var(--muted)]">No development plan for this position yet.</p>}
+      </div>
+      {edit && people[0] && (
+        <form className="stack-actions glass grid gap-2 p-4" onSubmit={(event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          const kind = String(form.get("kind")) as "training" | "mentorship" | "certification" | "assignment";
+          addDevelopmentPlanAction(role.id, String(form.get("personId")), kind, String(form.get("title"))).then(onSave);
+          event.currentTarget.reset();
+        }}>
+          <select name="personId" className="field">{people.map((person) => <option key={person.id} value={person.id}>{fullName(person)}</option>)}</select>
+          <select name="kind" className="field">
+            <option value="training">Training</option>
+            <option value="mentorship">Mentorship</option>
+            <option value="certification">Certification</option>
+            <option value="assignment">Leadership assignment</option>
+          </select>
+          <input name="title" className="field" placeholder="What they will do to close the gap" required />
+          <button className="btn">Add development plan</button>
+        </form>
+      )}
+      <section className="glass p-4">
+        <h2 className="font-semibold">Knowledge to hand over</h2>
+        <ul className="mt-3 space-y-2 text-sm">
+          {data.transfers.filter((task) => task.roleId === role.id).map((task) => (
+            <li key={task.id} className="flex flex-wrap items-center justify-between gap-2">
+              <span style={{ textDecoration: task.done ? "line-through" : undefined }}>{task.task} · {fullName(data.people.find((person) => person.id === task.personId))}</span>
+              <span className="flex gap-2">
+                <button className="btn ghost slim" onClick={() => toggleTransferAction(task.id).then(onSave)}>{task.done ? "Reopen" : "Done"}</button>
+                {edit && <button type="button" className="btn ghost slim" onClick={() => deleteEntryAction("transfer", task.id).then(onSave)}>{copy("ui.delete")}</button>}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {edit && (
+          <form className="stack-actions mt-3 grid gap-2 sm:grid-cols-[12rem_1fr_auto]" onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            addTransferAction(role.id, String(form.get("personId")), String(form.get("task"))).then(onSave);
+            event.currentTarget.reset();
+          }}>
+            <select name="personId" className="field" defaultValue={role.successors[0]?.personId}>{people.map((person) => <option key={person.id} value={person.id}>{fullName(person)}</option>)}</select>
+            <input name="task" className="field" placeholder="What must they be able to do alone?" required />
+            <button className="btn">{copy("ui.addTask")}</button>
+          </form>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function Appoint({ role, approve, onSave }: { role: CriticalRole; approve: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+  const { data } = useWorkspace();
+  const appointment = (data.appointments ?? []).find((item) => item.roleId === role.id);
+  const holder = data.people.find((person) => person.id === role.holderId);
+  return (
+    <div className="space-y-4">
+      <article className="glass p-4">
+        <p className="text-xs uppercase tracking-wider text-[var(--muted)]">{appointment?.status.replace("_", " ") ?? "No case yet"}</p>
+        <h2 className="mt-1 text-xl font-semibold">{role.title}</h2>
+        <p className="mt-1 text-sm text-[var(--muted)]">{holder ? `Current holder: ${fullName(holder)}` : "The position is vacant."} {appointment?.note}</p>
+      </article>
+      <div className="grid gap-3 md:grid-cols-2">
+        {role.successors.map((row) => {
+          const person = data.people.find((item) => item.id === row.personId);
+          if (!person) return null;
+          const result = assessSuccessor(role, person, data.competencyRatings ?? []);
+          const qualified = !row.provisional && row.readiness === "ready_now" && result.readiness === "ready_now";
+          return (
+            <article key={row.personId} className="person-card">
+              <p className="font-semibold">{fullName(person)}</p>
+              <p className="mt-1 text-sm">{qualified ? "Meets Ready now. Eligible for appointment." : result.reason}</p>
+              {approve && qualified && appointment?.appointedId !== person.id && (
+                <button className="btn slim mt-3" onClick={() => appointPersonAction(role.id, person.id).then(onSave)}>Approve appointment</button>
+              )}
+              {appointment?.appointedId === person.id && <p className="mt-3 text-sm font-semibold text-[var(--success)]">Appointed</p>}
+            </article>
+          );
+        })}
+      </div>
+      {role.successors.length === 0 && <p className="text-sm text-[var(--danger)]">There is nobody to review. Nomination and assessment come first.</p>}
+    </div>
+  );
+}
+
+function Monitor({ roles, onPick }: { roles: CriticalRole[]; onPick: (id: string) => void }) {
+  const { data, user, copy, pack, setData } = useWorkspace();
+  const ladder = visiblePulses(data, user);
+  const [panel, setPanel] = useState("Horizon");
+  const people = peopleInScope(data, user);
+  const edit = can(user.role, "succession.edit") && user.role !== "auditor";
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-[var(--muted)]">Review coverage, the command chain and the plans that are still open. An update to an assessment is how a class changes.</p>
+      <div className="tab-row" role="tablist">
+        {["Horizon", "Cascade", "Pipeline", "9-box"].map((name) => (
+          <button key={name} className={panel === name ? "tab on" : "tab"} onClick={() => setPanel(name)}>{name === "9-box" ? copy("ui.tab.nine") : name === "Horizon" ? copy("ui.tab.horizon") : name === "Cascade" ? copy("ui.tab.cascade") : copy("ui.tab.pipeline")}</button>
+        ))}
+      </div>
+      {panel === "Horizon" && <Horizon roles={roles} onPick={onPick} />}
+      {panel === "Cascade" && (
+        <div className="space-y-3">
+          <p className="text-sm text-[var(--muted)]">A parent row is the sum of the units under it.</p>
+          <Cascade pulses={ladder} />
+        </div>
+      )}
+      {panel === "Pipeline" && (
+        <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
+          {pipeline(data, pack.careerLadder).map((rung) => (
+            <article key={rung.title} className="glass p-4">
+              <h2 className="text-sm font-semibold">{rung.title}</h2>
+              <ul className="mt-3 space-y-2 text-sm">
+                {rung.people.map((person) => <li key={person.id}>{fullName(person)}</li>)}
+                {rung.people.length === 0 && <li className="text-[var(--muted)]">Empty rung</li>}
+              </ul>
+            </article>
+          ))}
+        </div>
+      )}
+      {panel === "9-box" && (
+        <div className="glass overflow-auto p-4">
+          <div className="grid min-w-[640px] grid-cols-[80px_repeat(3,1fr)] gap-2">
+            <div />
+            {BANDS.map((band) => <div key={band} className="text-center text-xs uppercase tracking-wider text-[var(--muted)]">Potential {band}</div>)}
+            {[...BANDS].reverse().map((performance) => (
+              <div key={performance} className="contents">
+                <div className="text-xs uppercase tracking-wider text-[var(--muted)]">Perf {performance}</div>
+                {BANDS.map((potential) => {
+                  const placed = data.nineBox.filter((box) => box.performance === performance && box.potential === potential && people.some((person) => person.id === box.personId));
+                  return (
+                    <div key={performance + potential} className="seat min-h-28 p-2">
+                      {placed.map((box) => (
+                        <div key={box.personId} className="mb-2 text-sm">
+                          <p className="font-semibold">{fullName(data.people.find((person) => person.id === box.personId))}</p>
+                          <p className="text-xs text-[var(--muted)]">{box.note}</p>
+                          {edit && (
+                            <button className="mt-1 text-xs underline" onClick={() => {
+                              const next = performance === "low" ? "medium" : performance === "medium" ? "high" : "low";
+                              moveNineBoxAction(box.personId, next, potential).then((result) => {
+                                if (result.ok && result.snapshot) setData(result.snapshot);
+                              });
+                            }}>Move performance</button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Horizon({ roles, onPick }: { roles: CriticalRole[]; onPick: (id: string) => void }) {
+  const { data } = useWorkspace();
+  const horizon = readinessHorizon(roles);
+  const critical = roles.filter((role) => role.impact >= 3);
+  const [chairId, setChairId] = useState("");
+  const picked = critical.find((role) => role.id === chairId) ?? critical.find(isSinglePoint) ?? critical[0];
+  const chain = picked ? commandChain(data, picked.unitId) : [];
+  const acting = picked ? actingToday(picked, data.people) : null;
+  function choose(id: string) {
+    setChairId(id);
+    onPick(id);
+  }
+  return (
+    <div className="space-y-4">
+      <div className="horizon">
+        {LANES.map((lane) => (
+          <section key={lane.key} className={`lane lane-${lane.key}`}>
+            <p className="lane-count">{horizon[lane.key]}</p>
+            <h2>{lane.title}</h2>
+            <p>{lane.hint}</p>
+            <ul>
+              {critical.filter((role) => bestLane(role) === lane.key).map((role) => (
+                <li key={role.id}>
+                  <button type="button" className={picked?.id === role.id ? "on" : ""} onClick={() => choose(role.id)}>{role.title}</button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+      {picked && (
+        <article className="glass slate">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="kicker">Command chain</p>
+              <h2 className="mt-1 text-xl font-semibold">{picked.title}</h2>
+              <p className="text-sm text-[var(--muted)]">Impact {picked.impact} × vacancy {picked.vacancy} · bench {benchScore(picked)}</p>
+            </div>
+            {isSinglePoint(picked) && <span className="chip text-xs" style={{ color: "var(--danger)" }}>Single point</span>}
+            {hasReadyNow(picked) && <span className="chip text-xs">Covered</span>}
+          </div>
+          <ol className="chain">
+            {chain.map((step, index) => (
+              <li key={step.id}>
+                <span className="chain-index">{index + 1}</span>
+                <span><strong>{step.name}</strong><em>{step.kind} · {step.head}</em></span>
+              </li>
+            ))}
+          </ol>
+          <ul className="mt-4 space-y-2 text-sm">
+            <li>If the holder is away today: <strong>{acting ? fullName(acting) : "Nobody is ready now"}</strong></li>
+            {picked.successors.filter((row) => !row.provisional).map((row) => {
+              const person = data.people.find((item) => item.id === row.personId);
+              const gaps = person ? credentialGaps(person) : [];
+              return <li key={row.personId}><span className="chip">{LABELS[row.readiness]}</span> {fullName(person)}{gaps.length > 0 ? ` · ${gaps.map((gap) => gap.label).join(", ")}` : ""}</li>;
+            })}
+          </ul>
+        </article>
+      )}
+    </div>
+  );
+}

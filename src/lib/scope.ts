@@ -1,0 +1,141 @@
+import type { Person, Role, SessionUser, Snapshot, User } from "./types";
+
+export function fullName(person?: Pick<Person, "firstName" | "lastName">) {
+  return person ? `${person.firstName} ${person.lastName}` : "Unassigned";
+}
+
+const AREA_ROLES: Role[] = ["branch_manager", "regional_director", "supervisor"];
+
+function expandUnits(units: Snapshot["units"], roots: Set<string>) {
+  const ids = new Set(roots);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const unit of units) {
+      if (unit.parentId && ids.has(unit.parentId) && !ids.has(unit.id) && !unit.archived) {
+        ids.add(unit.id);
+        grew = true;
+      }
+    }
+  }
+  return ids;
+}
+
+function ancestorOfKind(snapshot: Snapshot, unitId: string | undefined, kinds: string[]) {
+  const seen = new Set<string>();
+  let current = snapshot.units.find((unit) => unit.id === unitId);
+  while (current && !seen.has(current.id)) {
+    if (kinds.includes(current.kind)) return current.id;
+    seen.add(current.id);
+    current = current.parentId ? snapshot.units.find((unit) => unit.id === current?.parentId) : undefined;
+  }
+  return undefined;
+}
+
+/** Units a manager, regional director, or supervisor may act inside. Null means the whole institution. */
+export function managedUnitIds(snapshot: Snapshot, session: SessionUser) {
+  if (!AREA_ROLES.includes(session.role)) return null;
+  const roots = new Set<string>();
+  for (const unit of snapshot.units) {
+    if (!unit.archived && unit.headId && unit.headId === session.personId) roots.add(unit.id);
+  }
+  const self = snapshot.people.find((person) => person.id === session.personId);
+  if (self?.unitId) roots.add(self.unitId);
+  if (session.role === "regional_director" && self) {
+    const region = ancestorOfKind(snapshot, self.unitId, ["region", "country", "organisation"]);
+    if (region) roots.add(region);
+  }
+  if (session.role === "branch_manager" && self) {
+    const branch = ancestorOfKind(snapshot, self.unitId, ["branch"]);
+    if (branch) roots.add(branch);
+  }
+  return expandUnits(snapshot.units, roots);
+}
+
+function reportingIds(snapshot: Snapshot, personId?: string) {
+  const ids = new Set<string>();
+  if (!personId) return ids;
+  ids.add(personId);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const person of snapshot.people) {
+      if (person.supervisorId && ids.has(person.supervisorId) && !ids.has(person.id)) {
+        ids.add(person.id);
+        grew = true;
+      }
+    }
+  }
+  return ids;
+}
+
+export function peopleInScope(snapshot: Snapshot, session: SessionUser) {
+  if (session.role === "employee") return snapshot.people.filter((person) => person.id === session.personId);
+  if (session.role === "super_admin") return [];
+  if (session.role === "auditor" || session.role === "hr" || session.role === "institution_admin") {
+    return snapshot.people;
+  }
+  const managed = managedUnitIds(snapshot, session);
+  const reports = reportingIds(snapshot, session.personId);
+  return snapshot.people.filter((person) => reports.has(person.id) || (managed ? managed.has(person.unitId) : false));
+}
+
+export function directReports(snapshot: Snapshot, personId?: string) {
+  if (!personId) return [];
+  return snapshot.people.filter((person) => person.supervisorId === personId);
+}
+
+/** People this account is responsible for watching, excluding themselves. */
+export function monitoredPeople(snapshot: Snapshot, session: SessionUser) {
+  return peopleInScope(snapshot, session).filter((person) => person.id !== session.personId && person.status !== "separated");
+}
+
+export function unitChoices(snapshot: Snapshot, session: SessionUser) {
+  const managed = managedUnitIds(snapshot, session);
+  return snapshot.units.filter((unit) => !unit.archived && (!managed || managed.has(unit.id)));
+}
+
+/** Every working rank is part of the workforce. Choosing “employee” or “workforce” means all of them. */
+export function matchesInviteAudience(person: Pick<Person, "role">, audience: "workforce" | Role) {
+  if (audience === "workforce" || audience === "employee") return true;
+  return person.role === audience;
+}
+
+export type MessageAudience = "team" | "regional_director" | "branch_manager" | "supervisor" | "employee";
+
+function employeeReach(snapshot: Snapshot, session: SessionUser) {
+  const me = snapshot.people.find((person) => person.id === session.personId);
+  const unitIds = new Set<string>();
+  if (me) {
+    let current = snapshot.units.find((unit) => unit.id === me.unitId);
+    const seen = new Set<string>();
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      unitIds.add(current.id);
+      if (current.kind === "branch" || current.kind === "region") break;
+      current = current.parentId ? snapshot.units.find((unit) => unit.id === current?.parentId) : undefined;
+    }
+  }
+  const chain = new Set<string>();
+  let cursor = me;
+  const seenPeople = new Set<string>();
+  while (cursor && !seenPeople.has(cursor.id)) {
+    seenPeople.add(cursor.id);
+    if (cursor.supervisorId) chain.add(cursor.supervisorId);
+    cursor = cursor.supervisorId ? snapshot.people.find((person) => person.id === cursor?.supervisorId) : undefined;
+  }
+  return snapshot.people.filter((person) => person.status !== "separated" && (person.id === me?.id || unitIds.has(person.unitId) || chain.has(person.id)));
+}
+
+export function messageRecipients(snapshot: Snapshot, session: SessionUser, audience: MessageAudience): User[] {
+  const pool = session.role === "employee" ? employeeReach(snapshot, session) : peopleInScope(snapshot, session);
+  const people = pool.filter((person) => person.status !== "separated" && (audience === "team" || person.role === audience));
+  const ids = new Set(people.map((person) => person.id));
+  return snapshot.users.filter((user) => user.id !== session.id && !user.blocked && user.personId && ids.has(user.personId));
+}
+
+export function accountForPerson(snapshot: Snapshot, person: Pick<Person, "id" | "email">) {
+  return snapshot.users.find((user) => user.personId === person.id || user.email.toLowerCase() === person.email.toLowerCase());
+}
+
+export const TODAY = "2026-12-07";

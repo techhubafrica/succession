@@ -1,0 +1,59 @@
+import { createHmac, timingSafeEqual } from "crypto";
+import { cookies } from "next/headers";
+import type { SessionUser } from "./types";
+
+const COOKIE = "aegis_session";
+
+function secret() {
+  return process.env.AEGIS_SESSION_SECRET ?? "aegis-dev-session-secret-change-me";
+}
+
+function sign(payload: string) {
+  const mac = createHmac("sha256", secret()).update(payload).digest("base64url");
+  return `${payload}.${mac}`;
+}
+
+export function encodeSession(user: SessionUser) {
+  const body = Buffer.from(JSON.stringify({ ...user, exp: Date.now() + 1000 * 60 * 60 * 24 * 7 })).toString("base64url");
+  return sign(body);
+}
+
+export function decodeSession(token?: string): SessionUser | null {
+  if (!token) return null;
+  const split = token.lastIndexOf(".");
+  if (split < 0) return null;
+  const payload = token.slice(0, split);
+  const mac = token.slice(split + 1);
+  const expected = createHmac("sha256", secret()).update(payload).digest("base64url");
+  const a = Buffer.from(mac);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString()) as SessionUser & { exp: number };
+    if (!data.exp || data.exp < Date.now()) return null;
+    return { id: data.id, username: data.username, displayName: data.displayName, role: data.role, personId: data.personId };
+  } catch {
+    return null;
+  }
+}
+
+export async function getSession() {
+  const jar = await cookies();
+  return decodeSession(jar.get(COOKIE)?.value);
+}
+
+export async function setSession(user: SessionUser) {
+  const jar = await cookies();
+  jar.set(COOKIE, encodeSession(user), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 7,
+  });
+}
+
+export async function clearSession() {
+  const jar = await cookies();
+  jar.delete(COOKIE);
+}

@@ -1,0 +1,162 @@
+"use client";
+
+import { useId, type CSSProperties, type ReactNode } from "react";
+import type { Pulse } from "@/lib/cascade";
+import { formatScore } from "@/lib/performance-engine";
+
+export function Metrics({ items }: { items: { label: string; value: string; note?: string; tone: "amber" | "teal" | "rose" | "ink" }[] }) {
+  return (
+    <div className="metric-grid">
+      {items.map((item, index) => (
+        <article key={item.label} className={`metric ${item.tone}`} style={{ animationDelay: `${index * 70}ms` }}>
+          <p className="metric-label">{item.label}</p>
+          <p className="metric-value">{item.value}</p>
+          {item.note && <p className="metric-note">{item.note}</p>}
+        </article>
+      ))}
+    </div>
+  );
+}
+
+export function Ring({
+  value,
+  label,
+  parts,
+}: {
+  value: string;
+  label: string;
+  parts: { name: string; value: number; color: string }[];
+}) {
+  const radius = 46;
+  const circumference = 2 * Math.PI * radius;
+  const total = parts.reduce((sum, part) => sum + part.value, 0) || 1;
+  let offset = 0;
+  const slices = parts.map((part) => {
+    const length = (part.value / total) * circumference;
+    const slice = { ...part, length, offset };
+    offset += length;
+    return slice;
+  });
+  return (
+    <article className="glass ring-card">
+      <div>
+        <p className="kicker">{label}</p>
+        <ul className="mt-4 space-y-2 text-sm">
+          {parts.map((part) => (
+            <li key={part.name} className="flex items-center justify-between gap-3">
+              <span className="inline-flex items-center gap-2"><i className="swatch" style={{ background: part.color }} />{part.name}</span>
+              <span className="font-semibold">{part.value}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <svg viewBox="0 0 140 140" className="ring-svg" role="img" aria-label={label}>
+        <circle cx="70" cy="70" r={radius} fill="none" stroke="currentColor" strokeOpacity="0.12" strokeWidth="12" />
+        {slices.map((slice) => (
+          <circle
+            key={slice.name}
+            cx="70"
+            cy="70"
+            r={radius}
+            fill="none"
+            stroke={slice.color}
+            strokeWidth="12"
+            strokeLinecap="butt"
+            strokeDasharray={`${slice.length} ${circumference - slice.length}`}
+            strokeDashoffset={-slice.offset}
+            transform="rotate(-90 70 70)"
+            className="ring-arc"
+          />
+        ))}
+        <text x="70" y="76" textAnchor="middle" fontSize="22" fill="currentColor">{value}</text>
+      </svg>
+    </article>
+  );
+}
+
+export function Cascade({ pulses, empty }: { pulses: Pulse[]; empty?: ReactNode }) {
+  if (!pulses.length) return <p className="text-sm text-[var(--muted)]">{empty ?? "Nothing in this tree."}</p>;
+  return (
+    <div className="cascade">
+      {pulses.map((pulse, index) => (
+        <article key={pulse.id} className="pulse" style={{ marginLeft: Math.min(pulse.depth, 4) * 14, animationDelay: `${index * 45}ms` }}>
+          <div>
+            <p className="text-[0.68rem] uppercase tracking-[0.14em] text-[var(--muted)]">{pulse.kind}</p>
+            <p className="font-semibold">{pulse.name}</p>
+            <p className="text-xs text-[var(--primary)]">{pulse.head}</p>
+          </div>
+          <p><strong>{pulse.people}</strong><span>people</span></p>
+          <p><strong>{pulse.openLeave}</strong><span>leave</span></p>
+          <p><strong>{pulse.score === null ? "—" : pulse.score.toFixed(2)}</strong><span>score</span></p>
+          <p><strong>{pulse.chairs ? `${pulse.coverage}%` : "—"}</strong><span>{pulse.gaps ? `${pulse.gaps} gap` : "ready"}</span></p>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+export function OrgMap({ pulses }: { pulses: Pulse[] }) {
+  if (!pulses.length) return <p className="text-sm text-[var(--muted)]">No units in this view.</p>;
+  return (
+    <div className="org-map">
+      {pulses.map((pulse, index) => {
+        const tone = !pulse.chairs ? "quiet" : pulse.gaps ? "hot" : "calm";
+        return (
+          <article
+            key={pulse.id}
+            className={`org-node ${tone}${pulse.depth === 0 ? " root" : ""}`}
+            style={{ "--depth": Math.min(pulse.depth, 6), animationDelay: `${index * 45}ms` } as CSSProperties}
+          >
+            <div className="org-node-top">
+              <span className="org-who">
+                <i>{pulse.head === "No lead" ? "–" : pulse.head.split(" ").map((part) => part[0]).slice(0, 2).join("")}</i>
+                {pulse.kind}
+              </span>
+              <strong>{pulse.chairs ? `${pulse.coverage}%` : "—"}</strong>
+            </div>
+            <h3>{pulse.name}</h3>
+            <p className="org-head">{pulse.head}</p>
+            <p className="org-meta">{pulse.people} {pulse.people === 1 ? "person" : "people"} · {pulse.openLeave} leave · {formatScore(pulse.score)}</p>
+            <div className="mini-track" aria-hidden="true"><i style={{ width: `${pulse.chairs ? pulse.coverage : 0}%` }} /></div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+export function Trend({ label, points }: { label: string; points: { name: string; value: number }[] }) {
+  const gradientId = `trend-${useId().replace(/:/g, "")}`;
+  const width = 640;
+  const height = 168;
+  const usable = points.length ? points : [{ name: "None", value: 0 }];
+  const max = Math.max(1, ...usable.map((point) => point.value));
+  const coords = usable.map((point, index) => {
+    const x = usable.length === 1 ? width / 2 : (index / (usable.length - 1)) * width;
+    const y = height - 18 - (point.value / max) * (height - 40);
+    return { ...point, x, y };
+  });
+  const line = coords.map((point, index) => `${index === 0 ? "M" : "L"}${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ");
+  const area = `${line} L${coords[coords.length - 1].x.toFixed(1)},${height} L${coords[0].x.toFixed(1)},${height} Z`;
+  return (
+    <article className="glass trend-card">
+      <p className="kicker">{label}</p>
+      <svg viewBox={`0 0 ${width} ${height}`} className="trend-svg" role="img" aria-label={label}>
+        <defs>
+          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.42" />
+            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <path d={area} fill={`url(#${gradientId})`} />
+        <path d={line} fill="none" stroke="var(--primary)" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" className="trend-line" />
+        {coords.map((point) => (
+          <circle key={point.name} cx={point.x} cy={point.y} r="4.5" fill="var(--surface)" stroke="var(--primary)" strokeWidth="2" />
+        ))}
+      </svg>
+      <div className="trend-labels">
+        {usable.map((point) => <span key={point.name}>{point.name}</span>)}
+      </div>
+    </article>
+  );
+}

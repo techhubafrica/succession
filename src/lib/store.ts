@@ -1,0 +1,118 @@
+import { mkdir, readFile, writeFile } from "fs/promises";
+import path from "path";
+import { createHash } from "crypto";
+import { withPortalCodes } from "./portal";
+import { createSeed } from "./seed";
+import { attachSuite } from "./suite";
+import type { AuditEntry, Snapshot } from "./types";
+
+const file = path.join(process.cwd(), "data", "aegis.json");
+let queue: Promise<unknown> = Promise.resolve();
+
+async function ensure(): Promise<Snapshot> {
+  try {
+    const raw = await readFile(file, "utf8");
+    const parsed = JSON.parse(raw) as Snapshot;
+    if (parsed.version === 2 && parsed.tenant && parsed.transfers) {
+      let dirty = false;
+      if (parsed.users?.some((user) => !user.portalCode)) {
+        parsed.users = withPortalCodes(parsed.users);
+        dirty = true;
+      }
+      if (!Array.isArray(parsed.messages)) {
+        parsed.messages = [];
+        dirty = true;
+      }
+      if (!Array.isArray(parsed.competencyRatings) || !parsed.roles?.some((role) => role.id === "cr-finance")) {
+        const seed = createSeed();
+        if (!Array.isArray(parsed.competencyRatings)) parsed.competencyRatings = seed.competencyRatings;
+        if (!Array.isArray(parsed.developmentPlans)) parsed.developmentPlans = seed.developmentPlans;
+        if (!Array.isArray(parsed.appointments)) parsed.appointments = seed.appointments;
+        for (const role of seed.roles) {
+          const current = parsed.roles.find((item) => item.id === role.id);
+          if (!current) parsed.roles.push(role);
+          else if (!current.requirements?.length && role.requirements) current.requirements = role.requirements;
+        }
+        for (const person of seed.people) {
+          const current = parsed.people.find((item) => item.id === person.id);
+          if (!current) continue;
+          if (!current.history?.length && person.history) current.history = person.history;
+          if (person.phone && !current.phone) current.phone = person.phone;
+          for (const credential of person.credentials) {
+            if (!current.credentials.some((item) => item.key === credential.key)) current.credentials.push(credential);
+          }
+        }
+        dirty = true;
+      }
+      if (!parsed.invites) {
+        parsed.invites = [
+          {
+            id: "inv-yaa",
+            token: "meridian-yaa-boateng",
+            email: "yaa.boateng@meridian.bank",
+            role: "employee",
+            unitId: "u-tellers",
+            supervisorId: "p-efua",
+            title: "Teller",
+            status: "pending",
+            createdAt: "2026-12-07T08:00:00.000Z",
+          },
+        ];
+        dirty = true;
+      }
+      if (attachSuite(parsed)) dirty = true;
+      if (dirty) {
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, JSON.stringify(parsed, null, 2));
+      }
+      return parsed;
+    }
+  } catch {
+    /* first run */
+  }
+  const seed = createSeed();
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(seed, null, 2));
+  return seed;
+}
+
+export async function readStore() {
+  return ensure();
+}
+
+export async function updateStore(mutate: (draft: Snapshot) => void) {
+  const run = queue.then(async () => {
+    const draft = await ensure();
+    mutate(draft);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(draft, null, 2));
+    return draft;
+  });
+  queue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+export function appendAudit(snapshot: Snapshot, entry: Omit<AuditEntry, "hash" | "prevHash" | "id" | "at"> & { id?: string }) {
+  const prev = snapshot.audit.at(-1)?.hash ?? "GENESIS";
+  const body = {
+    id: entry.id ?? `a-${Date.now()}`,
+    at: new Date().toISOString(),
+    actor: entry.actor,
+    action: entry.action,
+    entity: entry.entity,
+    before: entry.before,
+    after: entry.after,
+  };
+  const hash = createHash("sha256").update(prev + JSON.stringify(body)).digest("hex");
+  snapshot.audit.push({ ...body, prevHash: prev, hash });
+}
+
+export async function resetStore() {
+  const seed = createSeed();
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(seed, null, 2));
+  return seed;
+}

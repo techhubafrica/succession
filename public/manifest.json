@@ -1,0 +1,12 @@
+{
+  "name": "Aegis",
+  "short_name": "Aegis",
+  "start_url": "/app",
+  "display": "standalone",
+  "background_color": "#07090f",
+  "theme_color": "#07111c",
+  "description": "Succession, performance and leave for every institution.",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
