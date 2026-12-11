@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { addDelegationAction, confirmReturnAction, decideLeaveAction, deleteEntryAction, nudgeLeaveAction, submitLeaveAction } from "@/lib/actions";
+import { addDelegationAction, confirmReturnAction, decideLeaveAction, deleteEntriesAction, deleteEntryAction, nudgeLeaveAction, submitLeaveAction } from "@/lib/actions";
+import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { closingBalance } from "@/lib/leave-engine";
 import { getPack } from "@/lib/packs";
 import { fullName, peopleInScope, TODAY } from "@/lib/scope";
@@ -60,6 +61,9 @@ export function LeaveScreen() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState("Tracker");
   const [typeKey, setTypeKey] = useState(data.leaveTypes[0]?.key ?? "annual");
+  const [selectedDelegations, setSelectedDelegations] = useState<string[]>([]);
+  const [selectedLeaves, setSelectedLeaves] = useState<string[]>([]);
+  const [deletingBulk, setDeletingBulk] = useState(false);
   const pack = getPack(data.tenant.packSlug);
   const prompt = pack.handoff[typeKey] ?? pack.handoff.default;
   const balances = useMemo(() => {
@@ -165,15 +169,52 @@ export function LeaveScreen() {
         {tab === "Delegations" && (
           <section className="form-card p-5">
             <h2 className="font-semibold">{copy("ui.delegateTitle")}</h2>
+            {(() => {
+              const deletable = data.delegations.filter((row) => row.fromId === user.personId || user.role === "hr" || user.role === "institution_admin");
+              const valid = selectedDelegations.filter((id) => deletable.some((r) => r.id === id));
+              return deletable.length > 0 ? (
+                <div className="mt-3">
+                  <BulkActionBar
+                    selectedCount={valid.length}
+                    totalCount={deletable.length}
+                    allSelected={valid.length === deletable.length}
+                    onToggleAll={() => setSelectedDelegations(valid.length === deletable.length ? [] : deletable.map((r) => r.id))}
+                    onClear={() => setSelectedDelegations([])}
+                    deleting={deletingBulk}
+                    onDelete={async () => {
+                      if (!window.confirm(`Delete ${valid.length} delegation(s)?`)) return;
+                      setDeletingBulk(true);
+                      await apply(await deleteEntriesAction("delegation", valid));
+                      setDeletingBulk(false);
+                      setSelectedDelegations([]);
+                    }}
+                  />
+                </div>
+              ) : null;
+            })()}
             <ul className="mt-3 space-y-2 text-sm">
-              {data.delegations.map((row) => (
+              {data.delegations.map((row) => {
+                const canDel = row.fromId === user.personId || user.role === "hr" || user.role === "institution_admin";
+                return (
                 <li key={row.id} className="flex flex-wrap items-center justify-between gap-2">
-                  <span>{fullName(data.people.find((person) => person.id === row.fromId))} → {fullName(data.people.find((person) => person.id === row.toId))} · {row.start} – {row.end}. {row.scope}</span>
-                  {(row.fromId === user.personId || user.role === "hr" || user.role === "institution_admin") && (
+                  <span className="inline-flex items-center gap-2">
+                    {canDel && (
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded accent-[var(--primary)]"
+                        checked={selectedDelegations.includes(row.id)}
+                        onChange={() => setSelectedDelegations((prev) => prev.includes(row.id) ? prev.filter((id) => id !== row.id) : [...prev, row.id])}
+                        aria-label="Select delegation"
+                      />
+                    )}
+                    <span>{fullName(data.people.find((person) => person.id === row.fromId))} → {fullName(data.people.find((person) => person.id === row.toId))} · {row.start} – {row.end}. {row.scope}</span>
+                  </span>
+                  {canDel && (
                     <button type="button" className="btn ghost slim" onClick={() => deleteEntryAction("delegation", row.id).then(apply)}>{copy("ui.delete")}</button>
                   )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
             {user.personId && (
               <form className="mt-4 grid gap-2 md:grid-cols-2" onSubmit={async (event) => {
@@ -222,16 +263,49 @@ export function LeaveScreen() {
         )}
         {tab === "Tracker" && (
           <div className="space-y-4">
+            {(() => {
+              const withdrawable = visible.filter((request) => (request.personId === user.personId && !["completed", "in_progress", "cancelled"].includes(request.status)) || ((user.role === "hr" || user.role === "institution_admin") && request.status !== "cancelled"));
+              const valid = selectedLeaves.filter((id) => withdrawable.some((r) => r.id === id));
+              return withdrawable.length > 0 ? (
+                <BulkActionBar
+                  selectedCount={valid.length}
+                  totalCount={withdrawable.length}
+                  allSelected={valid.length === withdrawable.length}
+                  onToggleAll={() => setSelectedLeaves(valid.length === withdrawable.length ? [] : withdrawable.map((r) => r.id))}
+                  onClear={() => setSelectedLeaves([])}
+                  deleting={deletingBulk}
+                  deleteLabel="Withdraw selected"
+                  onDelete={async () => {
+                    if (!window.confirm(`Withdraw ${valid.length} leave request(s)?`)) return;
+                    setDeletingBulk(true);
+                    await apply(await deleteEntriesAction("leave", valid));
+                    setDeletingBulk(false);
+                    setSelectedLeaves([]);
+                  }}
+                />
+              ) : null;
+            })()}
             {visible.length === 0 && <p className="text-sm text-[var(--muted)]">{copy("ui.noRequests")}</p>}
             {visible.map((request, index) => {
               const owner = data.people.find((person) => person.id === request.personId);
               const step = request.steps.find((item) => !item.decision && item.order < 90);
               const mine = step?.assigneeId === user.personId || (user.role === "hr" && (step?.role === "hr" || step?.role === "regional_hr"));
-              const ownerCanWithdraw = request.personId === user.personId && !["completed", "in_progress"].includes(request.status);
+              const ownerCanWithdraw = (request.personId === user.personId && !["completed", "in_progress", "cancelled"].includes(request.status)) || ((user.role === "hr" || user.role === "institution_admin") && request.status !== "cancelled");
               return (
                 <motion.article key={request.id} className="glass p-4 sm:p-5" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index, 6) * 0.04 }}>
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <h2 className="font-semibold">{fullName(owner)} · {request.typeKey} · {request.days} {copy("ui.days")}</h2>
+                    <h2 className="inline-flex items-center gap-2 font-semibold">
+                      {ownerCanWithdraw && (
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 rounded accent-[var(--primary)]"
+                          checked={selectedLeaves.includes(request.id)}
+                          onChange={() => setSelectedLeaves((prev) => prev.includes(request.id) ? prev.filter((id) => id !== request.id) : [...prev, request.id])}
+                          aria-label="Select leave request"
+                        />
+                      )}
+                      {fullName(owner)} · {request.typeKey} · {request.days} {copy("ui.days")}
+                    </h2>
                     <span className="chip text-xs">{request.status.replaceAll("_", " ")}{request.pauseKpi ? ` · ${copy("ui.clockPaused")}` : ""}</span>
                   </div>
                   <p className="mt-1 text-sm text-[var(--muted)]">{request.start} → {request.end}. {request.reason}</p>

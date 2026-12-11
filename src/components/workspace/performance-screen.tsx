@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { addFeedbackAction, addGoalAction, advanceAppraisalAction, deleteEntryAction, updateKpiAction } from "@/lib/actions";
+import { addFeedbackAction, addGoalAction, advanceAppraisalAction, deleteEntriesAction, deleteEntryAction, updateKpiAction } from "@/lib/actions";
+import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { formatScore, gradeFromScore, prorateForLeave, rag, weightedScore } from "@/lib/performance-engine";
 import { can } from "@/lib/permissions";
 import { fullName, peopleInScope } from "@/lib/scope";
@@ -14,6 +15,9 @@ export function PerformanceScreen() {
   const people = peopleInScope(data, user);
   const [error, setError] = useState("");
   const [tab, setTab] = useState("KPIs");
+  const [selectedGoals, setSelectedGoals] = useState<string[]>([]);
+  const [selectedFeedback, setSelectedFeedback] = useState<string[]>([]);
+  const [deletingBulk, setDeletingBulk] = useState(false);
   const paused = data.requests.filter((r) => r.pauseKpi && ["approved", "in_progress", "completed"].includes(r.status)).reduce((sum, r) => sum + r.days, 0);
   const scored = people.map((person) => weightedScore(data.kpis.filter((kpi) => kpi.personId === person.id))).filter((score) => score > 0);
   const average = scored.length ? scored.reduce((sum, score) => sum + score, 0) / scored.length : 0;
@@ -64,16 +68,56 @@ export function PerformanceScreen() {
               </article>
             ))}
           </div>
-          <ul className="space-y-2">
-            {data.goals.filter((g) => people.some((p) => p.id === g.personId)).map((goal) => (
-              <li key={goal.id} className="glass flex flex-wrap items-center justify-between gap-2 p-4 text-sm">
-                <span><span className="font-semibold">{goal.title}</span> · {fullName(data.people.find((p) => p.id === goal.personId))} · {goal.pillar}</span>
-                {(goal.personId === user.personId || can(user.role, "people.edit")) && (
-                  <button type="button" className="btn ghost slim" onClick={() => deleteEntryAction("goal", goal.id).then(apply)}>{copy("ui.delete")}</button>
+          {(() => {
+            const visibleGoals = data.goals.filter((g) => people.some((p) => p.id === g.personId));
+            const deletable = visibleGoals.filter((g) => g.personId === user.personId || can(user.role, "people.edit"));
+            const valid = selectedGoals.filter((id) => deletable.some((g) => g.id === id));
+            return (
+              <>
+                {deletable.length > 0 && (
+                  <BulkActionBar
+                    selectedCount={valid.length}
+                    totalCount={deletable.length}
+                    allSelected={valid.length === deletable.length}
+                    onToggleAll={() => setSelectedGoals(valid.length === deletable.length ? [] : deletable.map((g) => g.id))}
+                    onClear={() => setSelectedGoals([])}
+                    deleting={deletingBulk}
+                    onDelete={async () => {
+                      if (!window.confirm(`Delete ${valid.length} goal(s)?`)) return;
+                      setDeletingBulk(true);
+                      await apply(await deleteEntriesAction("goal", valid));
+                      setDeletingBulk(false);
+                      setSelectedGoals([]);
+                    }}
+                  />
                 )}
-              </li>
-            ))}
-          </ul>
+                <ul className="space-y-2">
+                  {visibleGoals.map((goal) => {
+                    const canDel = goal.personId === user.personId || can(user.role, "people.edit");
+                    return (
+                      <li key={goal.id} className="glass flex flex-wrap items-center justify-between gap-2 p-4 text-sm">
+                        <span className="inline-flex items-center gap-2">
+                          {canDel && (
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4 rounded accent-[var(--primary)]"
+                              checked={selectedGoals.includes(goal.id)}
+                              onChange={() => setSelectedGoals((prev) => prev.includes(goal.id) ? prev.filter((id) => id !== goal.id) : [...prev, goal.id])}
+                              aria-label={`Select goal ${goal.title}`}
+                            />
+                          )}
+                          <span><span className="font-semibold">{goal.title}</span> · {fullName(data.people.find((p) => p.id === goal.personId))} · {goal.pillar}</span>
+                        </span>
+                        {canDel && (
+                          <button type="button" className="btn ghost slim" onClick={() => deleteEntryAction("goal", goal.id).then(apply)}>{copy("ui.delete")}</button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            );
+          })()}
           {user.personId && (
             <form className="glass grid gap-2 p-4 md:grid-cols-[1fr_auto]" onSubmit={async (event) => {
               event.preventDefault();
@@ -167,15 +211,57 @@ export function PerformanceScreen() {
       )}
       {tab === "360" && (
         <div className="space-y-3">
-          {data.feedback360.filter((row) => people.some((p) => p.id === row.subjectId)).map((row) => (
-            <article key={row.id} className="glass p-4 text-sm">
-              <p className="font-semibold">{fullName(data.people.find((p) => p.id === row.subjectId))} · {row.relationship} · {row.score}</p>
-              <p className="mt-1">{row.comments}</p>
-              {(row.raterId === user.personId || can(user.role, "appraisal.hr")) && (
-                <button type="button" className="btn ghost slim mt-3" onClick={() => deleteEntryAction("feedback", row.id).then(apply)}>{copy("ui.delete")}</button>
-              )}
-            </article>
-          ))}
+          {(() => {
+            const visibleFb = data.feedback360.filter((row) => people.some((p) => p.id === row.subjectId));
+            const deletable = visibleFb.filter((row) => row.raterId === user.personId || can(user.role, "appraisal.hr"));
+            const valid = selectedFeedback.filter((id) => deletable.some((r) => r.id === id));
+            return (
+              <>
+                {deletable.length > 0 && (
+                  <BulkActionBar
+                    selectedCount={valid.length}
+                    totalCount={deletable.length}
+                    allSelected={valid.length === deletable.length}
+                    onToggleAll={() => setSelectedFeedback(valid.length === deletable.length ? [] : deletable.map((r) => r.id))}
+                    onClear={() => setSelectedFeedback([])}
+                    deleting={deletingBulk}
+                    onDelete={async () => {
+                      if (!window.confirm(`Delete ${valid.length} feedback entry(ies)?`)) return;
+                      setDeletingBulk(true);
+                      await apply(await deleteEntriesAction("feedback", valid));
+                      setDeletingBulk(false);
+                      setSelectedFeedback([]);
+                    }}
+                  />
+                )}
+                {visibleFb.map((row) => {
+                  const canDel = row.raterId === user.personId || can(user.role, "appraisal.hr");
+                  return (
+                    <article key={row.id} className="glass p-4 text-sm">
+                      <div className="flex items-start gap-3">
+                        {canDel && (
+                          <input
+                            type="checkbox"
+                            className="mt-1 h-4 w-4 rounded accent-[var(--primary)]"
+                            checked={selectedFeedback.includes(row.id)}
+                            onChange={() => setSelectedFeedback((prev) => prev.includes(row.id) ? prev.filter((id) => id !== row.id) : [...prev, row.id])}
+                            aria-label="Select feedback"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold">{fullName(data.people.find((p) => p.id === row.subjectId))} · {row.relationship} · {row.score}</p>
+                          <p className="mt-1">{row.comments}</p>
+                        </div>
+                        {canDel && (
+                          <button type="button" className="btn ghost slim" onClick={() => deleteEntryAction("feedback", row.id).then(apply)}>{copy("ui.delete")}</button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </>
+            );
+          })()}
           {user.personId && (
             <form className="glass grid gap-2 p-4" onSubmit={async (event) => {
               event.preventDefault();

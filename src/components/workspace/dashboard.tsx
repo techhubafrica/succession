@@ -1,11 +1,24 @@
 "use client";
 
 import Link from "next/link";
+import { useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { ArrowUpRight, CalendarDays, ShieldAlert, Sparkles, Users } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  CalendarDays,
+  Check,
+  Download,
+  Filter,
+  ShieldAlert,
+  Sparkles,
+  Users,
+  X,
+} from "lucide-react";
 import { branchLines } from "@/lib/briefing";
 import { rolesInScope, visiblePulses } from "@/lib/cascade";
 import { Trend } from "@/components/workspace/command";
+import { decideAiAction, decideLeaveAction } from "@/lib/actions";
 import { closingBalance } from "@/lib/leave-engine";
 import { formatScore, gradeFromScore, weightedScore, rag } from "@/lib/performance-engine";
 import { Bars, Donut, Face, ORG_COVER, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
@@ -14,23 +27,81 @@ import { fullName, monitoredPeople, peopleInScope, TODAY } from "@/lib/scope";
 import { successionHealth } from "@/lib/succession-engine";
 import { useWorkspace } from "@/components/workspace/state";
 
+function descendantUnitIds(units: { id: string; parentId: string | null; archived?: boolean }[], rootId: string) {
+  const ids = new Set<string>([rootId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const unit of units) {
+      if (unit.parentId && ids.has(unit.parentId) && !unit.archived && !ids.has(unit.id)) {
+        ids.add(unit.id);
+        grew = true;
+      }
+    }
+  }
+  return ids;
+}
+
 export function Dashboard() {
-  const { data, user, t, pack, copy } = useWorkspace();
-  const people = peopleInScope(data, user);
+  const { data, setData, user, t, pack, copy } = useWorkspace();
+  const [unitFilter, setUnitFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const [actionMsg, setActionMsg] = useState("");
+
+  const allPeople = peopleInScope(data, user);
+  const activeUnits = data.units.filter((u) => !u.archived);
+  const unitSet = useMemo(
+    () => (unitFilter === "all" ? null : descendantUnitIds(activeUnits, unitFilter)),
+    [activeUnits, unitFilter],
+  );
+
+  const people = useMemo(
+    () =>
+      allPeople.filter((person) => {
+        if (unitSet && !unitSet.has(person.unitId)) return false;
+        if (statusFilter !== "all" && person.status !== statusFilter) return false;
+        return true;
+      }),
+    [allPeople, statusFilter, unitSet],
+  );
+
   const me = data.people.find((person) => person.id === user.personId);
-  const openLeave = data.requests.filter((request) => people.some((person) => person.id === request.personId) && ["in_review", "submitted", "in_progress"].includes(request.status));
-  const health = successionHealth(rolesInScope(data, user));
+  const openLeave = data.requests.filter(
+    (request) =>
+      people.some((person) => person.id === request.personId) &&
+      ["in_review", "submitted", "in_progress"].includes(request.status),
+  );
+  const scopedRoles = rolesInScope(data, user).filter((role) => !unitSet || unitSet.has(role.unitId));
+  const health = successionHealth(scopedRoles);
   const pulses = visiblePulses(data, user);
-  const ladder = pulses.filter((pulse) => ["organisation", "country", "region", "branch", "department", "team"].includes(pulse.kind));
+  const ladder = pulses.filter((pulse) =>
+    ["organisation", "country", "region", "branch", "department", "team"].includes(pulse.kind),
+  );
   const focus = ladder[0];
-  const thin = ladder.filter((pulse) => pulse.gaps > 0 && !ladder.some((other) => other.parentId === pulse.id && other.gaps > 0));
   const gaps = health.failures;
   const kpis = data.kpis.filter((kpi) => people.some((person) => person.id === kpi.personId));
   const score = kpis.length ? weightedScore(kpis) : 0;
-  const balances = me ? data.leaveTypes.slice(0, 3).map((type) => {
-    const row = data.balances.find((balance) => balance.personId === me.id && balance.typeKey === type.key && balance.year === 2026);
-    return [type.name, closingBalance({ type, hiredOn: me.hiredOn, year: 2026, asOf: TODAY, opening: row?.opening ?? 0, carried: row?.carried ?? 0, used: row?.used ?? 0, encashed: row?.encashed ?? 0 })];
-  }) : [];
+
+  const balances = me
+    ? data.leaveTypes.slice(0, 3).map((type) => {
+        const row = data.balances.find((balance) => balance.personId === me.id && balance.typeKey === type.key && balance.year === 2026);
+        return [
+          type.name,
+          closingBalance({
+            type,
+            hiredOn: me.hiredOn,
+            year: 2026,
+            asOf: TODAY,
+            opening: row?.opening ?? 0,
+            carried: row?.carried ?? 0,
+            used: row?.used ?? 0,
+            encashed: row?.encashed ?? 0,
+          }),
+        ];
+      })
+    : [];
+
   const actions = [
     can(user.role, "leave.request") || can(user.role, "audit.view") ? { href: "/app/leave", label: `Request ${t("leave").toLowerCase()}`, icon: CalendarDays } : null,
     can(user.role, "people.view") ? { href: "/app/people", label: t("employees"), icon: Users } : null,
@@ -39,9 +110,8 @@ export function Dashboard() {
   ].filter((item): item is { href: string; label: string; icon: typeof Users } => Boolean(item));
 
   const staffing = branchLines(data, user).map((line) => ({ name: line.name.replace(" Branch", ""), value: line.fill }));
-  const roles = rolesInScope(data, user);
   const bands = { ready_now: 0, ready_1_2: 0, ready_3_5: 0, not_ready: 0 };
-  for (const role of roles) {
+  for (const role of scopedRoles) {
     for (const successor of role.successors) bands[successor.readiness] += 1;
   }
   const gradeBuckets = { A: 0, B: 0, C: 0, D: 0, E: 0 };
@@ -55,25 +125,265 @@ export function Dashboard() {
   const hour = new Date().getHours();
   const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const settings = data.tenant.settings;
+
+  // Actionable pending leave queue for this user
+  const myPendingLeaves = data.requests.filter((request) => {
+    if (!["in_review", "submitted"].includes(request.status)) return false;
+    const step = request.steps.find((item) => !item.decision && item.order < 90);
+    if (!step) return false;
+    return (
+      step.assigneeId === user.personId ||
+      (user.role === "hr" && (step.role === "hr" || step.role === "regional_hr")) ||
+      (user.role === "institution_admin" && step.role === "executive")
+    );
+  });
+
+  // Pending AutoPilot drafts for HR/Admin
+  const pendingAi = can(user.role, "ai.review") ? data.ai.filter((item) => item.status === "pending").slice(0, 3) : [];
+
+  // Risk radar: Criticality vs Readiness
+  const riskItems = scopedRoles.map((role) => {
+    const readyNow = role.successors.filter((s) => s.readiness === "ready_now" && !s.provisional).length;
+    const totalBench = role.successors.length;
+    const riskScore = role.impact * role.vacancy;
+    const severity = readyNow === 0 && riskScore >= 12 ? "critical" : readyNow === 0 ? "elevated" : "covered";
+    return { role, readyNow, totalBench, riskScore, severity };
+  }).sort((a, b) => b.riskScore - a.riskScore);
+
+  const expiringCredentials = people.flatMap((person) =>
+    person.credentials
+      .filter((credential) => credential.status !== "valid")
+      .map((credential) => ({ person, credential })),
+  );
+
   const events = [
-    ...data.requests.filter((request) => people.some((person) => person.id === request.personId)).map((request) => {
-      const owner = data.people.find((person) => person.id === request.personId);
-      const label = request.typeKey.slice(0, 1).toUpperCase() + request.typeKey.slice(1);
-      return { id: request.id, who: fullName(owner), title: `${label} leave submitted`, detail: `${owner?.title ?? "Employee"} · ${request.days} day${request.days === 1 ? "" : "s"}`, at: request.start, href: "/app/leave" };
-    }),
-    ...data.cycles.map((cycle) => ({ id: cycle.id, who: data.tenant.name, title: cycle.status === "approved" ? "Succession plan approved" : "Succession cycle in motion", detail: cycle.name, at: cycle.approvedOn ?? "2026-12-02", href: "/app/succession", place: true as const })),
-    ...[...people].sort((a, b) => b.hiredOn.localeCompare(a.hiredOn)).slice(0, 2).map((person) => ({ id: `hire-${person.id}`, who: fullName(person), title: "New employee on record", detail: person.title, at: person.hiredOn, href: "/app/people" })),
-  ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 5);
+    ...data.requests
+      .filter((request) => people.some((person) => person.id === request.personId))
+      .map((request) => {
+        const owner = data.people.find((person) => person.id === request.personId);
+        const label = request.typeKey.slice(0, 1).toUpperCase() + request.typeKey.slice(1);
+        return {
+          id: request.id,
+          who: fullName(owner),
+          title: `${label} leave (${request.status.replaceAll("_", " ")})`,
+          detail: `${owner?.title ?? "Employee"} · ${request.days} day${request.days === 1 ? "" : "s"}`,
+          at: request.start,
+          href: "/app/leave",
+        };
+      }),
+    ...data.cycles.map((cycle) => ({
+      id: cycle.id,
+      who: data.tenant.name,
+      title: cycle.status === "approved" ? "Succession plan approved" : "Succession cycle in motion",
+      detail: cycle.name,
+      at: cycle.approvedOn ?? "2026-12-02",
+      href: "/app/succession",
+      place: true as const,
+    })),
+    ...[...people]
+      .sort((a, b) => b.hiredOn.localeCompare(a.hiredOn))
+      .slice(0, 2)
+      .map((person) => ({
+        id: `hire-${person.id}`,
+        who: fullName(person),
+        title: "Employee on record",
+        detail: person.title,
+        at: person.hiredOn,
+        href: "/app/people",
+      })),
+  ]
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, 5);
+
+  function exportSummaryCsv() {
+    const lines = [
+      "Metric,Value,Scope",
+      `"Organisation","${data.tenant.name.replaceAll('"', '""')}","${unitFilter === "all" ? "All Units" : activeUnits.find((u) => u.id === unitFilter)?.name ?? unitFilter}"`,
+      `"Total Active Employees","${headcount}","${statusFilter}"`,
+      `"Succession Coverage","${health.coverage}%","${scopedRoles.length} critical chairs"`,
+      `"Single Points of Failure","${gaps.length}","No ready-now successor"`,
+      `"Weighted Performance","${score ? formatScore(score) : "N/A"}","${kpis.length} KPIs"`,
+      `"Open Leave Requests","${openLeave.length}","Active queue"`,
+      `"Flagged Credentials","${expiringCredentials.length}","Expiring/Missing/Expired"`,
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${data.tenant.name.toLowerCase().replace(/\s+/g, "-")}-dashboard-summary.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function quickDecideLeave(id: string, decision: "approved" | "declined") {
+    const comment = decision === "declined" ? window.prompt("Provide a short reason for declining:") ?? "" : "Approved from dashboard.";
+    if (decision === "declined" && comment.trim().length < 3) return;
+    setActionBusy(id);
+    setActionMsg("");
+    const result = await decideLeaveAction(id, decision, comment);
+    setActionBusy(null);
+    if (!result.ok || !result.snapshot) setActionMsg(result.error ?? "Action failed.");
+    else {
+      setData(result.snapshot);
+      setActionMsg(`Leave request ${decision}.`);
+    }
+  }
+
+  async function quickDecideAi(id: string, status: "approved" | "rejected") {
+    setActionBusy(id);
+    setActionMsg("");
+    const result = await decideAiAction(id, status);
+    setActionBusy(null);
+    if (!result.ok || !result.snapshot) setActionMsg(result.error ?? "Action failed.");
+    else {
+      setData(result.snapshot);
+      setActionMsg(`AutoPilot draft ${status}.`);
+    }
+  }
 
   return (
     <div className="console-page">
-      <PageHead title={`${hello}, ${user.displayName}`} subtitle={`Here is what is happening at ${data.tenant.name} today.`} />
+      <PageHead
+        title={`${hello}, ${user.displayName}`}
+        subtitle={`Live operational intelligence for ${data.tenant.name}.`}
+        actions={(
+          <div className="flex flex-wrap items-center gap-2">
+            {activeUnits.length > 1 && can(user.role, "people.view") && (
+              <label className="inline-flex items-center gap-1.5 text-xs text-[var(--muted)]">
+                <Filter size={13} />
+                <select
+                  aria-label="Filter dashboard by unit"
+                  className="field !py-1.5 !text-xs"
+                  value={unitFilter}
+                  onChange={(e) => setUnitFilter(e.target.value)}
+                >
+                  <option value="all">All Units</option>
+                  {activeUnits.map((unit) => (
+                    <option key={unit.id} value={unit.id}>{unit.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {can(user.role, "people.view") && (
+              <select
+                aria-label="Filter dashboard by status"
+                className="field !py-1.5 !text-xs"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="all">All Statuses</option>
+                <option value="active">Active</option>
+                <option value="probation">Probation</option>
+                <option value="leave">On Leave</option>
+              </select>
+            )}
+            <button type="button" className="btn ghost slim" onClick={exportSummaryCsv}>
+              <Download size={14} /> Export Summary
+            </button>
+          </div>
+        )}
+      />
+
+      {actionMsg && (
+        <motion.div
+          initial={{ opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_10%,var(--surface))] px-4 py-2.5 text-sm font-medium"
+        >
+          {actionMsg}
+        </motion.div>
+      )}
+
       <StatTiles items={[
-        { label: "Total Employees", value: headcount.toLocaleString(), note: focus ? `${focus.name}` : "In your view", tone: "blue" },
-        { label: "Succession Coverage", value: can(user.role, "succession.view") ? `${health.coverage}%` : "—", note: "On track", tone: "green" },
-        { label: "Single Points of Failure", value: can(user.role, "succession.view") ? String(gaps.length) : "—", note: gaps.length ? "Needs a ready-now name" : "None open", tone: "red" },
-        { label: "Performance", value: score ? formatScore(score) : "—", note: score >= 4 ? "Excellent" : "Across people in view", tone: score >= 4 ? "green" : "blue" },
+        { label: "Total Employees", value: headcount.toLocaleString(), note: unitFilter === "all" ? (focus ? `${focus.name}` : "In your view") : (activeUnits.find((u) => u.id === unitFilter)?.name ?? "Filtered"), tone: "blue" },
+        { label: "Succession Coverage", value: can(user.role, "succession.view") ? `${health.coverage}%` : "—", note: `${health.critical} critical chairs`, tone: "green" },
+        { label: "Single Points of Failure", value: can(user.role, "succession.view") ? String(gaps.length) : "—", note: gaps.length ? "Needs a ready-now name" : "Zero unbacked chairs", tone: gaps.length ? "red" : "green" },
+        { label: "Performance", value: score ? formatScore(score) : "—", note: score >= 4 ? "Exceeds target" : "Weighted KPI average", tone: score >= 4 ? "green" : "amber" },
       ]} />
+
+      {(myPendingLeaves.length > 0 || pendingAi.length > 0) && (
+        <motion.section
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35 }}
+          className="grid gap-4 lg:grid-cols-2"
+        >
+          {myPendingLeaves.length > 0 && (
+            <Panel title="Action Required · Leave Queue" extra={<Link href="/app/leave">Open Leave Desk</Link>}>
+              <div className="space-y-2.5">
+                {myPendingLeaves.slice(0, 4).map((request) => {
+                  const owner = data.people.find((p) => p.id === request.personId);
+                  return (
+                    <div key={request.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3 text-sm">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Face name={fullName(owner)} src={owner?.avatarDataUrl} size={34} />
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold">{fullName(owner)} · {request.typeKey}</p>
+                          <p className="text-xs text-[var(--muted)]">{request.start} → {request.end} ({request.days}d)</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          className="btn slim"
+                          disabled={actionBusy === request.id}
+                          onClick={() => void quickDecideLeave(request.id, "approved")}
+                        >
+                          <Check size={13} /> Approve
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost slim"
+                          disabled={actionBusy === request.id}
+                          onClick={() => void quickDecideLeave(request.id, "declined")}
+                        >
+                          <X size={13} /> Decline
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Panel>
+          )}
+          {pendingAi.length > 0 && (
+            <Panel title="AutoPilot Drafts Waiting" extra={<Link href="/app/inbox">Review All</Link>}>
+              <div className="space-y-2.5">
+                {pendingAi.map((item) => (
+                  <div key={item.id} className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3 text-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold">{item.title}</p>
+                        <p className="mt-0.5 text-xs text-[var(--muted)]">{item.summary}</p>
+                      </div>
+                      <span className="pill ok shrink-0">{item.confidence}%</span>
+                    </div>
+                    <div className="mt-2.5 flex gap-1.5">
+                      <button
+                        type="button"
+                        className="btn slim"
+                        disabled={actionBusy === item.id}
+                        onClick={() => void quickDecideAi(item.id, "approved")}
+                      >
+                        <Check size={13} /> Approve draft
+                      </button>
+                      <button
+                        type="button"
+                        className="btn ghost slim"
+                        disabled={actionBusy === item.id}
+                        onClick={() => void quickDecideAi(item.id, "rejected")}
+                      >
+                        <X size={13} /> Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
+        </motion.section>
+      )}
+
       <div className="console-main">
         <Panel title="Succession Readiness">
           <Donut
@@ -108,6 +418,52 @@ export function Dashboard() {
           ))}
         </Panel>
       </div>
+
+      {can(user.role, "succession.view") && riskItems.length > 0 && (
+        <Panel title="Succession & Vacancy Risk Matrix" extra={<Link href="/app/succession">Open Succession</Link>}>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            {riskItems.slice(0, 4).map(({ role, readyNow, totalBench, riskScore, severity }, index) => {
+              const holder = data.people.find((p) => p.id === role.holderId);
+              const badgeTone = severity === "critical" ? "bad" : severity === "elevated" ? "wait" : "ok";
+              return (
+                <motion.article
+                  key={role.id}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: index * 0.06 }}
+                  whileHover={{ y: -2 }}
+                  className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-sm"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className={`pill ${badgeTone}`}>
+                      {severity === "critical" ? "Critical gap" : severity === "elevated" ? "Thin bench" : "Covered"}
+                    </span>
+                    <span className="text-xs font-semibold text-[var(--muted)]">Risk {riskScore}/25</span>
+                  </div>
+                  <h3 className="mt-2 font-semibold">{role.title}</h3>
+                  <p className="mt-0.5 text-xs text-[var(--muted)]">
+                    {holder ? `Holder: ${fullName(holder)}` : "Vacant chair"}
+                  </p>
+                  <div className="mt-3 flex items-center justify-between text-xs">
+                    <span>Ready now: <b>{readyNow}</b></span>
+                    <span>Bench: <b>{totalBench}</b></span>
+                  </div>
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--line)]">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${Math.min(100, (riskScore / 25) * 100)}%` }}
+                      transition={{ duration: 0.6, delay: index * 0.07 }}
+                      className="h-full rounded-full"
+                      style={{ background: severity === "critical" ? "#EF4444" : severity === "elevated" ? "#F59E0B" : "#10B981" }}
+                    />
+                  </div>
+                </motion.article>
+              );
+            })}
+          </div>
+        </Panel>
+      )}
+
       <Panel className="spotlight">
         <div className="spotlight-grid">
           <img className="org-cover" src={data.tenant.brand.coverDataUrl || ORG_COVER} alt={`${data.tenant.name} headquarters`} />
@@ -123,25 +479,30 @@ export function Dashboard() {
           <Link href="/app/organisation" className="btn">View organisation details</Link>
         </div>
       </Panel>
+
       <Panel title="From headquarters down" extra={(can(user.role, "org.manage") || can(user.role, "people.view")) ? <Link href="/app/org">{copy("app.org")}</Link> : undefined}>
-        <p className="text-sm text-[var(--muted)]">Each card is a real unit. People, leave, and coverage are counted from the records underneath it.</p>
+        <p className="text-sm text-[var(--muted)]">Each card is a live unit synchronized directly from organisation and employee records.</p>
         <div className="pulse-row">
-          {ladder.map((pulse) => (
-            <Link key={pulse.id} href="/app/org" className="pulse-card">
-              <Face name={pulse.head === "No lead" ? pulse.name : pulse.head} mark={pulse.head === "No lead" ? "place" : "person"} size={42} />
-              <b>{pulse.name}</b>
-              <span>{pulse.head}</span>
-              <small>{pulse.people} people · {pulse.openLeave} leave · {pulse.coverage}% covered</small>
-            </Link>
+          {ladder.map((pulse, idx) => (
+            <motion.div key={pulse.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(idx, 8) * 0.04 }}>
+              <Link href="/app/org" className="pulse-card">
+                <Face name={pulse.head === "No lead" ? pulse.name : pulse.head} mark={pulse.head === "No lead" ? "place" : "person"} size={42} />
+                <b>{pulse.name}</b>
+                <span>{pulse.head}</span>
+                <small>{pulse.people} people · {pulse.openLeave} leave · {pulse.coverage}% covered</small>
+              </Link>
+            </motion.div>
           ))}
         </div>
       </Panel>
+
       <Trend label="Posts filled against each branch establishment" points={staffing} />
       {me && <ReportingLine unitId={me.unitId} supervisorId={me.supervisorId} company={data.tenant.name} />}
       <MonitorStrip />
+
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {actions.map((action, index) => (
-          <motion.div key={action.href} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * 0.06 }}>
+          <motion.div key={action.href} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * 0.06 }} whileHover={{ y: -2 }}>
             <Link href={action.href} className="quick-link">
               <span className="inline-flex items-center gap-2"><action.icon size={16} />{action.label}</span>
               <ArrowUpRight size={16} />
@@ -149,66 +510,37 @@ export function Dashboard() {
           </motion.div>
         ))}
       </div>
-      {can(user.role, "succession.view") && (
-        <section className="glass p-5">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 className="font-semibold">Ready-now coverage</h2>
-              <p className="mt-1 text-sm text-[var(--muted)]">{health.critical} critical chairs · bench {health.bench}</p>
-            </div>
-            <Link href="/app/succession" className="text-sm font-semibold">Open succession</Link>
-          </div>
-          <div className="bar-track mt-4">
-            <div className="bar-fill" style={{ width: `${health.coverage}%` }} />
-          </div>
-          {gaps.length > 0 && (
-            <ul className="mt-4 grid gap-2 sm:grid-cols-2">
-              {gaps.slice(0, 4).map((role) => (
-                <li key={role.id}>
-                  <Link href="/app/succession" className="row-link text-sm">
-                    <span>{role.title}</span>
-                    <span className="rag-red">No ready-now</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
+
       {pack.widgets.includes("balances") && me && (
-        <section className="glass p-5">
-          <h2 className="font-semibold">{t("leave")} balances · 2026</h2>
-          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+        <Panel title={`${t("leave")} balances · 2026`}>
+          <div className="grid gap-3 sm:grid-cols-3">
             {balances.map(([name, days]) => (
-              <div key={String(name)} className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_40%,white)] p-4">
+              <div key={String(name)} className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] p-4">
                 <p className="text-xs text-[var(--muted)]">{name}</p>
                 <p className="display mt-1 text-3xl">{days}</p>
               </div>
             ))}
           </div>
-        </section>
+        </Panel>
       )}
+
       {pack.widgets.includes("credentials-radar") && (
-        <section className="glass p-5">
-          <h2 className="font-semibold">Credentials</h2>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            {people.flatMap((person) => person.credentials.filter((credential) => credential.status !== "valid").map((credential) => (
+        <Panel title="Credentials Compliance Radar" extra={expiringCredentials.length > 0 ? <span className="pill bad"><AlertTriangle size={12} className="mr-1 inline" />{expiringCredentials.length} flagged</span> : <span className="pill ok">All valid</span>}>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {expiringCredentials.map(({ person, credential }) => (
               <div key={person.id + credential.key} className="row-link text-sm">
                 <span>{fullName(person)} · {credential.label}</span>
                 <span className={credential.status === "expired" || credential.status === "missing" ? "rag-red" : "rag-amber"}>{credential.status}</span>
               </div>
-            )))}
-            {people.every((person) => person.credentials.every((credential) => credential.status === "valid")) && <p className="text-sm text-[var(--muted)]">Every visible credential is current.</p>}
+            ))}
+            {expiringCredentials.length === 0 && <p className="text-sm text-[var(--muted)]">Every visible credential is current.</p>}
           </div>
-        </section>
+        </Panel>
       )}
+
       <section className="grid gap-3 md:grid-cols-2">
-        <article className="glass p-5">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="font-semibold">Holding the queue</h2>
-            <Link href="/app/leave" className="text-sm font-semibold">Leave desk</Link>
-          </div>
-          <ul className="mt-3 space-y-2 text-sm">
+        <Panel title="Holding the queue" extra={<Link href="/app/leave">Leave desk</Link>}>
+          <ul className="space-y-2 text-sm">
             {openLeave.slice(0, 4).map((request) => {
               const owner = data.people.find((person) => person.id === request.personId);
               const step = request.steps.find((item) => !item.decision);
@@ -224,14 +556,10 @@ export function Dashboard() {
             })}
             {openLeave.length === 0 && <li className="text-[var(--muted)]">{copy("ui.queueClear")}</li>}
           </ul>
-        </article>
+        </Panel>
         {pack.widgets.includes("pulse") && (
-          <article className="glass p-5">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="font-semibold">{t("kpi")} pulse</h2>
-              <Link href="/app/performance" className="text-sm font-semibold">Reviews</Link>
-            </div>
-            <ul className="mt-3 space-y-2 text-sm">
+          <Panel title={`${t("kpi")} pulse`} extra={<Link href="/app/performance">Reviews</Link>}>
+            <ul className="space-y-2 text-sm">
               {kpis.slice(0, 4).map((kpi) => (
                 <li key={kpi.id} className="row-link">
                   <span>{kpi.name}</span>
@@ -239,7 +567,7 @@ export function Dashboard() {
                 </li>
               ))}
             </ul>
-          </article>
+          </Panel>
         )}
       </section>
     </div>
@@ -255,17 +583,11 @@ function MonitorStrip() {
   const registered = area.filter((person) => data.users.some((account) => !account.blocked && (account.personId === person.id || account.email.toLowerCase() === person.email.toLowerCase()))).length;
   const waiting = area.length - registered;
   return (
-    <section className="glass p-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="font-semibold">{copy("ui.monitorBoard")}</h2>
-          <p className="mt-1 text-sm text-[var(--muted)]">{copy("ui.peopleLead")}</p>
-        </div>
-        {can(user.role, "invites.manage") && (
-          <p className="text-sm">{copy("ui.registration")}: {registered} {copy("ui.registered")} · {waiting} {copy("ui.waiting")}</p>
-        )}
-      </div>
-      <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+    <Panel
+      title={copy("ui.monitorBoard")}
+      extra={can(user.role, "invites.manage") ? <span className="text-xs text-[var(--muted)]">{copy("ui.registration")}: {registered} {copy("ui.registered")} · {waiting} {copy("ui.waiting")}</span> : undefined}
+    >
+      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {people.map((person) => {
           const account = data.users.find((row) => row.personId === person.id || row.email.toLowerCase() === person.email.toLowerCase());
           const invite = invites.find((row) => row.email.toLowerCase() === person.email.toLowerCase());
@@ -279,7 +601,7 @@ function MonitorStrip() {
           );
         })}
       </div>
-    </section>
+    </Panel>
   );
 }
 
@@ -295,11 +617,9 @@ function ReportingLine({ unitId, supervisorId, company }: { unitId: string; supe
   }
   const supervisor = data.people.find((person) => person.id === supervisorId);
   return (
-    <section className="room-hero">
-      <p className="kicker">{company}</p>
-      <h2 className="mt-2 text-lg font-semibold">{copy("ui.whereYouSit")}</h2>
-      <p className="mt-1 text-sm text-[var(--muted)]">Leads update as soon as an admin changes them. This line is read from the organisation, not a copy.</p>
-      <ol className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+    <Panel title={copy("ui.whereYouSit")} extra={<span className="text-xs font-semibold text-[var(--muted)]">{company}</span>}>
+      <p className="mb-3 text-sm text-[var(--muted)]">Leads update live from the organisation hierarchy.</p>
+      <ol className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {path.map((unit) => {
           const head = data.people.find((person) => person.id === unit.headId);
           return (
@@ -312,6 +632,6 @@ function ReportingLine({ unitId, supervisorId, company }: { unitId: string; supe
         })}
       </ol>
       <p className="mt-3 text-sm">{copy("ui.optionalSupervisor")}: <span className="font-semibold">{supervisor ? fullName(supervisor) : copy("ui.noSupervisor")}</span></p>
-    </section>
+    </Panel>
   );
 }

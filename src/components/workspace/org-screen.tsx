@@ -4,7 +4,8 @@ import { useMemo, useState } from "react";
 import { ChevronRight, Download, Search } from "lucide-react";
 import { Face, PageHead, Panel } from "@/components/workspace/console";
 import { useProfile } from "@/components/workspace/person-sheet";
-import { assignHeadAction, createUnitAction, deleteEntryAction, mergeUnitsAction, renameUnitAction } from "@/lib/actions";
+import { assignHeadAction, createUnitAction, deleteEntriesAction, deleteEntryAction, mergeUnitsAction, renameUnitAction } from "@/lib/actions";
+import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { StructureExtras } from "@/components/workspace/suite-screens";
 import { can } from "@/lib/permissions";
 import { fullName } from "@/lib/scope";
@@ -56,6 +57,8 @@ export function OrgScreen() {
   const [selectedId, setSelectedId] = useState(active.find((unit) => !unit.parentId)?.id ?? active[0]?.id ?? "");
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
+  const [selectedUnits, setSelectedUnits] = useState<string[]>([]);
+  const [deletingUnits, setDeletingUnits] = useState(false);
   const selected = active.find((unit) => unit.id === selectedId) ?? active[0];
 
   const counts = useMemo(() => {
@@ -386,6 +389,48 @@ export function OrgScreen() {
               if (!id) return;
               await apply(await deleteEntryAction("unit", id));
             }}>{copy("ui.delete")}</button>
+          </div>
+          <div className="border-t border-[var(--line)] pt-4 md:col-span-2">
+            <h3 className="mb-2 text-sm font-semibold">Single or Multi-Select Delete Units</h3>
+            {(() => {
+              const deletableUnits = active.filter((unit) => Boolean(unit.parentId));
+              const valid = selectedUnits.filter((id) => deletableUnits.some((u) => u.id === id));
+              return (
+                <>
+                  <BulkActionBar
+                    selectedCount={valid.length}
+                    totalCount={deletableUnits.length}
+                    allSelected={deletableUnits.length > 0 && valid.length === deletableUnits.length}
+                    onToggleAll={() => setSelectedUnits(valid.length === deletableUnits.length ? [] : deletableUnits.map((u) => u.id))}
+                    onClear={() => setSelectedUnits([])}
+                    deleting={deletingUnits}
+                    onDelete={async () => {
+                      if (!valid.length || !window.confirm(`Delete ${valid.length} unit(s)? Employees inside will move to each unit's parent.`)) return;
+                      setDeletingUnits(true);
+                      await apply(await deleteEntriesAction("unit", valid));
+                      setDeletingUnits(false);
+                      setSelectedUnits([]);
+                    }}
+                  />
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {deletableUnits.map((unit) => (
+                      <label key={unit.id} className="row-link cursor-pointer text-sm">
+                        <span className="inline-flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 rounded accent-[var(--primary)]"
+                            checked={valid.includes(unit.id)}
+                            onChange={() => setSelectedUnits((prev) => prev.includes(unit.id) ? prev.filter((id) => id !== unit.id) : [...prev, unit.id])}
+                          />
+                          <span className="font-medium">{unit.name}</span>
+                        </span>
+                        <span className="text-xs text-[var(--muted)]">{unit.kind}</span>
+                      </label>
+                    ))}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </form>
       )}

@@ -83,10 +83,10 @@ export async function loginAction(formData: FormData) {
     return { ok: false, error: "Only the super administrator signs in to the platform." };
   }
   if (door === "platform" && user.platformRole !== "super_admin") {
-    return { ok: false, error: "This page is for the super administrator. Institution accounts use the workspace sign-in." };
+    return { ok: false, error: "Restricted access. Administrator credentials required." };
   }
   if (door !== "platform" && user.platformRole === "super_admin") {
-    return { ok: false, error: "The super administrator uses the platform sign-in." };
+    return { ok: false, error: "Those credentials do not match a workspace account." };
   }
   const otp = String(formData.get("otp") ?? "").trim();
   if (user.mfaEnabled && otp !== "246810") {
@@ -455,15 +455,15 @@ export async function assignHeadAction(unitId: string, personId: string) {
     const snapshot = await updateStore((draft) => {
       const unit = draft.units.find((item) => item.id === unitId && !item.archived);
       if (!unit) throw new Error("That part of the organisation was not found.");
-      const next = personId ? draft.people.find((item) => item.id === personId) : undefined;
-      if (personId && !next) throw new Error("Choose a person who is already in the institution.");
+      const next = personId ? draft.people.find((item) => item.id === personId && item.status !== "separated") : undefined;
+      if (personId && !next) throw new Error("Choose an active person who is in the institution.");
       const before = draft.people.find((item) => item.id === unit.headId);
       unit.headId = next?.id;
       const tree = unitTreeIds(draft, unit.id);
       const note = next ? `${next.firstName} ${next.lastName} now leads ${unit.name}.` : `${unit.name} has no lead assigned.`;
       for (const personRow of draft.people.filter((item) => tree.has(item.unitId))) {
         const account = draft.users.find((item) => item.personId === personRow.id);
-        if (account) notice(draft, account.id, `${unit.kind} lead updated`, note, "/app");
+        if (account) notice(draft, account.id, `${unit.kind} lead updated`, note, "/app/org");
       }
       appendAudit(draft, {
         actor: session.displayName,
@@ -636,6 +636,15 @@ export async function mergeUnitsAction(sourceId: string, targetId: string) {
       moved.forEach((p) => (p.unitId = target.id));
       draft.units.forEach((u) => {
         if (u.parentId === source.id) u.parentId = target.id;
+      });
+      draft.roles.forEach((r) => {
+        if (r.unitId === source.id) r.unitId = target.id;
+      });
+      draft.blackouts.forEach((b) => {
+        if (b.unitId === source.id) b.unitId = target.id;
+      });
+      (draft.invites ?? []).forEach((inv) => {
+        if (inv.unitId === source.id) inv.unitId = target.id;
       });
       source.archived = true;
       appendAudit(draft, { actor: session.displayName, action: "UNIT_MERGED", entity: `unit:${source.id}`, after: `${moved.length} people moved to ${target.name}` });
@@ -861,6 +870,15 @@ export async function markNoticesReadAction() {
     draft.notices.forEach((n) => {
       if (n.userId === session.id) n.read = true;
     });
+  });
+  return { ok: true, snapshot };
+}
+
+export async function markNoticeReadAction(id: string, read = true) {
+  const session = await actor();
+  const snapshot = await updateStore((draft) => {
+    const item = draft.notices.find((n) => n.id === id && n.userId === session.id);
+    if (item) item.read = read;
   });
   return { ok: true, snapshot };
 }
@@ -1354,72 +1372,148 @@ export async function markMessagesReadAction(peerId: string) {
   return { ok: true, snapshot };
 }
 
-export async function deleteEntryAction(kind: "unit" | "goal" | "kudo" | "delegation" | "wellbeing" | "invite" | "message" | "transfer" | "leave" | "feedback", id: string) {
+export async function markAllMessagesReadAction() {
   const session = await actor();
+  const snapshot = await updateStore((draft) => {
+    for (const message of draft.messages ?? []) {
+      if (message.toUserId === session.id) message.read = true;
+    }
+    for (const item of draft.notices ?? []) {
+      if (item.userId === session.id && item.href === "/app/messages") item.read = true;
+    }
+  });
+  return { ok: true, snapshot };
+}
+
+export type DeletableKind =
+  | "unit"
+  | "goal"
+  | "kudo"
+  | "delegation"
+  | "wellbeing"
+  | "invite"
+  | "message"
+  | "transfer"
+  | "leave"
+  | "feedback"
+  | "notice"
+  | "person";
+
+function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKind, id: string) {
+  if (kind === "unit") {
+    if (!can(session.role, "org.manage")) throw new Error("You cannot delete a unit.");
+    const unit = draft.units.find((row) => row.id === id);
+    if (!unit) throw new Error("That unit is already gone.");
+    if (!unit.parentId) throw new Error("The institution itself stays. Delete a section inside it.");
+    const managed = managedUnitIds(draft, session);
+    if (managed && !managed.has(unit.id)) throw new Error("That unit is outside your area.");
+    draft.units.forEach((row) => {
+      if (row.parentId === unit.id) row.parentId = unit.parentId;
+    });
+    draft.people.forEach((row) => {
+      if (row.unitId === unit.id && unit.parentId) row.unitId = unit.parentId;
+    });
+    draft.roles.forEach((row) => {
+      if (row.unitId === unit.id && unit.parentId) row.unitId = unit.parentId;
+    });
+    draft.blackouts.forEach((row) => {
+      if (row.unitId === unit.id && unit.parentId) row.unitId = unit.parentId;
+    });
+    (draft.invites ?? []).forEach((row) => {
+      if (row.unitId === unit.id && unit.parentId) row.unitId = unit.parentId;
+    });
+    draft.units = draft.units.filter((row) => row.id !== unit.id);
+  } else if (kind === "goal") {
+    const goal = draft.goals.find((row) => row.id === id);
+    if (!goal) throw new Error("That goal is already gone.");
+    if (goal.personId !== session.personId && !can(session.role, "people.edit")) throw new Error("You can delete your own goals.");
+    draft.goals = draft.goals.filter((row) => row.id !== id);
+    draft.kpis = draft.kpis.filter((row) => row.goalId !== id);
+  } else if (kind === "kudo") {
+    const kudo = draft.kudos.find((row) => row.id === id);
+    if (!kudo) throw new Error("That note is already gone.");
+    if (kudo.fromId !== session.personId && !can(session.role, "people.edit")) throw new Error("You can delete recognition you gave.");
+    draft.kudos = draft.kudos.filter((row) => row.id !== id);
+  } else if (kind === "delegation") {
+    const row = draft.delegations.find((item) => item.id === id);
+    if (!row) throw new Error("That delegation is already gone.");
+    if (row.fromId !== session.personId && !can(session.role, "leave.admin")) throw new Error("You can delete a delegation you created.");
+    draft.delegations = draft.delegations.filter((item) => item.id !== id);
+  } else if (kind === "wellbeing") {
+    const row = draft.wellbeing.find((item) => item.id === id);
+    if (!row) throw new Error("That note is already gone.");
+    const mine = row.personId && row.personId === session.personId;
+    if (!mine && !can(session.role, "people.edit") && !can(session.role, "insights.view")) throw new Error("You can delete your own note.");
+    draft.wellbeing = draft.wellbeing.filter((item) => item.id !== id);
+  } else if (kind === "invite") {
+    if (!canInvite(session.role)) throw new Error("You cannot delete invitations.");
+    draft.invites = (draft.invites ?? []).filter((invite) => invite.id !== id);
+  } else if (kind === "message") {
+    const row = (draft.messages ?? []).find((item) => item.id === id);
+    if (!row) throw new Error("That message is already gone.");
+    const isAdmin = session.role === "institution_admin" || session.role === "hr" || session.role === "super_admin";
+    if (!isAdmin && row.fromUserId !== session.id && row.toUserId !== session.id) throw new Error("That message is not yours.");
+    draft.messages = (draft.messages ?? []).filter((item) => item.id !== id);
+  } else if (kind === "notice") {
+    const row = draft.notices.find((item) => item.id === id);
+    if (!row) throw new Error("That notification is already gone.");
+    const isAdmin = session.role === "institution_admin" || session.role === "super_admin";
+    if (!isAdmin && row.userId !== session.id) throw new Error("That notification is not yours.");
+    draft.notices = draft.notices.filter((item) => item.id !== id);
+  } else if (kind === "transfer") {
+    if (!can(session.role, "succession.edit")) throw new Error("You cannot delete a transfer task.");
+    draft.transfers = draft.transfers.filter((row) => row.id !== id);
+  } else if (kind === "leave") {
+    const row = draft.requests.find((item) => item.id === id);
+    if (!row) throw new Error("That request is already gone.");
+    const owner = row.personId === session.personId;
+    if (!owner && !can(session.role, "leave.admin")) throw new Error("You can withdraw your own request.");
+    if (["completed", "in_progress"].includes(row.status) && !can(session.role, "leave.admin")) throw new Error("Leave that has started stays on the record.");
+    row.status = "cancelled";
+  } else if (kind === "feedback") {
+    const row = draft.feedback360.find((item) => item.id === id);
+    if (!row) throw new Error("That feedback is already gone.");
+    if (row.raterId !== session.personId && !can(session.role, "appraisal.hr")) throw new Error("You can delete feedback you wrote.");
+    draft.feedback360 = draft.feedback360.filter((item) => item.id !== id);
+  } else if (kind === "person") {
+    if (!can(session.role, "people.remove")) throw new Error("You cannot remove people from this role.");
+    const target = draft.people.find((row) => row.id === id);
+    if (!target) throw new Error("That person is not in the directory.");
+    if (target.id === session.personId) throw new Error("You cannot remove your own access.");
+    const visible = peopleInScope(draft, session).some((row) => row.id === target.id);
+    if (!visible) throw new Error("That person is outside the people you monitor.");
+    if ((target.role === "institution_admin" || target.role === "super_admin") && !["institution_admin", "super_admin", "hr"].includes(session.role)) {
+      throw new Error("Only HR or an institution admin can remove an executive.");
+    }
+    target.status = "separated";
+    for (const account of draft.users.filter((user) => user.personId === target.id || user.email.toLowerCase() === target.email.toLowerCase())) {
+      account.blocked = true;
+      account.blockedReason = "Removed from the institution";
+    }
+    draft.invites = (draft.invites ?? []).filter((invite) => invite.email.toLowerCase() !== target.email.toLowerCase() || invite.status === "registered");
+  }
+}
+
+export async function deleteEntryAction(kind: DeletableKind, id: string) {
+  return deleteEntriesAction(kind, [id]);
+}
+
+export async function deleteEntriesAction(kind: DeletableKind, ids: string[]) {
+  const session = await actor();
+  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  if (!uniqueIds.length) return { ok: false, error: "Select at least one item to delete." };
   try {
     const snapshot = await updateStore((draft) => {
-      if (kind === "unit") {
-        if (!can(session.role, "org.manage")) throw new Error("You cannot delete a unit.");
-        const unit = draft.units.find((row) => row.id === id);
-        if (!unit) throw new Error("That unit is already gone.");
-        if (!unit.parentId) throw new Error("The institution itself stays. Delete a section inside it.");
-        const managed = managedUnitIds(draft, session);
-        if (managed && !managed.has(unit.id)) throw new Error("That unit is outside your area.");
-        draft.units.forEach((row) => {
-          if (row.parentId === unit.id) row.parentId = unit.parentId;
-        });
-        draft.people.forEach((row) => {
-          if (row.unitId === unit.id && unit.parentId) row.unitId = unit.parentId;
-        });
-        draft.units = draft.units.filter((row) => row.id !== unit.id);
-      } else if (kind === "goal") {
-        const goal = draft.goals.find((row) => row.id === id);
-        if (!goal) throw new Error("That goal is already gone.");
-        if (goal.personId !== session.personId && !can(session.role, "people.edit")) throw new Error("You can delete your own goals.");
-        draft.goals = draft.goals.filter((row) => row.id !== id);
-      } else if (kind === "kudo") {
-        const kudo = draft.kudos.find((row) => row.id === id);
-        if (!kudo) throw new Error("That note is already gone.");
-        if (kudo.fromId !== session.personId && !can(session.role, "people.edit")) throw new Error("You can delete recognition you gave.");
-        draft.kudos = draft.kudos.filter((row) => row.id !== id);
-      } else if (kind === "delegation") {
-        const row = draft.delegations.find((item) => item.id === id);
-        if (!row) throw new Error("That delegation is already gone.");
-        if (row.fromId !== session.personId && !can(session.role, "leave.admin")) throw new Error("You can delete a delegation you created.");
-        draft.delegations = draft.delegations.filter((item) => item.id !== id);
-      } else if (kind === "wellbeing") {
-        const row = draft.wellbeing.find((item) => item.id === id);
-        if (!row) throw new Error("That note is already gone.");
-        const mine = row.personId && row.personId === session.personId;
-        if (!mine && !can(session.role, "people.edit") && !can(session.role, "insights.view")) throw new Error("You can delete your own note.");
-        draft.wellbeing = draft.wellbeing.filter((item) => item.id !== id);
-      } else if (kind === "invite") {
-        if (!canInvite(session.role)) throw new Error("You cannot delete invitations.");
-        draft.invites = (draft.invites ?? []).filter((invite) => invite.id !== id);
-      } else if (kind === "message") {
-        const row = (draft.messages ?? []).find((item) => item.id === id);
-        if (!row) throw new Error("That message is already gone.");
-        if (row.fromUserId !== session.id && row.toUserId !== session.id) throw new Error("That message is not yours.");
-        draft.messages = (draft.messages ?? []).filter((item) => item.id !== id);
-      } else if (kind === "transfer") {
-        if (!can(session.role, "succession.edit")) throw new Error("You cannot delete a transfer task.");
-        draft.transfers = draft.transfers.filter((row) => row.id !== id);
-      } else if (kind === "leave") {
-        const row = draft.requests.find((item) => item.id === id);
-        if (!row) throw new Error("That request is already gone.");
-        const owner = row.personId === session.personId;
-        if (!owner && !can(session.role, "leave.admin")) throw new Error("You can withdraw your own request.");
-        if (["completed", "in_progress"].includes(row.status) && !can(session.role, "leave.admin")) throw new Error("Leave that has started stays on the record.");
-        row.status = "cancelled";
-      } else if (kind === "feedback") {
-        const row = draft.feedback360.find((item) => item.id === id);
-        if (!row) throw new Error("That feedback is already gone.");
-        if (row.raterId !== session.personId && !can(session.role, "appraisal.hr")) throw new Error("You can delete feedback you wrote.");
-        draft.feedback360 = draft.feedback360.filter((item) => item.id !== id);
+      for (const id of uniqueIds) {
+        applyDeleteOne(draft, session, kind, id);
       }
-      appendAudit(draft, { actor: session.displayName, action: "ENTRY_DELETED", entity: `${kind}:${id}` });
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: uniqueIds.length === 1 ? "ENTRY_DELETED" : "ENTRIES_BULK_DELETED",
+        entity: `${kind}:${uniqueIds.length === 1 ? uniqueIds[0] : `${uniqueIds.length} items`}`,
+      });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot, deleted: uniqueIds.length };
   } catch (error) {
     return fail(error);
   }

@@ -2,14 +2,27 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { AlertTriangle, Building2, CalendarDays, ChevronDown, CircleCheck, Info, LifeBuoy, Pause, Play, Plus, RefreshCw, Users } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { motion } from "framer-motion";
+import { AlertTriangle, Building2, CalendarDays, ChevronDown, CircleCheck, Database, Info, LifeBuoy, Pause, Play, Plus, RefreshCw, Search, Trash2, Users } from "lucide-react";
 import { Donut, Face, Modal, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
+import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
 import { useWorkspace } from "@/components/workspace/state";
-import { platformConfigAction, platformNoticeAction, platformOrgAction, platformTicketAction, platformUnitAction } from "@/lib/suite-actions";
+import {
+  getDbHealthAction,
+  platformConfigAction,
+  platformDeleteNoticesAction,
+  platformDeleteTicketsAction,
+  platformDeleteUnitsAction,
+  platformNoticeAction,
+  platformOrgAction,
+  platformTicketAction,
+  platformUnitAction,
+} from "@/lib/suite-actions";
+import type { DbHealth } from "@/lib/db";
 import { PLATFORM_LABEL } from "@/lib/suite";
 import { TODAY } from "@/lib/scope";
-import type { PlatformAccount, PlatformMember, PlatformRole, PlatformUnit, Snapshot, SupportTicket } from "@/lib/types";
+import type { Notice, PlatformAccount, PlatformMember, PlatformRole, PlatformUnit, Snapshot, SupportTicket } from "@/lib/types";
 
 const PLAN_LABEL = { trial: "Trial", growth: "Growth", enterprise: "Enterprise" } as const;
 const SECTIONS = ["organisations", "network", "subscriptions", "support", "usage", "staff", "configuration", "audit"] as const;
@@ -286,15 +299,32 @@ function Operations({
   const feed = platformFeed({ orgs, audit, tickets, sessions, users });
   const [shown, setShown] = useState(feed[0]?.at ?? "");
   const [notesOpen, setNotesOpen] = useState(false);
+  const [dbHealth, setDbHealth] = useState<DbHealth | null>(null);
+  const [selectedNoticeIds, setSelectedNoticeIds] = useState<string[]>([]);
+  const [deletingNotices, setDeletingNotices] = useState(false);
+  const [openNotice, setOpenNotice] = useState<Notice | null>(null);
+
+  const refreshDbHealth = useCallback(() => {
+    void getDbHealthAction().then(setDbHealth).catch(() => setDbHealth(null));
+  }, []);
+
+  useEffect(() => {
+    refreshDbHealth();
+  }, [refreshDbHealth]);
+
   const quiet = !note || /no maintenance/i.test(note);
   const openCase = tickets.find((ticket) => ticket.status === "open");
   const waiting = tickets.filter((ticket) => ticket.status === "waiting").length;
+  const userNotices = notices.filter((row) => row.userId === userId);
+  const highUsageOrgs = orgs.filter((org) => org.seats > 0 && org.usedSeats / org.seats >= 0.8);
   const noticeItems = [
-    ...(!quiet ? [{ id: "maint", title: "Maintenance note", body: note, at: shown || feed[0]?.at || TODAY }] : []),
-    ...(due.length ? [{ id: "due", title: `${due.length} organisation${due.length === 1 ? " has a renewal" : "s have renewals"} due within 60 days`, body: due.map((org) => org.name).join(", "), at: TODAY }] : []),
-    ...notices.filter((row) => row.userId === userId).map((row) => ({ id: row.id, title: row.title, body: row.body, at: row.at })),
+    ...(!quiet ? [{ id: "maint", title: "Maintenance note", body: note, at: shown || feed[0]?.at || TODAY, deletable: false, raw: undefined as Notice | undefined }] : []),
+    ...(due.length ? [{ id: "due", title: `${due.length} organisation${due.length === 1 ? " has a renewal" : "s have renewals"} due within 60 days`, body: due.map((org) => org.name).join(", "), at: TODAY, deletable: false, raw: undefined as Notice | undefined }] : []),
+    ...userNotices.map((row) => ({ id: row.id, title: row.title, body: row.body, at: row.at, deletable: true, raw: row })),
   ];
-  const visibleNotes = notesOpen ? noticeItems : noticeItems.slice(0, 4);
+  const visibleNotes = notesOpen ? noticeItems : noticeItems.slice(0, 6);
+  const deletableNoticeIds = userNotices.map((n) => n.id);
+  const validSelectedNotices = selectedNoticeIds.filter((id) => deletableNoticeIds.includes(id));
 
   return (
     <>
@@ -305,52 +335,70 @@ function Operations({
         </div>
         <div className="desk-updated">
           <span suppressHydrationWarning>Last updated: {formatStamp(shown || feed[0]?.at || TODAY)}</span>
-          <button type="button" className="btn slim" onClick={() => { setShown(new Date().toISOString()); router.refresh(); }}>
+          <button type="button" className="btn slim" onClick={() => { setShown(new Date().toISOString()); refreshDbHealth(); router.refresh(); }}>
             <RefreshCw size={14} /> Refresh
           </button>
         </div>
       </header>
+      {(lapsed.length > 0 || highUsageOrgs.length > 0) && (
+        <motion.div
+          initial={{ opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm"
+        >
+          <AlertTriangle size={16} className="shrink-0 text-amber-500" />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {lapsed.length > 0 && (
+              <span><b>{lapsed.length} lapsed renewal{lapsed.length === 1 ? "" : "s"}:</b> {lapsed.map((o) => o.name).join(", ")}</span>
+            )}
+            {highUsageOrgs.length > 0 && (
+              <span><b>High seat utilisation (&ge;80%):</b> {highUsageOrgs.map((o) => `${o.name} (${Math.round((o.usedSeats / o.seats) * 100)}%)`).join(", ")}</span>
+            )}
+          </div>
+          <Link href="/app/platform/subscriptions" className="ml-auto text-xs font-semibold text-[var(--primary)] hover:underline">Manage plans →</Link>
+        </motion.div>
+      )}
       <section className="kpi-row" aria-label="Platform totals">
-        <article className="kpi">
+        <motion.article initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.03 }} whileHover={{ y: -2 }} className="kpi">
           <span className="kpi-ico green"><Building2 size={18} /></span>
           <div>
             <strong>{active}</strong>
             <p>Active Organisations</p>
             <small className="up">{pending.length ? `${pending.length} waiting to go live` : "Live on the platform"}</small>
           </div>
-        </article>
-        <article className="kpi">
+        </motion.article>
+        <motion.article initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.08 }} whileHover={{ y: -2 }} className="kpi">
           <span className="kpi-ico slate"><Pause size={18} /></span>
           <div>
             <strong>{suspended}</strong>
             <p>Suspended Organisations</p>
             <small>{suspended ? "Access is paused" : "— No change"}</small>
           </div>
-        </article>
-        <article className="kpi">
+        </motion.article>
+        <motion.article initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.13 }} whileHover={{ y: -2 }} className="kpi">
           <span className="kpi-ico blue"><Users size={18} /></span>
           <div>
             <strong>{used.toLocaleString()} / {purchased.toLocaleString()}</strong>
             <p>Seats in Use</p>
-            <span className="seat-meter" aria-label={`${pct}% of purchased seats`}><span><i style={{ width: `${pct}%` }} /></span><b>{pct}%</b></span>
+            <span className="seat-meter" aria-label={`${pct}% of purchased seats`}><span><motion.i initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 0.6 }} /></span><b>{pct}%</b></span>
           </div>
-        </article>
-        <article className={`kpi${due.length || lapsed.length ? " is-alert" : ""}`}>
+        </motion.article>
+        <motion.article initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.18 }} whileHover={{ y: -2 }} className={`kpi${due.length || lapsed.length ? " is-alert" : ""}`}>
           <span className="kpi-ico amber"><CalendarDays size={18} />{(due.length > 0 || lapsed.length > 0) && <AlertTriangle size={12} className="kpi-warn" />}</span>
           <div>
             <strong>{due.length}</strong>
             <p>Renewals Due <em>(within 60 days)</em></p>
             <small>{lapsed.length ? `${lapsed.length} already lapsed` : "Inside the renewal window"}</small>
           </div>
-        </article>
-        <article className="kpi">
+        </motion.article>
+        <motion.article initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.23 }} whileHover={{ y: -2 }} className="kpi">
           <span className="kpi-ico blue"><LifeBuoy size={18} /></span>
           <div>
             <strong>{tickets.length}</strong>
             <p>Open Support Cases</p>
             <small className={tickets.length ? "up" : ""}>{waiting ? `${waiting} marked waiting` : tickets.length ? "Needs a reply" : "Queue is clear"}</small>
           </div>
-        </article>
+        </motion.article>
       </section>
       <section className="desk-charts">
         <Panel title="Subscription Plans Mix">
@@ -381,14 +429,29 @@ function Operations({
         </Panel>
         <Panel title="System Status">
           <div className="sys-head">
-            <span className={quiet ? "sys-mark ok" : "sys-mark wait"}>{quiet ? <CircleCheck size={18} /> : <AlertTriangle size={18} />}</span>
+            <span className={quiet && (dbHealth === null || dbHealth.ok) ? "sys-mark ok" : "sys-mark wait"}>
+              {quiet && (dbHealth === null || dbHealth.ok) ? <CircleCheck size={18} /> : <AlertTriangle size={18} />}
+            </span>
             <div>
-              <b>{quiet ? "All Systems Online" : "Maintenance note"}</b>
-              <span>{quiet ? "Platform is operating normally" : note}</span>
+              <b>{dbHealth && !dbHealth.ok ? "Database Check Needed" : quiet ? "All Systems Online" : "Maintenance note"}</b>
+              <span>
+                {dbHealth?.ok
+                  ? `${dbHealth.version ?? "PostgreSQL"} · ${dbHealth.database} :${dbHealth.port} (${dbHealth.latencyMs}ms)`
+                  : dbHealth && !dbHealth.ok
+                    ? dbHealth.error ?? "PostgreSQL not connected yet"
+                    : quiet
+                      ? "Platform is operating normally"
+                      : note}
+              </span>
             </div>
           </div>
           <ul className="sys-list">
-            {["Database", "API Services", "File Storage", "Notifications"].map((service) => (
+            <li>
+              <i style={{ background: dbHealth?.ok ? "#22C55E" : dbHealth ? "#F59E0B" : undefined }} />
+              <span className="inline-flex items-center gap-1.5"><Database size={13} /> PostgreSQL {dbHealth?.tables ? `(${dbHealth.tables} tables)` : ""}</span>
+              <b>{dbHealth === null ? "Checking…" : dbHealth.ok ? `${dbHealth.latencyMs}ms` : dbHealth.engine === "json-fallback" ? "Local JSON" : "Offline"}</b>
+            </li>
+            {["API Services", "Authentication", "Notifications"].map((service) => (
               <li key={service}><i />{service}<b>Healthy</b></li>
             ))}
           </ul>
@@ -402,16 +465,67 @@ function Operations({
           <Donut center={String(orgs.length)} caption="Total" parts={industries.length ? industries : [{ name: "None", value: 1, color: "#E2E8F0" }]} />
         </Panel>
         <Panel title="System Notices" extra={noticeItems.length > 4 ? <button type="button" className="text-link" onClick={() => setNotesOpen((value) => !value)}>{notesOpen ? "Show less" : "View All →"}</button> : undefined}>
+          {canBroadcast && deletableNoticeIds.length > 0 && (
+            <BulkActionBar
+              selectedCount={validSelectedNotices.length}
+              totalCount={deletableNoticeIds.length}
+              allSelected={validSelectedNotices.length === deletableNoticeIds.length}
+              onToggleAll={() => setSelectedNoticeIds(validSelectedNotices.length === deletableNoticeIds.length ? [] : deletableNoticeIds)}
+              onClear={() => setSelectedNoticeIds([])}
+              deleting={deletingNotices}
+              onDelete={async () => {
+                if (!window.confirm(`Delete ${validSelectedNotices.length} system notice(s)?`)) return;
+                setDeletingNotices(true);
+                await onRun(platformDeleteNoticesAction(validSelectedNotices));
+                setDeletingNotices(false);
+                setSelectedNoticeIds([]);
+              }}
+            />
+          )}
           {visibleNotes.length === 0 && <p className="text-sm text-[var(--muted)]">No system notice is on this console yet.</p>}
           <ul className="notice-list">
             {visibleNotes.map((item) => (
-              <li key={item.id}>
+              <li key={item.id} className="items-center">
+                {canBroadcast && item.deletable && (
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 shrink-0 rounded accent-[var(--primary)]"
+                    checked={validSelectedNotices.includes(item.id)}
+                    onChange={() => setSelectedNoticeIds((prev) => prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id])}
+                    aria-label={`Select notice ${item.title}`}
+                  />
+                )}
                 <span className={item.id === "due" ? "notice-ico warn" : "notice-ico"}>{item.id === "due" ? <AlertTriangle size={15} /> : <Info size={15} />}</span>
-                <div>
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 text-left"
+                  onClick={() =>
+                    setOpenNotice(
+                      item.raw ?? {
+                        id: item.id,
+                        userId,
+                        title: item.title,
+                        body: item.body,
+                        at: item.at.includes("T") ? item.at : `${item.at}T09:00:00.000Z`,
+                        read: true,
+                      },
+                    )
+                  }
+                >
                   <p>{item.title}</p>
-                  <span>{item.body}</span>
-                </div>
+                  <span className="line-clamp-2">{item.body}</span>
+                </button>
                 <time suppressHydrationWarning>{ago(item.at.includes("T") ? item.at : `${item.at}T09:00:00.000Z`)}</time>
+                {canBroadcast && item.deletable && (
+                  <button
+                    type="button"
+                    className="icon-btn grid shrink-0"
+                    aria-label="Delete notice"
+                    onClick={() => void onRun(platformDeleteNoticesAction([item.id]))}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -433,6 +547,22 @@ function Operations({
       <Panel title="Organisations" extra={<Link href="/app/platform/organisations">View All Organisations →</Link>}>
         <OrgTable orgs={orgs} />
       </Panel>
+      {openNotice && (
+        <NoticeModal
+          notice={openNotice}
+          showHref={false}
+          onClose={() => setOpenNotice(null)}
+          onDelete={
+            canBroadcast && deletableNoticeIds.includes(openNotice.id)
+              ? async () => {
+                  const id = openNotice.id;
+                  setOpenNotice(null);
+                  await onRun(platformDeleteNoticesAction([id]));
+                }
+              : undefined
+          }
+        />
+      )}
     </>
   );
 }
@@ -451,6 +581,7 @@ function TicketStatus({ status }: { status: SupportTicket["status"] }) {
 
 function SeatChart({ orgs }: { orgs: PlatformAccount[] }) {
   const rows = orgs.slice(0, 6);
+  const [hovered, setHovered] = useState<string | null>(null);
   return (
     <div className="seat-chart">
       <div className="seat-axis" aria-hidden>
@@ -459,10 +590,25 @@ function SeatChart({ orgs }: { orgs: PlatformAccount[] }) {
       <div className="seat-plot">
         {rows.map((org, index) => {
           const pct = org.seats ? Math.round((org.usedSeats / org.seats) * 100) : 0;
+          const isHot = hovered === org.id;
           return (
-            <div key={org.id} className="seat-col">
+            <div
+              key={org.id}
+              className="seat-col"
+              onMouseEnter={() => setHovered(org.id)}
+              onMouseLeave={() => setHovered(null)}
+              style={{ cursor: "pointer", opacity: hovered && !isHot ? 0.55 : 1, transition: "opacity 0.18s ease" }}
+              title={`${org.name}: ${org.usedSeats} / ${org.seats} seats (${pct}%)`}
+            >
               <b>{pct}%</b>
-              <span className="seat-track"><i style={{ height: `${Math.max(pct, 2)}%`, background: BAR_COLOR[index % BAR_COLOR.length] }} /></span>
+              <span className="seat-track">
+                <motion.i
+                  initial={{ height: "0%" }}
+                  animate={{ height: `${Math.max(pct, 2)}%` }}
+                  transition={{ duration: 0.55, delay: index * 0.06, ease: "easeOut" }}
+                  style={{ background: BAR_COLOR[index % BAR_COLOR.length] }}
+                />
+              </span>
               <small>{org.name}</small>
             </div>
           );
@@ -538,16 +684,36 @@ function OrgTable({ orgs, onOpen }: { orgs: PlatformAccount[]; onOpen?: (id: str
 
 function Organisations({ orgs, canWrite, onRun }: { orgs: PlatformAccount[]; canWrite: boolean; onRun: Runner }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("org");
     if (id && orgs.some((org) => org.id === id)) setOpenId(id);
   }, [orgs]);
+  const q = query.trim().toLowerCase();
+  const filtered = orgs.filter((org) => {
+    if (statusFilter !== "all" && org.status !== statusFilter) return false;
+    if (!q) return true;
+    return [org.name, org.industry, org.country, org.type, org.plan].join(" ").toLowerCase().includes(q);
+  });
   const open = orgs.find((org) => org.id === openId) ?? null;
   return (
     <>
       <PageHead title="Organisations" subtitle="Directory, details, and registration. Open an organisation to see its image, regions, branches, and the people named on each unit." />
+      <div className="filter-row">
+        <label className="icon-field max-w-md flex-1">
+          <Search size={15} />
+          <input className="field" placeholder="Search organisations, industry, country…" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+        <select className="field max-w-[11rem]" aria-label="Filter status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <option value="all">All Statuses</option>
+          <option value="active">Active</option>
+          <option value="pending">Pending</option>
+          <option value="suspended">Suspended</option>
+        </select>
+      </div>
       <div className="suite-card">
-        <OrgTable orgs={orgs} onOpen={setOpenId} />
+        <OrgTable orgs={filtered} onOpen={setOpenId} />
       </div>
       {open && (
         <Modal wide title="Organisation structure" onClose={() => setOpenId(null)}>
@@ -598,6 +764,8 @@ function Organisations({ orgs, canWrite, onRun }: { orgs: PlatformAccount[]; can
 function Structure({ orgs, canWrite, onRun }: { orgs: PlatformAccount[]; canWrite: boolean; onRun: Runner }) {
   const [orgId, setOrgId] = useState(orgs[0]?.id ?? "");
   const [unitId, setUnitId] = useState<string | null>(null);
+  const [selectedUnits, setSelectedUnits] = useState<string[]>([]);
+  const [deletingUnits, setDeletingUnits] = useState(false);
   useEffect(() => {
     const id = window.location.hash.slice(1);
     if (orgs.some((item) => item.id === id)) setOrgId(id);
@@ -692,6 +860,53 @@ function Structure({ orgs, canWrite, onRun }: { orgs: PlatformAccount[]; canWrit
                 <label className="field-label">Headcount<input className="field" name="headcount" type="number" min={0} defaultValue={0} /></label>
                 <button className="btn w-fit self-end">Add unit</button>
               </form>
+            )}
+            {canWrite && units.filter((u) => Boolean(u.parentId)).length > 0 && (
+              <div className="mt-4 border-t border-[var(--line)] pt-4">
+                <h3 className="mb-2 text-sm font-semibold">Single or Multi-Select Delete Units</h3>
+                {(() => {
+                  const deletable = units.filter((u) => Boolean(u.parentId));
+                  const valid = selectedUnits.filter((id) => deletable.some((u) => u.id === id));
+                  return (
+                    <>
+                      <BulkActionBar
+                        selectedCount={valid.length}
+                        totalCount={deletable.length}
+                        allSelected={deletable.length > 0 && valid.length === deletable.length}
+                        onToggleAll={() => setSelectedUnits(valid.length === deletable.length ? [] : deletable.map((u) => u.id))}
+                        onClear={() => setSelectedUnits([])}
+                        deleting={deletingUnits}
+                        onDelete={async () => {
+                          if (!window.confirm(`Remove ${valid.length} unit(s) from ${org.name}?`)) return;
+                          setDeletingUnits(true);
+                          const saved = await onRun(platformDeleteUnitsAction(org.id, valid));
+                          setDeletingUnits(false);
+                          if (saved) {
+                            setSelectedUnits([]);
+                            setUnitId(null);
+                          }
+                        }}
+                      />
+                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {deletable.map((u) => (
+                          <label key={u.id} className="row-link cursor-pointer text-sm">
+                            <span className="inline-flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 rounded accent-[var(--primary)]"
+                                checked={valid.includes(u.id)}
+                                onChange={() => setSelectedUnits((prev) => prev.includes(u.id) ? prev.filter((id) => id !== u.id) : [...prev, u.id])}
+                              />
+                              <span className="font-medium">{u.name}</span>
+                            </span>
+                            <span className="text-xs text-[var(--muted)]">{KIND_LABEL[u.kind] ?? u.kind}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
             )}
           </section>
         )}
@@ -845,24 +1060,69 @@ function Subscriptions({ orgs, lapsed, due, canWrite, onRun }: { orgs: PlatformA
 }
 
 function Support({ tickets, orgs, canSupport, onRun }: { tickets: SupportTicket[]; orgs: PlatformAccount[]; canSupport: boolean; onRun: Runner }) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
+  const valid = selected.filter((id) => tickets.some((t) => t.id === id));
   return (
     <>
-      <PageHead title="Support" subtitle="Support case management. Closing a case records the decision. It does not change employee files." />
+      <PageHead title="Support" subtitle="Support case management. Closing or deleting a case records the decision. It does not change employee files." />
+      {canSupport && tickets.length > 0 && (
+        <BulkActionBar
+          selectedCount={valid.length}
+          totalCount={tickets.length}
+          allSelected={valid.length === tickets.length}
+          onToggleAll={() => setSelected(valid.length === tickets.length ? [] : tickets.map((t) => t.id))}
+          onClear={() => setSelected([])}
+          deleting={deleting}
+          onDelete={async () => {
+            if (!window.confirm(`Delete ${valid.length} support case(s)?`)) return;
+            setDeleting(true);
+            const saved = await onRun(platformDeleteTicketsAction(valid));
+            setDeleting(false);
+            if (saved) setSelected([]);
+          }}
+        />
+      )}
       <div className="space-y-3">
         {tickets.length === 0 && <p className="suite-card text-sm text-[var(--muted)]">No support cases.</p>}
         {tickets.map((ticket) => {
           const org = orgs.find((item) => item.id === ticket.orgId);
           return (
             <article key={ticket.id} className="suite-card text-sm">
-              <p className="font-semibold">{ticket.subject}</p>
-              <p className="mt-1 flex flex-wrap items-center gap-2 text-[var(--muted)]"><TicketStatus status={ticket.status} /> {org?.name ?? "Unknown organisation"} · {ago(ticket.at)}</p>
-              <p className="mt-2">{ticket.body}</p>
-              {canSupport && ticket.status !== "closed" && (
-                <div className="mt-3 flex gap-2">
-                  {ticket.status === "open" && <button type="button" className="btn ghost slim" onClick={() => onRun(platformTicketAction(ticket.id, "waiting"))}>Mark waiting</button>}
-                  <button type="button" className="btn slim" onClick={() => onRun(platformTicketAction(ticket.id, "closed"))}>Close case</button>
+              <div className="flex items-start gap-3">
+                {canSupport && (
+                  <input
+                    type="checkbox"
+                    className="mt-1 h-4 w-4 rounded accent-[var(--primary)]"
+                    checked={valid.includes(ticket.id)}
+                    onChange={() => setSelected((prev) => prev.includes(ticket.id) ? prev.filter((id) => id !== ticket.id) : [...prev, ticket.id])}
+                    aria-label={`Select support case ${ticket.subject}`}
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold">{ticket.subject}</p>
+                  <p className="mt-1 flex flex-wrap items-center gap-2 text-[var(--muted)]"><TicketStatus status={ticket.status} /> {org?.name ?? "Unknown organisation"} · {ago(ticket.at)}</p>
+                  <p className="mt-2">{ticket.body}</p>
+                  {canSupport && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {ticket.status === "open" && <button type="button" className="btn ghost slim" onClick={() => onRun(platformTicketAction(ticket.id, "waiting"))}>Mark waiting</button>}
+                      {ticket.status !== "closed" && <button type="button" className="btn slim" onClick={() => onRun(platformTicketAction(ticket.id, "closed"))}>Close case</button>}
+                      <button
+                        type="button"
+                        className="btn ghost slim"
+                        style={{ color: "var(--danger, #dc2626)" }}
+                        onClick={() => {
+                          if (window.confirm(`Delete support case "${ticket.subject}"?`)) {
+                            void onRun(platformDeleteTicketsAction([ticket.id]));
+                          }
+                        }}
+                      >
+                        <Trash2 size={13} /> Delete
+                      </button>
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </article>
           );
         })}

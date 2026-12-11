@@ -1,7 +1,8 @@
 "use client";
 
 import { AlertTriangle, ShieldCheck, Star, Users, X, type LucideIcon } from "lucide-react";
-import { useEffect, useId, type ReactNode } from "react";
+import { motion } from "framer-motion";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 const PORTRAITS: Record<string, string> = {
@@ -142,15 +143,22 @@ export function PageHead({ title, subtitle, actions }: { title: string; subtitle
 export function StatTiles({ items }: { items: { label: string; value: string; note?: string; tone?: "blue" | "green" | "amber" | "red" }[] }) {
   return (
     <div className="stat-tiles">
-      {items.map((item) => {
+      {items.map((item, index) => {
         const Icon = TONE_ICON[item.tone ?? "blue"] ?? Users;
         return (
-          <article key={item.label} className={`stat-tile tone-${item.tone ?? "blue"}`}>
+          <motion.article
+            key={item.label}
+            initial={{ opacity: 0, y: 14, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.32, delay: index * 0.055, ease: "easeOut" }}
+            whileHover={{ y: -3, transition: { duration: 0.18 } }}
+            className={`stat-tile tone-${item.tone ?? "blue"}`}
+          >
             <span className="stat-ico" aria-hidden><Icon size={16} /></span>
             <p>{item.label}</p>
             <strong>{item.value}</strong>
             {item.note && <small>{item.note}</small>}
-          </article>
+          </motion.article>
         );
       })}
     </div>
@@ -184,60 +192,102 @@ export function LineTabs({ tabs, value, onChange }: { tabs: { id: string; label:
 }
 
 export function Donut({ center, caption, parts }: { center: string; caption?: string; parts: { name: string; value: number; color: string }[] }) {
+  const [hovered, setHovered] = useState<string | null>(null);
   const total = parts.reduce((sum, part) => sum + part.value, 0) || 1;
   const radius = 54;
   const circumference = 2 * Math.PI * radius;
   let offset = 0;
+  const active = hovered ? parts.find((p) => p.name === hovered) : undefined;
+  const displayCenter = active ? `${Math.round((active.value / total) * 100)}%` : center;
+  const displayCaption = active ? `${active.name} (${active.value})` : caption;
   return (
     <div className="donut">
       <svg viewBox="0 0 150 150" role="img" aria-label={caption ?? center}>
-        <circle cx="75" cy="75" r={radius} fill="none" stroke="#EEF2F7" strokeWidth="16" />
-        {parts.map((part) => {
+        <circle cx="75" cy="75" r={radius} fill="none" stroke="color-mix(in oklab, var(--line) 85%, transparent)" strokeWidth="16" />
+        {parts.map((part, index) => {
           const length = (part.value / total) * circumference;
-          const node = (
-            <circle
+          const currentOffset = offset;
+          offset += length;
+          const isHot = hovered === part.name;
+          const dimmed = hovered !== null && !isHot;
+          return (
+            <motion.circle
               key={part.name}
               cx="75"
               cy="75"
               r={radius}
               fill="none"
               stroke={part.color}
-              strokeWidth="16"
+              strokeWidth={isHot ? 19 : 16}
               strokeDasharray={`${length} ${circumference - length}`}
-              strokeDashoffset={-offset}
+              initial={{ strokeDashoffset: circumference, opacity: 0.4 }}
+              animate={{ strokeDashoffset: -currentOffset, opacity: dimmed ? 0.35 : 1 }}
+              transition={{ duration: 0.65, delay: index * 0.08, ease: "easeOut" }}
               transform="rotate(-90 75 75)"
+              style={{ cursor: "pointer", transition: "stroke-width 0.18s ease" }}
+              onMouseEnter={() => setHovered(part.name)}
+              onMouseLeave={() => setHovered(null)}
             />
           );
-          offset += length;
-          return node;
         })}
-        <text x="75" y="72" textAnchor="middle" fontSize="22" fontWeight="700" fill="currentColor">{center}</text>
-        {caption && <text x="75" y="90" textAnchor="middle" fontSize="10" fill="#64748B">{caption}</text>}
+        <text x="75" y="72" textAnchor="middle" fontSize="22" fontWeight="700" fill="currentColor">{displayCenter}</text>
+        {displayCaption && <text x="75" y="90" textAnchor="middle" fontSize="10" fill="var(--muted, #64748B)">{displayCaption}</text>}
       </svg>
       <ul>
-        {parts.map((part) => (
-          <li key={part.name}>
-            <i style={{ background: part.color }} />
-            <span>{part.name}</span>
-            <b>{Math.round((part.value / total) * 100)}%</b>
-          </li>
-        ))}
+        {parts.map((part) => {
+          const isHot = hovered === part.name;
+          return (
+            <li
+              key={part.name}
+              onMouseEnter={() => setHovered(part.name)}
+              onMouseLeave={() => setHovered(null)}
+              style={{
+                cursor: "pointer",
+                opacity: hovered && !isHot ? 0.5 : 1,
+                transform: isHot ? "translateX(3px)" : undefined,
+                transition: "opacity 0.18s ease, transform 0.18s ease",
+              }}
+            >
+              <i style={{ background: part.color }} />
+              <span>{part.name}</span>
+              <b>{Math.round((part.value / total) * 100)}%</b>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
 }
 
 export function Bars({ rows }: { rows: { label: string; value: number; color?: string }[] }) {
+  const [hovered, setHovered] = useState<string | null>(null);
   const max = Math.max(1, ...rows.map((row) => row.value));
   return (
     <div className="vbars" aria-hidden={rows.length === 0}>
-      {rows.map((row) => (
-        <div key={row.label} className="vbar">
-          <span className="vbar-value">{row.value}</span>
-          <span className="vbar-track"><span style={{ height: `${Math.max(6, (row.value / max) * 100)}%`, background: row.color ?? "#3B82F6" }} /></span>
-          <span className="vbar-label">{row.label}</span>
-        </div>
-      ))}
+      {rows.map((row, index) => {
+        const pct = Math.max(6, (row.value / max) * 100);
+        const isHot = hovered === row.label;
+        return (
+          <div
+            key={row.label}
+            className="vbar"
+            onMouseEnter={() => setHovered(row.label)}
+            onMouseLeave={() => setHovered(null)}
+            style={{ cursor: "pointer" }}
+          >
+            <span className="vbar-value" style={{ fontWeight: isHot ? 700 : undefined }}>{row.value}</span>
+            <span className="vbar-track">
+              <motion.span
+                initial={{ height: "0%" }}
+                animate={{ height: `${pct}%`, opacity: hovered && !isHot ? 0.55 : 1 }}
+                transition={{ duration: 0.55, delay: index * 0.06, ease: "easeOut" }}
+                style={{ background: row.color ?? "#3B82F6", filter: isHot ? "brightness(1.1)" : undefined }}
+              />
+            </span>
+            <span className="vbar-label">{row.label}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -245,10 +295,16 @@ export function Bars({ rows }: { rows: { label: string; value: number; color?: s
 export function HBars({ rows }: { rows: { label: string; value: number }[] }) {
   return (
     <ul className="hbars">
-      {rows.map((row) => (
+      {rows.map((row, index) => (
         <li key={row.label}>
           <span>{row.label}</span>
-          <span className="hbar"><i style={{ width: `${Math.max(0, Math.min(100, row.value))}%` }} /></span>
+          <span className="hbar">
+            <motion.i
+              initial={{ width: "0%" }}
+              animate={{ width: `${Math.max(0, Math.min(100, row.value))}%` }}
+              transition={{ duration: 0.55, delay: index * 0.05, ease: "easeOut" }}
+            />
+          </span>
           <b>{row.value}%</b>
         </li>
       ))}

@@ -1,0 +1,250 @@
+import type { OrgUnit, Person, PlatformMember, PlatformUnit, Snapshot } from "./types";
+
+const DEFAULT_PORTRAITS: Record<string, string> = {
+  "p-selorm": "/portraits/selorm.jpg",
+  "p-akosua": "/portraits/akosua.jpg",
+  "p-kwame": "/portraits/kwame.jpg",
+  "p-efua": "/portraits/efua.jpg",
+  "p-nana": "/portraits/nana.jpg",
+  "p-ama": "/portraits/ama.jpg",
+  "p-abena": "/portraits/abena.jpg",
+  "p-kofi": "/portraits/kofi.jpg",
+  "p-yaw": "/portraits/yaw.jpg",
+};
+
+function findFallbackUnitId(units: OrgUnit[], preferredId?: string | null): string {
+  const active = units.filter((u) => !u.archived);
+  if (preferredId && active.some((u) => u.id === preferredId)) return preferredId;
+  const root = active.find((u) => !u.parentId) ?? active[0];
+  return root?.id ?? units[0]?.id ?? "u-group";
+}
+
+function findUnitLead(units: OrgUnit[], unitId: string, activeIds: Set<string>, excludePersonId: string): string | undefined {
+  const seen = new Set<string>();
+  let current = units.find((u) => u.id === unitId && !u.archived);
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    if (current.headId && current.headId !== excludePersonId && activeIds.has(current.headId)) {
+      return current.headId;
+    }
+    current = current.parentId ? units.find((u) => u.id === current?.parentId && !u.archived) : undefined;
+  }
+  return undefined;
+}
+
+function buildLivePlatformUnits(snapshot: Snapshot): PlatformUnit[] {
+  const activeUnits = snapshot.units.filter((u) => !u.archived);
+  const peopleById = new Map(snapshot.people.map((p) => [p.id, p]));
+  const activePeople = snapshot.people.filter((p) => p.status !== "separated");
+
+  const childrenMap = new Map<string, string[]>();
+  for (const unit of activeUnits) {
+    if (!unit.parentId) continue;
+    const list = childrenMap.get(unit.parentId) ?? [];
+    list.push(unit.id);
+    childrenMap.set(unit.parentId, list);
+  }
+
+  const headcountCache = new Map<string, number>();
+  const countRecursive = (unitId: string, visited = new Set<string>()): number => {
+    if (headcountCache.has(unitId)) return headcountCache.get(unitId)!;
+    if (visited.has(unitId)) return 0;
+    visited.add(unitId);
+    const direct = activePeople.filter((p) => p.unitId === unitId).length;
+    const kids = (childrenMap.get(unitId) ?? []).reduce((sum, childId) => sum + countRecursive(childId, visited), 0);
+    const total = direct + kids;
+    headcountCache.set(unitId, total);
+    return total;
+  };
+
+  return activeUnits.map((unit) => {
+    const head = unit.headId ? peopleById.get(unit.headId) : undefined;
+    const actualCount = countRecursive(unit.id);
+    return {
+      id: unit.id,
+      parentId: unit.parentId,
+      name: unit.name,
+      kind: unit.kind,
+      headcount: Math.max(actualCount, unit.headcountTarget ?? 0),
+      lead: head && head.status !== "separated" ? `${head.firstName} ${head.lastName}` : "",
+    };
+  });
+}
+
+function buildLivePlatformMembers(snapshot: Snapshot): PlatformMember[] {
+  return snapshot.people
+    .filter((person) => person.status !== "separated")
+    .map((person) => ({
+      id: person.id,
+      name: `${person.firstName} ${person.lastName}`,
+      title: person.title,
+      unitId: person.unitId,
+      photo: person.avatarDataUrl || DEFAULT_PORTRAITS[person.id],
+    }));
+}
+
+/**
+ * Enforces strict relational alignment between the organization, org units,
+ * employees (people), user accounts, critical roles, invites, blackouts,
+ * and platform organization directory records.
+ */
+export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
+  const activeUnits = snapshot.units.filter((u) => !u.archived);
+  const activeUnitMap = new Map(activeUnits.map((u) => [u.id, u]));
+  const rootUnitId = findFallbackUnitId(snapshot.units);
+
+  // 1. Repair broken unit parent pointers (prevent missing parents or self-cycles)
+  for (const unit of snapshot.units) {
+    if (unit.parentId === unit.id) {
+      unit.parentId = null;
+    } else if (unit.parentId && !snapshot.units.some((u) => u.id === unit.parentId)) {
+      unit.parentId = unit.id === rootUnitId ? null : rootUnitId;
+    }
+  }
+
+  // 2. Build active people index and repair person -> unit linkage
+  const peopleById = new Map<string, Person>(snapshot.people.map((p) => [p.id, p]));
+  const activePeopleIds = new Set(snapshot.people.filter((p) => p.status !== "separated").map((p) => p.id));
+
+  for (const person of snapshot.people) {
+    if (!activeUnitMap.has(person.unitId)) {
+      const archivedUnit = snapshot.units.find((u) => u.id === person.unitId);
+      person.unitId = findFallbackUnitId(snapshot.units, archivedUnit?.parentId);
+    }
+  }
+
+  // 3. Clear unit heads that point to missing or separated employees
+  for (const unit of snapshot.units) {
+    if (unit.headId && !activePeopleIds.has(unit.headId)) {
+      unit.headId = undefined;
+    }
+  }
+
+  // 4. Repair supervisorId & reviewerId chains (no self-supervision, no separated supervisors)
+  for (const person of snapshot.people) {
+    if (person.supervisorId) {
+      if (person.supervisorId === person.id || !activePeopleIds.has(person.supervisorId)) {
+        person.supervisorId = findUnitLead(snapshot.units, person.unitId, activePeopleIds, person.id);
+      }
+    }
+    if (person.reviewerId) {
+      if (person.reviewerId === person.id || !activePeopleIds.has(person.reviewerId)) {
+        person.reviewerId = person.supervisorId ?? findUnitLead(snapshot.units, person.unitId, activePeopleIds, person.id);
+      }
+    }
+  }
+
+  // 5. Align User <-> Person records (email, blocked status, displayName)
+  for (const user of snapshot.users) {
+    if (user.platformRole) continue;
+    let linked = user.personId ? peopleById.get(user.personId) : undefined;
+    if (!linked && user.email) {
+      linked = snapshot.people.find((p) => p.email.toLowerCase() === user.email.toLowerCase());
+      if (linked) user.personId = linked.id;
+    }
+    if (linked) {
+      user.email = linked.email;
+      if (linked.status === "separated") {
+        user.blocked = true;
+        user.blockedReason = user.blockedReason || "Removed from the institution";
+      }
+      if (!user.avatarDataUrl && linked.avatarDataUrl) {
+        user.avatarDataUrl = linked.avatarDataUrl;
+      }
+    }
+  }
+
+  // 6. Repair CriticalRoles, Blackouts, and pending Invites pointing to removed/archived units or separated holders
+  for (const role of snapshot.roles ?? []) {
+    if (!activeUnitMap.has(role.unitId)) {
+      const archived = snapshot.units.find((u) => u.id === role.unitId);
+      role.unitId = findFallbackUnitId(snapshot.units, archived?.parentId);
+    }
+    if (role.holderId && !activePeopleIds.has(role.holderId)) {
+      role.holderId = undefined;
+    }
+    role.successors = (role.successors ?? []).filter((s) => activePeopleIds.has(s.personId));
+  }
+
+  for (const blackout of snapshot.blackouts ?? []) {
+    if (blackout.unitId && !activeUnitMap.has(blackout.unitId)) {
+      const archived = snapshot.units.find((u) => u.id === blackout.unitId);
+      blackout.unitId = findFallbackUnitId(snapshot.units, archived?.parentId);
+    }
+  }
+
+  for (const invite of snapshot.invites ?? []) {
+    if (invite.unitId && !activeUnitMap.has(invite.unitId)) {
+      const archived = snapshot.units.find((u) => u.id === invite.unitId);
+      invite.unitId = findFallbackUnitId(snapshot.units, archived?.parentId);
+    }
+    if (invite.supervisorId && !activePeopleIds.has(invite.supervisorId)) {
+      invite.supervisorId = undefined;
+    }
+  }
+
+  // 7. Synchronize primary workspace organization into platformOrgs so platform views never drift
+  snapshot.platformOrgs = snapshot.platformOrgs ?? [];
+  const primaryId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
+  let primaryOrg =
+    snapshot.platformOrgs.find((org) => org.id === primaryId) ??
+    snapshot.platformOrgs.find((org) => org.id === "org-meridian");
+
+  const activeHeadcount = activePeopleIds.size;
+  const liveUnits = buildLivePlatformUnits(snapshot);
+  const liveMembers = buildLivePlatformMembers(snapshot);
+
+  if (primaryOrg) {
+    primaryOrg.name = snapshot.tenant.name || primaryOrg.name;
+    primaryOrg.industry = snapshot.tenant.settings?.industry || snapshot.tenant.sectorLabel || primaryOrg.industry;
+    primaryOrg.type = snapshot.tenant.settings?.type || primaryOrg.type;
+    primaryOrg.country = snapshot.tenant.country || primaryOrg.country;
+    primaryOrg.plan = snapshot.tenant.plan;
+    primaryOrg.usedSeats = activeHeadcount;
+    primaryOrg.seats = Math.max(primaryOrg.seats, activeHeadcount);
+    if (snapshot.tenant.settings?.contactEmail) primaryOrg.contact = snapshot.tenant.settings.contactEmail;
+    if (snapshot.tenant.settings?.locations?.length) primaryOrg.locations = snapshot.tenant.settings.locations;
+    if (snapshot.tenant.brand?.logoDataUrl) primaryOrg.logoUrl = snapshot.tenant.brand.logoDataUrl;
+    if (snapshot.tenant.brand?.coverDataUrl) primaryOrg.coverUrl = snapshot.tenant.brand.coverDataUrl;
+    primaryOrg.units = liveUnits;
+    primaryOrg.members = liveMembers;
+  } else {
+    primaryOrg = {
+      id: primaryId,
+      name: snapshot.tenant.name || "Aegis Organisation",
+      industry: snapshot.tenant.sectorLabel || "Organisation",
+      type: snapshot.tenant.settings?.type || "Organisation",
+      country: snapshot.tenant.country || "Ghana",
+      plan: snapshot.tenant.plan,
+      status: "active",
+      seats: Math.max(25, activeHeadcount),
+      usedSeats: activeHeadcount,
+      renewsOn: "2027-03-01",
+      contact: snapshot.tenant.settings?.contactEmail || "admin@aegis.local",
+      locations: snapshot.tenant.settings?.locations ?? [snapshot.tenant.country || "Ghana"],
+      logoUrl: snapshot.tenant.brand?.logoDataUrl || "/brand/meridian-mark.jpg",
+      coverUrl: snapshot.tenant.brand?.coverDataUrl || "/brand/meridian-hq.jpg",
+      units: liveUnits,
+      members: liveMembers,
+    };
+    snapshot.platformOrgs.unshift(primaryOrg);
+  }
+
+  // Ensure every other platform org also has valid member -> unit linkage and seat consistency
+  for (const org of snapshot.platformOrgs) {
+    if (org.id === primaryOrg.id) continue;
+    org.units = org.units?.length
+      ? org.units
+      : [{ id: `${org.id}-root`, parentId: null, name: org.name, kind: "organisation", headcount: org.usedSeats || 0, lead: "" }];
+    const unitIds = new Set(org.units.map((u) => u.id));
+    const orgRoot = org.units.find((u) => !u.parentId)?.id ?? org.units[0].id;
+    org.members = (org.members ?? []).map((member) => ({
+      ...member,
+      unitId: unitIds.has(member.unitId) ? member.unitId : orgRoot,
+    }));
+    org.usedSeats = Math.max(org.usedSeats, org.members.length);
+    org.seats = Math.max(org.seats, org.usedSeats);
+  }
+
+  return snapshot;
+}

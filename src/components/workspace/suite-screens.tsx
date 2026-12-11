@@ -945,7 +945,7 @@ export function SecurityScreen() {
       {securityTab === "roles" && (
       <section className="suite-card overflow-auto">
         <h2 className="font-semibold">Organisation roles</h2>
-        <p className="mt-1 text-sm text-[var(--muted)]">An organisation administrator assigns hats. The underlying permission still blocks an auditor from editing, and an employee from opening other people's slates.</p>
+        <p className="mt-1 text-sm text-[var(--muted)]">An organisation administrator assigns hats. The underlying permission still blocks an auditor from editing, and an employee from opening other people&apos;s slates.</p>
         <table className="data-table mt-3">
           <thead><tr><th>Account</th><th>System role</th><th>Hats</th></tr></thead>
           <tbody>
@@ -984,7 +984,7 @@ export function SecurityScreen() {
       <section className="suite-card">
         <h2 className="font-semibold">What your account can do</h2>
         <p className="mt-2 text-sm">{permissionsFor(user.role).join(" · ")}</p>
-        <p className="mt-3 text-sm text-[var(--muted)]">{data.platformConfig.exportRole} Multi-factor sign-in is on for the platform administrator. The demo authenticator code is 246810. Documents on an employee profile are visible only inside that person's scope.</p>
+        <p className="mt-3 text-sm text-[var(--muted)]">{data.platformConfig.exportRole} Documents on an employee profile are visible only inside that person&apos;s scope.</p>
       </section>
       )}
       {securityTab === "history" && (

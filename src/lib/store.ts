@@ -1,6 +1,9 @@
 import { mkdir, readFile, writeFile } from "fs/promises";
 import path from "path";
 import { createHash } from "crypto";
+import { isDatabaseConfigured } from "./db";
+import { syncOrgRelationships } from "./org-sync";
+import { hasAnyOrgInPg, readSnapshotFromPg, writeSnapshotToPg } from "./pg-store";
 import { withPortalCodes } from "./portal";
 import { createSeed } from "./seed";
 import { attachSuite } from "./suite";
@@ -9,71 +12,112 @@ import type { AuditEntry, Snapshot } from "./types";
 const file = path.join(process.cwd(), "data", "aegis.json");
 let queue: Promise<unknown> = Promise.resolve();
 
-async function ensure(): Promise<Snapshot> {
+function normalizeSnapshot(parsed: Snapshot): { snapshot: Snapshot; dirty: boolean } {
+  let dirty = false;
+  if (parsed.users?.some((user) => !user.portalCode)) {
+    parsed.users = withPortalCodes(parsed.users);
+    dirty = true;
+  }
+  if (!Array.isArray(parsed.messages)) {
+    parsed.messages = [];
+    dirty = true;
+  }
+  if (!Array.isArray(parsed.competencyRatings) || !parsed.roles?.some((role) => role.id === "cr-finance")) {
+    const seed = createSeed();
+    if (!Array.isArray(parsed.competencyRatings)) parsed.competencyRatings = seed.competencyRatings;
+    if (!Array.isArray(parsed.developmentPlans)) parsed.developmentPlans = seed.developmentPlans;
+    if (!Array.isArray(parsed.appointments)) parsed.appointments = seed.appointments;
+    for (const role of seed.roles) {
+      const current = parsed.roles.find((item) => item.id === role.id);
+      if (!current) parsed.roles.push(role);
+      else if (!current.requirements?.length && role.requirements) current.requirements = role.requirements;
+    }
+    for (const person of seed.people) {
+      const current = parsed.people.find((item) => item.id === person.id);
+      if (!current) continue;
+      if (!current.history?.length && person.history) current.history = person.history;
+      if (person.phone && !current.phone) current.phone = person.phone;
+      for (const credential of person.credentials) {
+        if (!current.credentials.some((item) => item.key === credential.key)) current.credentials.push(credential);
+      }
+    }
+    dirty = true;
+  }
+  if (!parsed.invites) {
+    parsed.invites = [
+      {
+        id: "inv-yaa",
+        token: "meridian-yaa-boateng",
+        email: "yaa.boateng@meridian.bank",
+        role: "employee",
+        unitId: "u-tellers",
+        supervisorId: "p-efua",
+        title: "Teller",
+        status: "pending",
+        createdAt: "2026-12-07T08:00:00.000Z",
+      },
+    ];
+    dirty = true;
+  }
+  if (attachSuite(parsed)) dirty = true;
+  syncOrgRelationships(parsed);
+  return { snapshot: parsed, dirty };
+}
+
+export async function readJsonFileIfPresent(): Promise<Snapshot | null> {
   try {
     const raw = await readFile(file, "utf8");
     const parsed = JSON.parse(raw) as Snapshot;
     if (parsed.version === 2 && parsed.tenant && parsed.transfers) {
-      let dirty = false;
-      if (parsed.users?.some((user) => !user.portalCode)) {
-        parsed.users = withPortalCodes(parsed.users);
-        dirty = true;
-      }
-      if (!Array.isArray(parsed.messages)) {
-        parsed.messages = [];
-        dirty = true;
-      }
-      if (!Array.isArray(parsed.competencyRatings) || !parsed.roles?.some((role) => role.id === "cr-finance")) {
-        const seed = createSeed();
-        if (!Array.isArray(parsed.competencyRatings)) parsed.competencyRatings = seed.competencyRatings;
-        if (!Array.isArray(parsed.developmentPlans)) parsed.developmentPlans = seed.developmentPlans;
-        if (!Array.isArray(parsed.appointments)) parsed.appointments = seed.appointments;
-        for (const role of seed.roles) {
-          const current = parsed.roles.find((item) => item.id === role.id);
-          if (!current) parsed.roles.push(role);
-          else if (!current.requirements?.length && role.requirements) current.requirements = role.requirements;
-        }
-        for (const person of seed.people) {
-          const current = parsed.people.find((item) => item.id === person.id);
-          if (!current) continue;
-          if (!current.history?.length && person.history) current.history = person.history;
-          if (person.phone && !current.phone) current.phone = person.phone;
-          for (const credential of person.credentials) {
-            if (!current.credentials.some((item) => item.key === credential.key)) current.credentials.push(credential);
-          }
-        }
-        dirty = true;
-      }
-      if (!parsed.invites) {
-        parsed.invites = [
-          {
-            id: "inv-yaa",
-            token: "meridian-yaa-boateng",
-            email: "yaa.boateng@meridian.bank",
-            role: "employee",
-            unitId: "u-tellers",
-            supervisorId: "p-efua",
-            title: "Teller",
-            status: "pending",
-            createdAt: "2026-12-07T08:00:00.000Z",
-          },
-        ];
-        dirty = true;
-      }
-      if (attachSuite(parsed)) dirty = true;
+      return normalizeSnapshot(parsed).snapshot;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function ensureJson(): Promise<Snapshot> {
+  try {
+    const raw = await readFile(file, "utf8");
+    const parsed = JSON.parse(raw) as Snapshot;
+    if (parsed.version === 2 && parsed.tenant && parsed.transfers) {
+      const { snapshot, dirty } = normalizeSnapshot(parsed);
       if (dirty) {
         await mkdir(path.dirname(file), { recursive: true });
-        await writeFile(file, JSON.stringify(parsed, null, 2));
+        await writeFile(file, JSON.stringify(snapshot, null, 2));
       }
-      return parsed;
+      return snapshot;
     }
   } catch {
     /* first run */
   }
-  const seed = createSeed();
+  const seed = syncOrgRelationships(createSeed());
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify(seed, null, 2));
   return seed;
+}
+
+async function ensurePg(): Promise<Snapshot> {
+  const populated = await hasAnyOrgInPg();
+  if (!populated) {
+    const existingJson = await readJsonFileIfPresent();
+    const initial = existingJson ?? syncOrgRelationships(createSeed());
+    await writeSnapshotToPg(initial);
+    return initial;
+  }
+  const snap = await readSnapshotFromPg();
+  if (snap) return snap;
+  const seed = syncOrgRelationships(createSeed());
+  await writeSnapshotToPg(seed);
+  return seed;
+}
+
+async function ensure(): Promise<Snapshot> {
+  if (isDatabaseConfigured()) {
+    return ensurePg();
+  }
+  return ensureJson();
 }
 
 export async function readStore() {
@@ -84,8 +128,13 @@ export async function updateStore(mutate: (draft: Snapshot) => void) {
   const run = queue.then(async () => {
     const draft = await ensure();
     mutate(draft);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, JSON.stringify(draft, null, 2));
+    syncOrgRelationships(draft);
+    if (isDatabaseConfigured()) {
+      await writeSnapshotToPg(draft);
+    } else {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify(draft, null, 2));
+    }
     return draft;
   });
   queue = run.then(
@@ -98,7 +147,7 @@ export async function updateStore(mutate: (draft: Snapshot) => void) {
 export function appendAudit(snapshot: Snapshot, entry: Omit<AuditEntry, "hash" | "prevHash" | "id" | "at"> & { id?: string }) {
   const prev = snapshot.audit.at(-1)?.hash ?? "GENESIS";
   const body = {
-    id: entry.id ?? `a-${Date.now()}`,
+    id: entry.id ?? `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     at: new Date().toISOString(),
     actor: entry.actor,
     action: entry.action,
@@ -111,8 +160,12 @@ export function appendAudit(snapshot: Snapshot, entry: Omit<AuditEntry, "hash" |
 }
 
 export async function resetStore() {
-  const seed = createSeed();
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify(seed, null, 2));
+  const seed = syncOrgRelationships(createSeed());
+  if (isDatabaseConfigured()) {
+    await writeSnapshotToPg(seed);
+  } else {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(seed, null, 2));
+  }
   return seed;
 }

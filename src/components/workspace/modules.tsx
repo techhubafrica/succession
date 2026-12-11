@@ -1,8 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
-import { addWellbeingAction, decidePromotionAction, deleteEntryAction, giveKudoAction, respondSurveyAction } from "@/lib/actions";
+import { Bell, CheckCheck, MailOpen, Trash2 } from "lucide-react";
+import { addWellbeingAction, decidePromotionAction, deleteEntriesAction, deleteEntryAction, giveKudoAction, markNoticeReadAction, markNoticesReadAction, respondSurveyAction } from "@/lib/actions";
+import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
+import { ago } from "@/components/workspace/console";
 import { branchLines, establishment } from "@/lib/briefing";
 import { visiblePulses } from "@/lib/cascade";
 import { Metrics, OrgMap } from "@/components/workspace/command";
@@ -31,6 +33,8 @@ export function TalentScreen() {
   const people = peopleInScope(data, user);
   const [error, setError] = useState("");
   const [desk, setDesk] = useState("pool");
+  const [selectedKudos, setSelectedKudos] = useState<string[]>([]);
+  const [deletingKudos, setDeletingKudos] = useState(false);
   const points = data.kudos.reduce<Record<string, number>>((sum, row) => {
     sum[row.toId] = (sum[row.toId] ?? 0) + row.points;
     return sum;
@@ -77,20 +81,58 @@ export function TalentScreen() {
       {desk === "recognition" && (
       <div className="grid gap-4 lg:grid-cols-[1.4fr_0.8fr]">
         <section className="space-y-3">
-          {data.kudos.map((row) => (
+          {(() => {
+            const deletable = data.kudos.filter((row) => row.fromId === user.personId || can(user.role, "people.edit"));
+            const validSelected = selectedKudos.filter((id) => deletable.some((row) => row.id === id));
+            return deletable.length > 0 ? (
+              <BulkActionBar
+                selectedCount={validSelected.length}
+                totalCount={deletable.length}
+                allSelected={validSelected.length === deletable.length}
+                onToggleAll={() => setSelectedKudos(validSelected.length === deletable.length ? [] : deletable.map((r) => r.id))}
+                onClear={() => setSelectedKudos([])}
+                deleting={deletingKudos}
+                onDelete={async () => {
+                  if (!window.confirm(`Delete ${validSelected.length} recognition note(s)?`)) return;
+                  setDeletingKudos(true);
+                  const result = await deleteEntriesAction("kudo", validSelected);
+                  setDeletingKudos(false);
+                  if (result.ok && result.snapshot) { setData(result.snapshot); setSelectedKudos([]); }
+                }}
+              />
+            ) : null;
+          })()}
+          {data.kudos.map((row) => {
+            const canDel = row.fromId === user.personId || can(user.role, "people.edit");
+            const checked = selectedKudos.includes(row.id);
+            return (
             <article key={row.id} className="glass p-4">
-              <p className="text-xs uppercase tracking-wider text-[var(--muted)]">{row.badge} · {row.points} points</p>
-              <h2 className="mt-1 font-semibold">{fullName(data.people.find((p) => p.id === row.toId))}</h2>
-              <p className="mt-1 text-sm">{row.message}</p>
-              <p className="mt-2 text-xs text-[var(--muted)]">From {fullName(data.people.find((p) => p.id === row.fromId))}</p>
-              {(row.fromId === user.personId || can(user.role, "people.edit")) && (
-                <button type="button" className="btn ghost slim mt-3" onClick={async () => {
-                  const result = await deleteEntryAction("kudo", row.id);
-                  if (result.ok && result.snapshot) setData(result.snapshot);
-                }}>{copy("ui.delete")}</button>
-              )}
+              <div className="flex items-start gap-3">
+                {canDel && (
+                  <input
+                    type="checkbox"
+                    className="mt-1 h-4 w-4 rounded accent-[var(--primary)]"
+                    checked={checked}
+                    onChange={() => setSelectedKudos((prev) => prev.includes(row.id) ? prev.filter((id) => id !== row.id) : [...prev, row.id])}
+                    aria-label="Select recognition"
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs uppercase tracking-wider text-[var(--muted)]">{row.badge} · {row.points} points</p>
+                  <h2 className="mt-1 font-semibold">{fullName(data.people.find((p) => p.id === row.toId))}</h2>
+                  <p className="mt-1 text-sm">{row.message}</p>
+                  <p className="mt-2 text-xs text-[var(--muted)]">From {fullName(data.people.find((p) => p.id === row.fromId))}</p>
+                </div>
+                {canDel && (
+                  <button type="button" className="btn ghost slim" onClick={async () => {
+                    const result = await deleteEntryAction("kudo", row.id);
+                    if (result.ok && result.snapshot) setData(result.snapshot);
+                  }}>{copy("ui.delete")}</button>
+                )}
+              </div>
             </article>
-          ))}
+            );
+          })}
           {user.personId && (
             <form className="glass grid gap-2 p-4" onSubmit={async (event) => {
               event.preventDefault();
@@ -291,6 +333,8 @@ export function CalibrationScreen() {
 export function WellbeingScreen() {
   const { data, setData, user, copy } = useWorkspace();
   const [error, setError] = useState("");
+  const [selectedNotes, setSelectedNotes] = useState<string[]>([]);
+  const [deletingNotes, setDeletingNotes] = useState(false);
   const manager = can(user.role, "insights.view");
   return (
     <div className="console-page studio-page">
@@ -330,19 +374,49 @@ export function WellbeingScreen() {
         {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
       </form>
       {manager && (
-        <ul className="space-y-2">
-          {data.wellbeing.map((note) => (
-            <li key={note.id} className="glass p-4 text-sm">
-              <span className="font-semibold">{note.kind}</span> · {note.at.slice(0, 10)}
-              <span className="mt-1 block">{note.body}</span>
-              {note.personId && <span className="mt-1 block text-[var(--muted)]">{fullName(data.people.find((p) => p.id === note.personId))}</span>}
-              <button type="button" className="btn ghost slim mt-3" onClick={async () => {
-                const result = await deleteEntryAction("wellbeing", note.id);
-                if (result.ok && result.snapshot) setData(result.snapshot);
-              }}>{copy("ui.delete")}</button>
-            </li>
-          ))}
-        </ul>
+        <div>
+          <BulkActionBar
+            selectedCount={selectedNotes.filter((id) => data.wellbeing.some((n) => n.id === id)).length}
+            totalCount={data.wellbeing.length}
+            allSelected={data.wellbeing.length > 0 && selectedNotes.filter((id) => data.wellbeing.some((n) => n.id === id)).length === data.wellbeing.length}
+            onToggleAll={() => {
+              const allIds = data.wellbeing.map((n) => n.id);
+              setSelectedNotes(selectedNotes.length === allIds.length ? [] : allIds);
+            }}
+            onClear={() => setSelectedNotes([])}
+            deleting={deletingNotes}
+            onDelete={async () => {
+              const valid = selectedNotes.filter((id) => data.wellbeing.some((n) => n.id === id));
+              if (!valid.length || !window.confirm(`Delete ${valid.length} wellbeing note(s)?`)) return;
+              setDeletingNotes(true);
+              const result = await deleteEntriesAction("wellbeing", valid);
+              setDeletingNotes(false);
+              if (result.ok && result.snapshot) { setData(result.snapshot); setSelectedNotes([]); }
+            }}
+          />
+          <ul className="space-y-2">
+            {data.wellbeing.map((note) => (
+              <li key={note.id} className="glass flex items-start gap-3 p-4 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4 rounded accent-[var(--primary)]"
+                  checked={selectedNotes.includes(note.id)}
+                  onChange={() => setSelectedNotes((prev) => prev.includes(note.id) ? prev.filter((id) => id !== note.id) : [...prev, note.id])}
+                  aria-label="Select wellbeing note"
+                />
+                <div className="min-w-0 flex-1">
+                  <span className="font-semibold">{note.kind}</span> · {note.at.slice(0, 10)}
+                  <span className="mt-1 block">{note.body}</span>
+                  {note.personId && <span className="mt-1 block text-[var(--muted)]">{fullName(data.people.find((p) => p.id === note.personId))}</span>}
+                </div>
+                <button type="button" className="btn ghost slim" onClick={async () => {
+                  const result = await deleteEntryAction("wellbeing", note.id);
+                  if (result.ok && result.snapshot) setData(result.snapshot);
+                }}>{copy("ui.delete")}</button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );
@@ -366,21 +440,152 @@ export function GovernanceScreen() {
 }
 
 export function NoticesScreen() {
-  const { data, user, copy } = useWorkspace();
+  const { data, setData, user, copy } = useWorkspace();
+  const [filter, setFilter] = useState<"all" | "unread" | "read">("all");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
+  const [openNoticeId, setOpenNoticeId] = useState<string | null>(null);
+
   const mine = data.notices.filter((n) => n.userId === user.id);
+  const unreadCount = mine.filter((n) => !n.read).length;
+  const visible = mine.filter((n) => (filter === "unread" ? !n.read : filter === "read" ? n.read : true));
+  const validSelected = selectedIds.filter((id) => visible.some((n) => n.id === id));
+  const activeNotice = openNoticeId ? mine.find((n) => n.id === openNoticeId) : undefined;
+
+  async function openNotice(id: string, isRead: boolean) {
+    setOpenNoticeId(id);
+    if (!isRead) {
+      const result = await markNoticeReadAction(id, true);
+      if (result.snapshot) setData(result.snapshot);
+    }
+  }
+
+  async function handleBulkDelete() {
+    if (!validSelected.length) return;
+    if (!window.confirm(`Delete ${validSelected.length} selected notification${validSelected.length === 1 ? "" : "s"}?`)) return;
+    setDeleting(true);
+    const result = await deleteEntriesAction("notice", validSelected);
+    setDeleting(false);
+    if (result.ok && result.snapshot) {
+      setData(result.snapshot);
+      setSelectedIds([]);
+    }
+  }
+
   return (
     <div className="console-page studio-page">
-      <Head kicker={copy("app.notices")} title={copy("ui.noticesTitle")} body={copy("ui.noticesBody")} />
+      <PageHead
+        title={copy("ui.noticesTitle")}
+        subtitle={copy("ui.noticesBody")}
+        actions={(
+          <button
+            type="button"
+            className="btn ghost slim"
+            disabled={unreadCount === 0}
+            onClick={async () => {
+              const result = await markNoticesReadAction();
+              if (result.snapshot) setData(result.snapshot);
+            }}
+          >
+            <CheckCheck size={14} /> Mark all as read{unreadCount > 0 ? ` (${unreadCount})` : ""}
+          </button>
+        )}
+      />
+      <LineTabs
+        value={filter}
+        onChange={(v) => { setFilter(v as "all" | "unread" | "read"); setSelectedIds([]); }}
+        tabs={[
+          { id: "all", label: `All (${mine.length})` },
+          { id: "unread", label: `Unread (${unreadCount})` },
+          { id: "read", label: `Read (${mine.length - unreadCount})` },
+        ]}
+      />
+      <BulkActionBar
+        selectedCount={validSelected.length}
+        totalCount={visible.length}
+        allSelected={visible.length > 0 && validSelected.length === visible.length}
+        onToggleAll={() => setSelectedIds(validSelected.length === visible.length ? [] : visible.map((n) => n.id))}
+        onClear={() => setSelectedIds([])}
+        onDelete={() => void handleBulkDelete()}
+        deleting={deleting}
+      />
       <ul className="space-y-2">
-        {mine.map((notice) => (
-          <li key={notice.id} className="glass p-4 text-sm">
-            {notice.href ? <Link href={notice.href} className="font-semibold text-[var(--primary)]">{notice.title}</Link> : <p className="font-semibold">{notice.title}</p>}
-            <p className="mt-1">{notice.body}</p>
-            <p className="mt-1 text-xs text-[var(--muted)]">{notice.read ? copy("ui.read") : copy("ui.new")}</p>
-          </li>
-        ))}
-        {mine.length === 0 && <li className="text-sm text-[var(--muted)]">Nothing waiting.</li>}
+        {visible.map((notice) => {
+          const checked = validSelected.includes(notice.id);
+          return (
+            <li
+              key={notice.id}
+              className={`glass flex items-start gap-3 p-4 text-sm transition ${
+                checked ? "ring-2 ring-[var(--primary)]" : ""
+              } ${!notice.read ? "border-l-4 border-l-[var(--primary)]" : ""}`}
+            >
+              <input
+                type="checkbox"
+                className="mt-1 h-4 w-4 shrink-0 rounded accent-[var(--primary)]"
+                checked={checked}
+                onChange={() => setSelectedIds((prev) => prev.includes(notice.id) ? prev.filter((id) => id !== notice.id) : [...prev, notice.id])}
+                aria-label={`Select notification ${notice.title}`}
+              />
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-start gap-3 text-left"
+                onClick={() => void openNotice(notice.id, notice.read)}
+              >
+                <span
+                  className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl"
+                  style={{
+                    background: notice.read
+                      ? "color-mix(in oklab, var(--muted) 14%, transparent)"
+                      : "color-mix(in oklab, var(--primary) 16%, transparent)",
+                    color: notice.read ? "var(--muted)" : "var(--primary)",
+                  }}
+                >
+                  {notice.read ? <MailOpen size={15} /> : <Bell size={15} />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-[var(--ink)]">{notice.title}</span>
+                    <span className={`pill ${notice.read ? "muted" : "ok"}`}>{notice.read ? copy("ui.read") : copy("ui.new")}</span>
+                    <span className="text-xs text-[var(--muted)]">{ago(notice.at)}</span>
+                  </span>
+                  <span className="mt-1 line-clamp-2 block text-[var(--muted)]">{notice.body}</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="icon-btn grid shrink-0"
+                aria-label="Delete notification"
+                onClick={async () => {
+                  const result = await deleteEntryAction("notice", notice.id);
+                  if (result.ok && result.snapshot) {
+                    setData(result.snapshot);
+                    setSelectedIds((prev) => prev.filter((id) => id !== notice.id));
+                  }
+                }}
+              >
+                <Trash2 size={15} />
+              </button>
+            </li>
+          );
+        })}
+        {visible.length === 0 && <li className="glass p-6 text-center text-sm text-[var(--muted)]">Nothing waiting in this view.</li>}
       </ul>
+      {activeNotice && (
+        <NoticeModal
+          notice={activeNotice}
+          onClose={() => setOpenNoticeId(null)}
+          onToggleRead={async (read) => {
+            const result = await markNoticeReadAction(activeNotice.id, read);
+            if (result.snapshot) setData(result.snapshot);
+          }}
+          onDelete={async () => {
+            const id = activeNotice.id;
+            setOpenNoticeId(null);
+            const result = await deleteEntryAction("notice", id);
+            if (result.ok && result.snapshot) setData(result.snapshot);
+          }}
+        />
+      )}
     </div>
   );
 }

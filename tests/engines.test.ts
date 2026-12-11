@@ -11,6 +11,7 @@ import { assessSuccessor, commandChain, isSinglePoint, readinessHorizon, success
 import { canApprovePlan, redactForPlatform, successionConflicts } from "../src/lib/suite";
 import { translate } from "../src/lib/i18n";
 import { DEMO_PASSWORD, verifyPassword } from "../src/lib/password";
+import { syncOrgRelationships } from "../src/lib/org-sync";
 
 test("weekends and holidays drop out of annual leave", () => {
   const days = businessDays("2026-12-24", "2026-12-28", ["2026-12-25", "2026-12-26"], true);
@@ -154,4 +155,21 @@ test("demo password verifies", () => {
   const snapshot = createSeed();
   assert.equal(verifyPassword(DEMO_PASSWORD, snapshot.users[1].passwordHash), true);
   assert.equal(verifyPassword("nope", snapshot.users[1].passwordHash), false);
+});
+
+test("organization and employee relationships stay aligned after mutations", () => {
+  const snapshot = createSeed();
+  // Simulate separating a supervisor/unit head and deleting a unit
+  const efua = snapshot.people.find((p) => p.id === "p-efua")!;
+  efua.status = "separated";
+  const synced = syncOrgRelationships(snapshot);
+  const retail = synced.units.find((u) => u.id === "u-retail")!;
+  assert.equal(retail.headId, undefined);
+  const nana = synced.people.find((p) => p.id === "p-nana")!;
+  assert.notEqual(nana.supervisorId, "p-efua");
+  const efuaUser = synced.users.find((u) => u.personId === "p-efua")!;
+  assert.equal(efuaUser.blocked, true);
+  const meridian = synced.platformOrgs.find((o) => o.id === "org-meridian")!;
+  assert.equal(meridian.usedSeats, synced.people.filter((p) => p.status !== "separated").length);
+  assert.equal(meridian.members?.some((m) => m.id === "p-efua"), false);
 });

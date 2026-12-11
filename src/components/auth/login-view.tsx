@@ -22,11 +22,7 @@ const WORKSPACE_DEMOS = [
   ["auditor", "Auditor"],
 ];
 
-const PLATFORM_DEMOS = [
-  ["platform", "Super administrator"],
-];
-
-export function LoginView({ initialUsername = "", nextPath = "/app", closed = false, door = "workspace" }: { initialUsername?: string; nextPath?: string; closed?: boolean; door?: "workspace" | "platform" }) {
+export function LoginView({ initialUsername = "", nextPath = "/app", closed = false }: { initialUsername?: string; nextPath?: string; closed?: boolean }) {
   const router = useRouter();
   const copy = useLocale();
   const [error, setError] = useState("");
@@ -36,10 +32,7 @@ export function LoginView({ initialUsername = "", nextPath = "/app", closed = fa
   const [otp, setOtp] = useState("");
   const [needsOtp, setNeedsOtp] = useState(false);
   const { mode, toggle } = useColorMode();
-  const platform = door === "platform";
-  const demos = platform ? PLATFORM_DEMOS : WORKSPACE_DEMOS;
-  const destination = nextPath.startsWith("/app") ? nextPath : platform ? "/app/platform" : "/app";
-  const showOtp = platform || needsOtp;
+  const destination = nextPath.startsWith("/app") && !nextPath.startsWith("/app/platform") ? nextPath : "/app";
 
   async function onSubmit(formData: FormData) {
     setPending(true);
@@ -51,8 +44,7 @@ export function LoginView({ initialUsername = "", nextPath = "/app", closed = fa
       setError(result.error ?? "Try again.");
       return;
     }
-    const next = result.role === "super_admin" && destination === "/app" ? "/app/platform" : destination;
-    router.push(next);
+    router.push(destination);
     router.refresh();
   }
 
@@ -61,12 +53,12 @@ export function LoginView({ initialUsername = "", nextPath = "/app", closed = fa
       <div className="auth-card hero-in">
         <aside className="auth-aside">
           <ShieldMark className="mb-auto h-12 w-12" />
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/80">{platform ? "Aegis platform" : copy.t("auth.asideKicker")}</p>
-          <p className="display mt-3 text-5xl">{platform ? "Every institution, one console." : copy.t("auth.asideTitle")}</p>
-          <p className="mt-4 max-w-sm text-sm leading-relaxed text-white/85">{platform ? "Regions, branches, subscriptions, and support. Employee records stay with each organisation." : copy.t("auth.asideBody")}</p>
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/80">{copy.t("auth.asideKicker")}</p>
+          <p className="display mt-3 text-5xl">{copy.t("auth.asideTitle")}</p>
+          <p className="mt-4 max-w-sm text-sm leading-relaxed text-white/85">{copy.t("auth.asideBody")}</p>
         </aside>
         <form action={onSubmit} className="auth-form flex flex-col justify-center">
-          <input type="hidden" name="door" value={door} />
+          <input type="hidden" name="door" value="workspace" />
           <div className="auth-tools mb-8 flex items-center justify-between gap-2">
             <Link href="/" className="flex items-center gap-2">
               <ShieldMark className="h-8 w-8" />
@@ -75,24 +67,24 @@ export function LoginView({ initialUsername = "", nextPath = "/app", closed = fa
             <LanguageSwitch locale={copy.locale} label={copy.t("lang.label")} onChange={copy.setLocale} />
             <button type="button" className="icon-btn grid" aria-label="Colour mode" onClick={toggle}>{mode === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
           </div>
-          <h1 className="display text-4xl">{platform ? "Sign in to the platform." : copy.t("auth.loginTitle")}</h1>
+          <h1 className="display text-4xl">{copy.t("auth.loginTitle")}</h1>
           <p className="mt-2 text-sm text-[var(--muted)]">
             {initialUsername ? `This link is for ${initialUsername}. ` : ""}
-            {platform ? `Sample password for the super administrator: ${DEMO_PASSWORD}` : `${copy.t("auth.loginLead")}: ${DEMO_PASSWORD}`}
+            {`${copy.t("auth.loginLead")}: ${DEMO_PASSWORD}`}
           </p>
           <label className="field-label mt-8" htmlFor="username">{copy.t("auth.username")}
             <input id="username" name="username" className="field" autoComplete="username" required value={username} onChange={(event) => setUsername(event.target.value)} />
           </label>
           <PasswordField id="password" name="password" label={copy.t("auth.password")} autoComplete="current-password" required value={password} onChange={setPassword} />
-          {showOtp && (
+          {needsOtp && (
             <label className="field-label mt-4" htmlFor="otp">Authenticator code
-              <input id="otp" name="otp" className="field" inputMode="numeric" autoComplete="one-time-code" value={otp} onChange={(event) => setOtp(event.target.value)} placeholder="246810 for the super administrator" />
+              <input id="otp" name="otp" className="field" inputMode="numeric" autoComplete="one-time-code" value={otp} onChange={(event) => setOtp(event.target.value)} placeholder="Enter 6-digit code" />
             </label>
           )}
           {(closed || error) && <p className="mt-3 text-sm text-[var(--danger)]" role="alert">{error || translate(copy.locale, "ui.closedBanner")}</p>}
           <button className="btn mt-6" disabled={pending}>{pending ? copy.t("auth.checking") : copy.t("auth.enter")} <ArrowRight size={16} /></button>
           <div className="mt-6 flex flex-wrap gap-2">
-            {demos.map(([value, label]) => (
+            {WORKSPACE_DEMOS.map(([value, label]) => (
               <button
                 key={value}
                 type="button"
@@ -100,19 +92,12 @@ export function LoginView({ initialUsername = "", nextPath = "/app", closed = fa
                 onClick={() => {
                   setUsername(value);
                   setPassword(DEMO_PASSWORD);
-                  setOtp(platform ? "246810" : "");
+                  setOtp("");
                 }}
               >{label}</button>
             ))}
           </div>
-          {platform ? (
-            <p className="mt-6 text-sm text-[var(--muted)]">Institution workspace <Link href="/login" className="font-semibold text-[var(--primary)]">Sign in here</Link></p>
-          ) : (
-            <>
-              <p className="mt-6 text-sm text-[var(--muted)]">{copy.t("auth.new")} <Link href="/register" className="font-semibold text-[var(--primary)]">{copy.t("auth.start")}</Link></p>
-              <p className="mt-2 text-sm text-[var(--muted)]">Super administrator <Link href="/login/platform" className="font-semibold text-[var(--primary)]">Sign in here</Link></p>
-            </>
-          )}
+          <p className="mt-6 text-sm text-[var(--muted)]">{copy.t("auth.new")} <Link href="/register" className="font-semibold text-[var(--primary)]">{copy.t("auth.start")}</Link></p>
         </form>
       </div>
     </ThemeScope>

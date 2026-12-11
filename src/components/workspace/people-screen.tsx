@@ -5,7 +5,8 @@ import { Download, MoreHorizontal, UserMinus } from "lucide-react";
 import { Face, Modal, PageHead, StatTiles } from "@/components/workspace/console";
 import { ImportPanel } from "@/components/workspace/import-panel";
 import { useProfile } from "@/components/workspace/person-sheet";
-import { importPeopleAction, separatePersonAction } from "@/lib/actions";
+import { deleteEntriesAction, importPeopleAction, separatePersonAction } from "@/lib/actions";
+import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { can } from "@/lib/permissions";
 import { fullName, peopleInScope } from "@/lib/scope";
 import { useWorkspace } from "@/components/workspace/state";
@@ -24,6 +25,8 @@ export function PeopleScreen() {
   const openProfile = useProfile();
   const [composer, setComposer] = useState<"add" | "import" | null>(null);
   const [page, setPage] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
   const needle = query.trim().toLowerCase();
   const matches = (person: Person) => {
     if (unitId !== "all" && person.unitId !== unitId) return false;
@@ -67,6 +70,22 @@ export function PeopleScreen() {
   const safePage = Math.min(page, pages - 1);
   const slice = roster.slice(safePage * pageSize, safePage * pageSize + pageSize);
   const onLeave = people.filter((person) => person.status === "leave" || data.requests.some((request) => request.personId === person.id && ["approved", "in_progress"].includes(request.status))).length;
+  const removableSlice = slice.filter((person) => mayRemove && person.id !== user.personId && person.status !== "separated");
+  const validSelected = selectedIds.filter((id) => roster.some((p) => p.id === id && p.id !== user.personId && p.status !== "separated"));
+
+  async function removeMany() {
+    if (!validSelected.length) return;
+    if (!window.confirm(`Remove ${validSelected.length} selected employee${validSelected.length === 1 ? "" : "s"} from the institution?`)) return;
+    setDeleting(true);
+    const result = await deleteEntriesAction("person", validSelected);
+    setDeleting(false);
+    if (!result.ok || !result.snapshot) setError(result.error ?? "Could not remove selected employees.");
+    else {
+      setError("");
+      setData(result.snapshot);
+      setSelectedIds([]);
+    }
+  }
 
   return (
     <div className="console-page">
@@ -103,15 +122,45 @@ export function PeopleScreen() {
         </select>
         <input className="field max-w-md" placeholder="Search employees..." aria-label="Search employees" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} />
       </div>
+      {mayRemove && (
+        <BulkActionBar
+          selectedCount={validSelected.length}
+          totalCount={removableSlice.length}
+          allSelected={removableSlice.length > 0 && removableSlice.every((p) => validSelected.includes(p.id))}
+          onToggleAll={() => {
+            const ids = removableSlice.map((p) => p.id);
+            const allOn = ids.every((id) => validSelected.includes(id));
+            setSelectedIds(allOn ? validSelected.filter((id) => !ids.includes(id)) : [...new Set([...validSelected, ...ids])]);
+          }}
+          onClear={() => setSelectedIds([])}
+          onDelete={() => void removeMany()}
+          deleting={deleting}
+          deleteLabel="Remove selected"
+        />
+      )}
       <section className="panel overflow-auto">
         <table className="data-table">
-          <thead><tr><th>Photo</th><th>Name</th><th>Employee No.</th><th>Department</th><th>Position</th><th>Status</th><th>Actions</th></tr></thead>
+          <thead><tr>{mayRemove && <th style={{ width: 36 }} aria-label="Select" />}<th>Photo</th><th>Name</th><th>Employee No.</th><th>Department</th><th>Position</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
             {slice.map((person) => {
               const unit = data.units.find((item) => item.id === person.unitId);
               const tone = person.status === "active" ? "ok" : person.status === "leave" ? "wait" : person.status === "separated" ? "bad" : "wait";
+              const canPick = mayRemove && person.id !== user.personId && person.status !== "separated";
               return (
                 <tr key={person.id}>
+                  {mayRemove && (
+                    <td>
+                      {canPick && (
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 rounded accent-[var(--primary)]"
+                          checked={validSelected.includes(person.id)}
+                          onChange={() => setSelectedIds((prev) => prev.includes(person.id) ? prev.filter((id) => id !== person.id) : [...prev, person.id])}
+                          aria-label={`Select ${fullName(person)}`}
+                        />
+                      )}
+                    </td>
+                  )}
                   <td><Face name={fullName(person)} src={person.avatarDataUrl} size={32} /></td>
                   <td><button type="button" className="text-link" onClick={() => openProfile(person.id)}>{fullName(person)}</button></td>
                   <td>{person.staffId}</td>

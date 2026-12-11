@@ -10,6 +10,7 @@ import {
   appointPersonAction,
   approveAssessmentAction,
   applyReadinessAction,
+  deleteEntriesAction,
   deleteEntryAction,
   moveNineBoxAction,
   nominateSuccessorAction,
@@ -41,6 +42,7 @@ import { Face, PageHead, Panel } from "@/components/workspace/console";
 import { CycleBar } from "@/components/workspace/suite-screens";
 import { Stage } from "@/components/workspace/stage";
 import { useWorkspace } from "@/components/workspace/state";
+import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import type { CompetencyLevel, CriticalRole, Snapshot } from "@/lib/types";
 
 const BANDS = ["low", "medium", "high"] as const;
@@ -473,12 +475,55 @@ function Develop({ role, edit, onSave }: { role: CriticalRole; edit: boolean; on
           <button className="btn">Add development plan</button>
         </form>
       )}
+      <TransferTaskList role={role} people={people} edit={edit} onSave={onSave} />
+    </div>
+  );
+}
+
+function TransferTaskList({ role, people, edit, onSave }: { role: CriticalRole; people: Snapshot["people"]; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+  const { data, copy } = useWorkspace();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
+  const tasks = data.transfers.filter((task) => task.roleId === role.id);
+  const valid = selected.filter((id) => tasks.some((t) => t.id === id));
+  return (
       <section className="glass p-4">
         <h2 className="font-semibold">Knowledge to hand over</h2>
+        {edit && tasks.length > 0 && (
+          <div className="mt-3">
+            <BulkActionBar
+              selectedCount={valid.length}
+              totalCount={tasks.length}
+              allSelected={valid.length === tasks.length}
+              onToggleAll={() => setSelected(valid.length === tasks.length ? [] : tasks.map((t) => t.id))}
+              onClear={() => setSelected([])}
+              deleting={deleting}
+              onDelete={async () => {
+                if (!window.confirm(`Delete ${valid.length} handover task(s)?`)) return;
+                setDeleting(true);
+                const result = await deleteEntriesAction("transfer", valid);
+                setDeleting(false);
+                setSelected([]);
+                onSave(result);
+              }}
+            />
+          </div>
+        )}
         <ul className="mt-3 space-y-2 text-sm">
-          {data.transfers.filter((task) => task.roleId === role.id).map((task) => (
+          {tasks.map((task) => (
             <li key={task.id} className="flex flex-wrap items-center justify-between gap-2">
-              <span style={{ textDecoration: task.done ? "line-through" : undefined }}>{task.task} · {fullName(data.people.find((person) => person.id === task.personId))}</span>
+              <span className="inline-flex items-center gap-2">
+                {edit && (
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded accent-[var(--primary)]"
+                    checked={valid.includes(task.id)}
+                    onChange={() => setSelected((prev) => prev.includes(task.id) ? prev.filter((id) => id !== task.id) : [...prev, task.id])}
+                    aria-label={`Select task ${task.task}`}
+                  />
+                )}
+                <span style={{ textDecoration: task.done ? "line-through" : undefined }}>{task.task} · {fullName(data.people.find((person) => person.id === task.personId))}</span>
+              </span>
               <span className="flex gap-2">
                 <button className="btn ghost slim" onClick={() => toggleTransferAction(task.id).then(onSave)}>{task.done ? "Reopen" : "Done"}</button>
                 {edit && <button type="button" className="btn ghost slim" onClick={() => deleteEntryAction("transfer", task.id).then(onSave)}>{copy("ui.delete")}</button>}
@@ -499,7 +544,6 @@ function Develop({ role, edit, onSave }: { role: CriticalRole; edit: boolean; on
           </form>
         )}
       </section>
-    </div>
   );
 }
 

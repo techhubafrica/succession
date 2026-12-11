@@ -16,7 +16,9 @@ import { answerAboutTree } from "@/lib/cascade";
 import { closingBalance } from "@/lib/leave-engine";
 import { weightedScore } from "@/lib/performance-engine";
 import { TODAY } from "@/lib/scope";
-import { logoutAction, markNoticesReadAction, savePrefsAction } from "@/lib/actions";
+import { deleteEntryAction, logoutAction, markNoticeReadAction, markNoticesReadAction, savePrefsAction } from "@/lib/actions";
+import { NoticeModal } from "@/components/workspace/bulk-bar";
+import type { Notice } from "@/lib/types";
 import { translate, type Locale } from "@/lib/i18n";
 import { can, type Permission } from "@/lib/permissions";
 import { PLATFORM_LABEL } from "@/lib/suite";
@@ -137,6 +139,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const notesRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
   const [notes, setNotes] = useState(false);
+  const [activeNoticeId, setActiveNoticeId] = useState<string | null>(null);
   const [assist, setAssist] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const { scrollYProgress } = useScroll();
@@ -150,6 +153,7 @@ export function Shell({ children }: { children: ReactNode }) {
     document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
   }, [locale]);
   const mine = data.notices.filter((notice) => notice.userId === user.id);
+  const activeNotice: Notice | undefined = activeNoticeId ? mine.find((n) => n.id === activeNoticeId) : undefined;
   const unread = mine.filter((notice) => !notice.read).length;
   const unreadMail = (data.messages ?? []).filter((message) => message.toUserId === user.id && !message.read).length;
   const people = peopleInScope(data, user);
@@ -379,26 +383,68 @@ export function Shell({ children }: { children: ReactNode }) {
           </button>
           <div className="bar-tools ml-auto flex items-center gap-1">
             <div className="relative" ref={notesRef}>
-              <button className="icon-btn relative grid" aria-label={copy("ui.notices")} onClick={async () => {
-                setNotes((value) => !value);
-                if (unread) {
-                  const result = await markNoticesReadAction();
-                  if (result.snapshot) setData(result.snapshot);
-                }
-              }}>
+              <button
+                type="button"
+                className="icon-btn relative grid"
+                aria-label={copy("ui.notices")}
+                onClick={() => setNotes((value) => !value)}
+              >
                 <Bell size={16} />
                 {unread > 0 && <span className="badge absolute -right-1 -top-1">{unread}</span>}
               </button>
               {notes && (
                 <div className="notice-pop glass pop-in">
+                  <div className="mb-2 flex items-center justify-between gap-2 border-b border-[var(--line)] px-2 pb-2">
+                    <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
+                      Notifications {unread > 0 ? `(${unread})` : ""}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {unread > 0 && (
+                        <button
+                          type="button"
+                          className="text-xs font-semibold text-[var(--primary)] hover:underline"
+                          onClick={async () => {
+                            const result = await markNoticesReadAction();
+                            if (result.snapshot) setData(result.snapshot);
+                          }}
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                      {user.role !== "super_admin" && (
+                        <Link
+                          href="/app/notifications"
+                          className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                          onClick={() => setNotes(false)}
+                        >
+                          View all
+                        </Link>
+                      )}
+                    </div>
+                  </div>
                   {mine.length === 0 && <p className="px-2 py-3 text-sm text-[var(--muted)]">{copy("ui.noticesEmpty")}</p>}
                   {mine.slice(0, 6).map((notice) => (
-                    <Link key={notice.id} href={user.role === "super_admin" ? homeHref : (notice.href ?? "/app/notifications")} className="row-link mb-1 text-sm" onClick={() => setNotes(false)}>
-                      <span>
-                        <span className="block font-semibold">{notice.title}</span>
-                        <span className="mt-1 block text-[var(--muted)]">{notice.body}</span>
+                    <button
+                      key={notice.id}
+                      type="button"
+                      className="row-link mb-1 w-full text-left text-sm"
+                      onClick={async () => {
+                        setNotes(false);
+                        setActiveNoticeId(notice.id);
+                        if (!notice.read) {
+                          const result = await markNoticeReadAction(notice.id, true);
+                          if (result.snapshot) setData(result.snapshot);
+                        }
+                      }}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5 font-semibold">
+                          {!notice.read && <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-[var(--primary)]" />}
+                          <span className="truncate">{notice.title}</span>
+                        </span>
+                        <span className="mt-1 line-clamp-2 block text-xs text-[var(--muted)]">{notice.body}</span>
                       </span>
-                    </Link>
+                    </button>
                   ))}
                 </div>
               )}
@@ -479,6 +525,23 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         )}
       </div>
+      {activeNotice && (
+        <NoticeModal
+          notice={activeNotice}
+          showHref={user.role !== "super_admin"}
+          onClose={() => setActiveNoticeId(null)}
+          onToggleRead={async (read) => {
+            const result = await markNoticeReadAction(activeNotice.id, read);
+            if (result.snapshot) setData(result.snapshot);
+          }}
+          onDelete={async () => {
+            const id = activeNotice.id;
+            setActiveNoticeId(null);
+            const result = await deleteEntryAction("notice", id);
+            if (result.ok && result.snapshot) setData(result.snapshot);
+          }}
+        />
+      )}
       {open && (
         <div className="fixed inset-0 z-50 grid place-items-start bg-black/45 px-4 pt-24 backdrop-blur-sm" onClick={() => setOpen(false)}>
           <div className="glass pop-in mx-auto w-full max-w-lg p-4" onClick={(event) => event.stopPropagation()}>

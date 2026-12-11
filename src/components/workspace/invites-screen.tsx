@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { Check, Copy, Mail, Send } from "lucide-react";
-import { deleteEntryAction, inviteDirectoryAction } from "@/lib/actions";
+import { deleteEntriesAction, deleteEntryAction, inviteDirectoryAction } from "@/lib/actions";
+import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { Face, LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
 import { can } from "@/lib/permissions";
 import { fullName, managedUnitIds, matchesInviteAudience, peopleInScope } from "@/lib/scope";
@@ -56,6 +57,8 @@ export function InvitesScreen() {
   const [copied, setCopied] = useState("");
   const [pending, setPending] = useState(false);
   const [tab, setTab] = useState("directory");
+  const [selectedInvites, setSelectedInvites] = useState<string[]>([]);
+  const [deletingInvites, setDeletingInvites] = useState(false);
 
   const selectedIds = useMemo(() => (unitId ? treeIds(data.units, unitId) : null), [data.units, unitId]);
   const pool = scope.filter((person) => {
@@ -173,8 +176,34 @@ export function InvitesScreen() {
       )}
       {tab === "links" && (
         <Panel title={copy("app.invites")}>
+          <BulkActionBar
+            selectedCount={selectedInvites.filter((id) => visibleInvites.some((i) => i.id === id)).length}
+            totalCount={visibleInvites.length}
+            allSelected={visibleInvites.length > 0 && selectedInvites.filter((id) => visibleInvites.some((i) => i.id === id)).length === visibleInvites.length}
+            onToggleAll={() => {
+              const ids = visibleInvites.map((i) => i.id);
+              setSelectedInvites(selectedInvites.length === ids.length ? [] : ids);
+            }}
+            onClear={() => setSelectedInvites([])}
+            deleting={deletingInvites}
+            onDelete={async () => {
+              const valid = selectedInvites.filter((id) => visibleInvites.some((i) => i.id === id));
+              if (!valid.length || !window.confirm(`Delete ${valid.length} invitation(s)?`)) return;
+              setDeletingInvites(true);
+              const result = await deleteEntriesAction("invite", valid);
+              setDeletingInvites(false);
+              if (result.ok && result.snapshot) { setData(result.snapshot); setSelectedInvites([]); }
+            }}
+          />
           {visibleInvites.map((invite) => (
             <article key={invite.id} className="approval-card">
+              <input
+                type="checkbox"
+                className="h-4 w-4 rounded accent-[var(--primary)]"
+                checked={selectedInvites.includes(invite.id)}
+                onChange={() => setSelectedInvites((prev) => prev.includes(invite.id) ? prev.filter((id) => id !== invite.id) : [...prev, invite.id])}
+                aria-label={`Select invite for ${invite.email}`}
+              />
               <div>
                 <p className="font-semibold">{invite.email}</p>
                 <p className="mt-1 text-sm text-[var(--muted)]">{invite.role.replaceAll("_", " ")} · {invite.status}</p>

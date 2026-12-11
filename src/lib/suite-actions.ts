@@ -1,6 +1,7 @@
 "use server";
 
 import { appendAudit, updateStore } from "./store";
+import { checkDbHealth, type DbHealth } from "./db";
 import { getSession } from "./session";
 import { can } from "./permissions";
 import { canApprovePlan, canEditSuite, canReviewPlan, defaultNoticePref, redactForPlatform } from "./suite";
@@ -365,17 +366,31 @@ export async function setHatsAction(userId: string, hats: OrgHat[]) {
   }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
-export async function transferPersonAction(personId: string, unitId: string, title: string) {
+export async function transferPersonAction(personId: string, unitId: string, title: string, supervisorId?: string) {
   const session = await gate();
   return updateStore((draft) => {
     if (!can(session.role, "people.edit")) throw new Error("Transfers are an HR action.");
-    const person = draft.people.find((item) => item.id === personId);
-    const unit = draft.units.find((item) => item.id === unitId);
-    if (!person || !unit) throw new Error("Choose a person and a unit.");
+    const person = draft.people.find((item) => item.id === personId && item.status !== "separated");
+    const unit = draft.units.find((item) => item.id === unitId && !item.archived);
+    if (!person || !unit) throw new Error("Choose an active person and an active unit.");
     const previous = person.title;
-    person.history = [...(person.history ?? []), { title: previous, unit: draft.units.find((item) => item.id === person.unitId)?.name ?? person.unitId, from: person.hiredOn, to: new Date().toISOString().slice(0, 10) }];
+    const oldUnitId = person.unitId;
+    person.history = [...(person.history ?? []), { title: previous, unit: draft.units.find((item) => item.id === oldUnitId)?.name ?? oldUnitId, from: person.hiredOn, to: new Date().toISOString().slice(0, 10) }];
     person.unitId = unitId;
     if (title.trim()) person.title = title.trim();
+    if (supervisorId !== undefined) {
+      if (supervisorId === "") {
+        person.supervisorId = undefined;
+      } else if (supervisorId !== person.id && draft.people.some((p) => p.id === supervisorId && p.status !== "separated")) {
+        person.supervisorId = supervisorId;
+      }
+    } else if (unit.headId && unit.headId !== person.id) {
+      person.supervisorId = unit.headId;
+    }
+    if (oldUnitId !== unitId) {
+      const oldUnit = draft.units.find((u) => u.id === oldUnitId);
+      if (oldUnit?.headId === person.id) oldUnit.headId = undefined;
+    }
     draft.promotions.unshift({
       id: `pr-${Date.now()}`,
       personId,
@@ -593,5 +608,60 @@ export async function platformUnitAction(input: {
     });
     appendAudit(draft, { actor: session.displayName, action: "PLATFORM_UNIT_ADDED", entity: org.id, after: `${name} · ${kind}` });
   }).then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function platformDeleteTicketsAction(ids: string[]) {
+  const session = await gate();
+  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  if (!uniqueIds.length) return { ok: false as const, error: "Select at least one support case." };
+  return updateStore((draft) => {
+    const power = platformActor(draft, session.id);
+    if (power === "platform_auditor" || power === "subscription_admin") throw new Error("You cannot delete support cases.");
+    draft.tickets = draft.tickets.filter((t) => !uniqueIds.includes(t.id));
+    appendAudit(draft, { actor: session.displayName, action: "PLATFORM_TICKET", entity: "support", after: `Deleted ${uniqueIds.length} case(s)` });
+  }).then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function platformDeleteNoticesAction(ids: string[]) {
+  const session = await gate();
+  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  if (!uniqueIds.length) return { ok: false as const, error: "Select at least one notice." };
+  return updateStore((draft) => {
+    platformActor(draft, session.id);
+    draft.notices = draft.notices.filter((n) => !uniqueIds.includes(n.id));
+    appendAudit(draft, { actor: session.displayName, action: "PLATFORM_NOTICE", entity: "platform", after: `Deleted ${uniqueIds.length} notice(s)` });
+  }).then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function platformDeleteUnitsAction(orgId: string, unitIds: string[]) {
+  const session = await gate();
+  const uniqueIds = [...new Set(unitIds.filter(Boolean))];
+  if (!uniqueIds.length) return { ok: false as const, error: "Select at least one unit." };
+  return updateStore((draft) => {
+    const power = platformActor(draft, session.id);
+    if (power === "platform_auditor" || power === "support") throw new Error("You cannot modify organisation structure.");
+    const org = draft.platformOrgs.find((row) => row.id === orgId);
+    if (!org) throw new Error("Organisation not found.");
+    const toRemove = new Set(uniqueIds);
+    for (const id of uniqueIds) {
+      const unit = (org.units ?? []).find((u) => u.id === id);
+      if (!unit) continue;
+      if (!unit.parentId) throw new Error("The root organisation unit cannot be deleted.");
+      // Re-parent any surviving child units to this unit's parent
+      for (const u of org.units ?? []) {
+        if (u.parentId === unit.id && !toRemove.has(u.id)) u.parentId = unit.parentId;
+      }
+      for (const m of org.members ?? []) {
+        if (m.unitId === unit.id && unit.parentId) m.unitId = unit.parentId;
+      }
+    }
+    org.units = (org.units ?? []).filter((u) => !toRemove.has(u.id));
+    appendAudit(draft, { actor: session.displayName, action: "PLATFORM_UNIT_REMOVED", entity: org.id, after: `Removed ${uniqueIds.length} unit(s)` });
+  }).then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function getDbHealthAction(): Promise<DbHealth> {
+  await gate();
+  return checkDbHealth();
 }
 
