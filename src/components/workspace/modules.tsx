@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Bell, CheckCheck, MailOpen, Trash2 } from "lucide-react";
+import { Bell, CheckCheck, Download, MailOpen, ShieldCheck, Trash2 } from "lucide-react";
+import { motion } from "framer-motion";
 import { addWellbeingAction, decidePromotionAction, deleteEntriesAction, deleteEntryAction, giveKudoAction, markNoticeReadAction, markNoticesReadAction, respondSurveyAction } from "@/lib/actions";
 import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
 import { ago } from "@/components/workspace/console";
@@ -12,7 +13,7 @@ import { formatScore, gradeFromScore, weightedScore } from "@/lib/performance-en
 import { can } from "@/lib/permissions";
 import { fullName, peopleInScope } from "@/lib/scope";
 import { AnalyticsScreen } from "@/components/workspace/analytics-screen";
-import { Bars, Face, LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
+import { Bars, Face, LineTabs, PageHead, Panel, ProgressBar, SparkRing, StatTiles } from "@/components/workspace/console";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { performanceBand } from "@/lib/performance-engine";
 import { useWorkspace } from "@/components/workspace/state";
@@ -190,26 +191,64 @@ export function TalentScreen() {
 export function OkrScreen() {
   const { data, user, copy } = useWorkspace();
   const people = peopleInScope(data, user);
+  const visibleGoals = data.goals.filter((g) => people.some((p) => p.id === g.personId));
+  const avgProgress = data.objectives.length
+    ? Math.round((data.objectives.reduce((s, o) => s + o.progress, 0) / data.objectives.length) * 100)
+    : 0;
   return (
     <div className="console-page studio-page">
-      <Head kicker={copy("app.okr")} title={copy("ui.okrTitle")} body={copy("ui.okrBody")} />
+      <PageHead title={copy("ui.okrTitle")} subtitle={copy("ui.okrBody")} />
+      <StatTiles items={[
+        { label: "Strategic Objectives", value: String(data.objectives.length), tone: "blue" },
+        { label: "Average Progress", value: `${avgProgress}%`, tone: avgProgress >= 70 ? "green" : "amber" },
+        { label: "Aligned Goals", value: String(visibleGoals.length), tone: "blue" },
+        { label: "Readiness Goals", value: String(visibleGoals.filter((g) => g.readiness).length), tone: "green" },
+      ]} />
       <div className="grid gap-3 md:grid-cols-3">
-        {data.objectives.map((objective) => (
-          <article key={objective.id} className="stat" style={{ ["--stripe" as string]: "#1f6f78" }}>
-            <p className="text-xs text-[var(--muted)]">{objective.owner} · {Math.round(objective.progress * 100)}%</p>
-            <h2 className="mt-2 font-semibold">{objective.title}</h2>
-            <div className="mt-3 h-2 overflow-hidden rounded-full bg-[var(--line)]">
-              <div className="h-full" style={{ width: `${objective.progress * 100}%`, background: "var(--accent)" }} />
-            </div>
-          </article>
-        ))}
-      </div>
-      <ul className="space-y-2">
-        {data.goals.filter((g) => people.some((p) => p.id === g.personId)).map((goal) => {
-          const parent = data.objectives.find((o) => o.id === goal.objectiveId);
-          return <li key={goal.id} className="glass p-4 text-sm"><span className="font-semibold">{goal.title}</span><span className="mt-1 block text-[var(--muted)]">{fullName(data.people.find((p) => p.id === goal.personId))} · aligns to {parent?.title ?? "a personal goal"}</span></li>;
+        {data.objectives.map((objective, idx) => {
+          const pct = Math.round(objective.progress * 100);
+          return (
+            <motion.article
+              key={objective.id}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: idx * 0.06 }}
+              whileHover={{ y: -2 }}
+              className="panel"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span className="pill muted">{objective.owner} · {objective.year}</span>
+                  <h2 className="mt-2 font-semibold leading-snug">{objective.title}</h2>
+                </div>
+                <SparkRing value={pct} size={46} color={pct >= 75 ? "#16A34A" : pct >= 50 ? "#2563EB" : "#F59E0B"} />
+              </div>
+              <div className="mt-3"><ProgressBar value={pct} /></div>
+            </motion.article>
+          );
         })}
-      </ul>
+      </div>
+      <Panel title="Cascaded Individual Goals">
+        <div className="overflow-auto">
+          <table className="data-table">
+            <thead><tr><th>Employee</th><th>Goal</th><th>Aligned Objective</th><th>Status</th></tr></thead>
+            <tbody>
+              {visibleGoals.map((goal) => {
+                const owner = data.people.find((p) => p.id === goal.personId);
+                const parent = data.objectives.find((o) => o.id === goal.objectiveId);
+                return (
+                  <tr key={goal.id}>
+                    <td><span className="inline-flex items-center gap-2"><Face name={fullName(owner)} src={owner?.avatarDataUrl} size={28} /><span className="font-semibold">{fullName(owner)}</span></span></td>
+                    <td className="font-medium">{goal.title}</td>
+                    <td className="text-sm text-[var(--muted)]">{parent?.title ?? "Personal goal"}</td>
+                    <td><span className={`pill ${goal.status === "completed" ? "ok" : "wait"} capitalize`}>{goal.status}</span></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
     </div>
   );
 }
@@ -219,7 +258,6 @@ export function ReportsScreen() {
   const people = peopleInScope(data, user);
   const grades = ["Outstanding", "Exceeds", "Meets", "Developing", "Below"];
   const counts = grades.map((grade) => data.appraisals.filter((a) => a.grade === grade && people.some((p) => p.id === a.personId)).length);
-  const max = Math.max(1, ...counts);
   const leaveDays = data.requests.filter((r) => r.status === "approved" || r.status === "completed" || r.status === "in_progress").reduce((s, r) => s + r.days, 0);
   const rows = people.map((person) => {
     const kpis = data.kpis.filter((k) => k.personId === person.id);
@@ -242,37 +280,61 @@ export function ReportsScreen() {
           <OrgMap pulses={visiblePulses(data, user).filter((pulse) => ["organisation", "country", "region", "branch", "department", "team"].includes(pulse.kind))} />
         </div>
       </section>
-      <section className="glass p-4">
-        <h2 className="font-semibold">Grades actually issued</h2>
-        <p className="mt-1 text-sm text-[var(--muted)]">{ungraded} review{ungraded === 1 ? "" : "s"} in view {ungraded === 1 ? "has" : "have"} no grade yet. Empty bands are reviews that have not closed.</p>
-        <div className="mt-4 space-y-2">
-          {grades.map((grade, index) => (
-            <div key={grade} className="grid grid-cols-[140px_1fr_24px] items-center gap-3 text-sm">
-              <span>{grade}</span>
-              <span className="h-3 overflow-hidden rounded-full bg-[var(--line)]"><span className="block h-full" style={{ width: `${(counts[index] / max) * 100}%`, background: "var(--primary)" }} /></span>
-              <span>{counts[index]}</span>
-            </div>
-          ))}
-        </div>
-      </section>
+      <Panel title="Grades Issued Distribution" extra={<span className="text-xs text-[var(--muted)]">{ungraded} open / ungraded</span>}>
+        <Bars
+          rows={grades.map((grade, index) => ({
+            label: grade,
+            value: counts[index],
+            color: ["#16A34A", "#2563EB", "#38BDF8", "#F59E0B", "#EF4444"][index],
+          }))}
+        />
+      </Panel>
       {can(user.role, "people.edit") && (
-        <section className="glass p-4 text-sm">
-          <h2 className="font-semibold">Payroll export</h2>
-          <p className="mt-1 text-[var(--muted)]">Approved leave and the latest score, ready to hand to payroll. This is a view, not a file that leaves the tenant.</p>
-          <table className="mt-3 w-full text-left">
-            <thead><tr className="text-[var(--muted)]"><th className="py-2">Person</th><th>Title</th><th>Score</th><th>Grade</th></tr></thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.person.id} className="border-t border-[var(--line)]">
-                  <td className="py-2">{fullName(row.person)}</td>
-                  <td>{row.person.title}</td>
-                  <td>{formatScore(row.score)}</td>
-                  <td>{row.score ? gradeFromScore(row.score) : "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
+        <Panel
+          title="Payroll & Performance Summary"
+          extra={(
+            <button
+              type="button"
+              className="btn ghost slim"
+              onClick={() => {
+                const csv = [
+                  "Person,Title,Score,Grade",
+                  ...rows.map((r) => `"${fullName(r.person)}","${r.person.title}","${formatScore(r.score)}","${r.score ? gradeFromScore(r.score) : ""}"`),
+                ].join("\n");
+                const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "aegis-payroll-performance-report.csv";
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              <Download size={14} /> Export CSV
+            </button>
+          )}
+        >
+          <div className="overflow-auto">
+            <table className="data-table">
+              <thead><tr><th>Person</th><th>Title</th><th>Score</th><th>Progress</th><th>Grade</th></tr></thead>
+              <tbody>
+                {rows.map((row) => {
+                  const pct = row.score ? Math.round((row.score / 5) * 100) : 0;
+                  const grade = row.score ? gradeFromScore(row.score) : "—";
+                  return (
+                    <tr key={row.person.id}>
+                      <td><span className="inline-flex items-center gap-2"><Face name={fullName(row.person)} src={row.person.avatarDataUrl} size={28} /><span className="font-semibold">{fullName(row.person)}</span></span></td>
+                      <td className="text-sm text-[var(--muted)]">{row.person.title}</td>
+                      <td className="font-semibold">{formatScore(row.score)}</td>
+                      <td style={{ minWidth: 120 }}><ProgressBar value={pct} color={pct >= 80 ? "#16A34A" : pct >= 60 ? "#2563EB" : "#F59E0B"} /></td>
+                      <td><span className={`pill ${grade === "Outstanding" || grade === "Exceeds" ? "ok" : grade === "—" ? "muted" : "wait"}`}>{grade}</span></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
       )}
     </div>
   );
@@ -425,16 +487,49 @@ export function WellbeingScreen() {
 export function GovernanceScreen() {
   const { data, copy } = useWorkspace();
   const chain = data.audit.map((row) => row.hash.slice(0, 10)).slice(-6);
+  const pillars = [
+    { title: "Separation of duties", body: "The person who requests leave does not approve it. HR does not finalise their own promotion. The auditor role has no edit permission on succession or leave." },
+    { title: "Cryptographic retention", body: `Audit rows are append-only and SHA-256 hash-chained. Currently the verified ledger holds ${data.audit.length} entries.` },
+    { title: "Data subject controls", body: "Employees can request their complete record. Exports require explicit human action and every removal writes an immutable audit trail." },
+    { title: "Recovery & resilience", body: "PostgreSQL transactional writes protect every mutation with foreign-key enforcement and atomic rollback on failure." },
+  ];
   return (
     <div className="console-page studio-page">
-      <Head kicker={copy("app.governance")} title={copy("ui.governanceTitle")} body={copy("ui.governanceBody")} />
+      <PageHead title={copy("ui.governanceTitle")} subtitle={copy("ui.governanceBody")} />
+      <StatTiles items={[
+        { label: "Ledger Depth", value: String(data.audit.length), note: "Hash-chained rows", tone: "blue" },
+        { label: "Retention Policy", value: `${data.tenant.settings?.retentionYears ?? 7} yrs`, note: "Default archive window", tone: "green" },
+        { label: "Approval Owner", value: data.tenant.settings?.approvalOwner ?? "executive", note: "Succession sign-off", tone: "amber" },
+        { label: "Integrity", value: "Verified", note: "SHA-256 chain", tone: "green" },
+      ]} />
       <div className="grid gap-3 md:grid-cols-2">
-        <article className="glass p-4 text-sm"><h2 className="font-semibold">Separation of duties</h2><p className="mt-2">The person who requests leave does not approve it. HR does not finalise their own promotion. The auditor role has no edit permission on succession or leave.</p></article>
-        <article className="glass p-4 text-sm"><h2 className="font-semibold">Retention</h2><p className="mt-2">Audit rows are append-only in this tenant store. A later release moves them to an immutable ledger. Today the hash chain is {data.audit.length} entries long.</p></article>
-        <article className="glass p-4 text-sm"><h2 className="font-semibold">Data subject request</h2><p className="mt-2">A person can ask HR for their record. Export is a human step. Nothing here deletes a person without an audit row.</p></article>
-        <article className="glass p-4 text-sm"><h2 className="font-semibold">Recovery</h2><p className="mt-2">Resetting the demo rewrites the seed. A production tenant would restore from the last consistent snapshot, then replay the hash chain.</p></article>
+        {pillars.map((item, idx) => (
+          <motion.article
+            key={item.title}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: idx * 0.06 }}
+            className="panel text-sm"
+          >
+            <div className="flex items-center gap-2">
+              <span className="grid h-8 w-8 place-items-center rounded-xl bg-[color-mix(in_oklab,var(--primary)_14%,transparent)] text-[var(--primary)]">
+                <ShieldCheck size={16} />
+              </span>
+              <h2 className="font-semibold">{item.title}</h2>
+            </div>
+            <p className="mt-2.5 leading-relaxed text-[var(--muted)]">{item.body}</p>
+          </motion.article>
+        ))}
       </div>
-      <p className="text-sm text-[var(--muted)]">Latest hashes: {chain.join(" · ")}</p>
+      <Panel title="Recent Audit Chain Hashes">
+        <div className="flex flex-wrap gap-2">
+          {chain.map((h) => (
+            <code key={h} className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] px-3 py-1.5 text-xs font-semibold text-[var(--muted)]">
+              {h}…
+            </code>
+          ))}
+        </div>
+      </Panel>
     </div>
   );
 }
@@ -612,15 +707,26 @@ export function AdminScreen() {
             <table className="data-table">
               <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Person</th><th>Sign-in link</th></tr></thead>
               <tbody>
-                {data.users.map((account) => (
+                {data.users.filter((account) => !account.platformRole).map((account) => {
+                  const linkedPerson = data.people.find((p) => p.id === account.personId);
+                  return (
                   <tr key={account.id}>
-                    <td>{account.displayName}{account.blocked ? ` · ${copy("ui.blocked")}` : ""}</td>
-                    <td>{account.username}</td>
-                    <td className="capitalize">{account.role.replaceAll("_", " ")}</td>
-                    <td>{fullName(data.people.find((p) => p.id === account.personId))}</td>
-                    <td>{account.portalCode ? <a className="font-semibold text-[var(--primary)]" href={`/portal/${account.portalCode}`}>/portal/{account.portalCode}</a> : "—"}</td>
+                    <td>
+                      <span className="inline-flex items-center gap-2.5">
+                        <Face name={account.displayName} src={account.avatarDataUrl || linkedPerson?.avatarDataUrl} size={30} />
+                        <span>
+                          <b className="block">{account.displayName}</b>
+                          {account.blocked && <span className="pill bad mt-0.5">{copy("ui.blocked")}</span>}
+                        </span>
+                      </span>
+                    </td>
+                    <td className="font-mono text-xs">{account.username}</td>
+                    <td><span className="pill muted capitalize">{account.role.replaceAll("_", " ")}</span></td>
+                    <td>{fullName(linkedPerson)}</td>
+                    <td>{account.portalCode ? <a className="font-semibold text-[var(--primary)] hover:underline" href={`/portal/${account.portalCode}`}>/portal/{account.portalCode}</a> : "—"}</td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

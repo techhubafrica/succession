@@ -130,13 +130,18 @@ export function Modal({ title, onClose, children, wide = false }: { title: strin
 
 export function PageHead({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
   return (
-    <header className="page-head">
+    <motion.header
+      className="page-head"
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.28, ease: "easeOut" }}
+    >
       <div className="min-w-0">
         <h1>{title}</h1>
         {subtitle && <p>{subtitle}</p>}
       </div>
       {actions && <div className="page-head-actions">{actions}</div>}
-    </header>
+    </motion.header>
   );
 }
 
@@ -167,7 +172,12 @@ export function StatTiles({ items }: { items: { label: string; value: string; no
 
 export function Panel({ title, extra, children, className = "" }: { title?: string; extra?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`panel ${className}`}>
+    <motion.section
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.3, ease: "easeOut" }}
+      className={`panel ${className}`}
+    >
       {(title || extra) && (
         <header className="panel-head">
           {title && <h2>{title}</h2>}
@@ -175,19 +185,104 @@ export function Panel({ title, extra, children, className = "" }: { title?: stri
         </header>
       )}
       {children}
-    </section>
+    </motion.section>
   );
 }
 
 export function LineTabs({ tabs, value, onChange }: { tabs: { id: string; label: string }[]; value: string; onChange: (id: string) => void }) {
+  const groupId = useId();
   return (
     <div className="line-tabs" role="tablist">
-      {tabs.map((tab) => (
-        <button key={tab.id} type="button" role="tab" aria-selected={value === tab.id} className={value === tab.id ? "on" : ""} onClick={() => onChange(tab.id)}>
-          {tab.label}
-        </button>
-      ))}
+      {tabs.map((tab) => {
+        const active = value === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            className={active ? "on has-pill" : "has-pill"}
+            onClick={() => onChange(tab.id)}
+          >
+            {active && (
+              <motion.span
+                layoutId={`tab-pill-${groupId}`}
+                className="line-tab-pill"
+                transition={{ type: "spring", stiffness: 420, damping: 32 }}
+              />
+            )}
+            {tab.label}
+          </button>
+        );
+      })}
     </div>
+  );
+}
+
+export function SparkRing({
+  value,
+  size = 44,
+  color = "#2563EB",
+  label,
+}: {
+  value: number;
+  size?: number;
+  color?: string;
+  label?: string;
+}) {
+  const clamped = Math.max(0, Math.min(100, Math.round(value)));
+  const r = (size - 8) / 2;
+  const c = 2 * Math.PI * r;
+  const offset = c - (clamped / 100) * c;
+  return (
+    <span className="inline-flex items-center gap-2" title={label ? `${label}: ${clamped}%` : `${clamped}%`}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="color-mix(in oklab, var(--line) 90%, transparent)" strokeWidth="4.5" />
+        <motion.circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth="4.5"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          initial={{ strokeDashoffset: c }}
+          animate={{ strokeDashoffset: offset }}
+          transition={{ duration: 0.65, ease: "easeOut" }}
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+        />
+        <text x={size / 2} y={size / 2 + 3.5} textAnchor="middle" fontSize={size * 0.25} fontWeight="700" fill="currentColor">
+          {clamped}%
+        </text>
+      </svg>
+    </span>
+  );
+}
+
+export function ProgressBar({
+  value,
+  color,
+  height = 7,
+}: {
+  value: number;
+  color?: string;
+  height?: number;
+}) {
+  const clamped = Math.max(0, Math.min(100, Math.round(value)));
+  return (
+    <span
+      className="block w-full overflow-hidden rounded-full"
+      style={{ height, background: "color-mix(in oklab, var(--line) 85%, transparent)" }}
+    >
+      <motion.span
+        className="block h-full rounded-full"
+        initial={{ width: "0%" }}
+        animate={{ width: `${clamped}%` }}
+        transition={{ duration: 0.6, ease: "easeOut" }}
+        style={{ background: color ?? "linear-gradient(90deg, #2563EB, #38BDF8)" }}
+      />
+    </span>
   );
 }
 

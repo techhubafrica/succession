@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, type CSSProperties, type ReactNode } from "react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
+import { motion } from "framer-motion";
 import type { Pulse } from "@/lib/cascade";
 import { formatScore } from "@/lib/performance-engine";
 
@@ -8,11 +9,18 @@ export function Metrics({ items }: { items: { label: string; value: string; note
   return (
     <div className="metric-grid">
       {items.map((item, index) => (
-        <article key={item.label} className={`metric ${item.tone}`} style={{ animationDelay: `${index * 70}ms` }}>
+        <motion.article
+          key={item.label}
+          className={`metric ${item.tone}`}
+          initial={{ opacity: 0, y: 14, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.32, delay: index * 0.055, ease: "easeOut" }}
+          whileHover={{ y: -3, transition: { duration: 0.18 } }}
+        >
           <p className="metric-label">{item.label}</p>
           <p className="metric-value">{item.value}</p>
           {item.note && <p className="metric-note">{item.note}</p>}
-        </article>
+        </motion.article>
       ))}
     </div>
   );
@@ -127,36 +135,72 @@ export function OrgMap({ pulses }: { pulses: Pulse[] }) {
 
 export function Trend({ label, points }: { label: string; points: { name: string; value: number }[] }) {
   const gradientId = `trend-${useId().replace(/:/g, "")}`;
+  const [hovered, setHovered] = useState<string | null>(null);
   const width = 640;
   const height = 168;
   const usable = points.length ? points : [{ name: "None", value: 0 }];
   const max = Math.max(1, ...usable.map((point) => point.value));
   const coords = usable.map((point, index) => {
-    const x = usable.length === 1 ? width / 2 : (index / (usable.length - 1)) * width;
-    const y = height - 18 - (point.value / max) * (height - 40);
+    const x = usable.length === 1 ? width / 2 : 16 + (index / (usable.length - 1)) * (width - 32);
+    const y = height - 22 - (point.value / max) * (height - 46);
     return { ...point, x, y };
   });
   const line = coords.map((point, index) => `${index === 0 ? "M" : "L"}${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ");
-  const area = `${line} L${coords[coords.length - 1].x.toFixed(1)},${height} L${coords[0].x.toFixed(1)},${height} Z`;
+  const area = `${line} L${coords[coords.length - 1].x.toFixed(1)},${height - 10} L${coords[0].x.toFixed(1)},${height - 10} Z`;
+  const active = hovered ? coords.find((p) => p.name === hovered) : undefined;
   return (
-    <article className="glass trend-card">
-      <p className="kicker">{label}</p>
+    <motion.article
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35 }}
+      className="panel trend-card"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="kicker">{label}</p>
+        {active ? (
+          <span className="pill ok">{active.name}: {active.value}%</span>
+        ) : (
+          <span className="text-xs text-[var(--muted)]">Hover points to inspect</span>
+        )}
+      </div>
       <svg viewBox={`0 0 ${width} ${height}`} className="trend-svg" role="img" aria-label={label}>
         <defs>
           <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.42" />
-            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
+            <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.34" />
+            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.01" />
           </linearGradient>
         </defs>
+        {[0.25, 0.5, 0.75].map((ratio) => {
+          const gy = height - 22 - ratio * (height - 46);
+          return <line key={ratio} x1="12" x2={width - 12} y1={gy} y2={gy} stroke="var(--line)" strokeDasharray="4 4" strokeWidth="1" />;
+        })}
         <path d={area} fill={`url(#${gradientId})`} />
         <path d={line} fill="none" stroke="var(--primary)" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" className="trend-line" />
-        {coords.map((point) => (
-          <circle key={point.name} cx={point.x} cy={point.y} r="4.5" fill="var(--surface)" stroke="var(--primary)" strokeWidth="2" />
-        ))}
+        {coords.map((point) => {
+          const isHot = hovered === point.name;
+          return (
+            <g
+              key={point.name}
+              style={{ cursor: "pointer" }}
+              onMouseEnter={() => setHovered(point.name)}
+              onMouseLeave={() => setHovered(null)}
+            >
+              {isHot && <circle cx={point.x} cy={point.y} r="11" fill="var(--primary)" opacity="0.16" />}
+              <circle cx={point.x} cy={point.y} r={isHot ? "6" : "4.5"} fill="var(--surface)" stroke="var(--primary)" strokeWidth="2.5" />
+            </g>
+          );
+        })}
       </svg>
       <div className="trend-labels">
-        {usable.map((point) => <span key={point.name}>{point.name}</span>)}
+        {usable.map((point) => (
+          <span
+            key={point.name}
+            style={{ fontWeight: hovered === point.name ? 700 : undefined, color: hovered === point.name ? "var(--primary)" : undefined }}
+          >
+            {point.name}
+          </span>
+        ))}
       </div>
-    </article>
+    </motion.article>
   );
 }

@@ -28,7 +28,8 @@ import { fullName, peopleInScope } from "@/lib/scope";
 import { rolesInScope } from "@/lib/cascade";
 import { HAT_LABEL, canApprovePlan, canEditSuite, canReviewPlan, competencyGaps, defaultNoticePref, hatsFor, successionConflicts } from "@/lib/suite";
 import { successionHealth } from "@/lib/succession-engine";
-import { Bars, Donut, Face, HBars, LineTabs, Modal, ORG_COVER, ORG_MARK, PageHead, Panel, StatTiles } from "@/components/workspace/console";
+import { motion } from "framer-motion";
+import { Bars, Donut, Face, HBars, LineTabs, Modal, ORG_COVER, ORG_MARK, PageHead, Panel, ProgressBar, SparkRing, StatTiles } from "@/components/workspace/console";
 import { useWorkspace } from "@/components/workspace/state";
 import type { OrgHat, OrgSettings, Snapshot } from "@/lib/types";
 
@@ -288,16 +289,36 @@ export function PositionsScreen() {
       <div className="suite-split">
         <div className="suite-card overflow-auto">
           <table className="data-table">
-            <thead><tr><th>Position</th><th>Department</th><th>Criticality</th><th>Successors</th><th>Status</th></tr></thead>
+            <thead><tr><th>Position</th><th>Holder</th><th>Department</th><th>Risk Score</th><th>Bench</th><th>Status</th></tr></thead>
             <tbody>
               {filtered.map((role) => {
                 const safe = role.successors.some((row) => row.readiness === "ready_now");
+                const holder = data.people.find((p) => p.id === role.holderId);
+                const riskPct = Math.round(((role.impact * role.vacancy) / 25) * 100);
                 return (
-                  <tr key={role.id} className={selected?.id === role.id ? "is-on" : ""} onClick={() => setOpen(role.id)}>
-                    <td>{role.title}</td>
+                  <tr key={role.id} className={selected?.id === role.id ? "is-on is-click" : "is-click"} onClick={() => setOpen(role.id)}>
+                    <td>
+                      <div className="font-semibold">{role.title}</div>
+                      <span className="text-xs capitalize text-[var(--muted)]">{role.criticality ?? "operational"}</span>
+                    </td>
+                    <td>
+                      {holder ? (
+                        <span className="inline-flex items-center gap-2">
+                          <Face name={fullName(holder)} src={holder.avatarDataUrl} size={26} />
+                          <span className="text-sm">{fullName(holder)}</span>
+                        </span>
+                      ) : (
+                        <span className="pill wait">Vacant</span>
+                      )}
+                    </td>
                     <td>{data.units.find((unit) => unit.id === role.unitId)?.name ?? "—"}</td>
-                    <td><span className={`pill ${role.impact >= 4 ? "bad" : ""}`}>{role.criticality ?? "operational"}</span></td>
-                    <td>{role.successors.length}</td>
+                    <td style={{ minWidth: 110 }}>
+                      <div className="flex items-center gap-2">
+                        <ProgressBar value={riskPct} color={riskPct >= 60 ? "#EF4444" : riskPct >= 36 ? "#F59E0B" : "#10B981"} height={6} />
+                        <span className="text-xs font-semibold">{role.impact * role.vacancy}/25</span>
+                      </div>
+                    </td>
+                    <td><span className="font-semibold">{role.successors.length}</span></td>
                     <td><span className={`pill ${safe ? "ok" : "bad"}`}>{safe ? "Covered" : "At Risk"}</span></td>
                   </tr>
                 );
@@ -306,18 +327,51 @@ export function PositionsScreen() {
           </table>
         </div>
         {selected && (
-          <article className="suite-card">
-            <h2 className="text-xl font-semibold">{selected.title}</h2>
-            <p className="mt-2 text-sm">{selected.description}</p>
-            <p className="mt-2 text-sm text-[var(--muted)]">{data.units.find((unit) => unit.id === selected.unitId)?.name} · {data.grades.find((grade) => grade.id === selected.gradeId)?.name ?? "No grade"} · {data.families.find((family) => family.id === selected.familyId)?.name ?? "No family"}</p>
-            <h3 className="mt-4 text-sm font-semibold">Responsibilities</h3>
-            <ul className="mt-2 list-disc pl-5 text-sm">{(selected.responsibilities ?? []).map((item) => <li key={item}>{item}</li>)}</ul>
-            <h3 className="mt-4 text-sm font-semibold">Requirements</h3>
-            <ul className="mt-2 space-y-1 text-sm">{(selected.requirements ?? []).map((item) => <li key={item.key}>{item.label} · {item.required}</li>)}{(selected.requirements ?? []).length === 0 && <li className="text-[var(--muted)]">No requirements yet. Add them on the succession desk.</li>}</ul>
-            <p className="mt-3 text-sm"><span className="font-semibold">Replacement. </span>{selected.replacement || "Not recorded."}</p>
-            <h3 className="mt-4 text-sm font-semibold">Succession history</h3>
-            <ul className="mt-2 space-y-1 text-sm">{(selected.successionHistory ?? []).map((item) => <li key={item.at + item.event}>{item.at} · {item.event}</li>)}</ul>
-          </article>
+          <motion.article
+            key={selected.id}
+            initial={{ opacity: 0, x: 8 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.25 }}
+            className="suite-card space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className={`pill ${selected.impact >= 4 ? "bad" : "ok"}`}>{selected.criticality ?? "operational"}</span>
+                <h2 className="mt-2 text-xl font-semibold">{selected.title}</h2>
+                <p className="mt-1 text-xs text-[var(--muted)]">{data.units.find((unit) => unit.id === selected.unitId)?.name} · {data.grades.find((grade) => grade.id === selected.gradeId)?.name ?? "No grade"} · {data.families.find((family) => family.id === selected.familyId)?.name ?? "No family"}</p>
+              </div>
+              <SparkRing
+                value={Math.round(((selected.impact * selected.vacancy) / 25) * 100)}
+                size={52}
+                color={selected.impact * selected.vacancy >= 15 ? "#EF4444" : "#F59E0B"}
+                label="Risk index"
+              />
+            </div>
+            {selected.description && <p className="text-sm leading-relaxed text-[var(--muted)]">{selected.description}</p>}
+            <div className="grid grid-cols-3 gap-2 text-center text-xs">
+              <div className="rounded-xl border border-[var(--line)] p-2.5"><span className="block text-[var(--muted)]">Impact</span><b className="mt-1 block text-base">{selected.impact}/5</b></div>
+              <div className="rounded-xl border border-[var(--line)] p-2.5"><span className="block text-[var(--muted)]">Vacancy</span><b className="mt-1 block text-base">{selected.vacancy}/5</b></div>
+              <div className="rounded-xl border border-[var(--line)] p-2.5"><span className="block text-[var(--muted)]">Retirement</span><b className="mt-1 block text-base">{selected.retirementRisk ?? 2}/5</b></div>
+            </div>
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Responsibilities</h3>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">{(selected.responsibilities ?? []).map((item) => <li key={item}>{item}</li>)}</ul>
+            </div>
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Requirements</h3>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {(selected.requirements ?? []).map((item) => (
+                  <span key={item.key} className="pill muted">{item.label} · {item.required}</span>
+                ))}
+                {(selected.requirements ?? []).length === 0 && <span className="text-sm text-[var(--muted)]">No requirements yet.</span>}
+              </div>
+            </div>
+            <p className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] p-3 text-sm"><span className="font-semibold">Replacement: </span>{selected.replacement || "Not recorded."}</p>
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Succession history</h3>
+              <ul className="mt-2 space-y-1.5 text-sm">{(selected.successionHistory ?? []).map((item) => <li key={item.at + item.event} className="flex gap-2"><span className="text-xs font-semibold text-[var(--muted)]">{item.at}</span><span>{item.event}</span></li>)}</ul>
+            </div>
+          </motion.article>
         )}
       </div>
       {edit && adding && (
@@ -446,13 +500,31 @@ export function CompetencyScreen() {
       </div>
       </>
       )}
-      <section className="suite-card">
-        <h2 className="font-semibold">Gap analysis on current slates</h2>
-        <ul className="mt-3 space-y-2 text-sm">
-          {gaps.map((gap) => <li key={gap.personId + gap.roleId + gap.gap}>{fullName(data.people.find((person) => person.id === gap.personId))} · {gap.role} · {gap.gap} is {gap.actual}, the position asks for {gap.required}</li>)}
-          {gaps.length === 0 && <li className="text-[var(--muted)]">No open gaps on the slates in view.</li>}
-        </ul>
-      </section>
+      <Panel title="Gap analysis on current slates" extra={<span className={`pill ${gaps.length ? "wait" : "ok"}`}>{gaps.length} open</span>}>
+        {gaps.length > 0 ? (
+          <div className="overflow-auto">
+            <table className="data-table">
+              <thead><tr><th>Employee</th><th>Target Position</th><th>Competency</th><th>Current</th><th>Required</th></tr></thead>
+              <tbody>
+                {gaps.map((gap) => {
+                  const person = data.people.find((p) => p.id === gap.personId);
+                  return (
+                    <tr key={gap.personId + gap.roleId + gap.gap}>
+                      <td><span className="inline-flex items-center gap-2"><Face name={fullName(person)} src={person?.avatarDataUrl} size={28} /><span className="font-semibold">{fullName(person)}</span></span></td>
+                      <td>{gap.role}</td>
+                      <td>{gap.gap}</td>
+                      <td><span className="pill wait capitalize">{gap.actual}</span></td>
+                      <td><span className="pill ok capitalize">{gap.required}</span></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-sm text-[var(--muted)]">No open gaps on the slates in view.</p>
+        )}
+      </Panel>
       {edit && adding && (
         <form className="suite-card grid gap-3 md:grid-cols-3" onSubmit={async (event) => {
           event.preventDefault();
@@ -605,12 +677,19 @@ export function ReadinessScreen() {
           <table className="data-table">
             <thead><tr><th>Successor</th><th>Rank</th><th>Readiness for this position</th><th>Note</th><th></th></tr></thead>
             <tbody>
-              {[...role.successors].sort((a, b) => (a.rank ?? 9) - (b.rank ?? 9)).map((row) => (
+              {[...role.successors].sort((a, b) => (a.rank ?? 9) - (b.rank ?? 9)).map((row) => {
+                const person = data.people.find((p) => p.id === row.personId);
+                return (
                 <tr key={row.personId}>
-                  <td>{fullName(data.people.find((person) => person.id === row.personId))}</td>
-                  <td>{row.rank ?? "—"}</td>
+                  <td>
+                    <span className="inline-flex items-center gap-2.5">
+                      <Face name={fullName(person)} src={person?.avatarDataUrl} size={30} />
+                      <span><b className="block">{fullName(person)}</b><small className="text-xs text-[var(--muted)]">{person?.title}</small></span>
+                    </span>
+                  </td>
+                  <td><span className="pill muted">#{row.rank ?? "—"}</span></td>
                   <td><span className={`pill ${row.readiness === "ready_now" ? "ok" : row.readiness === "not_ready" ? "bad" : "wait"}`}>{BAND[row.readiness]}</span></td>
-                  <td>{row.note}</td>
+                  <td className="max-w-xs text-sm text-[var(--muted)]">{row.note}</td>
                   <td>{review && (
                     <span className="flex flex-wrap gap-1">
                       {(["ready_now", "ready_1_2", "ready_3_5", "not_ready"] as const).map((band) => (
@@ -620,21 +699,36 @@ export function ReadinessScreen() {
                     </span>
                   )}</td>
                 </tr>
-              ))}
+                );
+              })}
               {role.successors.length === 0 && <tr><td colSpan={5}>No names on this position. Nominate on the succession desk first.</td></tr>}
             </tbody>
           </table>
         </div>
       )}
-      <section className="suite-card">
-        <h2 className="font-semibold">Readiness history</h2>
-        <ul className="mt-3 space-y-2 text-sm">
-          {visibleLog.map((entry) => (
-            <li key={entry.id}>{entry.at.slice(0, 10)} · {fullName(data.people.find((person) => person.id === entry.personId))} · {data.roles.find((item) => item.id === entry.roleId)?.title} · {BAND[entry.band]} · {entry.actor}. {entry.note}</li>
-          ))}
-        </ul>
+      <Panel title="Readiness history" extra={<span className="text-xs text-[var(--muted)]">{visibleLog.length} recorded decisions</span>}>
+        <div className="overflow-auto">
+          <table className="data-table">
+            <thead><tr><th>Date</th><th>Employee</th><th>Position</th><th>Readiness</th><th>Assessor</th><th>Note</th></tr></thead>
+            <tbody>
+              {visibleLog.map((entry) => {
+                const person = data.people.find((p) => p.id === entry.personId);
+                return (
+                  <tr key={entry.id}>
+                    <td className="whitespace-nowrap text-xs text-[var(--muted)]">{entry.at.slice(0, 10)}</td>
+                    <td><span className="inline-flex items-center gap-2"><Face name={fullName(person)} src={person?.avatarDataUrl} size={26} /><span className="font-semibold">{fullName(person)}</span></span></td>
+                    <td>{data.roles.find((item) => item.id === entry.roleId)?.title}</td>
+                    <td><span className={`pill ${entry.band === "ready_now" ? "ok" : entry.band === "not_ready" ? "bad" : "wait"}`}>{BAND[entry.band]}</span></td>
+                    <td>{entry.actor}</td>
+                    <td className="text-sm text-[var(--muted)]">{entry.note}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
         {error && <p className="mt-2 text-sm text-[var(--danger)]">{error}</p>}
-      </section>
+      </Panel>
     </div>
   );
 }
@@ -666,23 +760,37 @@ export function DevelopmentScreen() {
         { label: "Waiting", value: String(visiblePlans.filter((plan) => plan.status === "planned").length), tone: "blue" },
       ]} />
       <div className="grid gap-3 md:grid-cols-2">
-        {visibleGroups.map(([personId, rows]) => {
+        {visibleGroups.map(([personId, rows], idx) => {
           const person = data.people.find((item) => item.id === personId);
           const progress = Math.round(rows.reduce((sum, plan) => sum + plan.progress, 0) / rows.length);
           return (
-            <article key={personId} className="panel">
+            <motion.article
+              key={personId}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: idx * 0.06 }}
+              whileHover={{ y: -2 }}
+              className="panel"
+            >
               <div className="flex items-center gap-3">
-                <Face name={fullName(person)} size={40} />
-                <div>
+                <Face name={fullName(person)} src={person?.avatarDataUrl} size={44} />
+                <div className="min-w-0 flex-1">
                   <h2 className="font-semibold">{fullName(person)}</h2>
-                  <p className="text-xs text-[var(--muted)]">{person?.title}</p>
+                  <p className="text-xs text-[var(--muted)]">{person?.title} · {rows.length} active plan{rows.length === 1 ? "" : "s"}</p>
                 </div>
-                <span className="ml-auto text-sm font-bold">{progress}%</span>
+                <SparkRing value={progress} size={46} color={progress >= 75 ? "#16A34A" : progress >= 35 ? "#2563EB" : "#F59E0B"} />
               </div>
-              <div className="progress-track mt-3"><i style={{ width: `${progress}%` }} /></div>
-              <ul className="mt-3 space-y-1 text-sm">{rows.slice(0, 3).map((plan) => <li key={plan.id}>{plan.title}</li>)}</ul>
+              <div className="mt-3"><ProgressBar value={progress} /></div>
+              <ul className="mt-3 space-y-1.5 text-sm">
+                {rows.slice(0, 3).map((plan) => (
+                  <li key={plan.id} className="flex items-center justify-between gap-2">
+                    <span className="truncate">{plan.title}</span>
+                    <span className={`pill ${plan.status === "completed" ? "ok" : plan.status === "in_progress" ? "wait" : "muted"}`}>{plan.progress}%</span>
+                  </li>
+                ))}
+              </ul>
               <Link href="/app/succession" className="btn ghost slim mt-3">View Plan</Link>
-            </article>
+            </motion.article>
           );
         })}
       </div>
@@ -770,21 +878,32 @@ export function TrainingScreen() {
         <option value="all">All categories</option>
         {categories.map((item) => <option key={item}>{item}</option>)}
       </select>
-      {listed.map((course) => (
+      {listed.map((course) => {
+        const seatPct = course.seats ? Math.round((course.enrolments.length / course.seats) * 100) : 0;
+        return (
         <article key={course.id} id={course.id} className="suite-card">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-lg font-semibold">{course.title}</h2>
-            <span className="pill">{course.category}</span>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-semibold">{course.title}</h2>
+                <span className="pill ok">{course.category}</span>
+              </div>
+              <p className="mt-1 text-sm text-[var(--muted)]">{course.provider} · {course.startsOn} to {course.endsOn} · budget {course.budget.toLocaleString()} · {course.enrolments.length}/{course.seats} seats</p>
+            </div>
+            <SparkRing value={seatPct} size={46} color="#2563EB" label="Seat fill" />
           </div>
-          <p className="mt-1 text-sm text-[var(--muted)]">{course.provider} · {course.startsOn} to {course.endsOn} · budget {course.budget.toLocaleString()} · {course.enrolments.length}/{course.seats} seats</p>
-          <table className="data-table mt-3">
-            <thead><tr><th>Employee</th><th>Attendance</th><th>Evaluation</th><th></th></tr></thead>
+          <div className="mt-3"><ProgressBar value={seatPct} /></div>
+          <div className="mt-3 overflow-auto">
+          <table className="data-table">
+            <thead><tr><th>Employee</th><th>Attendance</th><th>Evaluation</th><th>Actions</th></tr></thead>
             <tbody>
-              {course.enrolments.filter((row) => people.some((person) => person.id === row.personId) || row.personId === user.personId).map((row) => (
+              {course.enrolments.filter((row) => people.some((person) => person.id === row.personId) || row.personId === user.personId).map((row) => {
+                const person = data.people.find((p) => p.id === row.personId);
+                return (
                 <tr key={row.personId}>
-                  <td>{fullName(data.people.find((person) => person.id === row.personId))}</td>
-                  <td>{row.attendance}</td>
-                  <td>{row.score ?? "—"}</td>
+                  <td><span className="inline-flex items-center gap-2"><Face name={fullName(person)} src={person?.avatarDataUrl} size={28} /><span className="font-semibold">{fullName(person)}</span></span></td>
+                  <td><span className={`pill ${row.attendance === "completed" ? "ok" : row.attendance === "absent" ? "bad" : "wait"} capitalize`}>{row.attendance}</span></td>
+                  <td>{row.score != null ? <span className="font-semibold">{row.score} / 5</span> : "—"}</td>
                   <td>{edit && (
                     <span className="flex flex-wrap gap-1">
                       {(["attended", "completed", "absent"] as const).map((state) => (
@@ -793,9 +912,11 @@ export function TrainingScreen() {
                     </span>
                   )}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
+          </div>
           {edit && (
             <form className="mt-3 flex flex-wrap gap-2" onSubmit={async (event) => {
               event.preventDefault();
@@ -807,7 +928,8 @@ export function TrainingScreen() {
             </form>
           )}
         </article>
-      ))}
+        );
+      })}
       {edit && (
         <form id="register-programme" className="suite-card grid gap-2 md:grid-cols-3" onSubmit={async (event) => {
           event.preventDefault();
@@ -936,11 +1058,11 @@ export function SecurityScreen() {
     <div className="console-page studio-page">
       <Hero kicker="Security" title="Access is a role, plus a boundary" body="Platform staff do not receive employee records. Inside the organisation, hats can be combined, and the approval rule decides whether the committee or executive management signs the plan." />
       <LineTabs value={securityTab} onChange={setSecurityTab} tabs={[{ id: "roles", label: "Roles" }, { id: "access", label: "Your access" }, { id: "history", label: "Sign-in history" }]} />
-      <Stats items={[
-        { label: "Organisation accounts", value: String(orgUsers.length) },
-        { label: "Recent sign-ins", value: String(data.sessions.length) },
-        { label: "Retention", value: `${data.tenant.settings?.retentionYears ?? data.platformConfig.retentionYears} years` },
-        { label: "Session limit", value: `${data.platformConfig.sessionMinutes} min` },
+      <StatTiles items={[
+        { label: "Organisation accounts", value: String(orgUsers.length), tone: "blue" },
+        { label: "Recent sign-ins", value: String(data.sessions.length), tone: "green" },
+        { label: "Retention", value: `${data.tenant.settings?.retentionYears ?? data.platformConfig.retentionYears} years`, tone: "amber" },
+        { label: "Session limit", value: `${data.platformConfig.sessionMinutes} min`, tone: "blue" },
       ]} />
       {securityTab === "roles" && (
       <section className="suite-card overflow-auto">
@@ -988,15 +1110,27 @@ export function SecurityScreen() {
       </section>
       )}
       {securityTab === "history" && (
-      <section className="suite-card">
-        <h2 className="font-semibold">Sign-in history</h2>
-        <ul className="mt-3 space-y-2 text-sm">
-          {data.sessions.slice(0, 12).map((row) => (
-            <li key={row.id}>{row.at.slice(0, 16).replace("T", " ")} · {data.users.find((account) => account.id === row.userId)?.displayName ?? "Account"} · {row.result} · {row.note}</li>
-          ))}
-        </ul>
+      <Panel title="Sign-in history" extra={<span className="text-xs text-[var(--muted)]">Latest {Math.min(12, data.sessions.length)} sessions</span>}>
+        <div className="overflow-auto">
+          <table className="data-table">
+            <thead><tr><th>Timestamp</th><th>Account</th><th>Result</th><th>Note</th></tr></thead>
+            <tbody>
+              {data.sessions.slice(0, 12).map((row) => {
+                const who = data.users.find((account) => account.id === row.userId)?.displayName ?? "Account";
+                return (
+                  <tr key={row.id}>
+                    <td className="whitespace-nowrap text-xs text-[var(--muted)]">{row.at.slice(0, 16).replace("T", " ")}</td>
+                    <td><span className="inline-flex items-center gap-2"><Face name={who} size={26} /><span className="font-semibold">{who}</span></span></td>
+                    <td><span className={`pill ${row.result === "success" ? "ok" : "bad"} capitalize`}>{row.result}</span></td>
+                    <td className="text-sm text-[var(--muted)]">{row.note}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
         <p className="mt-4 text-sm"><Link href="/app/audit" className="font-semibold text-[var(--primary)]">Open the audit chain</Link> · <Link href="/app/governance" className="font-semibold">Governance notes</Link></p>
-      </section>
+      </Panel>
       )}
     </div>
   );

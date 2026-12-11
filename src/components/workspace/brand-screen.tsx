@@ -117,7 +117,7 @@ export function BrandScreen() {
         <Panel title="Personal sign-in links">
           <p className="text-sm text-[var(--muted)]">Each account has one address. Opening it lands on the login page with that username filled in.</p>
           <ul className="mt-3 space-y-2 text-sm">
-            {data.users.map((account) => (
+            {data.users.filter((account) => !account.platformRole).map((account) => (
               <li key={account.id} className="approval-card">
                 <span className="font-semibold">{account.displayName}</span>
                 <span className="ml-auto text-[var(--primary)]">{account.portalCode ? `/portal/${account.portalCode}` : "pending"}</span>

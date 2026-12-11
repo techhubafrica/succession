@@ -95,13 +95,33 @@ export function WorkflowScreen() {
         </Panel>
       )}
       {tab === "history" && (
-        <Panel title="Decided">
-          <ul className="space-y-2 text-sm">
-            {data.requests.filter((request) => ["approved", "declined", "completed"].includes(request.status)).slice(0, 12).map((request) => (
-              <li key={request.id}>{fullName(data.people.find((person) => person.id === request.personId))} · {request.typeKey} · {request.status}</li>
-            ))}
-            {data.cycles.filter((cycle) => cycle.status === "approved" || cycle.status === "archived").map((cycle) => <li key={cycle.id}>{cycle.name} · {cycle.status}</li>)}
-          </ul>
+        <Panel title="Decided History">
+          <div className="overflow-auto">
+            <table className="data-table">
+              <thead><tr><th>Employee / Plan</th><th>Type</th><th>Period</th><th>Status</th></tr></thead>
+              <tbody>
+                {data.requests.filter((request) => ["approved", "declined", "completed", "cancelled"].includes(request.status)).slice(0, 12).map((request) => {
+                  const owner = data.people.find((p) => p.id === request.personId);
+                  return (
+                    <tr key={request.id}>
+                      <td><span className="inline-flex items-center gap-2"><Face name={fullName(owner)} src={owner?.avatarDataUrl} size={28} /><span className="font-semibold">{fullName(owner)}</span></span></td>
+                      <td className="capitalize">{request.typeKey} leave ({request.days}d)</td>
+                      <td className="text-xs text-[var(--muted)]">{request.start} → {request.end}</td>
+                      <td><span className={`pill ${request.status === "approved" || request.status === "completed" ? "ok" : "bad"} capitalize`}>{request.status}</span></td>
+                    </tr>
+                  );
+                })}
+                {data.cycles.filter((cycle) => cycle.status === "approved" || cycle.status === "archived").map((cycle) => (
+                  <tr key={cycle.id}>
+                    <td><span className="inline-flex items-center gap-2"><Face name={cycle.name} mark="place" size={28} /><span className="font-semibold">{cycle.name}</span></span></td>
+                    <td>Succession plan</td>
+                    <td className="text-xs text-[var(--muted)]">{cycle.period}</td>
+                    <td><span className="pill ok capitalize">{cycle.status}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Panel>
       )}
       {tab === "chains" && (

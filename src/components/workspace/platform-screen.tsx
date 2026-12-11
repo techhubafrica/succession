@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { AlertTriangle, Building2, CalendarDays, ChevronDown, CircleCheck, Database, Info, LifeBuoy, Pause, Play, Plus, RefreshCw, Search, Trash2, Users } from "lucide-react";
-import { Donut, Face, Modal, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
+import { Donut, Face, Modal, PageHead, Panel, ProgressBar, StatTiles, ago } from "@/components/workspace/console";
 import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
 import { useWorkspace } from "@/components/workspace/state";
 import {
@@ -662,7 +662,16 @@ function OrgTable({ orgs, onOpen }: { orgs: PlatformAccount[]; onOpen?: (id: str
               <td className="whitespace-nowrap">{structureBrief(org)}</td>
               <td>{PLAN_LABEL[org.plan]}</td>
               <td><Status org={org} /></td>
-              <td className="whitespace-nowrap">{seatLine(org)}</td>
+              <td className="whitespace-nowrap" style={{ minWidth: 145 }}>
+                <div className="text-xs font-semibold">{seatLine(org)}</div>
+                <div className="mt-1">
+                  <ProgressBar
+                    value={org.seats ? Math.round((org.usedSeats / org.seats) * 100) : 0}
+                    color={org.seats && org.usedSeats / org.seats >= 0.85 ? "#F59E0B" : "#2563EB"}
+                    height={5}
+                  />
+                </div>
+              </td>
               <td className="whitespace-nowrap">{org.renewsOn}{org.renewsOn < TODAY ? " · lapsed" : ""}</td>
               <td onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
                 <details className="row-menu view-menu">
@@ -1023,16 +1032,30 @@ function UnitOutline({ units, members, parentId, selectedId, onSelect }: { units
 }
 
 function Subscriptions({ orgs, lapsed, due, canWrite, onRun }: { orgs: PlatformAccount[]; lapsed: PlatformAccount[]; due: PlatformAccount[]; canWrite: boolean; onRun: Runner }) {
+  const activeCount = orgs.filter((o) => o.status === "active").length;
   return (
     <>
       <PageHead title="Subscriptions" subtitle={`Plans and renewals. ${lapsed.length} lapsed and ${due.length} due within 60 days. A renewal records the next date. It does not open the organisation's workspace.`} />
+      <StatTiles items={[
+        { label: "Total Subscriptions", value: String(orgs.length), tone: "blue" },
+        { label: "Active Plans", value: String(activeCount), tone: "green" },
+        { label: "Due in 60 Days", value: String(due.length), tone: due.length ? "amber" : "green" },
+        { label: "Lapsed Renewals", value: String(lapsed.length), tone: lapsed.length ? "red" : "green" },
+      ]} />
       <div className="suite-card overflow-auto">
         <table className="data-table">
-          <thead><tr><th>Organisation</th><th>Plan</th><th>Status</th><th>Seats</th><th>Renews</th><th></th></tr></thead>
+          <thead><tr><th>Organisation</th><th>Plan</th><th>Status</th><th>Seat Utilisation</th><th>Renews</th><th>Action</th></tr></thead>
           <tbody>
-            {orgs.map((org) => (
+            {orgs.map((org) => {
+              const pct = org.seats ? Math.round((org.usedSeats / org.seats) * 100) : 0;
+              return (
               <tr key={org.id}>
-                <td>{org.name}</td>
+                <td>
+                  <span className="inline-flex items-center gap-2.5">
+                    {org.logoUrl ? <img className="org-logo" src={org.logoUrl} alt="" /> : <Face name={org.name} mark="place" size={32} />}
+                    <span className="font-semibold">{org.name}</span>
+                  </span>
+                </td>
                 <td>
                   {canWrite ? (
                     <select className="field" aria-label={`Plan for ${org.name}`} value={org.plan} onChange={(event) => onRun(platformOrgAction({ id: org.id, plan: event.target.value as PlatformAccount["plan"] }))}>
@@ -1040,18 +1063,26 @@ function Subscriptions({ orgs, lapsed, due, canWrite, onRun }: { orgs: PlatformA
                       <option value="growth">Growth</option>
                       <option value="enterprise">Enterprise</option>
                     </select>
-                  ) : PLAN_LABEL[org.plan]}
+                  ) : <span className="pill muted">{PLAN_LABEL[org.plan]}</span>}
                 </td>
                 <td><Status org={org} /></td>
-                <td>{org.usedSeats}/{org.seats}</td>
-                <td>{org.renewsOn}{org.renewsOn < TODAY ? " · lapsed" : org.renewsOn <= addDays(TODAY, 60) ? " · due" : ""}</td>
+                <td style={{ minWidth: 145 }}>
+                  <div className="text-xs font-semibold">{org.usedSeats} / {org.seats} ({pct}%)</div>
+                  <div className="mt-1"><ProgressBar value={pct} color={pct >= 85 ? "#F59E0B" : "#2563EB"} height={5} /></div>
+                </td>
+                <td>
+                  <span className={org.renewsOn < TODAY ? "pill bad" : org.renewsOn <= addDays(TODAY, 60) ? "pill wait" : "text-sm"}>
+                    {org.renewsOn}{org.renewsOn < TODAY ? " · lapsed" : org.renewsOn <= addDays(TODAY, 60) ? " · due" : ""}
+                  </span>
+                </td>
                 <td>
                   {canWrite && (
                     <button type="button" className="btn ghost slim" onClick={() => onRun(platformOrgAction({ id: org.id, renewsOn: plusYear(org.renewsOn < TODAY ? TODAY : org.renewsOn) }))}>Record renewal</button>
                   )}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -1146,11 +1177,25 @@ function Usage({ orgs, used, purchased }: { orgs: PlatformAccount[]; used: numbe
       </Panel>
       <div className="suite-card overflow-auto">
         <table className="data-table">
-          <thead><tr><th>Organisation</th><th>Seats used</th><th>Seats purchased</th><th>Locations</th></tr></thead>
+          <thead><tr><th>Organisation</th><th>Seats used</th><th>Seats purchased</th><th>Utilisation</th><th>Locations</th></tr></thead>
           <tbody>
-            {orgs.map((org) => (
-              <tr key={org.id}><td>{org.name}</td><td>{org.usedSeats}</td><td>{org.seats}</td><td>{org.locations.join(", ") || "—"}</td></tr>
-            ))}
+            {orgs.map((org) => {
+              const pct = org.seats ? Math.round((org.usedSeats / org.seats) * 100) : 0;
+              return (
+              <tr key={org.id}>
+                <td className="font-semibold">{org.name}</td>
+                <td>{org.usedSeats.toLocaleString()}</td>
+                <td>{org.seats.toLocaleString()}</td>
+                <td style={{ minWidth: 150 }}>
+                  <div className="flex items-center gap-2">
+                    <ProgressBar value={pct} color={pct >= 85 ? "#F59E0B" : "#16A34A"} height={6} />
+                    <span className="text-xs font-semibold">{pct}%</span>
+                  </div>
+                </td>
+                <td className="text-sm text-[var(--muted)]">{org.locations.join(", ") || "—"}</td>
+              </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -1171,10 +1216,10 @@ function Staff({ data }: { data: Snapshot }) {
           <tbody>
             {staff.map((row) => (
               <tr key={row.id}>
-                <td>{row.displayName}</td>
-                <td>{row.username}</td>
-                <td>{PLATFORM_LABEL[row.platformRole!]}</td>
-                <td>{row.mfaEnabled ? "Required" : "Off"}</td>
+                <td><span className="inline-flex items-center gap-2.5"><Face name={row.displayName} size={30} /><span className="font-semibold">{row.displayName}</span></span></td>
+                <td className="font-mono text-xs">{row.username}</td>
+                <td><span className="pill ok">{PLATFORM_LABEL[row.platformRole!]}</span></td>
+                <td><span className={`pill ${row.mfaEnabled ? "ok" : "wait"}`}>{row.mfaEnabled ? "Required" : "Off"}</span></td>
               </tr>
             ))}
           </tbody>
@@ -1225,12 +1270,27 @@ function Configuration({ power, config, onRun }: { power: PlatformRole; config: 
 }
 
 function Audit({ data }: { data: Snapshot }) {
+  const [query, setQuery] = useState("");
   const rows = platformFeed({ orgs: data.platformOrgs, audit: data.audit, tickets: data.tickets, sessions: data.sessions, users: data.users });
+  const q = query.trim().toLowerCase();
+  const filtered = rows.filter((row) => !q || [row.action, row.organisation, row.who, row.at].join(" ").toLowerCase().includes(q));
   return (
     <>
       <PageHead title="Audit" subtitle="Platform action history. Organisation audit rows stay inside the organisation." />
+      <StatTiles items={[
+        { label: "Platform Events", value: String(rows.length), tone: "blue" },
+        { label: "Organisations", value: String(data.platformOrgs.length), tone: "green" },
+        { label: "Console Sign-ins", value: String(rows.filter((r) => r.action === "Console sign-in").length), tone: "amber" },
+        { label: "Latest Activity", value: rows[0] ? ago(rows[0].at) : "—", tone: "blue" },
+      ]} />
+      <div className="filter-row">
+        <label className="icon-field max-w-md flex-1">
+          <Search size={15} />
+          <input className="field" placeholder="Search platform events, organisations, or actors…" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+      </div>
       <div className="suite-card">
-        <ActivityTable rows={rows.slice(0, 40)} />
+        <ActivityTable rows={filtered.slice(0, 60)} />
       </div>
     </>
   );

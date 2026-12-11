@@ -2179,3 +2179,308 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   .kpi-row, .desk-charts, .desk-mid { grid-template-columns: 1fr; }
   .who-copy { display: none; }
 }
+
+/* === Elevated Dashboard Tab Design System (Unified Light & Dark) === */
+.studio .console-page {
+  gap: 1.15rem;
+}
+
+/* Unified elevated page headers across every dashboard tab */
+.studio .console-page .page-head,
+.studio .console-page .desk-head,
+.studio .console-page .room-hero {
+  position: relative;
+  overflow: hidden;
+  margin: 0;
+  padding: 1.3rem 1.45rem;
+  border-radius: 22px;
+  border: 1px solid color-mix(in oklab, var(--primary) 16%, var(--line));
+  background:
+    radial-gradient(560px 210px at 100% -25%, color-mix(in oklab, var(--primary) 18%, transparent), transparent 62%),
+    radial-gradient(360px 180px at -5% 115%, color-mix(in oklab, var(--accent) 12%, transparent), transparent 60%),
+    linear-gradient(145deg, var(--surface) 0%, color-mix(in oklab, var(--surface) 92%, var(--primary) 8%) 100%);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 16px 38px rgba(15, 23, 42, 0.06);
+}
+.studio[data-mode="dark"] .console-page .page-head,
+.studio[data-mode="dark"] .console-page .desk-head,
+.studio[data-mode="dark"] .console-page .room-hero {
+  border-color: rgba(148, 163, 184, 0.14);
+  background:
+    radial-gradient(560px 210px at 100% -25%, rgba(59, 130, 246, 0.24), transparent 62%),
+    radial-gradient(340px 160px at 0% 110%, rgba(16, 185, 129, 0.12), transparent 60%),
+    linear-gradient(155deg, rgba(23, 32, 51, 0.96), rgba(15, 23, 42, 0.98));
+  box-shadow: 0 18px 42px rgba(2, 6, 23, 0.45);
+}
+
+/* Unified frosted pill tab switchers */
+.studio .console-page .line-tabs,
+.studio .console-page .tab-row,
+.studio .console-page .layout-switch,
+.studio .console-page .process {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.28rem;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+  padding: 0.3rem;
+  overflow-x: auto;
+  border: 1px solid color-mix(in oklab, var(--line) 90%, var(--primary) 10%);
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--surface) 88%, var(--bg));
+  backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+}
+.studio[data-mode="dark"] .console-page .line-tabs,
+.studio[data-mode="dark"] .console-page .tab-row,
+.studio[data-mode="dark"] .console-page .layout-switch,
+.studio[data-mode="dark"] .console-page .process {
+  background: rgba(15, 23, 42, 0.78);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+.studio .console-page .line-tabs button,
+.studio .console-page .tab-row .tab,
+.studio .console-page .layout-switch button,
+.studio .console-page .process button {
+  position: relative;
+  z-index: 1;
+  border: 0;
+  border-bottom: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  padding: 0.5rem 0.92rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  box-shadow: none;
+  transition: color 0.2s ease, background 0.2s ease;
+}
+.studio .console-page .line-tabs button:hover:not(.on),
+.studio .console-page .tab-row .tab:hover:not(.on),
+.studio .console-page .layout-switch button:hover:not(.on),
+.studio .console-page .process button:hover:not(.on) {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--primary) 8%, transparent);
+}
+.studio .console-page .line-tabs button.on,
+.studio .console-page .tab-row .tab.on,
+.studio .console-page .layout-switch button.on,
+.studio .console-page .process button.on {
+  color: #fff;
+  background: linear-gradient(135deg, color-mix(in oklab, var(--primary) 88%, #60A5FA), var(--primary));
+  box-shadow: 0 8px 18px color-mix(in oklab, var(--primary) 30%, transparent);
+}
+.studio .console-page .line-tabs button.has-pill.on {
+  background: transparent;
+  box-shadow: none;
+}
+.line-tab-pill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 12px;
+  background: linear-gradient(135deg, color-mix(in oklab, var(--primary) 88%, #60A5FA), var(--primary));
+  box-shadow: 0 8px 18px color-mix(in oklab, var(--primary) 30%, transparent);
+}
+
+/* Realistic elevated cards & stat tiles */
+.studio .panel,
+.studio .suite-card,
+.studio .glass,
+.studio .form-card,
+.studio .leave-orb,
+.studio .leader-card,
+.studio .region-card {
+  border-radius: 20px;
+  border: 1px solid color-mix(in oklab, var(--line) 94%, var(--primary) 6%);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 30px rgba(15, 23, 42, 0.045);
+  transition: border-color 0.22s ease, box-shadow 0.22s ease, transform 0.22s ease;
+}
+.studio[data-mode="dark"] .panel,
+.studio[data-mode="dark"] .suite-card,
+.studio[data-mode="dark"] .glass,
+.studio[data-mode="dark"] .form-card,
+.studio[data-mode="dark"] .leave-orb,
+.studio[data-mode="dark"] .leader-card,
+.studio[data-mode="dark"] .region-card {
+  border-color: rgba(148, 163, 184, 0.14);
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.35);
+}
+.studio .panel:hover,
+.studio .suite-card:hover {
+  border-color: color-mix(in oklab, var(--primary) 22%, var(--line));
+}
+
+.studio .stat-tile,
+.studio .kpi {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  border: 1px solid color-mix(in oklab, var(--line) 92%, var(--primary) 8%);
+  background: linear-gradient(180deg, color-mix(in oklab, var(--surface) 97%, #fff), var(--surface));
+  box-shadow: 0 2px 4px rgba(15, 23, 42, 0.03), 0 14px 30px rgba(15, 23, 42, 0.05);
+  transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+}
+.studio[data-mode="dark"] .stat-tile,
+.studio[data-mode="dark"] .kpi {
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.85), rgba(15, 23, 42, 0.92));
+  border-color: rgba(148, 163, 184, 0.15);
+  box-shadow: 0 14px 32px rgba(2, 6, 23, 0.4);
+}
+.studio .stat-tile::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  opacity: 0.9;
+  background: linear-gradient(90deg, #2563EB, #38BDF8);
+}
+.studio .stat-tile.tone-green::before { background: linear-gradient(90deg, #16A34A, #34D399); }
+.studio .stat-tile.tone-amber::before { background: linear-gradient(90deg, #D97706, #FBBF24); }
+.studio .stat-tile.tone-red::before { background: linear-gradient(90deg, #DC2626, #F87171); }
+.studio .stat-tile:hover,
+.studio .kpi:hover {
+  border-color: color-mix(in oklab, var(--primary) 34%, var(--line));
+  box-shadow: 0 18px 36px rgba(15, 23, 42, 0.09);
+}
+
+/* Beautifully designed, scannable data tables */
+.studio .data-table,
+.studio .stat-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+.studio .data-table thead th,
+.studio .stat-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 0.78rem 0.9rem;
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: color-mix(in oklab, var(--bg) 72%, var(--surface));
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.studio .data-table thead th:first-child,
+.studio .stat-table thead th:first-child { border-top-left-radius: 12px; }
+.studio .data-table thead th:last-child,
+.studio .stat-table thead th:last-child { border-top-right-radius: 12px; }
+.studio[data-mode="dark"] .data-table thead th,
+.studio[data-mode="dark"] .stat-table thead th {
+  background: rgba(30, 41, 59, 0.72);
+}
+.studio .data-table tbody td,
+.studio .stat-table tbody td {
+  padding: 0.85rem 0.9rem;
+  border-bottom: 1px solid color-mix(in oklab, var(--line) 72%, transparent);
+  vertical-align: middle;
+  transition: background 0.16s ease;
+}
+.studio .data-table tbody tr:last-child td,
+.studio .stat-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.studio .data-table tbody tr:nth-child(even) td,
+.studio .stat-table tbody tr:nth-child(even) td {
+  background: color-mix(in oklab, var(--bg) 32%, transparent);
+}
+.studio[data-mode="dark"] .data-table tbody tr:nth-child(even) td,
+.studio[data-mode="dark"] .stat-table tbody tr:nth-child(even) td {
+  background: rgba(255, 255, 255, 0.015);
+}
+.studio .data-table tbody tr:hover td,
+.studio .stat-table tbody tr:hover td {
+  background: color-mix(in oklab, var(--primary) 6%, var(--surface));
+}
+.studio .data-table tbody tr.is-on td {
+  background: color-mix(in oklab, var(--primary) 10%, var(--surface));
+}
+.studio .data-table tbody tr.is-on td:first-child {
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+/* Polished status pills & progress bars */
+.studio .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.22rem 0.62rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.studio .pill.muted {
+  background: color-mix(in oklab, var(--muted) 14%, var(--surface));
+  color: var(--muted);
+}
+.studio .progress-track,
+.studio .hbar,
+.studio .fill-track {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--line) 85%, transparent);
+  overflow: hidden;
+}
+.studio .progress-track i,
+.studio .hbar i,
+.studio .fill-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #2563EB, #38BDF8);
+  transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Interactive approval & list cards */
+.studio .approval-card {
+  padding: 0.9rem 0.85rem;
+  border-radius: 14px;
+  border-top: 0;
+  margin-bottom: 0.5rem;
+  border: 1px solid color-mix(in oklab, var(--line) 85%, transparent);
+  background: color-mix(in oklab, var(--surface) 95%, var(--bg));
+  transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+.studio .approval-card:hover {
+  border-color: color-mix(in oklab, var(--primary) 32%, var(--line));
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.05);
+}
+
+/* Crisp field focus & buttons */
+.studio .field:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 16%, transparent);
+}
+.studio .btn {
+  transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease;
+}
+.studio .btn:active {
+  transform: scale(0.98);
+}
+
+/* Dark mode polish for tone icons & mini calendars */
+.studio[data-mode="dark"] .tone-blue .stat-ico { background: rgba(37, 99, 235, 0.2); color: #60A5FA; }
+.studio[data-mode="dark"] .tone-green .stat-ico { background: rgba(22, 163, 74, 0.2); color: #4ADE80; }
+.studio[data-mode="dark"] .tone-amber .stat-ico { background: rgba(217, 119, 6, 0.2); color: #FBBF24; }
+.studio[data-mode="dark"] .tone-red .stat-ico { background: rgba(220, 38, 38, 0.2); color: #F87171; }
+.studio[data-mode="dark"] .kpi-ico.green { background: rgba(22, 163, 74, 0.2); color: #4ADE80; }
+.studio[data-mode="dark"] .kpi-ico.blue { background: rgba(37, 99, 235, 0.2); color: #60A5FA; }
+.studio[data-mode="dark"] .kpi-ico.slate { background: rgba(100, 116, 139, 0.22); color: #CBD5E1; }
+.studio[data-mode="dark"] .kpi-ico.amber { background: rgba(217, 119, 6, 0.2); color: #FBBF24; }
+.studio[data-mode="dark"] .report-row button { background: rgba(255, 255, 255, 0.06); }
+.studio[data-mode="dark"] .hbar,
+.studio[data-mode="dark"] .progress-track,
+.studio[data-mode="dark"] .seat-meter span { background: rgba(148, 163, 184, 0.16); }
+
