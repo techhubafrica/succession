@@ -1,14 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertTriangle,
   ArrowUpRight,
   CalendarDays,
   Check,
-  Download,
   Filter,
   ShieldAlert,
   Sparkles,
@@ -21,7 +20,8 @@ import { Trend } from "@/components/workspace/command";
 import { decideAiAction, decideLeaveAction } from "@/lib/actions";
 import { closingBalance } from "@/lib/leave-engine";
 import { formatScore, gradeFromScore, weightedScore, rag } from "@/lib/performance-engine";
-import { Bars, Donut, Face, ORG_COVER, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
+import { Bars, Donut, Face, HqArt, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
+import { ExportMenu } from "@/components/workspace/export-menu";
 import { can } from "@/lib/permissions";
 import { fullName, monitoredPeople, peopleInScope, TODAY } from "@/lib/scope";
 import { successionHealth } from "@/lib/succession-engine";
@@ -43,11 +43,17 @@ function descendantUnitIds(units: { id: string; parentId: string | null; archive
 }
 
 export function Dashboard() {
-  const { data, setData, user, t, pack, copy } = useWorkspace();
+  const { data, setData, user, t, pack, copy, tx, orgName, orgCover } = useWorkspace();
   const [unitFilter, setUnitFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState("");
+  const [hello, setHello] = useState("Good morning");
+
+  useEffect(() => {
+    const h = new Date().getHours();
+    setHello(h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening");
+  }, []);
 
   const allPeople = peopleInScope(data, user);
   const activeUnits = data.units.filter((u) => !u.archived);
@@ -122,8 +128,6 @@ export function Dashboard() {
     gradeBuckets[gradeLetter[gradeFromScore(weightedScore(rows))]] += 1;
   }
   const headcount = people.filter((person) => person.status !== "separated").length;
-  const hour = new Date().getHours();
-  const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const settings = data.tenant.settings;
 
   // Actionable pending leave queue for this user
@@ -195,24 +199,21 @@ export function Dashboard() {
     .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, 5);
 
-  function exportSummaryCsv() {
-    const lines = [
-      "Metric,Value,Scope",
-      `"Organisation","${data.tenant.name.replaceAll('"', '""')}","${unitFilter === "all" ? "All Units" : activeUnits.find((u) => u.id === unitFilter)?.name ?? unitFilter}"`,
-      `"Total Active Employees","${headcount}","${statusFilter}"`,
-      `"Succession Coverage","${health.coverage}%","${scopedRoles.length} critical chairs"`,
-      `"Single Points of Failure","${gaps.length}","No ready-now successor"`,
-      `"Weighted Performance","${score ? formatScore(score) : "N/A"}","${kpis.length} KPIs"`,
-      `"Open Leave Requests","${openLeave.length}","Active queue"`,
-      `"Flagged Credentials","${expiringCredentials.length}","Expiring/Missing/Expired"`,
-    ];
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${data.tenant.name.toLowerCase().replace(/\s+/g, "-")}-dashboard-summary.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  function summaryDataset() {
+    return {
+      filename: `${orgName}-dashboard-summary`,
+      sheetName: "Dashboard Summary",
+      headers: ["Metric", "Value", "Scope"],
+      rows: [
+        ["Organisation", orgName, unitFilter === "all" ? "All Units" : activeUnits.find((u) => u.id === unitFilter)?.name ?? unitFilter],
+        ["Total Active Employees", headcount, statusFilter],
+        ["Succession Coverage", `${health.coverage}%`, `${scopedRoles.length} critical chairs`],
+        ["Single Points of Failure", gaps.length, "No ready-now successor"],
+        ["Weighted Performance", score ? formatScore(score) : "N/A", `${kpis.length} KPIs`],
+        ["Open Leave Requests", openLeave.length, "Active queue"],
+        ["Flagged Credentials", expiringCredentials.length, "Expiring/Missing/Expired"],
+      ],
+    };
   }
 
   async function quickDecideLeave(id: string, decision: "approved" | "declined") {
@@ -245,7 +246,7 @@ export function Dashboard() {
     <div className="console-page">
       <PageHead
         title={`${hello}, ${user.displayName}`}
-        subtitle={`Live operational intelligence for ${data.tenant.name}.`}
+        subtitle={`Live operational intelligence for ${orgName}.`}
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             {activeUnits.length > 1 && can(user.role, "people.view") && (
@@ -257,7 +258,7 @@ export function Dashboard() {
                   value={unitFilter}
                   onChange={(e) => setUnitFilter(e.target.value)}
                 >
-                  <option value="all">All Units</option>
+                  <option value="all">{tx("All Units")}</option>
                   {activeUnits.map((unit) => (
                     <option key={unit.id} value={unit.id}>{unit.name}</option>
                   ))}
@@ -271,15 +272,13 @@ export function Dashboard() {
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
               >
-                <option value="all">All Statuses</option>
-                <option value="active">Active</option>
-                <option value="probation">Probation</option>
-                <option value="leave">On Leave</option>
+                <option value="all">{tx("All Statuses")}</option>
+                <option value="active">{tx("Active")}</option>
+                <option value="probation">{tx("Probation")}</option>
+                <option value="leave">{tx("On Leave")}</option>
               </select>
             )}
-            <button type="button" className="btn ghost slim" onClick={exportSummaryCsv}>
-              <Download size={14} /> Export Summary
-            </button>
+            <ExportMenu getData={summaryDataset} label="Export Summary" />
           </div>
         )}
       />
@@ -466,17 +465,22 @@ export function Dashboard() {
 
       <Panel className="spotlight">
         <div className="spotlight-grid">
-          <img className="org-cover" src={data.tenant.brand.coverDataUrl || ORG_COVER} alt={`${data.tenant.name} headquarters`} />
+          {orgCover ? (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img className="org-cover" src={orgCover} alt={`${orgName} headquarters`} />
+          ) : (
+            <HqArt label={`${orgName} headquarters`} />
+          )}
           <div>
-            <p className="eyebrow">Organisation overview</p>
-            <h2>{data.tenant.name}</h2>
+            <p className="eyebrow">{tx("Organisation overview")}</p>
+            <h2>{orgName}</h2>
             <ul className="spotlight-facts">
               <li><span>Headquarters</span><b>{settings?.locations?.slice(0, 2).join(", ") || data.tenant.country}</b></li>
               <li><span>Industry</span><b>{settings?.industry ?? data.tenant.sectorLabel}</b></li>
               <li><span>Planning year</span><b>{settings?.planningPeriod?.replace("FY", "") ?? "2026"}</b></li>
             </ul>
           </div>
-          <Link href="/app/organisation" className="btn">View organisation details</Link>
+          <Link href="/app/organisation" className="btn">{tx("View organisation details")}</Link>
         </div>
       </Panel>
 

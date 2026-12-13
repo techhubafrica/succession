@@ -4,6 +4,7 @@ import { useState } from "react";
 import { decideLeaveAction, decidePromotionAction, saveWorkflowAction } from "@/lib/actions";
 import { saveCycleAction } from "@/lib/suite-actions";
 import { Face, LineTabs, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
+import { ExportMenu } from "@/components/workspace/export-menu";
 import { fullName } from "@/lib/scope";
 import { canApprovePlan } from "@/lib/suite";
 import { useWorkspace } from "@/components/workspace/state";
@@ -12,9 +13,10 @@ import type { ApproverRole, WorkflowRule } from "@/lib/types";
 const ROLES: ApproverRole[] = ["supervisor", "branch_manager", "regional_hr", "hr", "executive"];
 
 export function WorkflowScreen() {
-  const { data, setData, user, pack } = useWorkspace();
+  const { data, setData, user, pack, orgName, tx } = useWorkspace();
   const [rules, setRules] = useState<WorkflowRule[]>(data.tenant.workflow?.length ? data.tenant.workflow : pack.workflow);
   const [error, setError] = useState("");
+  const [savedMsg, setSavedMsg] = useState("");
   const [tab, setTab] = useState("pending");
 
   function move(ruleId: string, index: number, dir: -1 | 1) {
@@ -33,14 +35,54 @@ export function WorkflowScreen() {
   const pendingPromotions = data.promotions.filter((row) => row.status === "pending");
   const pendingCount = pendingLeave.length + pendingPlans.length + pendingPromotions.length;
 
-  async function apply(result: { ok: boolean; error?: string; snapshot?: typeof data }) {
-    if (!result.ok || !result.snapshot) setError(result.error ?? "Could not update that item.");
-    else { setError(""); setData(result.snapshot); }
+  async function apply(result: { ok: boolean; error?: string; snapshot?: typeof data }, msg?: string) {
+    if (!result.ok || !result.snapshot) {
+      setError(result.error ?? "Could not update that item.");
+      setSavedMsg("");
+    } else {
+      setError("");
+      setData(result.snapshot);
+      if (msg) setSavedMsg(msg);
+    }
   }
 
   return (
     <div className="console-page">
-      <PageHead title="Approvals" subtitle="New requests use the chain you publish. Requests already on the road keep the chain they started with." />
+      <PageHead
+        title="Approvals"
+        subtitle="New requests use the chain you publish. Requests already on the road keep the chain they started with."
+        actions={(
+          <ExportMenu
+            getData={() =>
+              tab === "history"
+                ? {
+                    filename: `${orgName}-approval-history`,
+                    sheetName: "Approval History",
+                    headers: ["Employee / Plan", "Type", "Period", "Status"],
+                    rows: [
+                      ...data.requests
+                        .filter((r) => ["approved", "declined", "completed", "cancelled"].includes(r.status))
+                        .map((r) => [fullName(data.people.find((p) => p.id === r.personId)), `${r.typeKey} leave (${r.days}d)`, `${r.start} to ${r.end}`, r.status]),
+                      ...data.cycles
+                        .filter((c) => c.status === "approved" || c.status === "archived")
+                        .map((c) => [c.name, "Succession plan", c.period, c.status]),
+                    ],
+                  }
+                : {
+                    filename: `${orgName}-pending-approvals`,
+                    sheetName: "Pending Approvals",
+                    headers: ["Category", "Subject", "Detail", "Status"],
+                    rows: [
+                      ...pendingLeave.map((r) => ["Leave", fullName(data.people.find((p) => p.id === r.personId)), `${r.typeKey} (${r.days}d)`, r.status]),
+                      ...pendingPlans.map((c) => ["Succession Plan", c.name, c.period, c.status]),
+                      ...pendingPromotions.map((p) => ["Promotion", fullName(data.people.find((x) => x.id === p.personId)), `${p.fromTitle} -> ${p.toTitle}`, p.status]),
+                    ],
+                  }
+            }
+          />
+        )}
+      />
+      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <StatTiles items={[
         { label: "Leave waiting", value: String(pendingLeave.length), tone: pendingLeave.length ? "amber" : "green" },
         { label: "Plans in motion", value: String(pendingPlans.length), tone: "blue" },
@@ -140,24 +182,39 @@ export function WorkflowScreen() {
           <p className="text-xs text-[var(--muted)]">{rule.typeKeys?.join(", ") || "any type"}{rule.maxDays != null ? ` · up to ${rule.maxDays} days` : ""}{rule.minDays != null ? ` · from ${rule.minDays} days` : ""}</p>
           <ol className="mt-3 space-y-2">
             {rule.steps.map((step, index) => (
-              <li key={step + index} className="flex items-center gap-2 text-sm">
+              <li key={step + index} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="chip">{index + 1}</span>
                 <select className="field" value={step} aria-label={`Step ${index + 1}`} onChange={(e) => setRules(rules.map((item) => item.id === rule.id ? { ...item, steps: item.steps.map((s, i) => i === index ? e.target.value as ApproverRole : s) } : item))}>
                   {ROLES.map((role) => <option key={role} value={role}>{role.replaceAll("_", " ")}</option>)}
                 </select>
-                <button className="chip" type="button" onClick={() => move(rule.id, index, -1)}>Up</button>
-                <button className="chip" type="button" onClick={() => move(rule.id, index, 1)}>Down</button>
+                <button className="chip cursor-pointer" type="button" onClick={() => move(rule.id, index, -1)}>Up</button>
+                <button className="chip cursor-pointer" type="button" onClick={() => move(rule.id, index, 1)}>Down</button>
+                {rule.steps.length > 1 && (
+                  <button
+                    className="chip cursor-pointer"
+                    type="button"
+                    onClick={() => setRules(rules.map((item) => item.id === rule.id ? { ...item, steps: item.steps.filter((_, i) => i !== index) } : item))}
+                  >
+                    {tx("Delete")}
+                  </button>
+                )}
               </li>
             ))}
           </ol>
+          <button
+            type="button"
+            className="btn ghost slim mt-3"
+            onClick={() => setRules(rules.map((item) => item.id === rule.id ? { ...item, steps: [...item.steps, "hr"] } : item))}
+          >
+            + Add step
+          </button>
         </Panel>
       ))}
       {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
-      <button className="btn" onClick={async () => {
+      <button type="button" className="btn w-fit" onClick={async () => {
         const result = await saveWorkflowAction(rules);
-        if (!result.ok || !result.snapshot) setError(result.error ?? "Could not publish.");
-        else { setError(""); setData(result.snapshot); }
-      }}>Publish chain</button>
+        await apply(result, "Approval chain published.");
+      }}>{tx("Publish chain")}</button>
     </div>
     )}
     </div>

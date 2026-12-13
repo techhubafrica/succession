@@ -1,4 +1,5 @@
 import { OVERLAYS } from "./i18n-locales";
+import { NAV_TRANSLATIONS } from "./i18n-phrases";
 
 export type Locale = "en" | "fr" | "es" | "pt" | "de" | "ar" | "sw" | "ha" | "yo" | "zh";
 
@@ -550,8 +551,8 @@ const zh: Record<string, string> = {
   "lang.label": "语言", "auth.username": "用户名", "auth.password": "密码", "auth.enter": "进入", "auth.email": "邮箱", "auth.yourName": "你的姓名",
 };
 
-function dictionary(locale: Locale, partial: Record<string, string>) {
-  return { ...en, ...partial, ...(OVERLAYS[locale] ?? {}) };
+function dictionary(locale: Exclude<Locale, "en">, partial: Record<string, string>) {
+  return { ...en, ...partial, ...(OVERLAYS[locale] ?? {}), ...(NAV_TRANSLATIONS[locale] ?? {}) };
 }
 
 const DICTS: Record<Locale, Record<string, string>> = {

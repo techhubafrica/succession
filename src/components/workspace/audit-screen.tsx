@@ -1,12 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Download, Search, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Search, ShieldAlert, ShieldCheck } from "lucide-react";
 import { Face, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
+import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
 
 export function AuditScreen() {
-  const { data } = useWorkspace();
+  const { data, orgName } = useWorkspace();
   const [query, setQuery] = useState("");
   const [actionFilter, setActionFilter] = useState("all");
 
@@ -38,22 +39,13 @@ export function AuditScreen() {
     [actionFilter, data.audit, q],
   );
 
-  function exportCsv() {
-    const lines = ["timestamp,actor,action,entity,before,after,hash"];
-    for (const row of rows) {
-      lines.push(
-        [row.at, row.actor, row.action, row.entity, row.before ?? "", row.after ?? "", row.hash]
-          .map((cell) => `"${String(cell).replaceAll('"', '""')}"`)
-          .join(","),
-      );
-    }
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "aegis-audit-ledger.csv";
-    link.click();
-    URL.revokeObjectURL(url);
+  function auditDataset() {
+    return {
+      filename: `${orgName}-audit-ledger`,
+      sheetName: "Audit Ledger",
+      headers: ["Timestamp", "Actor", "Action", "Entity", "Before", "After", "Hash"],
+      rows: rows.map((row) => [row.at, row.actor, row.action, row.entity, row.before ?? "", row.after ?? "", row.hash]),
+    };
   }
 
   const latest = data.audit.at(-1);
@@ -69,9 +61,7 @@ export function AuditScreen() {
               {intact ? <ShieldCheck size={13} /> : <ShieldAlert size={13} />}
               {intact ? "SHA-256 Chain Intact" : "Chain Broken"}
             </span>
-            <button type="button" className="btn ghost slim" onClick={exportCsv}>
-              <Download size={14} /> Export CSV
-            </button>
+            <ExportMenu getData={auditDataset} />
           </>
         )}
       />

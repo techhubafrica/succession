@@ -7,6 +7,7 @@ import { fullName, peopleInScope, TODAY } from "@/lib/scope";
 import { hasReadyNow } from "@/lib/succession-engine";
 import { Metrics } from "@/components/workspace/command";
 import { Bars, Donut, Face, PageHead, Panel, ProgressBar, SparkRing } from "@/components/workspace/console";
+import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
 
 const STAGE: Record<string, string> = {
@@ -19,7 +20,7 @@ const STAGE: Record<string, string> = {
 };
 
 export function AnalyticsScreen() {
-  const { data, user } = useWorkspace();
+  const { data, user, orgName } = useWorkspace();
   const people = peopleInScope(data, user);
   const lines = branchLines(data, user);
   const posts = establishment(lines);
@@ -41,6 +42,18 @@ export function AnalyticsScreen() {
       <PageHead
         title="Workforce & Performance Analytics"
         subtitle={`Quarter intelligence as of ${TODAY}. Establishment fill, KPI achievement, readiness coverage, and compliance flags.`}
+        actions={(
+          <ExportMenu
+            getData={() => ({
+              filename: `${orgName}-workforce-analytics`,
+              sheetName: "Establishment Analytics",
+              headers: ["Unit", "Filled", "Target", "Fill %", "Open Leave", "Performance Score", "Ready Now", "Critical Chairs"],
+              rows: lines.length
+                ? lines.map((line) => [line.name, line.people, line.target, `${line.fill}%`, line.openLeave, formatScore(line.score), line.readyNow, line.chairs])
+                : scores.map((s) => [fullName(s.person), 1, 1, "100%", 0, formatScore(s.score), 0, 0]),
+            })}
+          />
+        )}
       />
 
       <Metrics items={[

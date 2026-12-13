@@ -8,6 +8,7 @@ import { closingBalance } from "@/lib/leave-engine";
 import { getPack } from "@/lib/packs";
 import { fullName, peopleInScope, TODAY } from "@/lib/scope";
 import { PageHead, Panel } from "@/components/workspace/console";
+import { ExportMenu } from "@/components/workspace/export-menu";
 import { Stage } from "@/components/workspace/stage";
 import { useWorkspace } from "@/components/workspace/state";
 import type { LeaveRequest } from "@/lib/types";
@@ -54,11 +55,12 @@ function Pizza({ request }: { request: LeaveRequest }) {
 }
 
 export function LeaveScreen() {
-  const { data, setData, user, t, copy } = useWorkspace();
+  const { data, setData, user, copy, tx, orgName } = useWorkspace();
   const people = peopleInScope(data, user);
   const me = data.people.find((person) => person.id === user.personId);
   const visible = data.requests.filter((request) => people.some((person) => person.id === request.personId) || request.steps.some((step) => step.assigneeId === user.personId));
   const [error, setError] = useState("");
+  const [savedMsg, setSavedMsg] = useState("");
   const [tab, setTab] = useState("Tracker");
   const [typeKey, setTypeKey] = useState(data.leaveTypes[0]?.key ?? "annual");
   const [selectedDelegations, setSelectedDelegations] = useState<string[]>([]);
@@ -75,12 +77,61 @@ export function LeaveScreen() {
     });
   }, [data.balances, data.leaveTypes, me]);
 
-  async function apply(result: { ok: boolean; error?: string; snapshot?: typeof data }) {
-    if (!result.ok || !result.snapshot) setError(result.error ?? "Something blocked that.");
-    else {
+  async function apply(result: { ok: boolean; error?: string; snapshot?: typeof data }, okMessage?: string) {
+    if (!result.ok || !result.snapshot) {
+      setError(result.error ?? "Something blocked that.");
+      setSavedMsg("");
+    } else {
       setError("");
       setData(result.snapshot);
+      if (okMessage) setSavedMsg(okMessage);
     }
+  }
+
+  function leaveDataset() {
+    if (tab === "Delegations") {
+      return {
+        filename: `${orgName}-leave-delegations`,
+        sheetName: "Delegations",
+        headers: ["From", "To", "Start", "End", "Scope"],
+        rows: data.delegations.map((row) => [
+          fullName(data.people.find((p) => p.id === row.fromId)),
+          fullName(data.people.find((p) => p.id === row.toId)),
+          row.start,
+          row.end,
+          row.scope,
+        ]),
+      };
+    }
+    if (tab === "Policies") {
+      return {
+        filename: `${orgName}-leave-policies`,
+        sheetName: "Leave Policies",
+        headers: ["Type", "Paid", "Entitlement (Days)", "Accrual", "Min Notice Days", "Protected"],
+        rows: data.leaveTypes.map((type) => [
+          type.name,
+          type.paid ? "Yes" : "No",
+          type.entitlement,
+          type.accrual,
+          type.minNoticeDays,
+          type.protected ? "Yes" : "No",
+        ]),
+      };
+    }
+    return {
+      filename: `${orgName}-leave-requests`,
+      sheetName: "Leave Requests",
+      headers: ["Employee", "Type", "Start", "End", "Days", "Status", "Reason"],
+      rows: visible.map((req) => [
+        fullName(data.people.find((p) => p.id === req.personId)),
+        req.typeKey,
+        req.start,
+        req.end,
+        req.days,
+        req.status,
+        req.reason,
+      ]),
+    };
   }
 
   const month = TODAY.slice(0, 7);
@@ -93,13 +144,23 @@ export function LeaveScreen() {
   const monthLabel = new Date(Date.UTC(year, monthIndex - 1, 1)).toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" });
   return (
     <div className="console-page studio-page">
-      <PageHead title="Leave" subtitle={copy("ui.leaveLead")} actions={<button type="button" className="btn" onClick={() => setTab("Request")}>+ Request Leave</button>} />
+      <PageHead
+        title="Leave"
+        subtitle={copy("ui.leaveLead")}
+        actions={(
+          <>
+            <ExportMenu getData={leaveDataset} />
+            <button type="button" className="btn" onClick={() => setTab("Request")}>{tx("+ Request Leave")}</button>
+          </>
+        )}
+      />
+      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <div className="grid gap-3 lg:grid-cols-[1.1fr_0.9fr]">
         <Panel>
-          <p className="text-sm text-[var(--muted)]">Annual Leave Balance</p>
-          <p className="mt-2 text-3xl font-bold">{annual ? `${annual.days} days` : "—"}</p>
+          <p className="text-sm text-[var(--muted)]">{tx("Annual Leave Balance")}</p>
+          <p className="mt-2 text-3xl font-bold">{annual ? `${annual.days} ${copy("ui.days")}` : "—"}</p>
           <p className="mt-1 text-sm text-[var(--muted)]">as at 9 Dec 2026</p>
-          <button type="button" className="btn mt-4" onClick={() => setTab("Request")}>Request Leave</button>
+          <button type="button" className="btn mt-4" onClick={() => setTab("Request")}>{tx("Request Leave")}</button>
         </Panel>
         <Panel title={monthLabel}>
           <div className="mini-cal">
@@ -131,7 +192,8 @@ export function LeaveScreen() {
         {tab === "Request" && me && (
           <form className="form-card grid gap-3 p-5 md:grid-cols-2" onSubmit={async (event) => {
             event.preventDefault();
-            const form = new FormData(event.currentTarget);
+            const formEl = event.currentTarget;
+            const form = new FormData(formEl);
             const result = await submitLeaveAction({
               typeKey: String(form.get("typeKey")),
               start: String(form.get("start")),
@@ -142,8 +204,11 @@ export function LeaveScreen() {
               relieverId: String(form.get("relieverId") || "") || undefined,
               attachmentName: String(form.get("attachmentName") || "") || undefined,
             });
-            await apply(result);
-            if (result.ok) event.currentTarget.reset();
+            await apply(result, "Leave request submitted.");
+            if (result.ok) {
+              formEl.reset();
+              setTab("Tracker");
+            }
           }}>
             <label className="field-label">{copy("ui.type")}
               <select name="typeKey" className="field" value={typeKey} onChange={(event) => setTypeKey(event.target.value)}>
@@ -219,9 +284,11 @@ export function LeaveScreen() {
             {user.personId && (
               <form className="mt-4 grid gap-2 md:grid-cols-2" onSubmit={async (event) => {
                 event.preventDefault();
-                const form = new FormData(event.currentTarget);
-                await apply(await addDelegationAction(String(form.get("toId")), String(form.get("start")), String(form.get("end")), String(form.get("scope"))));
-                if (!error) event.currentTarget.reset();
+                const formEl = event.currentTarget;
+                const form = new FormData(formEl);
+                const res = await addDelegationAction(String(form.get("toId")), String(form.get("start")), String(form.get("end")), String(form.get("scope")));
+                await apply(res, "Delegation saved.");
+                if (res.ok) formEl.reset();
               }}>
                 <select name="toId" className="field" required>{data.people.filter((person) => person.id !== user.personId && person.status !== "separated").map((person) => <option key={person.id} value={person.id}>{fullName(person)}</option>)}</select>
                 <input name="scope" className="field" placeholder={copy("ui.delegateTitle")} required />

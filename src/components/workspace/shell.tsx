@@ -2,16 +2,16 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion, useScroll, useSpring } from "framer-motion";
 import {
-  Award, BarChart3, Bell, BookOpen, Briefcase, Building2, CalendarDays, ClipboardCheck, FileText, Flag, Gauge, GitBranch, GraduationCap, HeartPulse,
-  ChevronDown, CreditCard, Inbox, LayoutDashboard, Library, LifeBuoy, LogOut, Mail, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, SlidersHorizontal, Sparkles, Sun, Target, Users, Workflow,
+  Award, BarChart3, Bell, BookOpen, Briefcase, Building2, CalendarDays, Check, ClipboardCheck, Copy, FileText, Flag, Gauge, GitBranch, GraduationCap, HeartPulse,
+  ChevronDown, CreditCard, Inbox, LayoutDashboard, Library, LifeBuoy, LogOut, Mail, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, SlidersHorizontal, Sparkles, Sun, Users, Workflow,
 } from "lucide-react";
 import { AssistantPanel } from "@/components/assistant/panel";
 import { ProfileHost } from "@/components/workspace/person-sheet";
 import { ShieldMark } from "@/components/marketing/chrome";
-import { ORG_MARK, initials } from "@/components/workspace/console";
+import { initials } from "@/components/workspace/console";
 import { answerAboutTree } from "@/lib/cascade";
 import { closingBalance } from "@/lib/leave-engine";
 import { weightedScore } from "@/lib/performance-engine";
@@ -19,7 +19,6 @@ import { TODAY } from "@/lib/scope";
 import { deleteEntryAction, logoutAction, markNoticeReadAction, markNoticesReadAction, savePrefsAction } from "@/lib/actions";
 import { NoticeModal } from "@/components/workspace/bulk-bar";
 import type { Notice } from "@/lib/types";
-import { translate, type Locale } from "@/lib/i18n";
 import { can, type Permission } from "@/lib/permissions";
 import { PLATFORM_LABEL } from "@/lib/suite";
 import { fullName, peopleInScope } from "@/lib/scope";
@@ -130,7 +129,7 @@ function allowed(role: Parameters<typeof can>[0], item: Item) {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { data, setData, user, t, pack } = useWorkspace();
+  const { data, setData, user, t, copy, tx, locale, setLocale, orgName, orgLogo, pack } = useWorkspace();
   const path = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -142,16 +141,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const [activeNoticeId, setActiveNoticeId] = useState<string | null>(null);
   const [assist, setAssist] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [copiedPortal, setCopiedPortal] = useState(false);
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, { stiffness: 120, damping: 30, restDelta: 0.001 });
   const [query, setQuery] = useState("");
-  const locale = (data.prefs[user.id]?.locale ?? "en") as Locale;
-  const mode = data.prefs[user.id]?.mode ?? "light";
-  const copy = useCallback((key: string) => translate(locale, key), [locale]);
-  useEffect(() => {
-    document.documentElement.lang = locale;
-    document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
-  }, [locale]);
+  const mode = data.prefs[user.id]?.mode ?? (user.role !== "super_admin" ? data.tenant.brand.defaultMode : undefined) ?? "light";
   const mine = data.notices.filter((notice) => notice.userId === user.id);
   const activeNotice: Notice | undefined = activeNoticeId ? mine.find((n) => n.id === activeNoticeId) : undefined;
   const unread = mine.filter((notice) => !notice.read).length;
@@ -164,7 +158,6 @@ export function Shell({ children }: { children: ReactNode }) {
   const openTickets = data.tickets.filter((ticket) => ticket.status !== "closed").length;
   const homeHref = user.role === "super_admin" ? "/app/platform" : "/app";
   const portal = account?.portalCode ? `/portal/${account.portalCode}` : "";
-  const logo = data.tenant.brand.logoDataUrl || ORG_MARK;
 
   function assistReply(question: string) {
     const q = question.toLowerCase();
@@ -283,11 +276,12 @@ export function Shell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     function onPointer(event: PointerEvent) {
-      const target = event.target as Node;
-      if (notesRef.current && !notesRef.current.contains(target)) setNotes(false);
-      if (accountRef.current && !accountRef.current.contains(target)) setAccountOpen(false);
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[data-lang-menu="true"]')) return;
+      if (notesRef.current && target && !notesRef.current.contains(target)) setNotes(false);
+      if (accountRef.current && target && !accountRef.current.contains(target)) setAccountOpen(false);
       document.querySelectorAll("details.row-menu[open]").forEach((node) => {
-        if (!node.contains(target)) node.removeAttribute("open");
+        if (target && !node.contains(target)) node.removeAttribute("open");
       });
     }
     document.addEventListener("pointerdown", onPointer);
@@ -303,11 +297,27 @@ export function Shell({ children }: { children: ReactNode }) {
       {menu && <button type="button" className="nav-scrim" aria-label="Close menu" onClick={() => setMenu(false)} />}
       <aside className={menu ? "rail open" : "rail"}>
         <div className="brand-row">
-          <Link href={homeHref} className="brand-lockup">
-            {user.role === "super_admin" ? <ShieldMark className="h-8 w-8 shrink-0" /> : <img src={logo} alt="" className="h-8 w-8 rounded-lg object-cover" />}
+          <Link href={homeHref} className="brand-lockup min-w-0">
+            {user.role === "super_admin" ? (
+              <ShieldMark className="h-9 w-9 shrink-0" />
+            ) : orgLogo ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img src={orgLogo} alt={orgName} className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-white/15" />
+            ) : (
+              <span
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-xs font-bold text-white ring-1 ring-white/20"
+                style={{ background: "var(--primary)" }}
+              >
+                {initials(orgName)}
+              </span>
+            )}
             <span className="min-w-0">
-              <span className="display block text-[1.25rem] leading-none">Aegis</span>
-              {user.role === "super_admin" && <small className="brand-sub">Platform Admin</small>}
+              <span className="display block truncate text-[1.15rem] leading-tight">
+                {user.role === "super_admin" ? "THE HUB" : orgName}
+              </span>
+              <small className="brand-sub block truncate">
+                {user.role === "super_admin" ? tx("Platform Admin") : data.tenant.sectorLabel}
+              </small>
             </span>
           </Link>
           <button
@@ -354,7 +364,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <LifeBuoy size={16} />
               <span>{copy("plat.help")}</span>
             </Link>
-            <button type="button" className="nav-link" onClick={async () => { await logoutAction(); router.push("/login/platform"); router.refresh(); }}>
+            <button type="button" className="nav-link" onClick={async () => { await logoutAction(); router.push("/admin"); router.refresh(); }}>
               <LogOut size={16} />
               <span>{copy("app.signout")}</span>
             </button>
@@ -362,10 +372,10 @@ export function Shell({ children }: { children: ReactNode }) {
         ) : (
           <div className="rail-user mt-4 border-t px-2 pt-3">
             <div className="account-chip">
-              <Face name={user.displayName} src={data.people.find((person) => person.id === user.personId)?.avatarDataUrl} size={34} />
+              <Face name={user.displayName} src={account?.avatarDataUrl || data.people.find((person) => person.id === user.personId)?.avatarDataUrl} size={34} />
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold">{user.displayName}</p>
-                <p className="role truncate">{platformDuty || pack.roleTitles[user.role] || user.role.replaceAll("_", " ")}</p>
+                <p className="role truncate">{platformDuty || pack.roleTitles[user.role] || user.role.replaceAll("_", " ")} · {orgName}</p>
               </div>
             </div>
           </div>
@@ -376,12 +386,28 @@ export function Shell({ children }: { children: ReactNode }) {
           <motion.div className="nav-progress" style={{ scaleX }} />
           <button type="button" className="icon-btn grid md:hidden" aria-label="Open menu" onClick={() => setMenu(true)}><Menu size={16} /></button>
           <button type="button" className="icon-btn mobile-only" aria-label={copy("ui.search")} onClick={() => setOpen(true)}><Search size={16} /></button>
+          {user.role !== "super_admin" && (
+            <Link href="/app" className="hidden items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold lg:inline-flex">
+              {orgLogo ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img src={orgLogo} alt={orgName} className="h-5 w-5 rounded-md object-cover" />
+              ) : (
+                <span className="grid h-5 w-5 place-items-center rounded-md text-[0.6rem] font-bold text-white" style={{ background: "var(--primary)" }}>{initials(orgName)}</span>
+              )}
+              <span className="max-w-[10rem] truncate">{orgName}</span>
+            </Link>
+          )}
           <button className="command-btn" onClick={() => setOpen(true)}>
             <Search size={15} />
-            <span className="truncate">{user.role === "super_admin" ? "Search organisations, regions, or features..." : "Search..."}</span>
+            <span className="truncate">{user.role === "super_admin" ? tx("Search...") : tx("Search...")}</span>
             <kbd>Ctrl + K</kbd>
           </button>
           <div className="bar-tools ml-auto flex items-center gap-1">
+            <LanguageSwitch
+              locale={locale}
+              label={copy("lang.label")}
+              onChange={(next) => void setLocale(next)}
+            />
             <div className="relative" ref={notesRef}>
               <button
                 type="button"
@@ -396,7 +422,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 <div className="notice-pop glass pop-in">
                   <div className="mb-2 flex items-center justify-between gap-2 border-b border-[var(--line)] px-2 pb-2">
                     <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
-                      Notifications {unread > 0 ? `(${unread})` : ""}
+                      {tx("Notifications")} {unread > 0 ? `(${unread})` : ""}
                     </span>
                     <div className="flex items-center gap-2">
                       {unread > 0 && (
@@ -408,7 +434,7 @@ export function Shell({ children }: { children: ReactNode }) {
                             if (result.snapshot) setData(result.snapshot);
                           }}
                         >
-                          Mark all read
+                          {tx("Mark all read")}
                         </button>
                       )}
                       {user.role !== "super_admin" && (
@@ -417,7 +443,7 @@ export function Shell({ children }: { children: ReactNode }) {
                           className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
                           onClick={() => setNotes(false)}
                         >
-                          View all
+                          {tx("View all")}
                         </Link>
                       )}
                     </div>
@@ -450,7 +476,7 @@ export function Shell({ children }: { children: ReactNode }) {
               )}
             </div>
             {user.role !== "super_admin" && (
-              <Link href="/app/messages" className="icon-btn relative grid" aria-label="Messages">
+              <Link href="/app/messages" className="icon-btn relative grid" aria-label={copy("app.messages")}>
                 <Mail size={16} />
                 {unreadMail > 0 && <span className="badge absolute -right-1 -top-1">{unreadMail}</span>}
               </Link>
@@ -462,7 +488,7 @@ export function Shell({ children }: { children: ReactNode }) {
               type="button"
               className="icon-btn grid"
               aria-label={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-              title={mode === "dark" ? "Light mode" : "Dark mode"}
+              title={mode === "dark" ? tx("Light") : tx("Dark")}
               onClick={async () => {
                 const result = await savePrefsAction({ mode: mode === "dark" ? "light" : "dark" });
                 if (result.snapshot) setData(result.snapshot);
@@ -475,13 +501,13 @@ export function Shell({ children }: { children: ReactNode }) {
                     <span className="who-mark">{initials(user.displayName)}</span>
                     <span className="who-copy">
                       <b>{user.displayName}</b>
-                      <small>{platformDuty || "Platform Administrator"}</small>
+                      <small>{platformDuty || tx("Platform Admin")}</small>
                     </span>
                     <ChevronDown size={14} />
                   </>
                 ) : (
                   <>
-                    <Face name={user.displayName} src={data.people.find((person) => person.id === user.personId)?.avatarDataUrl} size={34} />
+                    <Face name={user.displayName} src={account?.avatarDataUrl || data.people.find((person) => person.id === user.personId)?.avatarDataUrl} size={34} />
                     <i className="presence" />
                   </>
                 )}
@@ -489,23 +515,36 @@ export function Shell({ children }: { children: ReactNode }) {
               {accountOpen && (
                 <div className="account-menu">
                   <p className="text-sm font-semibold">{user.displayName}</p>
-                  <p className="text-xs text-[var(--muted)]">{platformDuty || pack.roleTitles[user.role] || user.role}</p>
-                  {portal && <p className="mt-2 break-all text-[0.68rem] text-[var(--muted)]">{portal}</p>}
+                  <p className="text-xs text-[var(--muted)]">
+                    {platformDuty || pack.roleTitles[user.role] || user.role}
+                    {user.role !== "super_admin" ? ` · ${orgName}` : ""}
+                  </p>
+                  {portal && (
+                    <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-2.5 py-1.5">
+                      <span className="truncate text-[0.68rem] text-[var(--muted)]" title={portal}>{portal}</span>
+                      <button
+                        type="button"
+                        className="inline-flex shrink-0 items-center gap-1 text-[0.68rem] font-semibold text-[var(--primary)] hover:underline"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(`${window.location.origin}${portal}`);
+                          setCopiedPortal(true);
+                          window.setTimeout(() => setCopiedPortal(false), 1800);
+                        }}
+                      >
+                        {copiedPortal ? <Check size={11} /> : <Copy size={11} />}
+                        {copiedPortal ? tx("Copied") : tx("Copy link")}
+                      </button>
+                    </div>
+                  )}
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <LanguageSwitch
                       locale={locale}
                       label={copy("lang.label")}
-                      onChange={async (next) => {
-                        const result = await savePrefsAction({ locale: next });
-                        if (result.snapshot) {
-                          setData(result.snapshot);
-                          window.localStorage.setItem("aegis-locale", next);
-                        }
-                      }}
+                      onChange={(next) => void setLocale(next)}
                     />
-                    <Link href={user.role === "super_admin" ? "/app/platform/configuration" : "/app/settings"} className="btn ghost slim" onClick={() => setAccountOpen(false)}><Settings size={14} /> Settings</Link>
+                    <Link href={user.role === "super_admin" ? "/app/platform/configuration" : "/app/settings"} className="btn ghost slim" onClick={() => setAccountOpen(false)}><Settings size={14} /> {tx("Settings")}</Link>
                   </div>
-                  <button className="btn ghost slim mt-2 w-full" onClick={async () => { await logoutAction(); router.push(user.role === "super_admin" ? "/login/platform" : "/login"); router.refresh(); }}><LogOut size={14} /> {copy("app.signout")}</button>
+                  <button className="btn ghost slim mt-2 w-full" onClick={async () => { await logoutAction(); router.push(user.role === "super_admin" ? "/admin" : "/login"); router.refresh(); }}><LogOut size={14} /> {copy("app.signout")}</button>
                 </div>
               )}
             </div>

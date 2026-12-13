@@ -10,6 +10,9 @@ import { peopleInScope } from "../src/lib/scope";
 import { assessSuccessor, commandChain, isSinglePoint, readinessHorizon, successionHealth } from "../src/lib/succession-engine";
 import { canApprovePlan, redactForPlatform, successionConflicts } from "../src/lib/suite";
 import { translate } from "../src/lib/i18n";
+import { translatePhrase } from "../src/lib/i18n-phrases";
+import { buildPortalProfile, portalCodeFor } from "../src/lib/portal";
+import { buildCsvString, buildXlsxBytes } from "../src/lib/export";
 import { DEMO_PASSWORD, verifyPassword } from "../src/lib/password";
 import { syncOrgRelationships } from "../src/lib/org-sync";
 
@@ -172,4 +175,66 @@ test("organization and employee relationships stay aligned after mutations", () 
   const meridian = synced.platformOrgs.find((o) => o.id === "org-meridian")!;
   assert.equal(meridian.usedSeats, synced.people.filter((p) => p.status !== "separated").length);
   assert.equal(meridian.members?.some((m) => m.id === "p-efua"), false);
+});
+
+test("navigation modules, platform tabs, and common phrases translate across all locales", () => {
+  const navKeys = ["mod.structure", "mod.positions", "mod.competency", "mod.development", "plat.plans", "plat.home", "nav.suite", "nav.tools"];
+  for (const locale of ["fr", "es", "pt", "de", "ar", "sw", "ha", "yo", "zh"] as const) {
+    for (const key of navKeys) {
+      assert.notEqual(translate(locale, key), translate("en", key), `${locale} ${key}`);
+    }
+    assert.notEqual(translatePhrase(locale, "Export"), "Export", `${locale} Export`);
+    assert.notEqual(translatePhrase(locale, "Publish brand"), "Publish brand", `${locale} Publish brand`);
+  }
+});
+
+test("every user gets a unique portal code and personalized welcome profile", () => {
+  const snapshot = createSeed();
+  const codes = new Set<string>();
+  for (const user of snapshot.users) {
+    const code = user.portalCode || portalCodeFor(user.username);
+    assert.ok(code.length >= 6);
+    assert.equal(codes.has(code), false, `duplicate portal code for ${user.username}`);
+    codes.add(code);
+  }
+  const auditor = snapshot.users.find((u) => u.role === "auditor")!;
+  const profile = buildPortalProfile(snapshot, auditor);
+  assert.equal(profile.orgName, "Meridian Bank");
+  assert.equal(profile.roleLabel, "Auditor");
+  assert.equal(profile.displayName, auditor.displayName);
+});
+
+test("new organization sync preserves its own name and does not leak sample imagery", () => {
+  const snapshot = createSeed();
+  snapshot.tenant.id = "ten-acme";
+  snapshot.tenant.name = "Acme University";
+  snapshot.tenant.brand = { brandName: "Acme University", primary: "#123456", accent: "#654321" };
+  snapshot.platformOrgs = snapshot.platformOrgs.filter((o) => o.id !== "ten-acme");
+  const synced = syncOrgRelationships(snapshot);
+  const acme = synced.platformOrgs.find((o) => o.id === "ten-acme")!;
+  assert.ok(acme);
+  assert.equal(acme.name, "Acme University");
+  assert.equal(acme.logoUrl, undefined);
+  assert.equal(acme.coverUrl, undefined);
+});
+
+test("CSV and Excel (.xlsx) export builders produce valid output", () => {
+  const csv = buildCsvString({
+    filename: "staff",
+    headers: ["Name", "Role"],
+    rows: [["Ada, Okafor", 'Senior "Lead"']],
+  });
+  assert.ok(csv.startsWith("\uFEFF"));
+  assert.match(csv, /"Ada, Okafor","Senior ""Lead"""/);
+
+  const xlsx = buildXlsxBytes("Staff", ["Name", "Score"], [["Ada", 95]]);
+  // Valid ZIP local file header magic bytes "PK\x03\x04"
+  assert.equal(xlsx[0], 0x50);
+  assert.equal(xlsx[1], 0x4b);
+  assert.equal(xlsx[2], 0x03);
+  assert.equal(xlsx[3], 0x04);
+  const decoded = new TextDecoder().decode(xlsx);
+  assert.ok(decoded.includes("xl/worksheets/sheet1.xml"));
+  assert.ok(decoded.includes("Ada"));
+  assert.ok(decoded.includes("<v>95</v>"));
 });

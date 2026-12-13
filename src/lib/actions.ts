@@ -382,32 +382,65 @@ const brandSchema = z.object({
   primary: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   secondary: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  sidebarColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   radius: z.string().max(12).optional(),
+  fontDisplay: z.string().max(60).optional(),
+  fontBody: z.string().max(60).optional(),
+  density: z.enum(["compact", "comfortable", "spacious"]).optional(),
+  defaultMode: z.enum(["light", "dark"]).optional(),
   welcome: z.string().max(240).optional(),
-  logoDataUrl: z.string().max(1_800_000).optional(),
+  logoDataUrl: z.string().max(3_500_000).optional(),
+  coverDataUrl: z.string().max(3_500_000).optional(),
 });
+
+function validBrandImage(value: string | undefined, label: string) {
+  if (!value) return null;
+  if (value.startsWith("/brand/")) return null;
+  if (!value.startsWith("data:image/")) return `${label} must be a PNG, JPEG or WebP.`;
+  if (value.includes("svg")) return `SVG files are refused for ${label.toLowerCase()}. Export a PNG.`;
+  return null;
+}
 
 export async function saveBrandAction(input: z.infer<typeof brandSchema>) {
   const session = await actor();
   if (!can(session.role, "brand.edit")) return { ok: false, error: "Brand studio is for the institution admin." };
   const parsed = brandSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, error: "Check the colours. SVG uploads are not accepted." };
-  if (parsed.data.logoDataUrl && !parsed.data.logoDataUrl.startsWith("data:image/")) {
-    return { ok: false, error: "Logo must be a PNG, JPEG or WebP." };
-  }
-  if (parsed.data.logoDataUrl?.includes("svg")) return { ok: false, error: "SVG logos are refused. Export a PNG." };
+  if (!parsed.success) return { ok: false, error: "Check the colours and fields. Use valid hex colours and PNG/JPEG/WebP images." };
+  const logoErr = validBrandImage(parsed.data.logoDataUrl, "Logo");
+  if (logoErr) return { ok: false, error: logoErr };
+  const coverErr = validBrandImage(parsed.data.coverDataUrl, "Cover image");
+  if (coverErr) return { ok: false, error: coverErr };
   const snapshot = await updateStore((draft) => {
-    if (parsed.data.brandName) draft.tenant.name = parsed.data.brandName;
-    if (parsed.data.welcome) draft.tenant.welcome = parsed.data.welcome;
+    const cleanName = parsed.data.brandName?.trim();
+    if (cleanName) {
+      draft.tenant.name = cleanName;
+      const rootUnit = draft.units.find((u) => !u.parentId && u.kind === "organisation");
+      if (rootUnit) rootUnit.name = cleanName;
+    }
+    if (parsed.data.welcome !== undefined) draft.tenant.welcome = parsed.data.welcome.trim();
     draft.tenant.brand = {
       ...draft.tenant.brand,
-      brandName: parsed.data.brandName || draft.tenant.brand.brandName,
-      primary: parsed.data.primary,
-      secondary: parsed.data.secondary,
-      accent: parsed.data.accent,
-      radius: parsed.data.radius,
-      logoDataUrl: parsed.data.logoDataUrl ?? draft.tenant.brand.logoDataUrl,
+      brandName: cleanName || draft.tenant.brand.brandName || draft.tenant.name,
+      primary: parsed.data.primary ?? draft.tenant.brand.primary,
+      secondary: parsed.data.secondary ?? draft.tenant.brand.secondary,
+      accent: parsed.data.accent ?? draft.tenant.brand.accent,
+      sidebarColor: parsed.data.sidebarColor ?? draft.tenant.brand.sidebarColor,
+      radius: parsed.data.radius ?? draft.tenant.brand.radius,
+      fontDisplay: parsed.data.fontDisplay ?? draft.tenant.brand.fontDisplay,
+      fontBody: parsed.data.fontBody ?? draft.tenant.brand.fontBody,
+      density: parsed.data.density ?? draft.tenant.brand.density,
+      defaultMode: parsed.data.defaultMode ?? draft.tenant.brand.defaultMode,
+      welcome: parsed.data.welcome !== undefined ? parsed.data.welcome.trim() : draft.tenant.brand.welcome,
+      logoDataUrl: parsed.data.logoDataUrl !== undefined ? (parsed.data.logoDataUrl || undefined) : draft.tenant.brand.logoDataUrl,
+      coverDataUrl: parsed.data.coverDataUrl !== undefined ? (parsed.data.coverDataUrl || undefined) : draft.tenant.brand.coverDataUrl,
     };
+    const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+    const platOrg = draft.platformOrgs?.find((org) => org.id === primaryOrgId);
+    if (platOrg) {
+      if (cleanName) platOrg.name = cleanName;
+      if (parsed.data.logoDataUrl !== undefined) platOrg.logoUrl = parsed.data.logoDataUrl || undefined;
+      if (parsed.data.coverDataUrl !== undefined) platOrg.coverUrl = parsed.data.coverDataUrl || undefined;
+    }
     appendAudit(draft, { actor: session.displayName, action: "BRAND_PUBLISHED", entity: "tenant", after: draft.tenant.name });
   });
   return { ok: true, snapshot };
@@ -767,23 +800,65 @@ export async function importPeopleAction(rows: z.infer<typeof importRow>[], opti
   }
 }
 
-export async function registerAction(input: { org: string; sectorSlug: string; adminName: string; email: string; username: string; password: string; primary: string; country?: string }) {
+export async function registerAction(input: {
+  org: string;
+  sectorSlug: string;
+  adminName: string;
+  email: string;
+  username: string;
+  password: string;
+  primary: string;
+  accent?: string;
+  country?: string;
+  logoDataUrl?: string;
+}) {
   if (input.password.length < 8) return { ok: false, error: "Use at least 8 characters." };
+  if (input.logoDataUrl && (!input.logoDataUrl.startsWith("data:image/") || input.logoDataUrl.includes("svg"))) {
+    return { ok: false, error: "Logo must be a PNG, JPEG or WebP." };
+  }
   const sector = sectorBySlug(input.sectorSlug) ?? sectorBySlug("other")!;
   const pack = getPack(sector.packSlug);
   const { hashPassword } = await import("./password");
   try {
     const snapshot = await updateStore((draft) => {
-      if (draft.users.some((u) => u.username.toLowerCase() === input.username.toLowerCase())) throw new Error("That username is already on this workspace.");
-      draft.tenant.name = input.org;
-      if (input.country) draft.tenant.country = input.country;
+      const normalizedUser = input.username.trim().toLowerCase();
+      if (draft.users.some((u) => u.username.toLowerCase() === normalizedUser)) {
+        throw new Error("That username is already on this workspace.");
+      }
+      const stamp = Date.now();
+      const tenantId = `ten-${stamp}`;
+      const orgName = input.org.trim();
+      const countryName = input.country?.trim() || "Headquarters";
+      draft.tenant.id = tenantId;
+      draft.tenant.name = orgName;
+      draft.tenant.country = countryName;
       draft.tenant.sectorLabel = sector.name;
       draft.tenant.sectorTags = [sector.slug];
       draft.tenant.packSlug = pack.slug;
       draft.tenant.packVersion = pack.version;
-      draft.tenant.brand = { ...draft.tenant.brand, primary: input.primary, brandName: input.org };
-      draft.tenant.welcome = `${input.org} is open. Invite your people, then the chairs and the leave chain belong to them.`;
-      const stamp = Date.now();
+      draft.tenant.brand = {
+        brandName: orgName,
+        primary: input.primary || "#2563EB",
+        accent: input.accent || "#16A34A",
+        secondary: "#0B1F3A",
+        sidebarColor: "#0B1F3A",
+        radius: "16px",
+        logoDataUrl: input.logoDataUrl || undefined,
+      };
+      draft.tenant.terms = {};
+      draft.tenant.welcome = `${orgName} is open. Invite your people, then the chairs and the leave chain belong to them.`;
+      draft.tenant.settings = {
+        type: sector.group,
+        industry: sector.name,
+        contactEmail: input.email.trim(),
+        contactPhone: "",
+        locations: [countryName],
+        financialYearStart: "01-01",
+        planningPeriod: "FY2026",
+        approvalOwner: "executive",
+        retentionYears: 7,
+        assessmentMethod: "Each position keeps its own evidence. The workspace does not impose one scoring formula.",
+      };
       const orgId = `u-org-${stamp}`;
       const countryId = `u-country-${stamp}`;
       const regionId = `u-region-${stamp}`;
@@ -792,8 +867,8 @@ export async function registerAction(input: { org: string; sectorSlug: string; a
       const names = input.adminName.trim().split(/\s+/);
       const personId = `p-${stamp}`;
       draft.units = [
-        { id: orgId, parentId: null, name: input.org, kind: "organisation", headId: personId },
-        { id: countryId, parentId: orgId, name: input.country?.trim() || "Country", kind: "country", headId: personId },
+        { id: orgId, parentId: null, name: orgName, kind: "organisation", headId: personId },
+        { id: countryId, parentId: orgId, name: countryName, kind: "country", headId: personId },
         { id: regionId, parentId: countryId, name: "Head region", kind: "region" },
         { id: branchId, parentId: regionId, name: "Head office", kind: "branch" },
         { id: deskId, parentId: branchId, name: "People", kind: "department", headId: personId },
@@ -803,7 +878,7 @@ export async function registerAction(input: { org: string; sectorSlug: string; a
         staffId: "AD-0001",
         firstName: names[0] || "Admin",
         lastName: names.slice(1).join(" ") || "Account",
-        email: input.email,
+        email: input.email.trim(),
         title: "Institution admin",
         unitId: orgId,
         role: "institution_admin",
@@ -813,17 +888,37 @@ export async function registerAction(input: { org: string; sectorSlug: string; a
         skills: [],
         credentials: [],
       }];
-      draft.users = [{
+      const platformStaff = draft.users.filter((u) => Boolean(u.platformRole) || u.role === "super_admin");
+      const newAdmin: User = {
         id: `user-${stamp}`,
-        username: input.username.toLowerCase(),
-        email: input.email,
+        username: normalizedUser,
+        email: input.email.trim(),
         passwordHash: hashPassword(input.password),
         role: "institution_admin",
         personId,
-        displayName: input.adminName,
+        displayName: input.adminName.trim(),
         failedAttempts: 0,
-        portalCode: portalCodeFor(input.username),
-      }];
+        portalCode: portalCodeFor(normalizedUser),
+      };
+      draft.users = [...platformStaff, newAdmin];
+      draft.platformOrgs = draft.platformOrgs ?? [];
+      draft.platformOrgs.unshift({
+        id: tenantId,
+        name: orgName,
+        industry: sector.name,
+        type: sector.group,
+        country: countryName,
+        plan: "trial",
+        status: "active",
+        seats: 50,
+        usedSeats: 1,
+        renewsOn: `${new Date().getFullYear() + 1}-${new Date().toISOString().slice(5, 10)}`,
+        contact: input.email.trim(),
+        locations: [countryName],
+        logoUrl: input.logoDataUrl || undefined,
+        units: [{ id: `${tenantId}-root`, parentId: null, name: orgName, kind: "organisation", headcount: 1, lead: input.adminName.trim() }],
+        members: [{ id: personId, name: input.adminName.trim(), title: "Institution admin", unitId: `${tenantId}-root` }],
+      });
       draft.balances = [];
       draft.requests = [];
       draft.objectives = [];
@@ -846,9 +941,11 @@ export async function registerAction(input: { org: string; sectorSlug: string; a
       draft.ai = [];
       draft.notices = [];
       draft.invites = [];
-      appendAudit(draft, { actor: input.adminName, action: "TENANT_CONFIGURED", entity: "tenant", after: `${input.org} · ${pack.name}` });
+      draft.messages = [];
+      draft.hats = [{ userId: newAdmin.id, hats: ["org_admin", "executive"] }];
+      appendAudit(draft, { actor: input.adminName.trim(), action: "TENANT_CONFIGURED", entity: "tenant", after: `${orgName} · ${pack.name}` });
     });
-    const user = snapshot.users.find((u) => u.username === input.username.toLowerCase());
+    const user = snapshot.users.find((u) => u.username === input.username.trim().toLowerCase());
     if (user) await setSession(sessionUser(user));
     return { ok: true, snapshot };
   } catch (error) {
@@ -1330,16 +1427,22 @@ export async function separatePersonAction(personId: string) {
   }
 }
 
-export async function sendMessageAction(input: { audience: MessageAudience; body: string; toUserId?: string }) {
+export async function sendMessageAction(input: { audience: MessageAudience; body: string; toUserId?: string; toUserIds?: string[] }) {
   const session = await actor();
   if (!can(session.role, "messages.use")) return { ok: false, error: "Messaging is not open for this role." };
   const body = input.body.trim();
   if (body.length < 2) return { ok: false, error: "Write the message first." };
+  let sentCount = 0;
   try {
     const snapshot = await updateStore((draft) => {
-      const allowed = messageRecipients(draft, session, input.audience);
-      const targets = input.toUserId ? allowed.filter((user) => user.id === input.toUserId) : allowed;
-      if (!targets.length) throw new Error("Nobody in that group can receive a message from you.");
+      const requestedIds = [...new Set([...(input.toUserIds ?? []), ...(input.toUserId ? [input.toUserId] : [])].filter(Boolean))];
+      const allowedPool = requestedIds.length > 0
+        ? messageRecipients(draft, session, "team")
+        : messageRecipients(draft, session, input.audience);
+      const targets = requestedIds.length > 0
+        ? allowedPool.filter((user) => requestedIds.includes(user.id))
+        : allowedPool;
+      if (!targets.length) throw new Error("Nobody in that selection can receive a message from you.");
       draft.messages ??= [];
       const at = new Date().toISOString();
       for (const target of targets) {
@@ -1354,9 +1457,10 @@ export async function sendMessageAction(input: { audience: MessageAudience; body
         draft.messages.unshift(message);
         notice(draft, target.id, `Message from ${session.displayName}`, body.slice(0, 140), "/app/messages");
       }
+      sentCount = targets.length;
       appendAudit(draft, { actor: session.displayName, action: "MESSAGE_SENT", entity: "messages", after: `${targets.length} recipient${targets.length === 1 ? "" : "s"}` });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot, sentCount };
   } catch (error) {
     return fail(error);
   }
@@ -1397,7 +1501,17 @@ export type DeletableKind =
   | "leave"
   | "feedback"
   | "notice"
-  | "person";
+  | "person"
+  | "position"
+  | "competency"
+  | "cycle"
+  | "developmentPlan"
+  | "course"
+  | "careerPath"
+  | "assessment"
+  | "family"
+  | "grade"
+  | "ai";
 
 function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKind, id: string) {
   if (kind === "unit") {
@@ -1491,6 +1605,40 @@ function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKi
       account.blockedReason = "Removed from the institution";
     }
     draft.invites = (draft.invites ?? []).filter((invite) => invite.email.toLowerCase() !== target.email.toLowerCase() || invite.status === "registered");
+  } else if (kind === "position") {
+    if (!can(session.role, "succession.edit")) throw new Error("You cannot delete positions.");
+    draft.roles = draft.roles.filter((r) => r.id !== id);
+    draft.competencyRatings = (draft.competencyRatings ?? []).filter((r) => r.roleId !== id);
+    draft.developmentPlans = (draft.developmentPlans ?? []).filter((p) => p.roleId !== id);
+    draft.appointments = (draft.appointments ?? []).filter((a) => a.roleId !== id);
+    draft.cycles = (draft.cycles ?? []).map((c) => ({ ...c, positionIds: c.positionIds.filter((pid) => pid !== id) }));
+  } else if (kind === "competency") {
+    if (!can(session.role, "succession.edit") && !can(session.role, "org.manage")) throw new Error("You cannot delete competencies.");
+    draft.competencies = (draft.competencies ?? []).filter((c) => c.id !== id);
+  } else if (kind === "cycle") {
+    if (!can(session.role, "succession.edit")) throw new Error("You cannot delete planning cycles.");
+    draft.cycles = (draft.cycles ?? []).filter((c) => c.id !== id);
+  } else if (kind === "developmentPlan") {
+    if (!can(session.role, "succession.edit") && session.role !== "supervisor") throw new Error("You cannot delete development plans.");
+    draft.developmentPlans = (draft.developmentPlans ?? []).filter((p) => p.id !== id);
+  } else if (kind === "course") {
+    if (!can(session.role, "succession.edit") && !can(session.role, "people.edit")) throw new Error("You cannot delete training programmes.");
+    draft.courses = (draft.courses ?? []).filter((c) => c.id !== id);
+  } else if (kind === "careerPath") {
+    if (!can(session.role, "succession.edit") && !can(session.role, "org.manage")) throw new Error("You cannot delete career paths.");
+    draft.paths = (draft.paths ?? []).filter((p) => p.id !== id);
+  } else if (kind === "assessment") {
+    if (session.role === "auditor" || session.role === "employee" || session.role === "super_admin") throw new Error("You cannot delete assessments.");
+    draft.assessments = (draft.assessments ?? []).filter((a) => a.id !== id);
+  } else if (kind === "family") {
+    if (!can(session.role, "org.manage")) throw new Error("You cannot delete job families.");
+    draft.families = (draft.families ?? []).filter((f) => f.id !== id);
+  } else if (kind === "grade") {
+    if (!can(session.role, "org.manage")) throw new Error("You cannot delete job grades.");
+    draft.grades = (draft.grades ?? []).filter((g) => g.id !== id);
+  } else if (kind === "ai") {
+    if (!can(session.role, "ai.review")) throw new Error("You cannot delete AI drafts.");
+    draft.ai = (draft.ai ?? []).filter((item) => item.id !== id);
   }
 }
 

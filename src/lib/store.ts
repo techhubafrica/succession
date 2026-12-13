@@ -9,8 +9,29 @@ import { createSeed } from "./seed";
 import { attachSuite } from "./suite";
 import type { AuditEntry, Snapshot } from "./types";
 
-const file = path.join(process.cwd(), "data", "aegis.json");
+const bundledFile = path.join(process.cwd(), "data", "aegis.json");
+const writableFile = process.env.VERCEL ? path.join("/tmp", "aegis.json") : bundledFile;
 let queue: Promise<unknown> = Promise.resolve();
+
+declare global {
+  var __aegisMemSnapshot: Snapshot | undefined;
+}
+
+async function persistJson(snapshot: Snapshot) {
+  globalThis.__aegisMemSnapshot = snapshot;
+  try {
+    await mkdir(path.dirname(writableFile), { recursive: true });
+    await writeFile(writableFile, JSON.stringify(snapshot, null, 2));
+  } catch {
+    if (writableFile !== path.join("/tmp", "aegis.json")) {
+      try {
+        await writeFile(path.join("/tmp", "aegis.json"), JSON.stringify(snapshot, null, 2));
+      } catch {
+        /* stay in memory if filesystem is strictly read-only */
+      }
+    }
+  }
+}
 
 function normalizeSnapshot(parsed: Snapshot): { snapshot: Snapshot; dirty: boolean } {
   let dirty = false;
@@ -65,36 +86,42 @@ function normalizeSnapshot(parsed: Snapshot): { snapshot: Snapshot; dirty: boole
 }
 
 export async function readJsonFileIfPresent(): Promise<Snapshot | null> {
-  try {
-    const raw = await readFile(file, "utf8");
-    const parsed = JSON.parse(raw) as Snapshot;
-    if (parsed.version === 2 && parsed.tenant && parsed.transfers) {
-      return normalizeSnapshot(parsed).snapshot;
+  for (const candidate of writableFile === bundledFile ? [bundledFile] : [writableFile, bundledFile]) {
+    try {
+      const raw = await readFile(candidate, "utf8");
+      const parsed = JSON.parse(raw) as Snapshot;
+      if (parsed.version === 2 && parsed.tenant && parsed.transfers) {
+        return normalizeSnapshot(parsed).snapshot;
+      }
+    } catch {
+      /* try next */
     }
-  } catch {
-    return null;
   }
   return null;
 }
 
 async function ensureJson(): Promise<Snapshot> {
-  try {
-    const raw = await readFile(file, "utf8");
-    const parsed = JSON.parse(raw) as Snapshot;
-    if (parsed.version === 2 && parsed.tenant && parsed.transfers) {
-      const { snapshot, dirty } = normalizeSnapshot(parsed);
-      if (dirty) {
-        await mkdir(path.dirname(file), { recursive: true });
-        await writeFile(file, JSON.stringify(snapshot, null, 2));
+  if (globalThis.__aegisMemSnapshot && process.env.VERCEL) {
+    return globalThis.__aegisMemSnapshot;
+  }
+  for (const candidate of writableFile === bundledFile ? [bundledFile] : [writableFile, bundledFile]) {
+    try {
+      const raw = await readFile(candidate, "utf8");
+      const parsed = JSON.parse(raw) as Snapshot;
+      if (parsed.version === 2 && parsed.tenant && parsed.transfers) {
+        const { snapshot, dirty } = normalizeSnapshot(parsed);
+        globalThis.__aegisMemSnapshot = snapshot;
+        if (dirty || candidate !== writableFile) {
+          await persistJson(snapshot);
+        }
+        return snapshot;
       }
-      return snapshot;
+    } catch {
+      /* first run or missing file */
     }
-  } catch {
-    /* first run */
   }
   const seed = syncOrgRelationships(createSeed());
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify(seed, null, 2));
+  await persistJson(seed);
   return seed;
 }
 
@@ -107,7 +134,11 @@ async function ensurePg(): Promise<Snapshot> {
     return initial;
   }
   const snap = await readSnapshotFromPg();
-  if (snap) return snap;
+  if (snap) {
+    const { snapshot, dirty } = normalizeSnapshot(snap);
+    if (dirty) await writeSnapshotToPg(snapshot);
+    return snapshot;
+  }
   const seed = syncOrgRelationships(createSeed());
   await writeSnapshotToPg(seed);
   return seed;
@@ -128,12 +159,14 @@ export async function updateStore(mutate: (draft: Snapshot) => void) {
   const run = queue.then(async () => {
     const draft = await ensure();
     mutate(draft);
+    if (draft.users?.some((user) => !user.portalCode)) {
+      draft.users = withPortalCodes(draft.users);
+    }
     syncOrgRelationships(draft);
     if (isDatabaseConfigured()) {
       await writeSnapshotToPg(draft);
     } else {
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, JSON.stringify(draft, null, 2));
+      await persistJson(draft);
     }
     return draft;
   });
@@ -164,8 +197,7 @@ export async function resetStore() {
   if (isDatabaseConfigured()) {
     await writeSnapshotToPg(seed);
   } else {
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, JSON.stringify(seed, null, 2));
+    await persistJson(seed);
   }
   return seed;
 }

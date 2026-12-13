@@ -4,8 +4,10 @@ import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import type { Pulse } from "@/lib/cascade";
 import { formatScore } from "@/lib/performance-engine";
+import { useOptionalTx } from "@/components/workspace/state";
 
 export function Metrics({ items }: { items: { label: string; value: string; note?: string; tone: "amber" | "teal" | "rose" | "ink" }[] }) {
+  const tx = useOptionalTx();
   return (
     <div className="metric-grid">
       {items.map((item, index) => (
@@ -17,9 +19,9 @@ export function Metrics({ items }: { items: { label: string; value: string; note
           transition={{ duration: 0.32, delay: index * 0.055, ease: "easeOut" }}
           whileHover={{ y: -3, transition: { duration: 0.18 } }}
         >
-          <p className="metric-label">{item.label}</p>
+          <p className="metric-label">{tx(item.label)}</p>
           <p className="metric-value">{item.value}</p>
-          {item.note && <p className="metric-note">{item.note}</p>}
+          {item.note && <p className="metric-note">{tx(item.note)}</p>}
         </motion.article>
       ))}
     </div>

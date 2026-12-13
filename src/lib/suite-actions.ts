@@ -660,6 +660,22 @@ export async function platformDeleteUnitsAction(orgId: string, unitIds: string[]
   }).then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
+export async function platformDeleteOrgsAction(ids: string[]) {
+  const session = await gate();
+  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  if (!uniqueIds.length) return { ok: false as const, error: "Select at least one organisation." };
+  return updateStore((draft) => {
+    const power = platformActor(draft, session.id);
+    if (power !== "super_admin") throw new Error("Only the super administrator can delete organisations.");
+    const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+    const blocked = uniqueIds.find((id) => id === primaryOrgId);
+    if (blocked) throw new Error("The active primary workspace organisation cannot be deleted.");
+    draft.platformOrgs = draft.platformOrgs.filter((org) => !uniqueIds.includes(org.id));
+    draft.tickets = draft.tickets.filter((t) => !uniqueIds.includes(t.orgId));
+    appendAudit(draft, { actor: session.displayName, action: "PLATFORM_ORG_UPDATED", entity: "platform", after: `Removed ${uniqueIds.length} organisation(s)` });
+  }).then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
 export async function getDbHealthAction(): Promise<DbHealth> {
   await gate();
   return checkDbHealth();

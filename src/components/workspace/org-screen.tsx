@@ -1,8 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronRight, Download, Search } from "lucide-react";
+import { ChevronRight, Search, Trash2 } from "lucide-react";
 import { Face, PageHead, Panel } from "@/components/workspace/console";
+import { ExportMenu } from "@/components/workspace/export-menu";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { assignHeadAction, createUnitAction, deleteEntriesAction, deleteEntryAction, mergeUnitsAction, renameUnitAction } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
@@ -46,7 +47,7 @@ function peopleIn(data: Snapshot, ids: Set<string>) {
 }
 
 export function OrgScreen() {
-  const { data, setData, user, copy } = useWorkspace();
+  const { data, setData, user, copy, tx, orgName } = useWorkspace();
   const openProfile = useProfile();
   const active = data.units.filter((unit) => !unit.archived);
   const kinds = ORDER.filter((kind) => active.some((unit) => unit.kind === kind));
@@ -91,19 +92,37 @@ export function OrgScreen() {
     }
   }
 
-  function exportUnits() {
-    const lines = ["name,kind,lead"];
-    for (const unit of active) {
-      const head = data.people.find((person) => person.id === unit.headId);
-      lines.push([unit.name, unit.kind, head ? fullName(head) : ""].map((cell) => `"${cell.replaceAll('"', '""')}"`).join(","));
+  function unitsDataset() {
+    if (layout === "edit" && tab === "positions") {
+      return {
+        filename: `${orgName}-org-positions`,
+        sheetName: "Positions",
+        headers: ["Title", "Headcount"],
+        rows: titles.map(([title, count]) => [title, count]),
+      };
     }
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "organisation-structure.csv";
-    link.click();
-    URL.revokeObjectURL(url);
+    if (layout === "edit" && tab === "people") {
+      return {
+        filename: `${orgName}-org-people`,
+        sheetName: "People",
+        headers: ["Name", "Title", "Unit"],
+        rows: data.people.map((person) => [
+          fullName(person),
+          person.title,
+          active.find((u) => u.id === person.unitId)?.name ?? "",
+        ]),
+      };
+    }
+    return {
+      filename: `${orgName}-organisation-structure`,
+      sheetName: "Structure",
+      headers: ["Unit Name", "Kind", "Parent", "Lead"],
+      rows: active.map((unit) => {
+        const head = data.people.find((person) => person.id === unit.headId);
+        const parent = active.find((p) => p.id === unit.parentId);
+        return [unit.name, unit.kind, parent?.name ?? "", head ? fullName(head) : ""];
+      }),
+    };
   }
 
   const roots = active.filter((unit) => !unit.parentId || !active.some((parent) => parent.id === unit.parentId));
@@ -117,14 +136,14 @@ export function OrgScreen() {
         subtitle="Explore different layout designs for your team structure"
         actions={(
           <>
-            <button type="button" className="btn ghost" onClick={exportUnits}><Download size={15} /> Export</button>
-            {can(user.role, "org.manage") && <button type="button" className="btn" onClick={() => { setLayout("edit"); setTab("tools"); }}>+ Add Unit</button>}
+            <ExportMenu getData={unitsDataset} />
+            {can(user.role, "org.manage") && <button type="button" className="btn" onClick={() => { setLayout("edit"); setTab("tools"); }}>{tx("+ Add Unit")}</button>}
           </>
         )}
       />
       <div className="layout-switch" role="tablist" aria-label="Structure layout">
         {(["tree", "list", "grid", "network", "edit"] as const).map((item) => (
-          <button key={item} type="button" className={layout === item ? "on" : ""} onClick={() => setLayout(item)}>{item === "edit" ? "Manage" : `${item[0].toUpperCase()}${item.slice(1)} view`}</button>
+          <button key={item} type="button" className={layout === item ? "on" : ""} onClick={() => setLayout(item)}>{tx(item === "edit" ? "Manage" : `${item[0].toUpperCase()}${item.slice(1)} view`)}</button>
         ))}
       </div>
       {layout === "tree" && (
@@ -280,7 +299,7 @@ export function OrgScreen() {
           {selected && (
             <aside className="glass h-fit p-4">
               <ol className="flex flex-wrap items-center gap-1 text-xs text-[var(--muted)]">
-                {ancestors(active, selected.id).map((unit, index, path) => (
+                {ancestors(active, selected.id).map((unit, index) => (
                   <li key={unit.id} className="inline-flex items-center gap-1">
                     {index > 0 && <ChevronRight size={12} />}
                     <button type="button" className={unit.id === selected.id ? "font-semibold text-[var(--ink)]" : "crumb"} onClick={() => { setSelectedId(unit.id); setTab(unit.kind); }}>
@@ -414,18 +433,29 @@ export function OrgScreen() {
                   />
                   <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                     {deletableUnits.map((unit) => (
-                      <label key={unit.id} className="row-link cursor-pointer text-sm">
-                        <span className="inline-flex items-center gap-2">
+                      <div key={unit.id} className="row-link text-sm">
+                        <label className="inline-flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                           <input
                             type="checkbox"
                             className="h-4 w-4 rounded accent-[var(--primary)]"
                             checked={valid.includes(unit.id)}
                             onChange={() => setSelectedUnits((prev) => prev.includes(unit.id) ? prev.filter((id) => id !== unit.id) : [...prev, unit.id])}
                           />
-                          <span className="font-medium">{unit.name}</span>
-                        </span>
+                          <span className="truncate font-medium">{unit.name}</span>
+                        </label>
                         <span className="text-xs text-[var(--muted)]">{unit.kind}</span>
-                      </label>
+                        <button
+                          type="button"
+                          className="icon-btn grid shrink-0"
+                          aria-label={`Delete ${unit.name}`}
+                          onClick={async () => {
+                            if (!window.confirm(`Delete "${unit.name}"?`)) return;
+                            await apply(await deleteEntryAction("unit", unit.id));
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     ))}
                   </div>
                 </>

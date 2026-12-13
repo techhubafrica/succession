@@ -4,6 +4,7 @@ import { AlertTriangle, ShieldCheck, Star, Users, X, type LucideIcon } from "luc
 import { motion } from "framer-motion";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useOptionalTx } from "@/components/workspace/state";
 
 const PORTRAITS: Record<string, string> = {
   "selorm adepa": "/portraits/selorm.jpg",
@@ -107,6 +108,7 @@ export function Face({ name, src, size = 36, mark = "person" }: { name: string; 
 }
 
 export function Modal({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const tx = useOptionalTx();
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") onClose();
@@ -116,10 +118,10 @@ export function Modal({ title, onClose, children, wide = false }: { title: strin
   }, [onClose]);
   return createPortal(
     <div className={wide ? "sheet-scrim is-center" : "sheet-scrim"} onClick={onClose}>
-      <div className={wide ? "modal-card is-wide" : "modal-card"} role="dialog" aria-modal="true" aria-label={title} onClick={(event) => event.stopPropagation()}>
+      <div className={wide ? "modal-card is-wide" : "modal-card"} role="dialog" aria-modal="true" aria-label={tx(title)} onClick={(event) => event.stopPropagation()}>
         <header>
-          <h2>{title}</h2>
-          <button type="button" className="icon-btn grid" aria-label="Close" onClick={onClose}><X size={16} /></button>
+          <h2>{tx(title)}</h2>
+          <button type="button" className="icon-btn grid" aria-label={tx("Close")} onClick={onClose}><X size={16} /></button>
         </header>
         {children}
       </div>
@@ -129,6 +131,7 @@ export function Modal({ title, onClose, children, wide = false }: { title: strin
 }
 
 export function PageHead({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
+  const tx = useOptionalTx();
   return (
     <motion.header
       className="page-head"
@@ -137,8 +140,8 @@ export function PageHead({ title, subtitle, actions }: { title: string; subtitle
       transition={{ duration: 0.28, ease: "easeOut" }}
     >
       <div className="min-w-0">
-        <h1>{title}</h1>
-        {subtitle && <p>{subtitle}</p>}
+        <h1>{tx(title)}</h1>
+        {subtitle && <p>{tx(subtitle)}</p>}
       </div>
       {actions && <div className="page-head-actions">{actions}</div>}
     </motion.header>
@@ -146,6 +149,7 @@ export function PageHead({ title, subtitle, actions }: { title: string; subtitle
 }
 
 export function StatTiles({ items }: { items: { label: string; value: string; note?: string; tone?: "blue" | "green" | "amber" | "red" }[] }) {
+  const tx = useOptionalTx();
   return (
     <div className="stat-tiles">
       {items.map((item, index) => {
@@ -160,9 +164,9 @@ export function StatTiles({ items }: { items: { label: string; value: string; no
             className={`stat-tile tone-${item.tone ?? "blue"}`}
           >
             <span className="stat-ico" aria-hidden><Icon size={16} /></span>
-            <p>{item.label}</p>
+            <p>{tx(item.label)}</p>
             <strong>{item.value}</strong>
-            {item.note && <small>{item.note}</small>}
+            {item.note && <small>{tx(item.note)}</small>}
           </motion.article>
         );
       })}
@@ -171,6 +175,7 @@ export function StatTiles({ items }: { items: { label: string; value: string; no
 }
 
 export function Panel({ title, extra, children, className = "" }: { title?: string; extra?: ReactNode; children: ReactNode; className?: string }) {
+  const tx = useOptionalTx();
   return (
     <motion.section
       initial={{ opacity: 0, y: 10 }}
@@ -180,7 +185,7 @@ export function Panel({ title, extra, children, className = "" }: { title?: stri
     >
       {(title || extra) && (
         <header className="panel-head">
-          {title && <h2>{title}</h2>}
+          {title && <h2>{tx(title)}</h2>}
           {extra}
         </header>
       )}
@@ -191,6 +196,7 @@ export function Panel({ title, extra, children, className = "" }: { title?: stri
 
 export function LineTabs({ tabs, value, onChange }: { tabs: { id: string; label: string }[]; value: string; onChange: (id: string) => void }) {
   const groupId = useId();
+  const tx = useOptionalTx();
   return (
     <div className="line-tabs" role="tablist">
       {tabs.map((tab) => {
@@ -211,7 +217,7 @@ export function LineTabs({ tabs, value, onChange }: { tabs: { id: string; label:
                 transition={{ type: "spring", stiffness: 420, damping: 32 }}
               />
             )}
-            {tab.label}
+            {tx(tab.label)}
           </button>
         );
       })}
@@ -287,6 +293,7 @@ export function ProgressBar({
 }
 
 export function Donut({ center, caption, parts }: { center: string; caption?: string; parts: { name: string; value: number; color: string }[] }) {
+  const tx = useOptionalTx();
   const [hovered, setHovered] = useState<string | null>(null);
   const total = parts.reduce((sum, part) => sum + part.value, 0) || 1;
   const radius = 54;
@@ -294,7 +301,7 @@ export function Donut({ center, caption, parts }: { center: string; caption?: st
   let offset = 0;
   const active = hovered ? parts.find((p) => p.name === hovered) : undefined;
   const displayCenter = active ? `${Math.round((active.value / total) * 100)}%` : center;
-  const displayCaption = active ? `${active.name} (${active.value})` : caption;
+  const displayCaption = active ? `${tx(active.name)} (${active.value})` : caption ? tx(caption) : undefined;
   return (
     <div className="donut">
       <svg viewBox="0 0 150 150" role="img" aria-label={caption ?? center}>
@@ -344,7 +351,7 @@ export function Donut({ center, caption, parts }: { center: string; caption?: st
               }}
             >
               <i style={{ background: part.color }} />
-              <span>{part.name}</span>
+              <span>{tx(part.name)}</span>
               <b>{Math.round((part.value / total) * 100)}%</b>
             </li>
           );

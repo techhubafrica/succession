@@ -8,11 +8,21 @@ import { ShieldMark } from "@/components/marketing/chrome";
 import { PasswordField } from "@/components/auth/password-field";
 import { loginAction } from "@/lib/actions";
 
-export function PlatformLoginView({ nextPath = "/app/platform" }: { nextPath?: string }) {
+export function PlatformLoginView({
+  nextPath = "/app/platform",
+  initialUsername = "",
+  welcomeName,
+  welcomeRole,
+}: {
+  nextPath?: string;
+  initialUsername?: string;
+  welcomeName?: string;
+  welcomeRole?: string;
+}) {
   const router = useRouter();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(initialUsername);
   const [password, setPassword] = useState("");
   const [otp, setOtp] = useState("");
   const destination = nextPath.startsWith("/app/platform") ? nextPath : "/app/platform";
@@ -54,12 +64,12 @@ export function PlatformLoginView({ nextPath = "/app/platform" }: { nextPath?: s
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-6">
           <div className="flex items-center gap-3">
-            <div className="grid h-11 w-11 place-items-center rounded-2xl bg-blue-600/20 ring-1 ring-blue-500/40">
-              <ShieldMark className="h-7 w-7" />
+            <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-2xl bg-white/10 ring-1 ring-blue-500/40">
+              <ShieldMark className="h-12 w-12 rounded-2xl" />
             </div>
             <div>
-              <p className="text-[0.68rem] font-bold uppercase tracking-[0.2em] text-blue-400">Restricted Access</p>
-              <h1 className="text-xl font-semibold tracking-tight text-white">Aegis Control Plane</h1>
+              <p className="text-[0.68rem] font-bold uppercase tracking-[0.2em] text-blue-400">System Administration</p>
+              <h1 className="text-xl font-semibold tracking-tight text-white">Control Plane Sign-in</h1>
             </div>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[0.7rem] font-semibold text-emerald-300">
@@ -67,9 +77,19 @@ export function PlatformLoginView({ nextPath = "/app/platform" }: { nextPath?: s
           </span>
         </div>
 
-        <p className="mt-5 text-sm leading-relaxed text-slate-400">
-          Dedicated authentication portal for platform super administrators. Sessions are logged and protected by two-factor verification.
-        </p>
+        {welcomeName ? (
+          <div className="mt-5 rounded-2xl border border-blue-500/30 bg-blue-500/10 px-4 py-3">
+            <p className="text-[0.7rem] font-bold uppercase tracking-[0.14em] text-blue-300">
+              {welcomeRole ?? "System Administrator"}
+            </p>
+            <p className="mt-0.5 text-base font-semibold text-white">Welcome back, {welcomeName}</p>
+            <p className="mt-1 text-xs text-slate-300">Authenticate below to manage all organisations and system controls.</p>
+          </div>
+        ) : (
+          <p className="mt-5 text-sm leading-relaxed text-slate-400">
+            Dedicated authentication portal for the system super administrator. Sessions are logged and protected by two-factor verification.
+          </p>
+        )}
 
         <form action={onSubmit} className="mt-6 space-y-4">
           <input type="hidden" name="door" value="platform" />
@@ -133,7 +153,7 @@ export function PlatformLoginView({ nextPath = "/app/platform" }: { nextPath?: s
         </form>
 
         <div className="mt-6 flex items-center justify-between border-t border-slate-800 pt-4 text-xs text-slate-500">
-          <span>Aegis Platform Security</span>
+          <span>Platform Security</span>
           <span>Isolated Tenant Governance</span>
         </div>
       </motion.main>

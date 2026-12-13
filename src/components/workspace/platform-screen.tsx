@@ -7,11 +7,13 @@ import { motion } from "framer-motion";
 import { AlertTriangle, Building2, CalendarDays, ChevronDown, CircleCheck, Database, Info, LifeBuoy, Pause, Play, Plus, RefreshCw, Search, Trash2, Users } from "lucide-react";
 import { Donut, Face, Modal, PageHead, Panel, ProgressBar, StatTiles, ago } from "@/components/workspace/console";
 import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
+import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
 import {
   getDbHealthAction,
   platformConfigAction,
   platformDeleteNoticesAction,
+  platformDeleteOrgsAction,
   platformDeleteTicketsAction,
   platformDeleteUnitsAction,
   platformNoticeAction,
@@ -185,6 +187,7 @@ export function PlatformScreen() {
   const section = sectionFrom(path);
   const { data, setData, user } = useWorkspace();
   const [error, setError] = useState("");
+  const [savedMsg, setSavedMsg] = useState("");
   const account = data.users.find((row) => row.id === user.id);
   const power: PlatformRole = account?.platformRole ?? "super_admin";
   const canWrite = power === "super_admin" || power === "subscription_admin";
@@ -203,16 +206,21 @@ export function PlatformScreen() {
     const result = await pendingAction;
     if (!result.ok || !result.snapshot) {
       setError(result.error ?? "Could not save.");
+      setSavedMsg("");
       return false;
     }
     setError("");
     setData(result.snapshot);
+    setSavedMsg("Platform change saved.");
     return true;
   }
 
+  const primaryOrgId = data.tenant.id === "ten-meridian" ? "org-meridian" : data.tenant.id;
+
   return (
     <div className="console-page">
-      {error && <p className="text-sm text-[var(--danger)]" role="alert">{error}</p>}
+      {error && <p className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2 text-sm text-[var(--danger)]" role="alert">{error}</p>}
+      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]" role="status">{savedMsg}</p>}
       {section === "missing" && (
         <PageHead title="That section is not on the console" subtitle="Overview, organisations, structure, subscriptions, support, usage, staff, configuration, and audit are the platform rooms." />
       )}
@@ -238,7 +246,7 @@ export function PlatformScreen() {
           onRun={run}
         />
       )}
-      {section === "organisations" && <Organisations orgs={orgs} canWrite={canWrite} onRun={run} />}
+      {section === "organisations" && <Organisations orgs={orgs} primaryOrgId={primaryOrgId} canWrite={canWrite} onRun={run} />}
       {section === "network" && <Structure orgs={orgs} canWrite={canWrite} onRun={run} />}
       {section === "subscriptions" && <Subscriptions orgs={orgs} lapsed={lapsed} due={due} canWrite={canWrite} onRun={run} />}
       {section === "support" && <Support tickets={data.tickets} orgs={orgs} canSupport={canSupport} onRun={run} />}
@@ -691,10 +699,12 @@ function OrgTable({ orgs, onOpen }: { orgs: PlatformAccount[]; onOpen?: (id: str
   );
 }
 
-function Organisations({ orgs, canWrite, onRun }: { orgs: PlatformAccount[]; canWrite: boolean; onRun: Runner }) {
+function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: PlatformAccount[]; primaryOrgId: string; canWrite: boolean; onRun: Runner }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [selectedOrgs, setSelectedOrgs] = useState<string[]>([]);
+  const [deletingOrgs, setDeletingOrgs] = useState(false);
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("org");
     if (id && orgs.some((org) => org.id === id)) setOpenId(id);
@@ -705,10 +715,25 @@ function Organisations({ orgs, canWrite, onRun }: { orgs: PlatformAccount[]; can
     if (!q) return true;
     return [org.name, org.industry, org.country, org.type, org.plan].join(" ").toLowerCase().includes(q);
   });
+  const deletable = filtered.filter((o) => o.id !== primaryOrgId);
+  const validSelected = selectedOrgs.filter((id) => deletable.some((o) => o.id === id));
   const open = orgs.find((org) => org.id === openId) ?? null;
   return (
     <>
-      <PageHead title="Organisations" subtitle="Directory, details, and registration. Open an organisation to see its image, regions, branches, and the people named on each unit." />
+      <PageHead
+        title="Organisations"
+        subtitle="Directory, details, and registration. Open an organisation to see its image, regions, branches, and the people named on each unit."
+        actions={(
+          <ExportMenu
+            getData={() => ({
+              filename: "platform-organisations",
+              sheetName: "Organisations",
+              headers: ["Name", "Type", "Industry", "Country", "Plan", "Status", "Used Seats", "Purchased Seats", "Renews On", "Contact"],
+              rows: filtered.map((o) => [o.name, o.type, o.industry, o.country, PLAN_LABEL[o.plan], o.status, o.usedSeats, o.seats, o.renewsOn, o.contact]),
+            })}
+          />
+        )}
+      />
       <div className="filter-row">
         <label className="icon-field max-w-md flex-1">
           <Search size={15} />
@@ -721,8 +746,57 @@ function Organisations({ orgs, canWrite, onRun }: { orgs: PlatformAccount[]; can
           <option value="suspended">Suspended</option>
         </select>
       </div>
+      {canWrite && deletable.length > 0 && (
+        <BulkActionBar
+          selectedCount={validSelected.length}
+          totalCount={deletable.length}
+          allSelected={validSelected.length === deletable.length}
+          onToggleAll={() => setSelectedOrgs(validSelected.length === deletable.length ? [] : deletable.map((o) => o.id))}
+          onClear={() => setSelectedOrgs([])}
+          deleting={deletingOrgs}
+          onDelete={async () => {
+            if (!window.confirm(`Delete ${validSelected.length} organisation(s)?`)) return;
+            setDeletingOrgs(true);
+            const saved = await onRun(platformDeleteOrgsAction(validSelected));
+            setDeletingOrgs(false);
+            if (saved) setSelectedOrgs([]);
+          }}
+        />
+      )}
       <div className="suite-card">
         <OrgTable orgs={filtered} onOpen={setOpenId} />
+        {canWrite && deletable.length > 0 && (
+          <div className="mt-4 border-t border-[var(--line)] pt-3">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Remove organisations (single or multi-select)</p>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {deletable.map((org) => (
+                <div key={org.id} className="row-link text-sm">
+                  <label className="inline-flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 rounded accent-[var(--primary)]"
+                      checked={validSelected.includes(org.id)}
+                      onChange={() => setSelectedOrgs((prev) => prev.includes(org.id) ? prev.filter((id) => id !== org.id) : [...prev, org.id])}
+                    />
+                    <span className="truncate font-medium">{org.name}</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="icon-btn grid shrink-0"
+                    aria-label={`Delete ${org.name}`}
+                    onClick={() => {
+                      if (window.confirm(`Delete organisation "${org.name}"?`)) {
+                        void onRun(platformDeleteOrgsAction([org.id]));
+                      }
+                    }}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
       {open && (
         <Modal wide title="Organisation structure" onClose={() => setOpenId(null)}>
@@ -1035,7 +1109,20 @@ function Subscriptions({ orgs, lapsed, due, canWrite, onRun }: { orgs: PlatformA
   const activeCount = orgs.filter((o) => o.status === "active").length;
   return (
     <>
-      <PageHead title="Subscriptions" subtitle={`Plans and renewals. ${lapsed.length} lapsed and ${due.length} due within 60 days. A renewal records the next date. It does not open the organisation's workspace.`} />
+      <PageHead
+        title="Subscriptions"
+        subtitle={`Plans and renewals. ${lapsed.length} lapsed and ${due.length} due within 60 days. A renewal records the next date. It does not open the organisation's workspace.`}
+        actions={(
+          <ExportMenu
+            getData={() => ({
+              filename: "platform-subscriptions",
+              sheetName: "Subscriptions",
+              headers: ["Organisation", "Plan", "Status", "Used Seats", "Total Seats", "Renews On"],
+              rows: orgs.map((o) => [o.name, PLAN_LABEL[o.plan], o.status, o.usedSeats, o.seats, o.renewsOn]),
+            })}
+          />
+        )}
+      />
       <StatTiles items={[
         { label: "Total Subscriptions", value: String(orgs.length), tone: "blue" },
         { label: "Active Plans", value: String(activeCount), tone: "green" },
@@ -1096,7 +1183,20 @@ function Support({ tickets, orgs, canSupport, onRun }: { tickets: SupportTicket[
   const valid = selected.filter((id) => tickets.some((t) => t.id === id));
   return (
     <>
-      <PageHead title="Support" subtitle="Support case management. Closing or deleting a case records the decision. It does not change employee files." />
+      <PageHead
+        title="Support"
+        subtitle="Support case management. Closing or deleting a case records the decision. It does not change employee files."
+        actions={(
+          <ExportMenu
+            getData={() => ({
+              filename: "platform-support-cases",
+              sheetName: "Support Cases",
+              headers: ["Subject", "Organisation", "Status", "Opened At", "Details"],
+              rows: tickets.map((t) => [t.subject, orgs.find((o) => o.id === t.orgId)?.name ?? t.orgId, t.status, t.at, t.body]),
+            })}
+          />
+        )}
+      />
       {canSupport && tickets.length > 0 && (
         <BulkActionBar
           selectedCount={valid.length}
@@ -1165,7 +1265,20 @@ function Support({ tickets, orgs, canSupport, onRun }: { tickets: SupportTicket[
 function Usage({ orgs, used, purchased }: { orgs: PlatformAccount[]; used: number; purchased: number }) {
   return (
     <>
-      <PageHead title="Usage" subtitle="Platform seat utilisation. Counts only. Names of employees are not on this page." />
+      <PageHead
+        title="Usage"
+        subtitle="Platform seat utilisation. Counts only. Names of employees are not on this page."
+        actions={(
+          <ExportMenu
+            getData={() => ({
+              filename: "platform-seat-usage",
+              sheetName: "Seat Usage",
+              headers: ["Organisation", "Seats Used", "Seats Purchased", "Utilisation %", "Locations"],
+              rows: orgs.map((o) => [o.name, o.usedSeats, o.seats, o.seats ? Math.round((o.usedSeats / o.seats) * 100) : 0, o.locations.join("; ")]),
+            })}
+          />
+        )}
+      />
       <StatTiles items={[
         { label: "Seats in use", value: used.toLocaleString(), tone: "blue" },
         { label: "Seats purchased", value: purchased.toLocaleString(), tone: "green" },
@@ -1209,7 +1322,20 @@ function Staff({ data }: { data: Snapshot }) {
   const sessions = data.sessions.filter((row) => ids.has(row.userId)).slice(0, 8);
   return (
     <>
-      <PageHead title="Platform Staff" subtitle="Administrator and console sessions. Only the super administrator signs in here. Organisation employees are not listed." />
+      <PageHead
+        title="Platform Staff"
+        subtitle="Administrator and console sessions. Only the super administrator signs in here. Organisation employees are not listed."
+        actions={(
+          <ExportMenu
+            getData={() => ({
+              filename: "platform-staff",
+              sheetName: "Platform Staff",
+              headers: ["Name", "Username", "Platform Role", "MFA", "Sign-in URL"],
+              rows: staff.map((r) => [r.displayName, r.username, PLATFORM_LABEL[r.platformRole!], r.mfaEnabled ? "Required" : "Off", r.portalCode ? `/portal/${r.portalCode}` : "/admin"]),
+            })}
+          />
+        )}
+      />
       <div className="suite-card overflow-auto">
         <table className="data-table">
           <thead><tr><th>Name</th><th>Username</th><th>Platform role</th><th>MFA</th></tr></thead>
@@ -1276,7 +1402,20 @@ function Audit({ data }: { data: Snapshot }) {
   const filtered = rows.filter((row) => !q || [row.action, row.organisation, row.who, row.at].join(" ").toLowerCase().includes(q));
   return (
     <>
-      <PageHead title="Audit" subtitle="Platform action history. Organisation audit rows stay inside the organisation." />
+      <PageHead
+        title="Audit"
+        subtitle="Platform action history. Organisation audit rows stay inside the organisation."
+        actions={(
+          <ExportMenu
+            getData={() => ({
+              filename: "platform-audit",
+              sheetName: "Platform Audit",
+              headers: ["Timestamp", "Action", "Organisation", "Performed By"],
+              rows: filtered.map((r) => [r.at, r.action, r.organisation, r.who]),
+            })}
+          />
+        )}
+      />
       <StatTiles items={[
         { label: "Platform Events", value: String(rows.length), tone: "blue" },
         { label: "Organisations", value: String(data.platformOrgs.length), tone: "green" },

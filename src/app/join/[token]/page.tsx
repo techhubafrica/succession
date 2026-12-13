@@ -11,9 +11,14 @@ export default async function Page({ params }: { params: Promise<{ token: string
   const snapshot = await readStore();
   const invite = snapshot.invites?.find((item) => item.token === token);
   if (!invite) notFound();
+  const orgName = snapshot.tenant.brand.brandName || snapshot.tenant.name;
+  const fallbackLogo = snapshot.tenant.id === "ten-meridian" ? "/brand/meridian-mark.jpg" : undefined;
   return (
     <JoinView
-      company={snapshot.tenant.name}
+      company={orgName}
+      orgLogoUrl={snapshot.tenant.brand.logoDataUrl || fallbackLogo}
+      orgPrimary={snapshot.tenant.brand.primary}
+      orgAccent={snapshot.tenant.brand.accent}
       email={invite.email}
       token={invite.token}
       status={invite.status}

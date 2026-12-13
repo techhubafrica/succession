@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { CheckCheck, MailOpen, Send, Shield, Trash2 } from "lucide-react";
+import { CheckCheck, MailOpen, Search, Send, Shield, Trash2, Users, X } from "lucide-react";
 import {
   deleteEntriesAction,
   deleteEntryAction,
@@ -12,6 +12,7 @@ import {
 } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { Modal, PageHead, ago } from "@/components/workspace/console";
+import { ExportMenu } from "@/components/workspace/export-menu";
 import { messageRecipients, type MessageAudience } from "@/lib/scope";
 import { useWorkspace } from "@/components/workspace/state";
 import type { DirectMessage } from "@/lib/types";
@@ -25,25 +26,37 @@ const AUDIENCES: { id: MessageAudience; label: string }[] = [
 ];
 
 export function MessagesScreen() {
-  const { data, setData, user, copy } = useWorkspace();
+  const { data, setData, user, copy, tx, orgName } = useWorkspace();
   const isAdmin = user.role === "institution_admin" || user.role === "hr";
   const [viewMode, setViewMode] = useState<"threads" | "admin">("threads");
   const [audience, setAudience] = useState<MessageAudience>("team");
   const [peerId, setPeerId] = useState("");
+  const [pickedRecipientIds, setPickedRecipientIds] = useState<string[]>([]);
+  const [recipientQuery, setRecipientQuery] = useState("");
   const [body, setBody] = useState("");
   const [error, setError] = useState("");
+  const [sentNote, setSentNote] = useState("");
   const [pending, setPending] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [openMessage, setOpenMessage] = useState<DirectMessage | null>(null);
 
+  const allReachable = useMemo(() => messageRecipients(data, user, "team"), [data, user]);
   const recipients = useMemo(() => messageRecipients(data, user, audience), [audience, data, user]);
+  const filteredRecipients = useMemo(() => {
+    const q = recipientQuery.trim().toLowerCase();
+    if (!q) return recipients;
+    return recipients.filter((row) =>
+      `${row.displayName} ${row.username} ${row.role}`.toLowerCase().includes(q),
+    );
+  }, [recipientQuery, recipients]);
+
   const messages = useMemo(() => data.messages ?? [], [data.messages]);
   const totalUnread = messages.filter((m) => m.toUserId === user.id && !m.read).length;
 
   useEffect(() => {
-    if (peerId && !recipients.some((row) => row.id === peerId)) setPeerId("");
-  }, [peerId, recipients]);
+    if (peerId && !allReachable.some((row) => row.id === peerId)) setPeerId("");
+  }, [peerId, allReachable]);
 
   useEffect(() => {
     if (!peerId) return;
@@ -72,6 +85,10 @@ export function MessagesScreen() {
   const activeList = viewMode === "admin" && isAdmin ? messages : thread;
   const activeIds = useMemo(() => activeList.map((m) => m.id), [activeList]);
   const validSelected = useMemo(() => selectedIds.filter((id) => activeIds.includes(id)), [selectedIds, activeIds]);
+  const validPickedRecipients = useMemo(
+    () => pickedRecipientIds.filter((id) => allReachable.some((u) => u.id === id)),
+    [allReachable, pickedRecipientIds],
+  );
 
   function toggleOne(id: string) {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
@@ -80,6 +97,20 @@ export function MessagesScreen() {
   function toggleAll() {
     if (validSelected.length === activeIds.length) setSelectedIds([]);
     else setSelectedIds(activeIds);
+  }
+
+  function toggleRecipient(id: string) {
+    setPickedRecipientIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  }
+
+  function toggleAllVisibleRecipients() {
+    const ids = filteredRecipients.map((r) => r.id);
+    const allOn = ids.length > 0 && ids.every((id) => validPickedRecipients.includes(id));
+    if (allOn) {
+      setPickedRecipientIds((prev) => prev.filter((id) => !ids.includes(id)));
+    } else {
+      setPickedRecipientIds((prev) => [...new Set([...prev, ...ids])]);
+    }
   }
 
   async function handleBulkDelete() {
@@ -114,20 +145,35 @@ export function MessagesScreen() {
     if (result.ok && result.snapshot) setData(result.snapshot);
   }
 
-  async function send(toUserId?: string) {
+  async function send(options: { toUserIds?: string[]; broadcast?: boolean }) {
     setPending(true);
     setError("");
-    const result = await sendMessageAction({ audience, body, toUserId });
+    setSentNote("");
+    const targetIds = options.broadcast ? undefined : options.toUserIds;
+    const result = await sendMessageAction({
+      audience,
+      body,
+      toUserIds: targetIds,
+    });
     setPending(false);
-    if (!result.ok || !result.snapshot) setError(result.error ?? "Could not send.");
-    else {
+    if (!result.ok || !result.snapshot) {
+      setError(result.error ?? "Could not send.");
+    } else {
       setData(result.snapshot);
       setBody("");
-      if (toUserId) setPeerId(toUserId);
+      const count = "sentCount" in result && result.sentCount ? result.sentCount : (targetIds?.length ?? recipients.length);
+      setSentNote(`Message sent to ${count} recipient${count === 1 ? "" : "s"}.`);
+      if (targetIds && targetIds.length === 1) {
+        setPeerId(targetIds[0]);
+      }
     }
   }
 
   const userName = (id: string) => data.users.find((row) => row.id === id)?.displayName ?? "Unknown";
+
+  const effectiveTargetIds = validPickedRecipients.length > 0 ? validPickedRecipients : (peerId ? [peerId] : []);
+  const allVisiblePicked =
+    filteredRecipients.length > 0 && filteredRecipients.every((r) => validPickedRecipients.includes(r.id));
 
   return (
     <div className="console-page studio-page">
@@ -136,13 +182,27 @@ export function MessagesScreen() {
         subtitle={copy("ui.messagesLead")}
         actions={(
           <>
+            <ExportMenu
+              getData={() => ({
+                filename: `${orgName}-messages`,
+                sheetName: "Messages",
+                headers: ["Date", "From", "To", "Status", "Message"],
+                rows: (viewMode === "admin" && isAdmin ? messages : (thread.length ? thread : messages.filter((m) => m.fromUserId === user.id || m.toUserId === user.id))).map((m) => [
+                  m.at,
+                  userName(m.fromUserId),
+                  userName(m.toUserId),
+                  m.read ? "Read" : "Unread",
+                  m.body,
+                ]),
+              })}
+            />
             <button
               type="button"
               className="btn ghost slim"
               disabled={totalUnread === 0}
               onClick={() => void handleMarkAllRead()}
             >
-              <CheckCheck size={14} /> Mark all as read{totalUnread > 0 ? ` (${totalUnread})` : ""}
+              <CheckCheck size={14} /> {tx("Mark all as read")}{totalUnread > 0 ? ` (${totalUnread})` : ""}
             </button>
             {isAdmin && (
               <button
@@ -153,14 +213,15 @@ export function MessagesScreen() {
                   setSelectedIds([]);
                 }}
               >
-                <Shield size={14} /> {viewMode === "admin" ? "Back to threads" : `Manage all (${messages.length})`}
+                <Shield size={14} /> {viewMode === "admin" ? tx("Back to threads") : `Manage all (${messages.length})`}
               </button>
             )}
           </>
         )}
       />
 
-      {error && <p className="text-sm text-[var(--danger)]" role="alert">{error}</p>}
+      {error && <p className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2.5 text-sm text-[var(--danger)]" role="alert">{error}</p>}
+      {sentNote && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2.5 text-sm font-medium text-[var(--success)]" role="status">{sentNote}</p>}
 
       {viewMode === "admin" && isAdmin ? (
         <section className="panel">
@@ -205,7 +266,7 @@ export function MessagesScreen() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold">{userName(msg.fromUserId)}</span>
                         <span className="text-xs text-[var(--muted)]">→ {userName(msg.toUserId)}</span>
-                        <span className={`pill ${msg.read ? "muted" : "ok"}`}>{msg.read ? "Read" : "Unread"}</span>
+                        <span className={`pill ${msg.read ? "muted" : "ok"}`}>{msg.read ? tx("Read") : tx("Unread")}</span>
                         <span className="ml-auto text-xs text-[var(--muted)]">{ago(msg.at)}</span>
                       </div>
                       <p className="mt-1.5 line-clamp-2 text-[var(--muted)]">{msg.body}</p>
@@ -235,31 +296,111 @@ export function MessagesScreen() {
           </div>
           <div className="message-grid">
             <aside className="glass p-3">
-              <p className="px-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-                {copy("ui.recipients")} · {recipients.length}
+              <div className="flex items-center justify-between gap-2 px-1">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
+                  {copy("ui.recipients")} · {filteredRecipients.length}
+                </p>
+                {filteredRecipients.length > 0 && (
+                  <button
+                    type="button"
+                    className="text-xs font-semibold text-[var(--primary)] hover:underline"
+                    onClick={toggleAllVisibleRecipients}
+                  >
+                    {allVisiblePicked ? tx("Deselect all") : tx("Select recipients")}
+                  </button>
+                )}
+              </div>
+              <label className="icon-field mt-2 block">
+                <Search size={14} />
+                <input
+                  className="field !py-1.5 !text-xs"
+                  placeholder={tx("Search people...")}
+                  value={recipientQuery}
+                  onChange={(e) => setRecipientQuery(e.target.value)}
+                  aria-label="Filter recipients"
+                />
+              </label>
+              <p className="mt-1.5 px-1 text-[0.7rem] text-[var(--muted)]">
+                Check one or multiple people to message them directly, or click a name to open their thread.
               </p>
-              <div className="mt-2 space-y-1">
-                {recipients.map((row) => {
+              <div className="mt-2 max-h-[24rem] space-y-1 overflow-auto">
+                {filteredRecipients.map((row) => {
                   const unread = messages.filter((message) => message.fromUserId === row.id && message.toUserId === user.id && !message.read).length;
+                  const checked = validPickedRecipients.includes(row.id);
                   return (
-                    <button
+                    <div
                       key={row.id}
-                      type="button"
-                      className={peerId === row.id ? "row-link w-full bg-[color-mix(in_oklab,var(--primary)_14%,transparent)] text-sm" : "row-link w-full text-sm"}
-                      onClick={() => {
-                        setPeerId(row.id);
-                        setSelectedIds([]);
-                      }}
+                      className={`flex items-center gap-2 rounded-xl px-2 py-1.5 text-sm transition ${
+                        peerId === row.id
+                          ? "bg-[color-mix(in_oklab,var(--primary)_14%,transparent)]"
+                          : checked
+                            ? "bg-[color-mix(in_oklab,var(--primary)_8%,transparent)]"
+                            : "hover:bg-[color-mix(in_oklab,var(--ink)_4%,transparent)]"
+                      }`}
                     >
-                      <span className="min-w-0 truncate">{row.displayName}</span>
-                      {unread > 0 && <span className="badge">{unread}</span>}
-                    </button>
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 shrink-0 rounded accent-[var(--primary)]"
+                        checked={checked}
+                        onChange={() => toggleRecipient(row.id)}
+                        aria-label={`Select ${row.displayName} as recipient`}
+                      />
+                      <button
+                        type="button"
+                        className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                        onClick={() => {
+                          setPeerId(row.id);
+                          setSelectedIds([]);
+                        }}
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium">{row.displayName}</span>
+                          <span className="block truncate text-[0.7rem] capitalize text-[var(--muted)]">{row.role.replaceAll("_", " ")}</span>
+                        </span>
+                        {unread > 0 && <span className="badge shrink-0">{unread}</span>}
+                      </button>
+                    </div>
                   );
                 })}
-                {recipients.length === 0 && <p className="px-2 py-3 text-sm text-[var(--muted)]">{copy("ui.emptyThread")}</p>}
+                {filteredRecipients.length === 0 && <p className="px-2 py-3 text-sm text-[var(--muted)]">{copy("ui.emptyThread")}</p>}
               </div>
             </aside>
             <section className="glass flex min-h-[24rem] flex-col p-4">
+              {validPickedRecipients.length > 0 && (
+                <div className="mb-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_6%,var(--surface))] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--primary)]">
+                      <Users size={13} />
+                      {tx(`${validPickedRecipients.length} selected`)}
+                    </span>
+                    <button
+                      type="button"
+                      className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                      onClick={() => setPickedRecipientIds([])}
+                    >
+                      {tx("Clear")}
+                    </button>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {validPickedRecipients.map((id) => (
+                      <span
+                        key={id}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] px-2.5 py-0.5 text-xs font-medium"
+                      >
+                        {userName(id)}
+                        <button
+                          type="button"
+                          aria-label={`Remove ${userName(id)}`}
+                          onClick={() => toggleRecipient(id)}
+                          className="text-[var(--muted)] hover:text-[var(--danger)]"
+                        >
+                          <X size={12} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
               {peerId && thread.length > 0 && (
                 <BulkActionBar
                   selectedCount={validSelected.length}
@@ -273,7 +414,11 @@ export function MessagesScreen() {
               )}
               <div className="flex-1 space-y-2">
                 {peerId && thread.length === 0 && <p className="text-sm text-[var(--muted)]">{copy("ui.emptyThread")}</p>}
-                {!peerId && <p className="text-sm text-[var(--muted)]">{copy("ui.chooseRecipient")}</p>}
+                {!peerId && validPickedRecipients.length === 0 && (
+                  <p className="text-sm text-[var(--muted)]">
+                    Select one person to view a conversation, check multiple people to send a direct group message, or broadcast to everyone in the group below.
+                  </p>
+                )}
                 {thread.map((message) => {
                   const mine = message.fromUserId === user.id;
                   const checked = validSelected.includes(message.id);
@@ -300,7 +445,7 @@ export function MessagesScreen() {
                             </span>
                             <div className="flex items-center gap-3">
                               <button type="button" className="underline" onClick={() => setOpenMessage(message)}>
-                                Open
+                                {tx("Open")}
                               </button>
                               <button type="button" className="underline" onClick={() => void handleSingleDelete(message.id)}>
                                 {copy("ui.delete")}
@@ -317,7 +462,9 @@ export function MessagesScreen() {
                 className="mt-4 grid gap-2"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  void send(peerId || undefined);
+                  if (effectiveTargetIds.length > 0) {
+                    void send({ toUserIds: effectiveTargetIds });
+                  }
                 }}
               >
                 <textarea
@@ -327,16 +474,27 @@ export function MessagesScreen() {
                   placeholder={copy("ui.messagePlaceholder")}
                 />
                 <div className="flex flex-wrap gap-2">
-                  <button className="btn" type="submit" disabled={pending || !peerId}>
-                    {pending ? "…" : copy("ui.send")} <Send size={14} />
+                  <button
+                    className="btn"
+                    type="submit"
+                    disabled={pending || effectiveTargetIds.length === 0 || body.trim().length < 2}
+                  >
+                    {pending
+                      ? "…"
+                      : validPickedRecipients.length > 1
+                        ? tx(`Send to ${validPickedRecipients.length} selected`)
+                        : effectiveTargetIds.length === 1
+                          ? `${copy("ui.send")} (${userName(effectiveTargetIds[0])})`
+                          : copy("ui.send")}
+                    <Send size={14} />
                   </button>
                   <button
                     className="btn ghost"
                     type="button"
-                    disabled={pending || recipients.length === 0}
-                    onClick={() => void send(undefined)}
+                    disabled={pending || recipients.length === 0 || body.trim().length < 2}
+                    onClick={() => void send({ broadcast: true })}
                   >
-                    {copy("ui.broadcast")}
+                    {copy("ui.broadcast")} ({recipients.length})
                   </button>
                 </div>
               </form>
@@ -357,7 +515,7 @@ export function MessagesScreen() {
               </div>
               <span className={`pill ${openMessage.read ? "muted" : "ok"}`}>
                 <MailOpen size={12} className="mr-1 inline" />
-                {openMessage.read ? "Read" : "Unread"}
+                {openMessage.read ? tx("Read") : tx("Unread")}
               </span>
             </div>
             <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-sm leading-relaxed whitespace-pre-wrap">
@@ -370,7 +528,7 @@ export function MessagesScreen() {
                 style={{ color: "var(--danger, #dc2626)" }}
                 onClick={() => void handleSingleDelete(openMessage.id)}
               >
-                <Trash2 size={14} /> Delete message
+                <Trash2 size={14} /> {tx("Delete")}
               </button>
             </div>
           </div>

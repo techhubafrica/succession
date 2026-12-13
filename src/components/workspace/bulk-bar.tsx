@@ -4,6 +4,7 @@ import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { Bell, CheckCheck, Clock, ExternalLink, MailOpen, Trash2, X } from "lucide-react";
 import { Modal, ago } from "@/components/workspace/console";
+import { useOptionalTx } from "@/components/workspace/state";
 import type { Notice } from "@/lib/types";
 
 export function BulkActionBar({
@@ -25,6 +26,7 @@ export function BulkActionBar({
   deleting?: boolean;
   deleteLabel?: string;
 }) {
+  const tx = useOptionalTx();
   if (totalCount === 0) return null;
   return (
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--surface)_88%,var(--primary)_4%)] px-3.5 py-2.5 text-sm">
@@ -35,7 +37,7 @@ export function BulkActionBar({
           checked={allSelected && totalCount > 0}
           onChange={onToggleAll}
         />
-        <span>{allSelected ? "Deselect all" : `Select all (${totalCount})`}</span>
+        <span>{allSelected ? tx("Deselect all") : tx(`Select all (${totalCount})`)}</span>
       </label>
       <AnimatePresence>
         {selectedCount > 0 && (
@@ -46,10 +48,10 @@ export function BulkActionBar({
             className="flex flex-wrap items-center gap-2"
           >
             <span className="rounded-full bg-[color-mix(in_oklab,var(--primary)_14%,transparent)] px-2.5 py-0.5 text-xs font-semibold text-[var(--primary)]">
-              {selectedCount} selected
+              {tx(`${selectedCount} selected`)}
             </span>
             <button type="button" className="btn ghost slim" onClick={onClear} disabled={deleting}>
-              <X size={13} /> Clear
+              <X size={13} /> {tx("Clear")}
             </button>
             <button
               type="button"
@@ -58,7 +60,7 @@ export function BulkActionBar({
               onClick={onDelete}
               disabled={deleting}
             >
-              <Trash2 size={13} /> {deleting ? "Deleting…" : `${deleteLabel} (${selectedCount})`}
+              <Trash2 size={13} /> {deleting ? tx("Deleting…") : `${tx(deleteLabel)} (${selectedCount})`}
             </button>
           </motion.div>
         )}

@@ -16,6 +16,10 @@ export const metadata: Metadata = {
   description: "One platform for every institution. Succession planning, performance and leave, with a human always in the loop.",
   manifest: "/manifest.json",
   applicationName: "Aegis",
+  icons: {
+    icon: "/brand/system-logo.jpg",
+    apple: "/brand/system-logo.jpg",
+  },
 };
 
 export const viewport: Viewport = {

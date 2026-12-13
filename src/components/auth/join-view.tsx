@@ -14,6 +14,9 @@ type PersonOption = { id: string; name: string; title: string; unitId: string; r
 
 export function JoinView({
   company,
+  orgLogoUrl,
+  orgPrimary,
+  orgAccent,
   email,
   token,
   status,
@@ -25,6 +28,9 @@ export function JoinView({
   suggestedSupervisorId,
 }: {
   company: string;
+  orgLogoUrl?: string;
+  orgPrimary?: string;
+  orgAccent?: string;
   email: string;
   token: string;
   status: "pending" | "registered";
@@ -103,10 +109,15 @@ export function JoinView({
   }
 
   return (
-    <ThemeScope slug="generic" mode={mode} brand={{ primary: "#D76909", accent: "#1F8A4C" }} className="auth-stage">
+    <ThemeScope slug="generic" mode={mode} brand={{ primary: orgPrimary || "#D76909", accent: orgAccent || "#1F8A4C" }} className="auth-stage">
       <div className="auth-card hero-in">
         <aside className="auth-aside">
-          <Building2 />
+          {orgLogoUrl ? (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img src={orgLogoUrl} alt={company} className="h-14 w-14 rounded-2xl border border-white/25 object-cover shadow-lg" />
+          ) : (
+            <Building2 size={36} />
+          )}
           <p className="mt-6 text-xs font-bold uppercase tracking-[0.18em] text-white/80">You are joining</p>
           <p className="display mt-3 text-5xl">{company}</p>
           <p className="mt-4 text-sm leading-relaxed text-white/85">The company name is fixed because this link was sent for {company}. A supervisor or branch manager is optional. If that chair is empty, leave does not wait on it.</p>

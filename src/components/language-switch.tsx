@@ -42,7 +42,7 @@ export function LanguageSwitch({
 
   useEffect(() => {
     if (!open) return;
-    function onDoc(event: MouseEvent) {
+    function onDoc(event: PointerEvent) {
       const node = event.target as Node;
       if (root.current?.contains(node) || menu.current?.contains(node)) return;
       setOpen(false);
@@ -50,12 +50,12 @@ export function LanguageSwitch({
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") setOpen(false);
     }
-    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("pointerdown", onDoc);
     document.addEventListener("keydown", onKey);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => {
-      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("pointerdown", onDoc);
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
@@ -65,14 +65,32 @@ export function LanguageSwitch({
   const current = OPTIONS.find((item) => item.id === locale) ?? OPTIONS[0];
 
   return (
-    <div className="lang" ref={root}>
-      <button type="button" className="lang-btn" aria-label={label} aria-haspopup="listbox" aria-expanded={open} onClick={() => { if (!open) place(); setOpen((value) => !value); }}>
+    <div className="lang" ref={root} data-lang-menu="true">
+      <button
+        type="button"
+        className="lang-btn"
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => {
+          if (!open) place();
+          setOpen((value) => !value);
+        }}
+      >
         <Globe size={15} />
         <span>{current.short}</span>
         <ChevronDown size={14} className={open ? "lang-chev on" : "lang-chev"} />
       </button>
       {open && host.current && createPortal(
-        <ul ref={menu} className="lang-menu lang-menu-fixed" role="listbox" aria-label={label} style={{ top: box.top, right: box.right }}>
+        <ul
+          ref={menu}
+          data-lang-menu="true"
+          className="lang-menu lang-menu-fixed"
+          role="listbox"
+          aria-label={label}
+          style={{ top: box.top, right: box.right, zIndex: 9999 }}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
           {OPTIONS.map((item) => (
             <li key={item.id}>
               <button

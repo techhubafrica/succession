@@ -95,6 +95,7 @@ export type BrandOverride = {
   primary?: string;
   secondary?: string;
   accent?: string;
+  sidebarColor?: string;
   radius?: string;
   fontDisplay?: string;
   fontBody?: string;

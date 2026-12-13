@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { Trash2 } from "lucide-react";
+import { deleteEntriesAction, deleteEntryAction } from "@/lib/actions";
 import {
   addCompetencyAction,
   addDevelopmentFeedbackAction,
@@ -29,7 +31,9 @@ import { rolesInScope } from "@/lib/cascade";
 import { HAT_LABEL, canApprovePlan, canEditSuite, canReviewPlan, competencyGaps, defaultNoticePref, hatsFor, successionConflicts } from "@/lib/suite";
 import { successionHealth } from "@/lib/succession-engine";
 import { motion } from "framer-motion";
-import { Bars, Donut, Face, HBars, LineTabs, Modal, ORG_COVER, ORG_MARK, PageHead, Panel, ProgressBar, SparkRing, StatTiles } from "@/components/workspace/console";
+import { BulkActionBar } from "@/components/workspace/bulk-bar";
+import { Bars, Donut, Face, HBars, HqArt, LineTabs, Modal, PageHead, Panel, ProgressBar, SparkRing, StatTiles, initials } from "@/components/workspace/console";
+import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
 import type { OrgHat, OrgSettings, Snapshot } from "@/lib/types";
 
@@ -43,17 +47,23 @@ const BAND: Record<string, string> = {
 function useSave() {
   const { setData } = useWorkspace();
   const [error, setError] = useState("");
-  async function run(pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot }) {
+  const [savedMsg, setSavedMsg] = useState("");
+  async function run(
+    pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot },
+    message = "Saved.",
+  ) {
     const result = await pending;
     if (!result.ok || !result.snapshot) {
       setError(result.error ?? "Could not save.");
+      setSavedMsg("");
       return false;
     }
     setError("");
     setData(result.snapshot);
+    setSavedMsg(message);
     return true;
   }
-  return { error, run };
+  return { error, savedMsg, run };
 }
 
 function Hero({ kicker, title, body }: { kicker: string; title: string; body: string }) {
@@ -66,30 +76,24 @@ function Hero({ kicker, title, body }: { kicker: string; title: string; body: st
   );
 }
 
-function Stats({ items }: { items: { label: string; value: string; note?: string }[] }) {
-  return (
-    <div className="suite-stats">
-      {items.map((item) => (
-        <article key={item.label} className="suite-stat">
-          <p>{item.label}</p>
-          <b>{item.value}</b>
-          {item.note && <small>{item.note}</small>}
-        </article>
-      ))}
-    </div>
-  );
-}
-
 export function OrganisationScreen() {
-  const { data, user } = useWorkspace();
-  const { error, run } = useSave();
-  const settings = data.tenant.settings;
+  const { data, user, orgName, orgLogo, orgCover } = useWorkspace();
+  const { error, savedMsg, run } = useSave();
+  const settings: OrgSettings = data.tenant.settings ?? {
+    type: "Organisation",
+    industry: data.tenant.sectorLabel || "General",
+    contactEmail: "",
+    contactPhone: "",
+    locations: [data.tenant.country || "Headquarters"],
+    financialYearStart: "01-01",
+    planningPeriod: "FY2026",
+    approvalOwner: "executive",
+    retentionYears: 7,
+    assessmentMethod: "Each position keeps its own evidence.",
+  };
   const edit = can(user.role, "org.manage") || user.role === "institution_admin";
   const [tab, setTab] = useState("profile");
   const [mediaError, setMediaError] = useState("");
-  if (!settings) return null;
-  const logo = data.tenant.brand.logoDataUrl || ORG_MARK;
-  const cover = data.tenant.brand.coverDataUrl || ORG_COVER;
   async function onMedia(file: File | undefined, kind: "logo" | "cover") {
     if (!file) return;
     const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -98,7 +102,7 @@ export function OrganisationScreen() {
       reader.onerror = () => reject(new Error("Could not read that image."));
       reader.readAsDataURL(file);
     });
-    const saved = await run(saveOrgMediaAction(kind === "logo" ? { logoDataUrl: dataUrl } : { coverDataUrl: dataUrl }));
+    const saved = await run(saveOrgMediaAction(kind === "logo" ? { logoDataUrl: dataUrl } : { coverDataUrl: dataUrl }), kind === "logo" ? "Organisation logo updated." : "Cover photo updated.");
     setMediaError(saved ? "" : "Could not save that image.");
   }
   const staff = data.people.filter((person) => person.status !== "separated");
@@ -120,13 +124,26 @@ export function OrganisationScreen() {
           { id: "branding", label: "Branding" },
         ]}
       />
+      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       {tab === "profile" && (
         <div className="org-profile">
           <Panel className="org-hero">
-            <img className="org-cover" src={cover} alt={`${data.tenant.name} headquarters`} />
+            {orgCover ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img className="org-cover" src={orgCover} alt={`${orgName} headquarters`} />
+            ) : (
+              <HqArt label={`${orgName} headquarters`} />
+            )}
             <div className="profile-identity">
-              <img className="org-logo" src={logo} alt="" />
-              <h2 className="text-2xl font-bold">{data.tenant.name}</h2>
+              {orgLogo ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img className="org-logo" src={orgLogo} alt={orgName} />
+              ) : (
+                <span className="org-logo grid place-items-center text-lg font-bold text-white" style={{ background: "var(--primary)" }}>
+                  {initials(orgName)}
+                </span>
+              )}
+              <h2 className="text-2xl font-bold">{orgName}</h2>
               <p className="text-sm text-[var(--muted)]">{settings.industry}</p>
             </div>
             {edit && (
@@ -191,15 +208,27 @@ export function OrganisationScreen() {
       {tab === "branding" && (
         <div className="org-profile">
           <Panel>
-            <img className="org-cover" src={cover} alt="" />
+            {orgCover ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img className="org-cover" src={orgCover} alt="" />
+            ) : (
+              <HqArt label={orgName} />
+            )}
             <div className="profile-identity">
-              <img className="org-logo" src={logo} alt="" />
-              <h2 className="text-xl font-bold">{data.tenant.brand.brandName || data.tenant.name}</h2>
+              {orgLogo ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img className="org-logo" src={orgLogo} alt="" />
+              ) : (
+                <span className="org-logo grid place-items-center text-lg font-bold text-white" style={{ background: "var(--primary)" }}>
+                  {initials(orgName)}
+                </span>
+              )}
+              <h2 className="text-xl font-bold">{orgName}</h2>
               <p className="text-sm text-[var(--muted)]">{data.tenant.welcome}</p>
             </div>
           </Panel>
           <Panel title="Brand studio">
-            <p className="text-sm text-[var(--muted)]">Colours and the welcome line live in Brand studio. The logo and cover on this profile update here, and everyone in the workspace sees the new image.</p>
+            <p className="text-sm text-[var(--muted)]">Colours, sidebar theme, fonts, and the welcome line live in Brand studio. The logo and cover update immediately for everyone in {orgName}.</p>
             <Link href="/app/brand" className="btn mt-4">Open Brand studio</Link>
           </Panel>
         </div>
@@ -246,13 +275,15 @@ export function OrganisationScreen() {
 }
 
 export function PositionsScreen() {
-  const { data, user } = useWorkspace();
-  const { error, run } = useSave();
+  const { data, user, orgName, tx } = useWorkspace();
+  const { error, savedMsg, run } = useSave();
   const roles = rolesInScope(data, user);
   const [query, setQuery] = useState("");
   const [criticality, setCriticality] = useState("all");
   const [desk, setDesk] = useState("all");
   const [open, setOpen] = useState(roles[0]?.id ?? "");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
   const edit = can(user.role, "succession.edit");
   const filtered = roles.filter((role) => {
     const hay = `${role.title} ${role.criticality ?? ""} ${role.description ?? ""}`.toLowerCase();
@@ -262,6 +293,7 @@ export function PositionsScreen() {
     if (desk === "risk" && !(role.impact >= 3 && !role.successors.some((row) => row.readiness === "ready_now"))) return false;
     return true;
   });
+  const validSelected = selectedIds.filter((id) => filtered.some((r) => r.id === id));
   const selected = roles.find((role) => role.id === open) ?? filtered[0];
   const strategic = roles.filter((role) => (role.criticality ?? "operational") === "strategic" || role.impact >= 4).length;
   const covered = roles.filter((role) => role.successors.some((row) => row.readiness === "ready_now")).length;
@@ -269,7 +301,39 @@ export function PositionsScreen() {
   const [adding, setAdding] = useState(false);
   return (
     <div className="console-page studio-page">
-      <PageHead title="Positions & Critical Roles" subtitle="A position can exist without a succession plan. Strategic chairs carry their own requirements." actions={edit ? <button type="button" className="btn" onClick={() => setAdding(true)}>+ Add Position</button> : undefined} />
+      <PageHead
+        title="Positions & Critical Roles"
+        subtitle="A position can exist without a succession plan. Strategic chairs carry their own requirements."
+        actions={(
+          <>
+            <ExportMenu
+              getData={() => ({
+                filename: `${orgName}-positions`,
+                sheetName: "Positions",
+                headers: ["Position", "Criticality", "Holder", "Department", "Impact", "Vacancy", "Risk Score", "Bench", "Status"],
+                rows: filtered.map((role) => {
+                  const safe = role.successors.some((row) => row.readiness === "ready_now");
+                  const holder = data.people.find((p) => p.id === role.holderId);
+                  return [
+                    role.title,
+                    role.criticality ?? "operational",
+                    holder ? fullName(holder) : "Vacant",
+                    data.units.find((u) => u.id === role.unitId)?.name ?? "",
+                    role.impact,
+                    role.vacancy,
+                    `${role.impact * role.vacancy}/25`,
+                    role.successors.length,
+                    safe ? "Covered" : "At Risk",
+                  ];
+                }),
+              })}
+            />
+            {edit && <button type="button" className="btn" onClick={() => setAdding(true)}>{tx("+ Add Position")}</button>}
+          </>
+        )}
+      />
+      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
+      {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
       <StatTiles items={[
         { label: "Total Positions", value: String(roles.length), tone: "blue" },
         { label: "Critical Positions", value: String(strategic), tone: "red" },
@@ -286,10 +350,27 @@ export function PositionsScreen() {
           <option value="specialist">Specialist</option>
         </select>
       </div>
+      {edit && filtered.length > 0 && (
+        <BulkActionBar
+          selectedCount={validSelected.length}
+          totalCount={filtered.length}
+          allSelected={validSelected.length === filtered.length}
+          onToggleAll={() => setSelectedIds(validSelected.length === filtered.length ? [] : filtered.map((r) => r.id))}
+          onClear={() => setSelectedIds([])}
+          deleting={deleting}
+          onDelete={async () => {
+            if (!window.confirm(`Delete ${validSelected.length} position(s)?`)) return;
+            setDeleting(true);
+            await run(deleteEntriesAction("position", validSelected), "Positions deleted.");
+            setDeleting(false);
+            setSelectedIds([]);
+          }}
+        />
+      )}
       <div className="suite-split">
         <div className="suite-card overflow-auto">
           <table className="data-table">
-            <thead><tr><th>Position</th><th>Holder</th><th>Department</th><th>Risk Score</th><th>Bench</th><th>Status</th></tr></thead>
+            <thead><tr>{edit && <th style={{ width: 36 }} aria-label="Select" />}<th>Position</th><th>Holder</th><th>Department</th><th>Risk Score</th><th>Bench</th><th>Status</th>{edit && <th />}</tr></thead>
             <tbody>
               {filtered.map((role) => {
                 const safe = role.successors.some((row) => row.readiness === "ready_now");
@@ -297,6 +378,17 @@ export function PositionsScreen() {
                 const riskPct = Math.round(((role.impact * role.vacancy) / 25) * 100);
                 return (
                   <tr key={role.id} className={selected?.id === role.id ? "is-on is-click" : "is-click"} onClick={() => setOpen(role.id)}>
+                    {edit && (
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 rounded accent-[var(--primary)]"
+                          checked={validSelected.includes(role.id)}
+                          onChange={() => setSelectedIds((prev) => prev.includes(role.id) ? prev.filter((id) => id !== role.id) : [...prev, role.id])}
+                          aria-label={`Select ${role.title}`}
+                        />
+                      </td>
+                    )}
                     <td>
                       <div className="font-semibold">{role.title}</div>
                       <span className="text-xs capitalize text-[var(--muted)]">{role.criticality ?? "operational"}</span>
@@ -320,6 +412,22 @@ export function PositionsScreen() {
                     </td>
                     <td><span className="font-semibold">{role.successors.length}</span></td>
                     <td><span className={`pill ${safe ? "ok" : "bad"}`}>{safe ? "Covered" : "At Risk"}</span></td>
+                    {edit && (
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="icon-btn grid"
+                          aria-label={`Delete ${role.title}`}
+                          onClick={() => {
+                            if (window.confirm(`Delete position "${role.title}"?`)) {
+                              void run(deleteEntryAction("position", role.id), "Position deleted.");
+                            }
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -378,7 +486,8 @@ export function PositionsScreen() {
         <Modal title="Add a position" onClose={() => setAdding(false)}>
         <form className="grid gap-3 md:grid-cols-2" onSubmit={async (event) => {
           event.preventDefault();
-          const form = new FormData(event.currentTarget);
+          const formEl = event.currentTarget;
+          const form = new FormData(formEl);
           const saved = await run(await savePositionAction({
             title: String(form.get("title")),
             unitId: String(form.get("unitId")),
@@ -391,9 +500,9 @@ export function PositionsScreen() {
             gradeId: String(form.get("gradeId")),
             familyId: String(form.get("familyId")),
             replacement: String(form.get("replacement")),
-          }));
+          }), "Position saved.");
           if (saved) {
-            event.currentTarget.reset();
+            formEl.reset();
             setAdding(false);
           }
         }}>
@@ -422,13 +531,16 @@ export function PositionsScreen() {
 }
 
 export function CompetencyScreen() {
-  const { data, user } = useWorkspace();
-  const { error, run } = useSave();
+  const { data, user, orgName, tx } = useWorkspace();
+  const { error, savedMsg, run } = useSave();
   const [category, setCategory] = useState("all");
   const [tab, setTab] = useState("competencies");
   const [adding, setAdding] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
   const categories = [...new Set(data.competencies.map((item) => item.category))];
   const rows = data.competencies.filter((item) => category === "all" || item.category === category);
+  const validSelected = selectedIds.filter((id) => rows.some((r) => r.id === id));
   const gaps = useMemo(() => competencyGaps(data).slice(0, 8), [data]);
   const edit = canEditSuite(data, user);
   const linked = data.roles.filter((role) => (role.requirements ?? []).some((item) => item.kind === "competency")).length;
@@ -438,7 +550,34 @@ export function CompetencyScreen() {
   }
   return (
     <div className="console-page studio-page">
-      <PageHead title="Competency Framework" subtitle="Proficiency is basic, intermediate, advanced, or expert, scored against a position." actions={edit ? <button type="button" className="btn" onClick={() => setAdding(true)}>+ Add Competency</button> : undefined} />
+      <PageHead
+        title="Competency Framework"
+        subtitle="Proficiency is basic, intermediate, advanced, or expert, scored against a position."
+        actions={(
+          <>
+            <ExportMenu
+              getData={() =>
+                tab === "requirements"
+                  ? {
+                      filename: `${orgName}-position-requirements`,
+                      sheetName: "Requirements",
+                      headers: ["Position", "Requirement", "Kind", "Required Level", "Weight"],
+                      rows: data.roles.flatMap((role) => (role.requirements ?? []).map((item) => [role.title, item.label, item.kind, item.required, item.weight])),
+                    }
+                  : {
+                      filename: `${orgName}-competencies`,
+                      sheetName: "Competencies",
+                      headers: ["Competency", "Category", "Level", "Description"],
+                      rows: rows.map((item) => [item.name, item.category, levelFor(item.key, item.name), item.description]),
+                    }
+              }
+            />
+            {edit && <button type="button" className="btn" onClick={() => setAdding(true)}>{tx("+ Add Competency")}</button>}
+          </>
+        )}
+      />
+      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
+      {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
       <LineTabs value={tab} onChange={setTab} tabs={[
         { id: "competencies", label: "Competencies" },
         { id: "categories", label: "Categories" },
@@ -488,12 +627,61 @@ export function CompetencyScreen() {
           {categories.map((item) => <option key={item}>{item}</option>)}
         </select>
       </div>
+      {edit && rows.length > 0 && (
+        <BulkActionBar
+          selectedCount={validSelected.length}
+          totalCount={rows.length}
+          allSelected={validSelected.length === rows.length}
+          onToggleAll={() => setSelectedIds(validSelected.length === rows.length ? [] : rows.map((r) => r.id))}
+          onClear={() => setSelectedIds([])}
+          deleting={deleting}
+          onDelete={async () => {
+            if (!window.confirm(`Delete ${validSelected.length} competenc${validSelected.length === 1 ? "y" : "ies"}?`)) return;
+            setDeleting(true);
+            await run(deleteEntriesAction("competency", validSelected), "Competencies deleted.");
+            setDeleting(false);
+            setSelectedIds([]);
+          }}
+        />
+      )}
       <div className="suite-card overflow-auto">
         <table className="data-table">
-          <thead><tr><th>Competency</th><th>Category</th><th>Level</th><th>Description</th></tr></thead>
+          <thead><tr>{edit && <th style={{ width: 36 }} aria-label="Select" />}<th>Competency</th><th>Category</th><th>Level</th><th>Description</th>{edit && <th />}</tr></thead>
           <tbody>
             {rows.map((item) => (
-              <tr key={item.id}><td>{item.name}</td><td>{item.category}</td><td className="capitalize">{levelFor(item.key, item.name)}</td><td>{item.description}</td></tr>
+              <tr key={item.id}>
+                {edit && (
+                  <td>
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 rounded accent-[var(--primary)]"
+                      checked={validSelected.includes(item.id)}
+                      onChange={() => setSelectedIds((prev) => prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id])}
+                      aria-label={`Select ${item.name}`}
+                    />
+                  </td>
+                )}
+                <td>{item.name}</td>
+                <td>{item.category}</td>
+                <td className="capitalize">{levelFor(item.key, item.name)}</td>
+                <td>{item.description}</td>
+                {edit && (
+                  <td>
+                    <button
+                      type="button"
+                      className="icon-btn grid"
+                      aria-label={`Delete ${item.name}`}
+                      onClick={() => {
+                        if (window.confirm(`Delete competency "${item.name}"?`)) {
+                          void run(deleteEntryAction("competency", item.id), "Competency deleted.");
+                        }
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                )}
+              </tr>
             ))}
           </tbody>
         </table>
@@ -526,18 +714,24 @@ export function CompetencyScreen() {
         )}
       </Panel>
       {edit && adding && (
-        <form className="suite-card grid gap-3 md:grid-cols-3" onSubmit={async (event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          await run(await addCompetencyAction({ name: String(form.get("name")), category: String(form.get("category")), description: String(form.get("description")) }));
-          event.currentTarget.reset();
-        }}>
-          <input className="field" name="name" placeholder="Competency" aria-label="Competency" required />
-          <input className="field" name="category" placeholder="Category" aria-label="Category" />
-          <input className="field" name="description" placeholder="What good looks like" aria-label="Description" />
-          <button className="btn w-fit">Add to this organisation</button>
-          {error && <p className="text-sm text-[var(--danger)] md:col-span-3">{error}</p>}
-        </form>
+        <Modal title="Add a competency" onClose={() => setAdding(false)}>
+          <form className="grid gap-3" onSubmit={async (event) => {
+            event.preventDefault();
+            const formEl = event.currentTarget;
+            const form = new FormData(formEl);
+            const ok = await run(await addCompetencyAction({ name: String(form.get("name")), category: String(form.get("category")), description: String(form.get("description")) }), "Competency added.");
+            if (ok) {
+              formEl.reset();
+              setAdding(false);
+            }
+          }}>
+            <input className="field" name="name" placeholder="Competency" aria-label="Competency" required />
+            <input className="field" name="category" placeholder="Category" aria-label="Category" />
+            <input className="field" name="description" placeholder="What good looks like" aria-label="Description" />
+            <button className="btn w-fit">Add to this organisation</button>
+            {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
+          </form>
+        </Modal>
       )}
     </div>
   );
@@ -545,20 +739,52 @@ export function CompetencyScreen() {
 
 export function CycleBar() {
   const { data, user } = useWorkspace();
-  const { error, run } = useSave();
+  const { error, savedMsg, run } = useSave();
+  const [selectedCycles, setSelectedCycles] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
   const conflicts = successionConflicts(data);
   const review = canReviewPlan(data, user);
   const approve = canApprovePlan(data, user);
   const edit = canEditSuite(data, user);
+  const validCycles = selectedCycles.filter((id) => data.cycles.some((c) => c.id === id));
   return (
     <section className="space-y-3">
       <div className="suite-card">
         <h2 className="font-semibold">Planning cycles</h2>
         <p className="mt-1 text-sm text-[var(--muted)]">A cycle selects positions and an objective. Approving the plan does not appoint anyone.</p>
+        {savedMsg && <p className="mt-2 text-sm text-[var(--success)]">{savedMsg}</p>}
+        {edit && data.cycles.length > 0 && (
+          <div className="mt-3">
+            <BulkActionBar
+              selectedCount={validCycles.length}
+              totalCount={data.cycles.length}
+              allSelected={validCycles.length === data.cycles.length}
+              onToggleAll={() => setSelectedCycles(validCycles.length === data.cycles.length ? [] : data.cycles.map((c) => c.id))}
+              onClear={() => setSelectedCycles([])}
+              deleting={deleting}
+              onDelete={async () => {
+                if (!window.confirm(`Delete ${validCycles.length} planning cycle(s)?`)) return;
+                setDeleting(true);
+                await run(deleteEntriesAction("cycle", validCycles), "Planning cycles deleted.");
+                setDeleting(false);
+                setSelectedCycles([]);
+              }}
+            />
+          </div>
+        )}
         <ul className="mt-3 space-y-3">
           {data.cycles.map((cycle) => (
             <li key={cycle.id} className="rounded-2xl border border-[var(--line)] p-3">
               <div className="flex flex-wrap items-center gap-2">
+                {edit && (
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded accent-[var(--primary)]"
+                    checked={validCycles.includes(cycle.id)}
+                    onChange={() => setSelectedCycles((prev) => prev.includes(cycle.id) ? prev.filter((id) => id !== cycle.id) : [...prev, cycle.id])}
+                    aria-label={`Select cycle ${cycle.name}`}
+                  />
+                )}
                 <p className="font-semibold">{cycle.name}</p>
                 <span className="pill">{cycle.status.replaceAll("_", " ")}</span>
                 <span className="text-xs text-[var(--muted)]">{cycle.period}</span>
@@ -566,11 +792,24 @@ export function CycleBar() {
               <p className="mt-1 text-sm">{cycle.objective}</p>
               <p className="mt-1 text-xs text-[var(--muted)]">{cycle.positionIds.map((id) => data.roles.find((role) => role.id === id)?.title ?? id).join(" · ")}</p>
               <div className="mt-2 flex flex-wrap gap-2">
-                {edit && cycle.status === "draft" && <button type="button" className="btn slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "open" }))}>Open nominations</button>}
-                {review && cycle.status === "open" && <button type="button" className="btn slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "in_review" }))}>Send to approval</button>}
-                {review && cycle.status === "in_review" && <button type="button" className="btn ghost slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "open", comment: "Returned for another nomination pass." }))}>Return</button>}
-                {approve && cycle.status === "in_review" && <button type="button" className="btn slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "approved" }))}>Approve plan</button>}
-                {edit && cycle.status === "approved" && <button type="button" className="btn ghost slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "archived" }))}>Archive</button>}
+                {edit && cycle.status === "draft" && <button type="button" className="btn slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "open" }), "Nominations opened.")}>Open nominations</button>}
+                {review && cycle.status === "open" && <button type="button" className="btn slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "in_review" }), "Sent for approval.")}>Send to approval</button>}
+                {review && cycle.status === "in_review" && <button type="button" className="btn ghost slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "open", comment: "Returned for another nomination pass." }), "Returned to open.")}>Return</button>}
+                {approve && cycle.status === "in_review" && <button type="button" className="btn slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "approved" }), "Succession plan approved.")}>Approve plan</button>}
+                {edit && cycle.status === "approved" && <button type="button" className="btn ghost slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "archived" }), "Cycle archived.")}>Archive</button>}
+                {edit && (
+                  <button
+                    type="button"
+                    className="btn ghost slim"
+                    onClick={() => {
+                      if (window.confirm(`Delete planning cycle "${cycle.name}"?`)) {
+                        void run(deleteEntryAction("cycle", cycle.id), "Planning cycle deleted.");
+                      }
+                    }}
+                  >
+                    <Trash2 size={13} /> Delete
+                  </button>
+                )}
               </div>
             </li>
           ))}
@@ -578,9 +817,10 @@ export function CycleBar() {
         {edit && (
           <form className="mt-4 grid gap-2 md:grid-cols-2" onSubmit={async (event) => {
             event.preventDefault();
-            const form = new FormData(event.currentTarget);
-            await run(await saveCycleAction({ name: String(form.get("name")), period: String(form.get("period")), objective: String(form.get("objective")), positionIds: form.getAll("position").map(String) }));
-            event.currentTarget.reset();
+            const formEl = event.currentTarget;
+            const form = new FormData(formEl);
+            const ok = await run(await saveCycleAction({ name: String(form.get("name")), period: String(form.get("period")), objective: String(form.get("objective")), positionIds: form.getAll("position").map(String) }), "Planning cycle created.");
+            if (ok) formEl.reset();
           }}>
             <input className="field" name="name" placeholder="Plan name" aria-label="Plan name" required />
             <input className="field" name="period" placeholder="Period" aria-label="Period" defaultValue={data.tenant.settings?.planningPeriod} />
@@ -610,7 +850,7 @@ export function CycleBar() {
 }
 
 export function ReadinessScreen() {
-  const { data, user } = useWorkspace();
+  const { data, user, orgName } = useWorkspace();
   const { error, run } = useSave();
   const roles = rolesInScope(data, user);
   const people = peopleInScope(data, user);
@@ -650,9 +890,27 @@ export function ReadinessScreen() {
         title="Readiness Overview"
         subtitle="Ready now means the person meets the approved requirements for this chair."
         actions={(
-          <select className="field" aria-label="All positions" value={roleId} onChange={(event) => setRoleId(event.target.value)}>
-            {roles.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <ExportMenu
+              getData={() => ({
+                filename: `${orgName}-readiness`,
+                sheetName: "Readiness",
+                headers: ["Position", "Successor", "Rank", "Readiness", "Note"],
+                rows: roles.flatMap((r) =>
+                  r.successors.map((s) => [
+                    r.title,
+                    fullName(data.people.find((p) => p.id === s.personId)),
+                    s.rank ?? "",
+                    BAND[s.readiness] ?? s.readiness,
+                    s.note,
+                  ]),
+                ),
+              })}
+            />
+            <select className="field" aria-label="All positions" value={roleId} onChange={(event) => setRoleId(event.target.value)}>
+              {roles.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select>
+          </div>
         )}
       />
       <div className="console-split lg:grid-cols-[1.2fr_0.8fr]" style={{ display: "grid", gridTemplateColumns: "minmax(0,1.2fr) minmax(16rem,0.8fr)" }}>
@@ -734,13 +992,15 @@ export function ReadinessScreen() {
 }
 
 export function DevelopmentScreen() {
-  const { data, user } = useWorkspace();
-  const { error, run } = useSave();
+  const { data, user, orgName, tx } = useWorkspace();
+  const { error, savedMsg, run } = useSave();
   const people = peopleInScope(data, user);
   const plans = data.developmentPlans.filter((plan) => people.some((person) => person.id === plan.personId) || plan.personId === user.personId);
   const finance = plans.filter((plan) => plan.roleId === "cr-finance");
   const edit = can(user.role, "succession.edit") || user.role === "supervisor";
   const [tab, setTab] = useState("team");
+  const [selectedPlans, setSelectedPlans] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
   const grouped = new Map<string, typeof plans>();
   for (const plan of plans) {
     const list = grouped.get(plan.personId) ?? [];
@@ -748,10 +1008,37 @@ export function DevelopmentScreen() {
     grouped.set(plan.personId, list);
   }
   const visiblePlans = tab === "mine" ? plans.filter((plan) => plan.personId === user.personId) : plans;
+  const validPlans = selectedPlans.filter((id) => visiblePlans.some((p) => p.id === id));
   const visibleGroups = [...grouped.entries()].filter(([personId]) => tab !== "mine" || personId === user.personId);
   return (
     <div className="console-page studio-page">
-      <PageHead title="Development Plans" subtitle="An individual plan says what the person still has to learn. Completing it does not promote them." actions={<Link href="/app/succession" className="btn">Create Plan</Link>} />
+      <PageHead
+        title="Development Plans"
+        subtitle="An individual plan says what the person still has to learn. Completing it does not promote them."
+        actions={(
+          <>
+            <ExportMenu
+              getData={() => ({
+                filename: `${orgName}-development-plans`,
+                sheetName: "Development Plans",
+                headers: ["Employee", "Target Position", "Kind", "Activity", "Status", "Progress %", "Due", "Feedback"],
+                rows: visiblePlans.map((plan) => [
+                  fullName(data.people.find((p) => p.id === plan.personId)),
+                  data.roles.find((r) => r.id === plan.roleId)?.title ?? "",
+                  plan.kind,
+                  plan.title,
+                  plan.status,
+                  plan.progress,
+                  plan.due ?? "",
+                  plan.feedback ?? "",
+                ]),
+              })}
+            />
+            <Link href="/app/succession" className="btn">{tx("Create Plan")}</Link>
+          </>
+        )}
+      />
+      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <LineTabs value={tab} onChange={setTab} tabs={[{ id: "mine", label: "My Plans" }, { id: "team", label: "Team" }, { id: "progress", label: "Progress" }]} />
       <StatTiles items={[
         { label: "Plans in view", value: String(visiblePlans.length), tone: "blue" },
@@ -811,18 +1098,64 @@ export function DevelopmentScreen() {
           </tbody>
         </table>
       </section>
+      {edit && visiblePlans.length > 0 && (
+        <BulkActionBar
+          selectedCount={validPlans.length}
+          totalCount={visiblePlans.length}
+          allSelected={validPlans.length === visiblePlans.length}
+          onToggleAll={() => setSelectedPlans(validPlans.length === visiblePlans.length ? [] : visiblePlans.map((p) => p.id))}
+          onClear={() => setSelectedPlans([])}
+          deleting={deleting}
+          onDelete={async () => {
+            if (!window.confirm(`Delete ${validPlans.length} development plan(s)?`)) return;
+            setDeleting(true);
+            await run(deleteEntriesAction("developmentPlan", validPlans), "Development plans deleted.");
+            setDeleting(false);
+            setSelectedPlans([]);
+          }}
+        />
+      )}
       <div className="grid gap-3">
-        {plans.map((plan) => (
+        {visiblePlans.map((plan) => (
           <article key={plan.id} className="suite-card">
-            <p className="text-xs uppercase tracking-wider text-[var(--muted)]">{plan.kind} · {data.roles.find((role) => role.id === plan.roleId)?.title}</p>
-            <h2 className="mt-1 font-semibold">{plan.title}</h2>
-            <p className="text-sm text-[var(--muted)]">{fullName(data.people.find((person) => person.id === plan.personId))} · due {plan.due ?? "unset"} · {plan.progress}%</p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                {edit && (
+                  <input
+                    type="checkbox"
+                    className="mt-1 h-4 w-4 rounded accent-[var(--primary)]"
+                    checked={validPlans.includes(plan.id)}
+                    onChange={() => setSelectedPlans((prev) => prev.includes(plan.id) ? prev.filter((id) => id !== plan.id) : [...prev, plan.id])}
+                    aria-label={`Select plan ${plan.title}`}
+                  />
+                )}
+                <div>
+                  <p className="text-xs uppercase tracking-wider text-[var(--muted)]">{plan.kind} · {data.roles.find((role) => role.id === plan.roleId)?.title}</p>
+                  <h2 className="mt-1 font-semibold">{plan.title}</h2>
+                  <p className="text-sm text-[var(--muted)]">{fullName(data.people.find((person) => person.id === plan.personId))} · due {plan.due ?? "unset"} · {plan.progress}%</p>
+                </div>
+              </div>
+              {edit && (
+                <button
+                  type="button"
+                  className="icon-btn grid shrink-0"
+                  aria-label={`Delete ${plan.title}`}
+                  onClick={() => {
+                    if (window.confirm(`Delete development plan "${plan.title}"?`)) {
+                      void run(deleteEntryAction("developmentPlan", plan.id), "Development plan deleted.");
+                    }
+                  }}
+                >
+                  <Trash2 size={14} />
+                </button>
+              )}
+            </div>
             {plan.feedback && <p className="mt-2 text-sm">{plan.feedback}</p>}
             {edit && (
               <form className="mt-3 flex flex-wrap gap-2" onSubmit={async (event) => {
                 event.preventDefault();
                 const form = new FormData(event.currentTarget);
-                await run(await addDevelopmentFeedbackAction(plan.id, String(form.get("feedback")), Number(form.get("progress"))));
+                await run(await addDevelopmentFeedbackAction(plan.id, String(form.get("feedback")), Number(form.get("progress"))), "Progress saved.");
               }}>
                 <input className="field max-w-sm" name="feedback" placeholder="Supervisor feedback" aria-label="Feedback" defaultValue={plan.feedback ?? ""} />
                 <input className="field max-w-[8rem]" name="progress" type="number" min={0} max={100} defaultValue={plan.progress} aria-label="Progress" />
@@ -839,11 +1172,13 @@ export function DevelopmentScreen() {
 }
 
 export function TrainingScreen() {
-  const { data, user } = useWorkspace();
-  const { error, run } = useSave();
+  const { data, user, orgName, tx } = useWorkspace();
+  const { error, savedMsg, run } = useSave();
   const people = peopleInScope(data, user);
   const edit = canEditSuite(data, user);
   const [category, setCategory] = useState("all");
+  const [selectedCourses, setSelectedCourses] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
   const categories = [...new Set(data.courses.map((course) => course.category))];
   const courses = data.courses.filter((course) => category === "all" || course.category === category);
   const spend = data.courses.reduce((sum, course) => sum + course.budget, 0);
@@ -851,9 +1186,27 @@ export function TrainingScreen() {
   const [tab, setTab] = useState("upcoming");
   const today = "2026-12-09";
   const listed = courses.filter((course) => tab === "all" || (tab === "completed" ? course.endsOn < today : course.endsOn >= today));
+  const validCourses = selectedCourses.filter((id) => listed.some((c) => c.id === id));
   return (
     <div className="console-page studio-page">
-      <PageHead title="Training Programmes" subtitle="Completion feeds a development plan. It does not change a person's job." actions={edit ? <button type="button" className="btn" onClick={() => document.getElementById("register-programme")?.scrollIntoView({ behavior: "smooth" })}>+ Schedule Training</button> : undefined} />
+      <PageHead
+        title="Training Programmes"
+        subtitle="Completion feeds a development plan. It does not change a person's job."
+        actions={(
+          <>
+            <ExportMenu
+              getData={() => ({
+                filename: `${orgName}-training-programmes`,
+                sheetName: "Training Programmes",
+                headers: ["Title", "Category", "Provider", "Starts", "Ends", "Budget", "Seats", "Enrolled"],
+                rows: listed.map((c) => [c.title, c.category, c.provider, c.startsOn, c.endsOn, c.budget, c.seats, c.enrolments.length]),
+              })}
+            />
+            {edit && <button type="button" className="btn" onClick={() => document.getElementById("register-programme")?.scrollIntoView({ behavior: "smooth" })}>{tx("+ Schedule Training")}</button>}
+          </>
+        )}
+      />
+      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <LineTabs value={tab} onChange={setTab} tabs={[{ id: "upcoming", label: "Upcoming" }, { id: "completed", label: "Completed" }, { id: "all", label: "All" }]} />
       <StatTiles items={[
         { label: "Programmes", value: String(data.courses.length), tone: "blue" },
@@ -878,19 +1231,63 @@ export function TrainingScreen() {
         <option value="all">All categories</option>
         {categories.map((item) => <option key={item}>{item}</option>)}
       </select>
+      {edit && listed.length > 0 && (
+        <BulkActionBar
+          selectedCount={validCourses.length}
+          totalCount={listed.length}
+          allSelected={validCourses.length === listed.length}
+          onToggleAll={() => setSelectedCourses(validCourses.length === listed.length ? [] : listed.map((c) => c.id))}
+          onClear={() => setSelectedCourses([])}
+          deleting={deleting}
+          onDelete={async () => {
+            if (!window.confirm(`Delete ${validCourses.length} training programme(s)?`)) return;
+            setDeleting(true);
+            await run(deleteEntriesAction("course", validCourses), "Training programmes deleted.");
+            setDeleting(false);
+            setSelectedCourses([]);
+          }}
+        />
+      )}
       {listed.map((course) => {
         const seatPct = course.seats ? Math.round((course.enrolments.length / course.seats) * 100) : 0;
         return (
         <article key={course.id} id={course.id} className="suite-card">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-semibold">{course.title}</h2>
-                <span className="pill ok">{course.category}</span>
+            <div className="flex items-start gap-2.5">
+              {edit && (
+                <input
+                  type="checkbox"
+                  className="mt-1.5 h-4 w-4 rounded accent-[var(--primary)]"
+                  checked={validCourses.includes(course.id)}
+                  onChange={() => setSelectedCourses((prev) => prev.includes(course.id) ? prev.filter((id) => id !== course.id) : [...prev, course.id])}
+                  aria-label={`Select programme ${course.title}`}
+                />
+              )}
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-semibold">{course.title}</h2>
+                  <span className="pill ok">{course.category}</span>
+                </div>
+                <p className="mt-1 text-sm text-[var(--muted)]">{course.provider} · {course.startsOn} to {course.endsOn} · budget {course.budget.toLocaleString()} · {course.enrolments.length}/{course.seats} seats</p>
               </div>
-              <p className="mt-1 text-sm text-[var(--muted)]">{course.provider} · {course.startsOn} to {course.endsOn} · budget {course.budget.toLocaleString()} · {course.enrolments.length}/{course.seats} seats</p>
             </div>
-            <SparkRing value={seatPct} size={46} color="#2563EB" label="Seat fill" />
+            <div className="flex items-center gap-2">
+              <SparkRing value={seatPct} size={46} color="#2563EB" label="Seat fill" />
+              {edit && (
+                <button
+                  type="button"
+                  className="icon-btn grid"
+                  aria-label={`Delete ${course.title}`}
+                  onClick={() => {
+                    if (window.confirm(`Delete training programme "${course.title}"?`)) {
+                      void run(deleteEntryAction("course", course.id), "Training programme deleted.");
+                    }
+                  }}
+                >
+                  <Trash2 size={14} />
+                </button>
+              )}
+            </div>
           </div>
           <div className="mt-3"><ProgressBar value={seatPct} /></div>
           <div className="mt-3 overflow-auto">
@@ -933,8 +1330,9 @@ export function TrainingScreen() {
       {edit && (
         <form id="register-programme" className="suite-card grid gap-2 md:grid-cols-3" onSubmit={async (event) => {
           event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          await run(await saveCourseAction({
+          const formEl = event.currentTarget;
+          const form = new FormData(formEl);
+          const ok = await run(await saveCourseAction({
             title: String(form.get("title")),
             category: String(form.get("category")),
             provider: String(form.get("provider")),
@@ -942,8 +1340,8 @@ export function TrainingScreen() {
             endsOn: String(form.get("endsOn")),
             budget: Number(form.get("budget")),
             seats: Number(form.get("seats")),
-          }));
-          event.currentTarget.reset();
+          }), "Training programme registered.");
+          if (ok) formEl.reset();
         }}>
           <h2 className="font-semibold md:col-span-3">Register a programme</h2>
           <input className="field" name="title" placeholder="Title" aria-label="Title" required />
@@ -962,8 +1360,8 @@ export function TrainingScreen() {
 }
 
 export function CareerScreen() {
-  const { data, user } = useWorkspace();
-  const { error, run } = useSave();
+  const { data, user, orgName, tx } = useWorkspace();
+  const { error, savedMsg, run } = useSave();
   const people = peopleInScope(data, user);
   const edit = canEditSuite(data, user);
   const me = data.people.find((person) => person.id === user.personId);
@@ -971,9 +1369,42 @@ export function CareerScreen() {
   const currentLevel = featured?.rungs.find((rung) => rung.title === me?.title)?.level ?? featured?.rungs[0]?.level;
   const next = featured?.rungs.find((rung) => rung.level === (currentLevel ?? 0) + 1);
   const [pathTab, setPathTab] = useState("mine");
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
+  const validPaths = selectedPaths.filter((id) => data.paths.some((p) => p.id === id));
   return (
     <div className="console-page studio-page">
-      <PageHead title="Career Paths" subtitle="A path shows a possible progression. It is not a promise of promotion." actions={<button type="button" className="btn" onClick={() => setPathTab("paths")}>Explore Paths</button>} />
+      <PageHead
+        title="Career Paths"
+        subtitle="A path shows a possible progression. It is not a promise of promotion."
+        actions={(
+          <>
+            <ExportMenu
+              getData={() =>
+                pathTab === "people"
+                  ? {
+                      filename: `${orgName}-aspirations`,
+                      sheetName: "Aspirations",
+                      headers: ["Employee", "Current Title", "Aspiration", "Mobility"],
+                      rows: people.filter((p) => p.aspirations || p.mobility).map((p) => [fullName(p), p.title, p.aspirations ?? "", p.mobility ?? ""]),
+                    }
+                  : {
+                      filename: `${orgName}-career-paths`,
+                      sheetName: "Career Paths",
+                      headers: ["Path", "Family", "Rungs"],
+                      rows: data.paths.map((p) => [
+                        p.name,
+                        data.families.find((f) => f.id === p.familyId)?.name ?? "",
+                        p.rungs.map((r) => `L${r.level} ${r.title}`).join(" -> "),
+                      ]),
+                    }
+              }
+            />
+            <button type="button" className="btn" onClick={() => setPathTab("paths")}>{tx("Explore Paths")}</button>
+          </>
+        )}
+      />
+      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <LineTabs value={pathTab} onChange={setPathTab} tabs={[{ id: "mine", label: "My path" }, { id: "paths", label: "All paths" }, { id: "people", label: "Aspirations" }]} />
       {pathTab === "mine" && featured && (
         <div className="grid gap-3 lg:grid-cols-2">
@@ -999,21 +1430,69 @@ export function CareerScreen() {
         </div>
       )}
       {pathTab === "paths" && (
-      <div id="career-paths" className="grid gap-4 lg:grid-cols-2">
-        {data.paths.map((path) => (
-          <article key={path.id} className="suite-card">
-            <p className="text-xs text-[var(--muted)]">{data.families.find((family) => family.id === path.familyId)?.name}</p>
-            <h2 className="mt-1 text-xl font-semibold">{path.name}</h2>
-            <ol className="mt-4 space-y-2">
-              {path.rungs.map((rung) => (
-                <li key={rung.level} className="flex items-center justify-between gap-3 rounded-xl border border-[var(--line)] px-3 py-2 text-sm">
-                  <span>Level {rung.level} · {rung.title}</span>
-                  <span className="text-[var(--muted)]">{data.grades.find((grade) => grade.id === rung.gradeId)?.name}</span>
-                </li>
-              ))}
-            </ol>
-          </article>
-        ))}
+      <div id="career-paths" className="space-y-3">
+        {edit && data.paths.length > 0 && (
+          <BulkActionBar
+            selectedCount={validPaths.length}
+            totalCount={data.paths.length}
+            allSelected={validPaths.length === data.paths.length}
+            onToggleAll={() => setSelectedPaths(validPaths.length === data.paths.length ? [] : data.paths.map((p) => p.id))}
+            onClear={() => setSelectedPaths([])}
+            deleting={deleting}
+            onDelete={async () => {
+              if (!window.confirm(`Delete ${validPaths.length} career path(s)?`)) return;
+              setDeleting(true);
+              await run(deleteEntriesAction("careerPath", validPaths), "Career paths deleted.");
+              setDeleting(false);
+              setSelectedPaths([]);
+            }}
+          />
+        )}
+        <div className="grid gap-4 lg:grid-cols-2">
+          {data.paths.map((path) => (
+            <article key={path.id} className="suite-card">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5">
+                  {edit && (
+                    <input
+                      type="checkbox"
+                      className="mt-1 h-4 w-4 rounded accent-[var(--primary)]"
+                      checked={validPaths.includes(path.id)}
+                      onChange={() => setSelectedPaths((prev) => prev.includes(path.id) ? prev.filter((id) => id !== path.id) : [...prev, path.id])}
+                      aria-label={`Select career path ${path.name}`}
+                    />
+                  )}
+                  <div>
+                    <p className="text-xs text-[var(--muted)]">{data.families.find((family) => family.id === path.familyId)?.name}</p>
+                    <h2 className="mt-1 text-xl font-semibold">{path.name}</h2>
+                  </div>
+                </div>
+                {edit && (
+                  <button
+                    type="button"
+                    className="icon-btn grid"
+                    aria-label={`Delete ${path.name}`}
+                    onClick={() => {
+                      if (window.confirm(`Delete career path "${path.name}"?`)) {
+                        void run(deleteEntryAction("careerPath", path.id), "Career path deleted.");
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
+              </div>
+              <ol className="mt-4 space-y-2">
+                {path.rungs.map((rung) => (
+                  <li key={rung.level} className="flex items-center justify-between gap-3 rounded-xl border border-[var(--line)] px-3 py-2 text-sm">
+                    <span>Level {rung.level} · {rung.title}</span>
+                    <span className="text-[var(--muted)]">{data.grades.find((grade) => grade.id === rung.gradeId)?.name}</span>
+                  </li>
+                ))}
+              </ol>
+            </article>
+          ))}
+        </div>
       </div>
       )}
       {pathTab === "people" && (
@@ -1032,9 +1511,10 @@ export function CareerScreen() {
       {pathTab === "paths" && edit && (
         <form className="suite-card grid gap-2" onSubmit={async (event) => {
           event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          await run(await savePathAction(String(form.get("name")), String(form.get("familyId")), String(form.get("titles"))));
-          event.currentTarget.reset();
+          const formEl = event.currentTarget;
+          const form = new FormData(formEl);
+          const ok = await run(await savePathAction(String(form.get("name")), String(form.get("familyId")), String(form.get("titles"))), "Career path saved.");
+          if (ok) formEl.reset();
         }}>
           <h2 className="font-semibold">Add a path</h2>
           <input className="field" name="name" placeholder="Path name" aria-label="Path name" required />
@@ -1049,14 +1529,42 @@ export function CareerScreen() {
 }
 
 export function SecurityScreen() {
-  const { data, user } = useWorkspace();
+  const { data, user, orgName } = useWorkspace();
   const { error, run } = useSave();
   const allHats = Object.keys(HAT_LABEL) as OrgHat[];
   const orgUsers = data.users.filter((account) => !account.platformRole);
   const [securityTab, setSecurityTab] = useState("roles");
   return (
     <div className="console-page studio-page">
-      <Hero kicker="Security" title="Access is a role, plus a boundary" body="Platform staff do not receive employee records. Inside the organisation, hats can be combined, and the approval rule decides whether the committee or executive management signs the plan." />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <Hero kicker="Security" title="Access is a role, plus a boundary" body="Platform staff do not receive employee records. Inside the organisation, hats can be combined, and the approval rule decides whether the committee or executive management signs the plan." />
+        <ExportMenu
+          getData={() =>
+            securityTab === "history"
+              ? {
+                  filename: `${orgName}-signin-history`,
+                  sheetName: "Sign-in History",
+                  headers: ["Timestamp", "Account", "Result", "Note"],
+                  rows: data.sessions.map((row) => [
+                    row.at,
+                    data.users.find((a) => a.id === row.userId)?.displayName ?? "Account",
+                    row.result,
+                    row.note,
+                  ]),
+                }
+              : {
+                  filename: `${orgName}-security-roles`,
+                  sheetName: "Security Roles",
+                  headers: ["Account", "System Role", "Hats"],
+                  rows: orgUsers.map((account) => [
+                    account.displayName,
+                    account.role,
+                    hatsFor(data, account.id).map((h) => HAT_LABEL[h]).join("; "),
+                  ]),
+                }
+          }
+        />
+      </div>
       <LineTabs value={securityTab} onChange={setSecurityTab} tabs={[{ id: "roles", label: "Roles" }, { id: "access", label: "Your access" }, { id: "history", label: "Sign-in history" }]} />
       <StatTiles items={[
         { label: "Organisation accounts", value: String(orgUsers.length), tone: "blue" },
@@ -1137,19 +1645,49 @@ export function SecurityScreen() {
 }
 
 export function AssessmentDesk() {
-  const { data, user } = useWorkspace();
-  const { error, run } = useSave();
+  const { data, user, orgName, tx } = useWorkspace();
+  const { error, savedMsg, run } = useSave();
   const people = peopleInScope(data, user);
   const [category, setCategory] = useState("all");
+  const [selectedAssessments, setSelectedAssessments] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
   const rows = data.assessments.filter((row) => people.some((person) => person.id === row.personId) && (category === "all" || (row.category ?? "performance") === category));
   const categories = ["performance", "competency", "leadership", "potential", "experience", "qualifications", "development"];
   const review = canReviewPlan(data, user);
+  const canDel = user.role !== "auditor" && user.role !== "employee" && user.role !== "super_admin";
+  const validSelected = selectedAssessments.filter((id) => rows.some((r) => r.id === id));
   const [desk, setDesk] = useState("team");
   const mine = rows.filter((row) => row.personId === user.personId);
   const shown = desk === "mine" ? mine : desk === "results" ? rows.filter((row) => row.status === "approved") : rows;
   return (
     <section className="console-page studio-page">
-      <PageHead title="Assessments" subtitle="Each record stays evidence for one person and one method." actions={review ? <button type="button" className="btn" onClick={() => document.getElementById("new-assessment")?.scrollIntoView({ behavior: "smooth" })}>+ New Assessment</button> : undefined} />
+      <PageHead
+        title="Assessments"
+        subtitle="Each record stays evidence for one person and one method."
+        actions={(
+          <>
+            <ExportMenu
+              getData={() => ({
+                filename: `${orgName}-assessments`,
+                sheetName: "Assessments",
+                headers: ["Employee", "Category", "Method", "Score", "Assessor", "Status", "Evidence", "Date"],
+                rows: rows.map((row) => [
+                  fullName(data.people.find((p) => p.id === row.personId)),
+                  row.category ?? "performance",
+                  row.kind,
+                  row.score,
+                  row.assessor ?? "",
+                  row.status ?? "recorded",
+                  row.evidence || row.notes,
+                  row.date,
+                ]),
+              })}
+            />
+            {review && <button type="button" className="btn" onClick={() => document.getElementById("new-assessment")?.scrollIntoView({ behavior: "smooth" })}>{tx("+ New Assessment")}</button>}
+          </>
+        )}
+      />
+      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "mine", label: "My Assessments" }, { id: "team", label: "Team" }, { id: "templates", label: "Templates" }, { id: "results", label: "Results" }]} />
       {desk === "templates" ? (
         <div className="grid gap-3 md:grid-cols-2">
@@ -1179,12 +1717,40 @@ export function AssessmentDesk() {
           <button key={item} type="button" className={category === item ? "btn slim" : "btn ghost slim"} onClick={() => setCategory(item)}>{item}</button>
         ))}
       </div>
+      {canDel && rows.length > 0 && (
+        <BulkActionBar
+          selectedCount={validSelected.length}
+          totalCount={rows.length}
+          allSelected={validSelected.length === rows.length}
+          onToggleAll={() => setSelectedAssessments(validSelected.length === rows.length ? [] : rows.map((r) => r.id))}
+          onClear={() => setSelectedAssessments([])}
+          deleting={deleting}
+          onDelete={async () => {
+            if (!window.confirm(`Delete ${validSelected.length} assessment(s)?`)) return;
+            setDeleting(true);
+            await run(deleteEntriesAction("assessment", validSelected), "Assessments deleted.");
+            setDeleting(false);
+            setSelectedAssessments([]);
+          }}
+        />
+      )}
       <div className="suite-card overflow-auto">
         <table className="data-table">
-          <thead><tr><th>Employee</th><th>Category</th><th>Method</th><th>Score</th><th>Assessor</th><th>Status</th><th>Evidence</th><th></th></tr></thead>
+          <thead><tr>{canDel && <th style={{ width: 36 }} aria-label="Select" />}<th>Employee</th><th>Category</th><th>Method</th><th>Score</th><th>Assessor</th><th>Status</th><th>Evidence</th><th></th></tr></thead>
           <tbody>
             {rows.map((row) => (
               <tr key={row.id}>
+                {canDel && (
+                  <td>
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 rounded accent-[var(--primary)]"
+                      checked={validSelected.includes(row.id)}
+                      onChange={() => setSelectedAssessments((prev) => prev.includes(row.id) ? prev.filter((id) => id !== row.id) : [...prev, row.id])}
+                      aria-label="Select assessment"
+                    />
+                  </td>
+                )}
                 <td>{fullName(data.people.find((person) => person.id === row.personId))}</td>
                 <td>{row.category ?? "performance"}</td>
                 <td>{row.kind}</td>
@@ -1192,7 +1758,25 @@ export function AssessmentDesk() {
                 <td>{row.assessor ?? "—"}</td>
                 <td>{row.status ?? "recorded"}</td>
                 <td>{row.evidence || row.notes}</td>
-                <td>{review && row.status === "submitted" && <button type="button" className="btn slim" onClick={() => run(decideAssessmentAction(row.id, "approved"))}>Approve</button>}</td>
+                <td>
+                  <span className="inline-flex items-center gap-1.5">
+                    {review && row.status === "submitted" && <button type="button" className="btn slim" onClick={() => run(decideAssessmentAction(row.id, "approved"), "Assessment approved.")}>Approve</button>}
+                    {canDel && (
+                      <button
+                        type="button"
+                        className="icon-btn grid"
+                        aria-label="Delete assessment"
+                        onClick={() => {
+                          if (window.confirm("Delete this assessment?")) {
+                            void run(deleteEntryAction("assessment", row.id), "Assessment deleted.");
+                          }
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </span>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -1201,8 +1785,9 @@ export function AssessmentDesk() {
       {user.role !== "auditor" && user.role !== "employee" && (
         <form id="new-assessment" className="suite-card grid gap-2 md:grid-cols-2" onSubmit={async (event) => {
           event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          await run(await saveAssessmentAction({
+          const formEl = event.currentTarget;
+          const form = new FormData(formEl);
+          const ok = await run(await saveAssessmentAction({
             personId: String(form.get("personId")),
             roleId: String(form.get("roleId") || "") || undefined,
             category: String(form.get("category")),
@@ -1210,8 +1795,8 @@ export function AssessmentDesk() {
             score: Number(form.get("score")),
             notes: String(form.get("notes")),
             evidence: String(form.get("evidence")),
-          }));
-          event.currentTarget.reset();
+          }), "Evaluation submitted.");
+          if (ok) formEl.reset();
         }}>
           <h2 className="font-semibold md:col-span-2">Record an evaluation</h2>
           <p className="text-sm text-[var(--muted)] md:col-span-2">{data.tenant.settings?.assessmentMethod}</p>
@@ -1231,7 +1816,7 @@ export function AssessmentDesk() {
 }
 
 export function SuccessionReports() {
-  const { data, user } = useWorkspace();
+  const { data, user, orgName } = useWorkspace();
   const roles = rolesInScope(data, user);
   const people = peopleInScope(data, user);
   const health = successionHealth(roles);
@@ -1254,7 +1839,31 @@ export function SuccessionReports() {
   const risk = roles.map((role) => role.retirementRisk ?? 1);
   return (
     <div className="console-page studio-page">
-      <PageHead title="Reports & Analytics" actions={<button type="button" className="btn" onClick={() => window.print()}>Export Report</button>} />
+      <PageHead
+        title="Reports & Analytics"
+        actions={(
+          <>
+            <ExportMenu
+              label="Export Report"
+              getData={() => ({
+                filename: `${orgName}-succession-report`,
+                sheetName: "Succession Report",
+                headers: ["Position", "Unit", "Impact", "Vacancy Risk", "Retirement Risk", "Ready Now Count", "Total Bench"],
+                rows: roles.map((r) => [
+                  r.title,
+                  data.units.find((u) => u.id === r.unitId)?.name ?? "",
+                  r.impact,
+                  r.vacancy,
+                  r.retirementRisk ?? 1,
+                  r.successors.filter((s) => s.readiness === "ready_now" && !s.provisional).length,
+                  r.successors.length,
+                ]),
+              })}
+            />
+            <button type="button" className="btn ghost slim" onClick={() => window.print()}>Print</button>
+          </>
+        )}
+      />
       <StatTiles items={[
         { label: "Coverage", value: `${health.coverage}%`, tone: "green" },
         { label: "Critical without ready now", value: String(uncovered.length), tone: "red" },
@@ -1353,29 +1962,111 @@ export function NoticePrefs() {
 
 export function StructureExtras() {
   const { data, user } = useWorkspace();
-  const { error, run } = useSave();
+  const { error, savedMsg, run } = useSave();
+  const [selectedFamilies, setSelectedFamilies] = useState<string[]>([]);
+  const [selectedGrades, setSelectedGrades] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
   if (!can(user.role, "org.manage")) return null;
+  const validFamilies = selectedFamilies.filter((id) => data.families.some((f) => f.id === id));
+  const validGrades = selectedGrades.filter((id) => data.grades.some((g) => g.id === id));
   return (
     <div className="grid gap-3 lg:grid-cols-2">
       <section className="suite-card">
         <h2 className="font-semibold">Job families and grades</h2>
-        <ul className="mt-2 space-y-1 text-sm">{data.families.map((family) => <li key={family.id}><span className="font-semibold">{family.name}.</span> {family.description}</li>)}</ul>
-        <ul className="mt-2 space-y-1 text-sm text-[var(--muted)]">{data.grades.map((grade) => <li key={grade.id}>{grade.name} · level {grade.level}</li>)}</ul>
+        {savedMsg && <p className="mt-2 text-sm text-[var(--success)]">{savedMsg}</p>}
+        {data.families.length > 0 && (
+          <div className="mt-2">
+            <BulkActionBar
+              selectedCount={validFamilies.length}
+              totalCount={data.families.length}
+              allSelected={validFamilies.length === data.families.length}
+              onToggleAll={() => setSelectedFamilies(validFamilies.length === data.families.length ? [] : data.families.map((f) => f.id))}
+              onClear={() => setSelectedFamilies([])}
+              deleting={deleting}
+              onDelete={async () => {
+                if (!window.confirm(`Delete ${validFamilies.length} job famil${validFamilies.length === 1 ? "y" : "ies"}?`)) return;
+                setDeleting(true);
+                await run(deleteEntriesAction("family", validFamilies), "Job families deleted.");
+                setDeleting(false);
+                setSelectedFamilies([]);
+              }}
+            />
+          </div>
+        )}
+        <ul className="mt-2 space-y-1.5 text-sm">
+          {data.families.map((family) => (
+            <li key={family.id} className="flex items-center justify-between gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded accent-[var(--primary)]"
+                  checked={validFamilies.includes(family.id)}
+                  onChange={() => setSelectedFamilies((prev) => prev.includes(family.id) ? prev.filter((id) => id !== family.id) : [...prev, family.id])}
+                />
+                <span><span className="font-semibold">{family.name}.</span> {family.description}</span>
+              </label>
+              <button type="button" className="icon-btn grid shrink-0" aria-label={`Delete ${family.name}`} onClick={() => void run(deleteEntryAction("family", family.id), "Job family deleted.")}>
+                <Trash2 size={13} />
+              </button>
+            </li>
+          ))}
+        </ul>
+        {data.grades.length > 0 && (
+          <div className="mt-3">
+            <BulkActionBar
+              selectedCount={validGrades.length}
+              totalCount={data.grades.length}
+              allSelected={validGrades.length === data.grades.length}
+              onToggleAll={() => setSelectedGrades(validGrades.length === data.grades.length ? [] : data.grades.map((g) => g.id))}
+              onClear={() => setSelectedGrades([])}
+              deleting={deleting}
+              onDelete={async () => {
+                if (!window.confirm(`Delete ${validGrades.length} job grade(s)?`)) return;
+                setDeleting(true);
+                await run(deleteEntriesAction("grade", validGrades), "Job grades deleted.");
+                setDeleting(false);
+                setSelectedGrades([]);
+              }}
+            />
+          </div>
+        )}
+        <ul className="mt-2 space-y-1.5 text-sm text-[var(--muted)]">
+          {data.grades.map((grade) => (
+            <li key={grade.id} className="flex items-center justify-between gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded accent-[var(--primary)]"
+                  checked={validGrades.includes(grade.id)}
+                  onChange={() => setSelectedGrades((prev) => prev.includes(grade.id) ? prev.filter((id) => id !== grade.id) : [...prev, grade.id])}
+                />
+                <span>{grade.name} · level {grade.level}</span>
+              </label>
+              <button type="button" className="icon-btn grid shrink-0" aria-label={`Delete ${grade.name}`} onClick={() => void run(deleteEntryAction("grade", grade.id), "Job grade deleted.")}>
+                <Trash2 size={13} />
+              </button>
+            </li>
+          ))}
+        </ul>
         <form className="mt-3 grid gap-2" onSubmit={async (event) => {
           event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          await run(await addFamilyAction(String(form.get("name")), String(form.get("description"))));
+          const formEl = event.currentTarget;
+          const form = new FormData(formEl);
+          const ok = await run(await addFamilyAction(String(form.get("name")), String(form.get("description"))), "Job family added.");
+          if (ok) formEl.reset();
         }}>
-          <input className="field" name="name" placeholder="New job family" aria-label="Job family" />
+          <input className="field" name="name" placeholder="New job family" aria-label="Job family" required />
           <input className="field" name="description" placeholder="What this family covers" aria-label="Family description" />
           <button className="btn slim w-fit">Add family</button>
         </form>
         <form className="mt-3 flex flex-wrap gap-2" onSubmit={async (event) => {
           event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          await run(await addGradeAction(String(form.get("name")), Number(form.get("level")), String(form.get("familyId"))));
+          const formEl = event.currentTarget;
+          const form = new FormData(formEl);
+          const ok = await run(await addGradeAction(String(form.get("name")), Number(form.get("level")), String(form.get("familyId"))), "Job grade added.");
+          if (ok) formEl.reset();
         }}>
-          <input className="field max-w-[10rem]" name="name" placeholder="Grade name" aria-label="Grade name" />
+          <input className="field max-w-[10rem]" name="name" placeholder="Grade name" aria-label="Grade name" required />
           <input className="field max-w-[6rem]" name="level" type="number" min={1} defaultValue={1} aria-label="Level" />
           <select className="field max-w-xs" name="familyId" aria-label="Family">{data.families.map((family) => <option key={family.id} value={family.id}>{family.name}</option>)}</select>
           <button className="btn ghost slim">Add grade</button>

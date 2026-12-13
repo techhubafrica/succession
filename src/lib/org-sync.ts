@@ -186,16 +186,14 @@ export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
   // 7. Synchronize primary workspace organization into platformOrgs so platform views never drift
   snapshot.platformOrgs = snapshot.platformOrgs ?? [];
   const primaryId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
-  let primaryOrg =
-    snapshot.platformOrgs.find((org) => org.id === primaryId) ??
-    snapshot.platformOrgs.find((org) => org.id === "org-meridian");
+  let primaryOrg = snapshot.platformOrgs.find((org) => org.id === primaryId);
 
   const activeHeadcount = activePeopleIds.size;
   const liveUnits = buildLivePlatformUnits(snapshot);
   const liveMembers = buildLivePlatformMembers(snapshot);
 
   if (primaryOrg) {
-    primaryOrg.name = snapshot.tenant.name || primaryOrg.name;
+    primaryOrg.name = snapshot.tenant.brand?.brandName || snapshot.tenant.name || primaryOrg.name;
     primaryOrg.industry = snapshot.tenant.settings?.industry || snapshot.tenant.sectorLabel || primaryOrg.industry;
     primaryOrg.type = snapshot.tenant.settings?.type || primaryOrg.type;
     primaryOrg.country = snapshot.tenant.country || primaryOrg.country;
@@ -204,14 +202,18 @@ export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
     primaryOrg.seats = Math.max(primaryOrg.seats, activeHeadcount);
     if (snapshot.tenant.settings?.contactEmail) primaryOrg.contact = snapshot.tenant.settings.contactEmail;
     if (snapshot.tenant.settings?.locations?.length) primaryOrg.locations = snapshot.tenant.settings.locations;
-    if (snapshot.tenant.brand?.logoDataUrl) primaryOrg.logoUrl = snapshot.tenant.brand.logoDataUrl;
-    if (snapshot.tenant.brand?.coverDataUrl) primaryOrg.coverUrl = snapshot.tenant.brand.coverDataUrl;
+    if (snapshot.tenant.brand && "logoDataUrl" in snapshot.tenant.brand) {
+      primaryOrg.logoUrl = snapshot.tenant.brand.logoDataUrl || undefined;
+    }
+    if (snapshot.tenant.brand && "coverDataUrl" in snapshot.tenant.brand) {
+      primaryOrg.coverUrl = snapshot.tenant.brand.coverDataUrl || undefined;
+    }
     primaryOrg.units = liveUnits;
     primaryOrg.members = liveMembers;
   } else {
     primaryOrg = {
       id: primaryId,
-      name: snapshot.tenant.name || "Aegis Organisation",
+      name: snapshot.tenant.brand?.brandName || snapshot.tenant.name || "Organisation",
       industry: snapshot.tenant.sectorLabel || "Organisation",
       type: snapshot.tenant.settings?.type || "Organisation",
       country: snapshot.tenant.country || "Ghana",
@@ -220,10 +222,10 @@ export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
       seats: Math.max(25, activeHeadcount),
       usedSeats: activeHeadcount,
       renewsOn: "2027-03-01",
-      contact: snapshot.tenant.settings?.contactEmail || "admin@aegis.local",
+      contact: snapshot.tenant.settings?.contactEmail || "admin@organisation.local",
       locations: snapshot.tenant.settings?.locations ?? [snapshot.tenant.country || "Ghana"],
-      logoUrl: snapshot.tenant.brand?.logoDataUrl || "/brand/meridian-mark.jpg",
-      coverUrl: snapshot.tenant.brand?.coverDataUrl || "/brand/meridian-hq.jpg",
+      logoUrl: snapshot.tenant.brand?.logoDataUrl || (primaryId === "org-meridian" ? "/brand/meridian-mark.jpg" : undefined),
+      coverUrl: snapshot.tenant.brand?.coverDataUrl || (primaryId === "org-meridian" ? "/brand/meridian-hq.jpg" : undefined),
       units: liveUnits,
       members: liveMembers,
     };

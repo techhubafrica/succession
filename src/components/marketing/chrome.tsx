@@ -276,11 +276,15 @@ function Guide({ onClose }: { onClose: () => void }) {
   );
 }
 
+export const SYSTEM_LOGO = "/brand/system-logo.jpg";
+
 export function ShieldMark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 64 64" className={className} aria-hidden>
-      <path d="M32 6 54 15v17c0 14-9 22.5-22 26C19 54.5 10 46 10 32V15L32 6Z" fill="none" stroke="var(--primary)" strokeWidth="3" />
-      <path d="M23 33.5 30 40l13-15" fill="none" stroke="var(--accent)" strokeWidth="3" strokeLinecap="round" />
-    </svg>
+    /* eslint-disable-next-line @next/next/no-img-element */
+    <img
+      src={SYSTEM_LOGO}
+      alt="System logo"
+      className={`rounded-xl object-cover shadow-sm ring-1 ring-black/10 ${className ?? "h-8 w-8"}`}
+    />
   );
 }

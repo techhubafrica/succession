@@ -93,7 +93,11 @@ export function createSeed(): Snapshot {
       timezone: "Africa/Accra",
       size: "200–500",
       plan: "growth",
-      brand: {},
+      brand: {
+        brandName: "Meridian Bank",
+        logoDataUrl: "/brand/meridian-mark.jpg",
+        coverDataUrl: "/brand/meridian-hq.jpg",
+      },
       terms: {},
       welcome: "The vault is open. Every critical chair has a name beside it, or a gap you can see.",
     },

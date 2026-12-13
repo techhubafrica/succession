@@ -39,6 +39,7 @@ import {
   successionHealth,
 } from "@/lib/succession-engine";
 import { Face, PageHead, Panel } from "@/components/workspace/console";
+import { ExportMenu } from "@/components/workspace/export-menu";
 import { CycleBar } from "@/components/workspace/suite-screens";
 import { Stage } from "@/components/workspace/stage";
 import { useWorkspace } from "@/components/workspace/state";
@@ -72,7 +73,7 @@ const STEPS = [
 const LEVELS: CompetencyLevel[] = ["basic", "intermediate", "advanced", "expert"];
 
 export function SuccessionScreen() {
-  const { data, setData, user, pack, copy } = useWorkspace();
+  const { data, setData, user, copy, tx, orgName } = useWorkspace();
   const openProfile = useProfile();
   const allowed = can(user.role, "succession.view");
   const edit = can(user.role, "succession.edit") && user.role !== "auditor";
@@ -81,17 +82,47 @@ export function SuccessionScreen() {
   const mine = data.goals.filter((goal) => goal.personId === user.personId && goal.readiness);
   const [step, setStep] = useState<(typeof STEPS)[number]["id"]>("readiness");
   const [error, setError] = useState("");
+  const [savedMsg, setSavedMsg] = useState("");
   const roles = rolesInScope(data, user);
   const health = successionHealth(roles);
   const [roleId, setRoleId] = useState(roles.find((role) => role.id === "cr-finance")?.id ?? roles[0]?.id ?? "");
   const role = roles.find((item) => item.id === roleId) ?? roles[0];
 
   async function apply(result: { ok: boolean; error?: string; snapshot?: typeof data }) {
-    if (!result.ok || !result.snapshot) setError(result.error ?? "That did not save.");
-    else {
+    if (!result.ok || !result.snapshot) {
+      setError(result.error ?? "That did not save.");
+      setSavedMsg("");
+    } else {
       setError("");
       setData(result.snapshot);
+      setSavedMsg("Succession record updated.");
     }
+  }
+
+  function successionDataset() {
+    return {
+      filename: `${orgName}-succession-slate`,
+      sheetName: "Succession Slate",
+      headers: ["Position", "Unit", "Current Holder", "Impact", "Vacancy Risk", "Successor", "Readiness", "Provisional", "Note"],
+      rows: roles.flatMap((r) => {
+        const unit = data.units.find((u) => u.id === r.unitId)?.name ?? "";
+        const holder = r.holderId ? fullName(data.people.find((p) => p.id === r.holderId)) : "Vacant";
+        if (r.successors.length === 0) {
+          return [[r.title, unit, holder, r.impact, r.vacancy, "None", "No successor", "", ""]];
+        }
+        return r.successors.map((s) => [
+          r.title,
+          unit,
+          holder,
+          r.impact,
+          r.vacancy,
+          fullName(data.people.find((p) => p.id === s.personId)),
+          LABELS[s.readiness] ?? s.readiness,
+          s.provisional ? "Yes" : "No",
+          s.note,
+        ]);
+      }),
+    };
   }
 
   if (!allowed) {
@@ -124,11 +155,13 @@ export function SuccessionScreen() {
         subtitle="Nomination does not make someone ready. A person still decides."
         actions={(
           <>
+            <ExportMenu getData={successionDataset} />
             <span className="pill">{cycle?.period ?? data.tenant.settings?.planningPeriod ?? "Current"}</span>
-            <a className="btn" href="#planning-cycles">New Cycle</a>
+            <a className="btn" href="#planning-cycles">{tx("New Cycle")}</a>
           </>
         )}
       />
+      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <div className="stepper">
         {["Nominate", "Assess", "Evaluate", "Approve"].map((label, index) => (
           <span key={label} className={index + 1 < stage ? "done" : index + 1 === stage ? "now" : ""}>{index + 1 < stage ? "✓" : index + 1} {label}</span>
@@ -431,26 +464,65 @@ function Readiness({ role, approve, onSave }: { role: CriticalRole; approve: boo
 
 function Develop({ role, edit, onSave }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
   const { data, copy } = useWorkspace();
+  const [selectedPlans, setSelectedPlans] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
   const plans = (data.developmentPlans ?? []).filter((plan) => plan.roleId === role.id);
+  const validPlans = selectedPlans.filter((id) => plans.some((p) => p.id === id));
   const people = role.successors.map((row) => data.people.find((person) => person.id === row.personId)).filter((person): person is NonNullable<typeof person> => Boolean(person));
   return (
     <div className="space-y-4">
       <p className="text-sm text-[var(--muted)]">Plans exist for the gaps: training, mentorship, a certification, or a leadership assignment. Progress is reviewed. It does not rewrite the readiness class.</p>
+      {edit && plans.length > 0 && (
+        <BulkActionBar
+          selectedCount={validPlans.length}
+          totalCount={plans.length}
+          allSelected={validPlans.length === plans.length}
+          onToggleAll={() => setSelectedPlans(validPlans.length === plans.length ? [] : plans.map((p) => p.id))}
+          onClear={() => setSelectedPlans([])}
+          deleting={deleting}
+          onDelete={async () => {
+            if (!window.confirm(`Delete ${validPlans.length} development plan(s)?`)) return;
+            setDeleting(true);
+            const result = await deleteEntriesAction("developmentPlan", validPlans);
+            setDeleting(false);
+            setSelectedPlans([]);
+            onSave(result);
+          }}
+        />
+      )}
       <div className="grid gap-3">
         {plans.map((plan) => {
           const person = data.people.find((item) => item.id === plan.personId);
           return (
             <article key={plan.id} className="glass p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <p className="text-xs uppercase tracking-wider text-[var(--muted)]">{plan.kind} · {fullName(person)}</p>
-                  <h3 className="font-semibold">{plan.title}</h3>
+                <div className="flex items-start gap-2.5">
+                  {edit && (
+                    <input
+                      type="checkbox"
+                      className="mt-1 h-4 w-4 rounded accent-[var(--primary)]"
+                      checked={validPlans.includes(plan.id)}
+                      onChange={() => setSelectedPlans((prev) => prev.includes(plan.id) ? prev.filter((id) => id !== plan.id) : [...prev, plan.id])}
+                      aria-label={`Select plan ${plan.title}`}
+                    />
+                  )}
+                  <div>
+                    <p className="text-xs uppercase tracking-wider text-[var(--muted)]">{plan.kind} · {fullName(person)}</p>
+                    <h3 className="font-semibold">{plan.title}</h3>
+                  </div>
                 </div>
                 <span className="chip text-xs">{plan.status.replace("_", " ")} · {plan.progress}%</span>
               </div>
               <span className="fit mt-3"><i style={{ width: `${plan.progress}%` }} /></span>
               {plan.due && <p className="mt-2 text-xs text-[var(--muted)]">Due {plan.due}</p>}
-              {edit && plan.progress < 100 && <button className="btn ghost slim mt-3" onClick={() => advanceDevelopmentAction(plan.id).then(onSave)}>Record progress</button>}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {edit && plan.progress < 100 && <button type="button" className="btn ghost slim" onClick={() => advanceDevelopmentAction(plan.id).then(onSave)}>Record progress</button>}
+                {edit && (
+                  <button type="button" className="btn ghost slim" onClick={() => deleteEntryAction("developmentPlan", plan.id).then(onSave)}>
+                    {copy("ui.delete")}
+                  </button>
+                )}
+              </div>
             </article>
           );
         })}

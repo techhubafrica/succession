@@ -1,11 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Bell, CheckCheck, Download, MailOpen, ShieldCheck, Trash2 } from "lucide-react";
+import { Bell, Check, CheckCheck, Copy, ExternalLink, MailOpen, ShieldCheck, Trash2 } from "lucide-react";
 import { motion } from "framer-motion";
 import { addWellbeingAction, decidePromotionAction, deleteEntriesAction, deleteEntryAction, giveKudoAction, markNoticeReadAction, markNoticesReadAction, respondSurveyAction } from "@/lib/actions";
 import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
 import { ago } from "@/components/workspace/console";
+import { ExportMenu } from "@/components/workspace/export-menu";
+import { ROLE_DISPLAY } from "@/lib/portal";
 import { branchLines, establishment } from "@/lib/briefing";
 import { visiblePulses } from "@/lib/cascade";
 import { Metrics, OrgMap } from "@/components/workspace/command";
@@ -29,7 +31,7 @@ function Head({ kicker, title, body }: { kicker: string; title: string; body: st
 }
 
 export function TalentScreen() {
-  const { data, setData, user, copy } = useWorkspace();
+  const { data, setData, user, copy, orgName } = useWorkspace();
   const openProfile = useProfile();
   const people = peopleInScope(data, user);
   const [error, setError] = useState("");
@@ -57,7 +59,53 @@ export function TalentScreen() {
   });
   return (
     <div className="console-page studio-page">
-      <PageHead title="Talent Pool" subtitle="Identification is a development signal. It does not appoint anyone to a vacant chair." />
+      <PageHead
+        title="Talent Pool"
+        subtitle="Identification is a development signal. It does not appoint anyone to a vacant chair."
+        actions={(
+          <ExportMenu
+            getData={() =>
+              desk === "recognition"
+                ? {
+                    filename: `${orgName}-recognition`,
+                    sheetName: "Recognition",
+                    headers: ["Recipient", "From", "Badge", "Points", "Message", "Date"],
+                    rows: data.kudos.map((k) => [
+                      fullName(data.people.find((p) => p.id === k.toId)),
+                      fullName(data.people.find((p) => p.id === k.fromId)),
+                      k.badge,
+                      k.points,
+                      k.message,
+                      k.at,
+                    ]),
+                  }
+                : desk === "promotions"
+                  ? {
+                      filename: `${orgName}-promotions`,
+                      sheetName: "Promotions",
+                      headers: ["Employee", "From", "To", "Eligibility", "Status", "Notes"],
+                      rows: data.promotions.map((r) => [
+                        fullName(data.people.find((p) => p.id === r.personId)),
+                        r.fromTitle,
+                        r.toTitle,
+                        r.eligibility,
+                        r.status,
+                        r.notes,
+                      ]),
+                    }
+                  : {
+                      filename: `${orgName}-talent-pool`,
+                      sheetName: "Talent Pool",
+                      headers: ["Employee", "Title", "Potential", "Pool", "Reason"],
+                      rows: data.talentPool.map((row) => {
+                        const p = data.people.find((item) => item.id === row.personId);
+                        return [fullName(p), p?.title ?? "", p?.potential ?? "", row.pool, row.reason];
+                      }),
+                    }
+            }
+          />
+        )}
+      />
       <StatTiles items={[
         { label: "High Potential", value: String(high || people.filter((person) => person.potential === 3).length), tone: "blue" },
         { label: "Leadership Ready", value: String(ready || people.filter((person) => person.potential === 3).length), tone: "green" },
@@ -137,10 +185,11 @@ export function TalentScreen() {
           {user.personId && (
             <form className="glass grid gap-2 p-4" onSubmit={async (event) => {
               event.preventDefault();
-              const form = new FormData(event.currentTarget);
+              const formEl = event.currentTarget;
+              const form = new FormData(formEl);
               const result = await giveKudoAction(String(form.get("toId")), String(form.get("badge")), String(form.get("message")), Number(form.get("points")));
               if (!result.ok || !result.snapshot) setError(result.error ?? "Could not post.");
-              else { setError(""); setData(result.snapshot); event.currentTarget.reset(); }
+              else { setError(""); setData(result.snapshot); formEl.reset(); }
             }}>
               <select name="toId" className="field">{people.filter((p) => p.id !== user.personId).map((p) => <option key={p.id} value={p.id}>{fullName(p)}</option>)}</select>
               <input name="badge" className="field" defaultValue="Service Hero" />
@@ -189,7 +238,7 @@ export function TalentScreen() {
 }
 
 export function OkrScreen() {
-  const { data, user, copy } = useWorkspace();
+  const { data, user, copy, orgName } = useWorkspace();
   const people = peopleInScope(data, user);
   const visibleGoals = data.goals.filter((g) => people.some((p) => p.id === g.personId));
   const avgProgress = data.objectives.length
@@ -197,7 +246,24 @@ export function OkrScreen() {
     : 0;
   return (
     <div className="console-page studio-page">
-      <PageHead title={copy("ui.okrTitle")} subtitle={copy("ui.okrBody")} />
+      <PageHead
+        title={copy("ui.okrTitle")}
+        subtitle={copy("ui.okrBody")}
+        actions={(
+          <ExportMenu
+            getData={() => ({
+              filename: `${orgName}-okrs`,
+              sheetName: "OKRs & Goals",
+              headers: ["Employee", "Goal", "Aligned Objective", "Pillar", "Status", "Year"],
+              rows: visibleGoals.map((goal) => {
+                const owner = data.people.find((p) => p.id === goal.personId);
+                const parent = data.objectives.find((o) => o.id === goal.objectiveId);
+                return [fullName(owner), goal.title, parent?.title ?? "Personal goal", goal.pillar, goal.status, goal.year];
+              }),
+            })}
+          />
+        )}
+      />
       <StatTiles items={[
         { label: "Strategic Objectives", value: String(data.objectives.length), tone: "blue" },
         { label: "Average Progress", value: `${avgProgress}%`, tone: avgProgress >= 70 ? "green" : "amber" },
@@ -254,7 +320,7 @@ export function OkrScreen() {
 }
 
 export function ReportsScreen() {
-  const { data, user, copy } = useWorkspace();
+  const { data, user, copy, orgName } = useWorkspace();
   const people = peopleInScope(data, user);
   const grades = ["Outstanding", "Exceeds", "Meets", "Developing", "Below"];
   const counts = grades.map((grade) => data.appraisals.filter((a) => a.grade === grade && people.some((p) => p.id === a.personId)).length);
@@ -265,9 +331,18 @@ export function ReportsScreen() {
   });
   const posts = establishment(branchLines(data, user));
   const ungraded = data.appraisals.filter((row) => people.some((person) => person.id === row.personId) && !row.grade).length;
+  const performanceDataset = () => ({
+    filename: `${orgName}-performance-report`,
+    sheetName: "Performance Report",
+    headers: ["Person", "Title", "Score", "Grade"],
+    rows: rows.map((r) => [fullName(r.person), r.person.title, formatScore(r.score), r.score ? gradeFromScore(r.score) : ""]),
+  });
   return (
     <div className="console-page studio-page">
-      <Head kicker={copy("app.reports")} title={copy("ui.reportsTitle")} body={copy("ui.reportsBody")} />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <Head kicker={copy("app.reports")} title={copy("ui.reportsTitle")} body={copy("ui.reportsBody")} />
+        <ExportMenu getData={performanceDataset} label="Export Report" />
+      </div>
       <Metrics items={[
         { tone: "ink", label: "Posts filled", value: posts.target ? `${posts.people} of ${posts.target}` : String(people.length), note: posts.target ? `${posts.fill}% of the published target` : "People this role can see" },
         { tone: "amber", label: "Approved leave days", value: String(leaveDays), note: "Already decided" },
@@ -292,27 +367,7 @@ export function ReportsScreen() {
       {can(user.role, "people.edit") && (
         <Panel
           title="Payroll & Performance Summary"
-          extra={(
-            <button
-              type="button"
-              className="btn ghost slim"
-              onClick={() => {
-                const csv = [
-                  "Person,Title,Score,Grade",
-                  ...rows.map((r) => `"${fullName(r.person)}","${r.person.title}","${formatScore(r.score)}","${r.score ? gradeFromScore(r.score) : ""}"`),
-                ].join("\n");
-                const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = "aegis-payroll-performance-report.csv";
-                a.click();
-                URL.revokeObjectURL(url);
-              }}
-            >
-              <Download size={14} /> Export CSV
-            </button>
-          )}
+          extra={<ExportMenu getData={performanceDataset} />}
         >
           <div className="overflow-auto">
             <table className="data-table">
@@ -343,7 +398,7 @@ export function ReportsScreen() {
 export { AnalyticsScreen };
 
 export function CalibrationScreen() {
-  const { data, copy } = useWorkspace();
+  const { data, copy, orgName } = useWorkspace();
   const [tab, setTab] = useState("bands");
   const grades = ["A", "B", "C", "D", "E"];
   const bands = data.appraisals.map((a) => a.finalScore ?? a.managerScore ?? a.selfScore ?? 0);
@@ -351,7 +406,26 @@ export function CalibrationScreen() {
   const open = data.appraisals.filter((row) => row.stage !== "finalized").length;
   return (
     <div className="console-page">
-      <PageHead title={copy("ui.calibrationTitle")} subtitle={copy("ui.calibrationBody")} />
+      <PageHead
+        title={copy("ui.calibrationTitle")}
+        subtitle={copy("ui.calibrationBody")}
+        actions={(
+          <ExportMenu
+            getData={() => ({
+              filename: `${orgName}-calibration`,
+              sheetName: "Calibration",
+              headers: ["Person", "Cycle", "Stage", "Score", "Grade"],
+              rows: data.appraisals.map((row) => [
+                fullName(data.people.find((person) => person.id === row.personId)),
+                row.cycle,
+                row.stage,
+                row.finalScore ?? row.managerScore ?? row.selfScore ?? "",
+                row.grade ?? "",
+              ]),
+            })}
+          />
+        )}
+      />
       <StatTiles items={[
         { label: "Reviews", value: String(data.appraisals.length), tone: "blue" },
         { label: "Still open", value: String(open), tone: "amber" },
@@ -393,14 +467,31 @@ export function CalibrationScreen() {
 }
 
 export function WellbeingScreen() {
-  const { data, setData, user, copy } = useWorkspace();
+  const { data, setData, user, copy, orgName } = useWorkspace();
   const [error, setError] = useState("");
   const [selectedNotes, setSelectedNotes] = useState<string[]>([]);
   const [deletingNotes, setDeletingNotes] = useState(false);
   const manager = can(user.role, "insights.view");
   return (
     <div className="console-page studio-page">
-      <Head kicker={copy("app.wellbeing")} title={copy("ui.wellbeingTitle")} body={copy("ui.wellbeingBody")} />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <Head kicker={copy("app.wellbeing")} title={copy("ui.wellbeingTitle")} body={copy("ui.wellbeingBody")} />
+        {manager && (
+          <ExportMenu
+            getData={() => ({
+              filename: `${orgName}-wellbeing-notes`,
+              sheetName: "Wellbeing",
+              headers: ["Date", "Kind", "Author", "Note"],
+              rows: data.wellbeing.map((n) => [
+                n.at.slice(0, 10),
+                n.kind,
+                n.personId ? fullName(data.people.find((p) => p.id === n.personId)) : "Anonymous",
+                n.body,
+              ]),
+            })}
+          />
+        )}
+      </div>
       {data.surveys.map((survey) => {
         const avg = survey.responses.length ? survey.responses.reduce((s, r) => s + r.score, 0) / survey.responses.length : 0;
         return (
@@ -425,10 +516,11 @@ export function WellbeingScreen() {
       })}
       <form className="glass grid gap-2 p-4" onSubmit={async (event) => {
         event.preventDefault();
-        const form = new FormData(event.currentTarget);
+        const formEl = event.currentTarget;
+        const form = new FormData(formEl);
         const result = await addWellbeingAction(form.get("kind") === "anonymous" ? "anonymous" : "pulse", String(form.get("body")));
         if (!result.ok || !result.snapshot) setError(result.error ?? "Could not save.");
-        else { setError(""); setData(result.snapshot); }
+        else { setError(""); setData(result.snapshot); formEl.reset(); }
       }}>
         <select name="kind" className="field"><option value="pulse">Named pulse</option><option value="anonymous">Anonymous</option></select>
         <textarea name="body" className="field" required placeholder="What should the institution hear?" />
@@ -485,7 +577,7 @@ export function WellbeingScreen() {
 }
 
 export function GovernanceScreen() {
-  const { data, copy } = useWorkspace();
+  const { data, copy, orgName } = useWorkspace();
   const chain = data.audit.map((row) => row.hash.slice(0, 10)).slice(-6);
   const pillars = [
     { title: "Separation of duties", body: "The person who requests leave does not approve it. HR does not finalise their own promotion. The auditor role has no edit permission on succession or leave." },
@@ -495,7 +587,20 @@ export function GovernanceScreen() {
   ];
   return (
     <div className="console-page studio-page">
-      <PageHead title={copy("ui.governanceTitle")} subtitle={copy("ui.governanceBody")} />
+      <PageHead
+        title={copy("ui.governanceTitle")}
+        subtitle={copy("ui.governanceBody")}
+        actions={(
+          <ExportMenu
+            getData={() => ({
+              filename: `${orgName}-governance-audit`,
+              sheetName: "Governance",
+              headers: ["Time", "Actor", "Action", "Entity", "Hash"],
+              rows: data.audit.map((r) => [r.at, r.actor, r.action, r.entity, r.hash]),
+            })}
+          />
+        )}
+      />
       <StatTiles items={[
         { label: "Ledger Depth", value: String(data.audit.length), note: "Hash-chained rows", tone: "blue" },
         { label: "Retention Policy", value: `${data.tenant.settings?.retentionYears ?? 7} yrs`, note: "Default archive window", tone: "green" },
@@ -535,7 +640,7 @@ export function GovernanceScreen() {
 }
 
 export function NoticesScreen() {
-  const { data, setData, user, copy } = useWorkspace();
+  const { data, setData, user, copy, orgName, tx } = useWorkspace();
   const [filter, setFilter] = useState<"all" | "unread" | "read">("all");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
@@ -573,17 +678,27 @@ export function NoticesScreen() {
         title={copy("ui.noticesTitle")}
         subtitle={copy("ui.noticesBody")}
         actions={(
-          <button
-            type="button"
-            className="btn ghost slim"
-            disabled={unreadCount === 0}
-            onClick={async () => {
-              const result = await markNoticesReadAction();
-              if (result.snapshot) setData(result.snapshot);
-            }}
-          >
-            <CheckCheck size={14} /> Mark all as read{unreadCount > 0 ? ` (${unreadCount})` : ""}
-          </button>
+          <>
+            <ExportMenu
+              getData={() => ({
+                filename: `${orgName}-notifications`,
+                sheetName: "Notifications",
+                headers: ["Date", "Title", "Body", "Status"],
+                rows: visible.map((n) => [n.at, n.title, n.body, n.read ? "Read" : "Unread"]),
+              })}
+            />
+            <button
+              type="button"
+              className="btn ghost slim"
+              disabled={unreadCount === 0}
+              onClick={async () => {
+                const result = await markNoticesReadAction();
+                if (result.snapshot) setData(result.snapshot);
+              }}
+            >
+              <CheckCheck size={14} /> {tx("Mark all as read")}{unreadCount > 0 ? ` (${unreadCount})` : ""}
+            </button>
+          </>
         )}
       />
       <LineTabs
@@ -686,16 +801,38 @@ export function NoticesScreen() {
 }
 
 export function AdminScreen() {
-  const { data, copy } = useWorkspace();
+  const { data, copy, orgName, tx } = useWorkspace();
   const [tab, setTab] = useState("accounts");
-  const blocked = data.users.filter((account) => account.blocked).length;
-  const linked = data.users.filter((account) => account.portalCode).length;
-  const roles = [...new Set(data.users.map((account) => account.role))];
+  const [copiedId, setCopiedId] = useState("");
+  const orgUsers = data.users.filter((account) => !account.platformRole);
+  const blocked = orgUsers.filter((account) => account.blocked).length;
+  const linked = orgUsers.filter((account) => account.portalCode).length;
+  const roles = [...new Set(orgUsers.map((account) => account.role))];
   return (
     <div className="console-page">
-      <PageHead title={copy("ui.adminTitle")} subtitle={copy("ui.adminBody")} />
+      <PageHead
+        title={copy("ui.adminTitle")}
+        subtitle={copy("ui.adminBody")}
+        actions={(
+          <ExportMenu
+            getData={() => ({
+              filename: `${orgName}-accounts`,
+              sheetName: "User Accounts",
+              headers: ["Name", "Username", "Email", "Role", "Status", "Personal Sign-in URL"],
+              rows: orgUsers.map((account) => [
+                account.displayName,
+                account.username,
+                account.email,
+                ROLE_DISPLAY[account.role] ?? account.role,
+                account.blocked ? "Blocked" : "Active",
+                account.portalCode ? `${typeof window !== "undefined" ? window.location.origin : ""}/portal/${account.portalCode}` : "",
+              ]),
+            })}
+          />
+        )}
+      />
       <StatTiles items={[
-        { label: "Accounts", value: String(data.users.length), tone: "blue" },
+        { label: "Accounts", value: String(orgUsers.length), tone: "blue" },
         { label: "Sign-in links", value: String(linked), tone: "green" },
         { label: copy("ui.blocked"), value: String(blocked), tone: blocked ? "red" : "green" },
         { label: "Roles", value: String(roles.length), tone: "amber" },
@@ -705,10 +842,11 @@ export function AdminScreen() {
         <Panel title="Who can sign in">
           <div className="overflow-auto">
             <table className="data-table">
-              <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Person</th><th>Sign-in link</th></tr></thead>
+              <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Person</th><th>Personal Sign-in URL</th></tr></thead>
               <tbody>
-                {data.users.filter((account) => !account.platformRole).map((account) => {
+                {orgUsers.map((account) => {
                   const linkedPerson = data.people.find((p) => p.id === account.personId);
+                  const portalPath = account.portalCode ? `/portal/${account.portalCode}` : "";
                   return (
                   <tr key={account.id}>
                     <td>
@@ -721,9 +859,29 @@ export function AdminScreen() {
                       </span>
                     </td>
                     <td className="font-mono text-xs">{account.username}</td>
-                    <td><span className="pill muted capitalize">{account.role.replaceAll("_", " ")}</span></td>
+                    <td><span className="pill muted capitalize">{ROLE_DISPLAY[account.role] ?? account.role.replaceAll("_", " ")}</span></td>
                     <td>{fullName(linkedPerson)}</td>
-                    <td>{account.portalCode ? <a className="font-semibold text-[var(--primary)] hover:underline" href={`/portal/${account.portalCode}`}>/portal/{account.portalCode}</a> : "—"}</td>
+                    <td>
+                      {portalPath ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a className="font-semibold text-[var(--primary)] hover:underline" href={portalPath} target="_blank" rel="noreferrer">
+                            {portalPath} <ExternalLink size={12} className="inline" />
+                          </a>
+                          <button
+                            type="button"
+                            className="btn ghost slim"
+                            onClick={async () => {
+                              await navigator.clipboard.writeText(`${window.location.origin}${portalPath}`);
+                              setCopiedId(account.id);
+                              window.setTimeout(() => setCopiedId(""), 1800);
+                            }}
+                          >
+                            {copiedId === account.id ? <Check size={12} /> : <Copy size={12} />}
+                            {copiedId === account.id ? tx("Copied") : tx("Copy link")}
+                          </button>
+                        </div>
+                      ) : "—"}
+                    </td>
                   </tr>
                   );
                 })}
@@ -735,9 +893,9 @@ export function AdminScreen() {
       {tab === "roles" && (
         <div className="leader-grid">
           {roles.map((role) => {
-            const members = data.users.filter((account) => account.role === role);
+            const members = orgUsers.filter((account) => account.role === role);
             return (
-              <Panel key={role} title={role.replaceAll("_", " ")}>
+              <Panel key={role} title={ROLE_DISPLAY[role] ?? role.replaceAll("_", " ")}>
                 <p className="text-sm text-[var(--muted)]">{members.length === 1 ? "1 account" : `${members.length} accounts`}</p>
                 <ul className="mt-3 space-y-2 text-sm">
                   {members.map((account) => <li key={account.id} className="font-semibold">{account.displayName}</li>)}

@@ -14,7 +14,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
   const signedIn = stored.users.find((user) => user.id === session.id);
   if (session.role === "super_admin" && signedIn?.platformRole !== "super_admin") {
     await clearSession();
-    redirect("/login/platform");
+    redirect("/admin");
   }
   const snapshot = session.role === "super_admin" ? redactForPlatform(stored) : stored;
   const account = snapshot.users.find((user) => user.id === session.id);

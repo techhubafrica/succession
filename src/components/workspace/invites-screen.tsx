@@ -5,6 +5,7 @@ import { Check, Copy, Mail, Send } from "lucide-react";
 import { deleteEntriesAction, deleteEntryAction, inviteDirectoryAction } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { Face, LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
+import { ExportMenu } from "@/components/workspace/export-menu";
 import { can } from "@/lib/permissions";
 import { fullName, managedUnitIds, matchesInviteAudience, peopleInScope } from "@/lib/scope";
 import { useWorkspace } from "@/components/workspace/state";
@@ -44,7 +45,7 @@ function stateOf(person: Person, users: { email: string; personId?: string; bloc
 }
 
 export function InvitesScreen() {
-  const { data, setData, user, copy } = useWorkspace();
+  const { data, setData, user, copy, orgName } = useWorkspace();
   const allowed = can(user.role, "invites.manage") || can(user.role, "people.edit");
   const invites = data.invites ?? [];
   const managed = managedUnitIds(data, user);
@@ -107,7 +108,34 @@ export function InvitesScreen() {
       <PageHead
         title={copy("ui.invitesTitle")}
         subtitle={copy("ui.invitesLead")}
-        actions={<button className="btn" type="button" disabled={pending} onClick={() => void send()}><Send size={14} /> {pending ? "…" : copy("ui.prepareInvites")}</button>}
+        actions={(
+          <>
+            <ExportMenu
+              getData={() =>
+                tab === "links"
+                  ? {
+                      filename: `${orgName}-invitations`,
+                      sheetName: "Prepared Invitations",
+                      headers: ["Email", "Role", "Status", "Created At", "Invite Link"],
+                      rows: visibleInvites.map((inv) => [inv.email, inv.role, inv.status, inv.createdAt, linkFor(inv.token)]),
+                    }
+                  : {
+                      filename: `${orgName}-directory-invites`,
+                      sheetName: "Directory Status",
+                      headers: ["Name", "Email", "Role", "Unit", "Registration Status"],
+                      rows: pool.map((p) => [
+                        fullName(p),
+                        p.email,
+                        p.role,
+                        data.units.find((u) => u.id === p.unitId)?.name ?? "",
+                        stateOf(p, data.users, invites),
+                      ]),
+                    }
+              }
+            />
+            <button className="btn" type="button" disabled={pending} onClick={() => void send()}><Send size={14} /> {pending ? "…" : copy("ui.prepareInvites")}</button>
+          </>
+        )}
       />
       <StatTiles items={[
         { label: copy("ui.registered"), value: String(counts.registered), tone: "green" },

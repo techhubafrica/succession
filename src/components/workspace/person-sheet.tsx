@@ -1,6 +1,6 @@
 "use client";
 
-import { X } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Face } from "@/components/workspace/console";
@@ -28,6 +28,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
   const { data, pack } = useWorkspace();
   const open = useProfile();
   const [mounted, setMounted] = useState(false);
+  const [copiedPortal, setCopiedPortal] = useState(false);
   useEffect(() => setMounted(true), []);
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -41,6 +42,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
   const unit = data.units.find((item) => item.id === person.unitId);
   const supervisor = data.people.find((item) => item.id === person.supervisorId);
   const reports = data.people.filter((item) => item.supervisorId === person.id && item.status !== "separated");
+  const account = data.users.find((u) => u.personId === person.id || u.email.toLowerCase() === person.email.toLowerCase());
   const tone = person.status === "active" ? "ok" : person.status === "separated" ? "bad" : "wait";
   return createPortal(
     <div className="sheet-scrim" onClick={onClose}>
@@ -64,6 +66,28 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
           <div><dt>Role</dt><dd>{pack.roleTitles[person.role] ?? person.role}</dd></div>
           <div><dt>Joined</dt><dd>{person.hiredOn}</dd></div>
           <div><dt>Potential</dt><dd>{person.leadershipPotential ?? (person.potential === 3 ? "High" : person.potential === 2 ? "Medium" : "Developing")}</dd></div>
+          {account?.portalCode && (
+            <div className="col-span-2">
+              <dt>Personal sign-in URL</dt>
+              <dd className="flex flex-wrap items-center gap-2">
+                <a href={`/portal/${account.portalCode}`} target="_blank" rel="noreferrer" className="font-semibold text-[var(--primary)] hover:underline">
+                  /portal/{account.portalCode}
+                </a>
+                <button
+                  type="button"
+                  className="btn ghost slim"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(`${window.location.origin}/portal/${account.portalCode}`);
+                    setCopiedPortal(true);
+                    window.setTimeout(() => setCopiedPortal(false), 1800);
+                  }}
+                >
+                  {copiedPortal ? <Check size={12} /> : <Copy size={12} />}
+                  {copiedPortal ? "Copied" : "Copy"}
+                </button>
+              </dd>
+            </div>
+          )}
         </dl>
         <h3>Direct reports</h3>
         {reports.length === 0 && <p className="muted">Nobody reports to {person.firstName}.</p>}

@@ -2,11 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Moon, Sun } from "lucide-react";
+import { Check, Copy, Moon, Sun } from "lucide-react";
 import { Face, LineTabs, PageHead } from "@/components/workspace/console";
 import { LanguageSwitch } from "@/components/language-switch";
 import { resetDemoAction, saveBrandAction, savePrefsAction, updateProfileAction } from "@/lib/actions";
-import type { Locale } from "@/lib/i18n";
 import { can, permissionsFor } from "@/lib/permissions";
 import { useWorkspace } from "@/components/workspace/state";
 
@@ -17,11 +16,10 @@ const DENSITIES = [
 ] as const;
 
 export function SettingsScreen() {
-  const { data, setData, user, pack, copy } = useWorkspace();
+  const { data, setData, user, pack, copy, tx, locale, setLocale } = useWorkspace();
   const prefs = data.prefs[user.id];
-  const mode = prefs?.mode ?? pack.theme.defaultMode;
+  const mode = prefs?.mode ?? data.tenant.brand.defaultMode ?? pack.theme.defaultMode;
   const density = prefs?.density ?? data.tenant.brand.density ?? "comfortable";
-  const locale = (prefs?.locale ?? "en") as Locale;
   const account = data.users.find((row) => row.id === user.id);
   const person = data.people.find((row) => row.id === user.personId);
   const admin = can(user.role, "brand.edit");
@@ -32,6 +30,7 @@ export function SettingsScreen() {
   const [nextPassword, setNextPassword] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
+  const [copiedLink, setCopiedLink] = useState(false);
   const [desk, setDesk] = useState("look");
   const photo = account?.avatarDataUrl || person?.avatarDataUrl;
 
@@ -83,7 +82,14 @@ export function SettingsScreen() {
           </label>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-sm font-semibold">{copy("lang.label")}</span>
-            <LanguageSwitch locale={locale} label={copy("lang.label")} onChange={(next) => prefsUpdate({ locale: next }, copy("ui.languageSaved"))} />
+            <LanguageSwitch
+              locale={locale}
+              label={copy("lang.label")}
+              onChange={async (next) => {
+                await setLocale(next);
+                setSaved(copy("ui.languageSaved"));
+              }}
+            />
           </div>
           {saved && <p className="text-sm text-[var(--success)]">{saved}</p>}
         </section>
@@ -131,10 +137,22 @@ export function SettingsScreen() {
           <p className="text-sm text-[var(--muted)]">{pack.roleTitles[user.role] ?? user.role} · {account?.email}</p>
           <p className="text-sm text-[var(--muted)]">{copy("ui.username")} {account?.username}</p>
           {account?.portalCode && (
-            <p className="break-all text-sm">
-              {copy("ui.personalLink")}{" "}
-              <Link className="font-semibold text-[var(--primary)]" href={`/portal/${account.portalCode}`}>/portal/{account.portalCode}</Link>
-            </p>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span>{copy("ui.personalLink")}:</span>
+              <Link className="break-all font-semibold text-[var(--primary)] hover:underline" href={`/portal/${account.portalCode}`}>/portal/{account.portalCode}</Link>
+              <button
+                type="button"
+                className="btn ghost slim"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(`${window.location.origin}/portal/${account.portalCode}`);
+                  setCopiedLink(true);
+                  window.setTimeout(() => setCopiedLink(false), 1800);
+                }}
+              >
+                {copiedLink ? <Check size={13} /> : <Copy size={13} />}
+                {copiedLink ? tx("Copied") : tx("Copy link")}
+              </button>
+            </div>
           )}
         </section>
       )}

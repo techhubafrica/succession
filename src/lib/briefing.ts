@@ -1,6 +1,6 @@
 import { visiblePulses } from "./cascade";
 import { rag, weightedScore } from "./performance-engine";
-import { peopleInScope, TODAY } from "./scope";
+import { TODAY } from "./scope";
 import { hasReadyNow } from "./succession-engine";
 import type { Person, SessionUser, Snapshot } from "./types";
 

@@ -28,6 +28,8 @@ export function RegisterView() {
   const [org, setOrg] = useState("");
   const [country, setCountry] = useState("");
   const [primary, setPrimary] = useState("#D76909");
+  const [accent, setAccent] = useState("#1F8A4C");
+  const [logoDataUrl, setLogoDataUrl] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
@@ -39,6 +41,20 @@ export function RegisterView() {
   const chosen = searchSectors("").find((item) => item.slug === sectorSlug);
   const strength = password.length < 8 ? 28 : password.length < 12 ? 64 : 100;
 
+  function onLogoUpload(file: File | undefined) {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setError("Use a PNG, JPEG, or WebP logo.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setLogoDataUrl(String(reader.result ?? ""));
+      setError("");
+    };
+    reader.readAsDataURL(file);
+  }
+
   async function finish() {
     if (password !== confirm) {
       setError("The two passwords do not match.");
@@ -46,13 +62,24 @@ export function RegisterView() {
     }
     setPending(true);
     setError("");
-    const result = await registerAction({ org, country, sectorSlug, adminName: name, email, username, password, primary });
+    const result = await registerAction({
+      org,
+      country,
+      sectorSlug,
+      adminName: name,
+      email,
+      username,
+      password,
+      primary,
+      accent,
+      logoDataUrl: logoDataUrl || undefined,
+    });
     setPending(false);
     if (!result.ok) {
       setError(result.error ?? "Could not create the account.");
       return;
     }
-    router.push("/app/invites");
+    router.push("/app");
     router.refresh();
   }
 
@@ -144,9 +171,24 @@ export function RegisterView() {
                       </button>
                     ))}
                   </div>
-                  <label className="field-label">Button colour
-                    <input type="color" value={primary} aria-label="Institution colour" onChange={(event) => setPrimary(event.target.value)} />
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="field-label">Primary colour
+                      <input type="color" value={primary} aria-label="Institution primary colour" onChange={(event) => setPrimary(event.target.value)} />
+                    </label>
+                    <label className="field-label">Accent colour
+                      <input type="color" value={accent} aria-label="Institution accent colour" onChange={(event) => setAccent(event.target.value)} />
+                    </label>
+                  </div>
+                  <label className="field-label">Organisation logo (optional)
+                    <input type="file" accept="image/png,image/jpeg,image/webp" className="field" onChange={(event) => onLogoUpload(event.target.files?.[0])} />
                   </label>
+                  {logoDataUrl && (
+                    <div className="flex items-center gap-3">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={logoDataUrl} alt={org || "Organisation logo"} className="h-12 w-12 rounded-xl object-cover ring-1 ring-black/10" />
+                      <button type="button" className="btn ghost slim" onClick={() => setLogoDataUrl("")}>Remove logo</button>
+                    </div>
+                  )}
                   <div className="flex gap-2">
                     <button className="btn ghost" type="button" onClick={() => setStep(0)}>Back</button>
                     <button className="btn" type="button" disabled={!org.trim() || !country.trim()} onClick={() => setStep(2)}>Continue</button>

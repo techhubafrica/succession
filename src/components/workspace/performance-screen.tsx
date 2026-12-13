@@ -7,33 +7,117 @@ import { formatScore, gradeFromScore, prorateForLeave, rag, weightedScore } from
 import { can } from "@/lib/permissions";
 import { fullName, peopleInScope } from "@/lib/scope";
 import { Metrics } from "@/components/workspace/command";
+import { ExportMenu } from "@/components/workspace/export-menu";
 import { Stage } from "@/components/workspace/stage";
 import { useWorkspace } from "@/components/workspace/state";
 
 export function PerformanceScreen() {
-  const { data, setData, user, t, pack, copy } = useWorkspace();
+  const { data, setData, user, t, pack, copy, orgName } = useWorkspace();
   const people = peopleInScope(data, user);
   const [error, setError] = useState("");
+  const [savedMsg, setSavedMsg] = useState("");
   const [tab, setTab] = useState("KPIs");
   const [selectedGoals, setSelectedGoals] = useState<string[]>([]);
   const [selectedFeedback, setSelectedFeedback] = useState<string[]>([]);
+  const [selectedAssessments, setSelectedAssessments] = useState<string[]>([]);
   const [deletingBulk, setDeletingBulk] = useState(false);
   const paused = data.requests.filter((r) => r.pauseKpi && ["approved", "in_progress", "completed"].includes(r.status)).reduce((sum, r) => sum + r.days, 0);
   const scored = people.map((person) => weightedScore(data.kpis.filter((kpi) => kpi.personId === person.id))).filter((score) => score > 0);
   const average = scored.length ? scored.reduce((sum, score) => sum + score, 0) / scored.length : 0;
 
-  async function apply(result: { ok: boolean; error?: string; snapshot?: typeof data }) {
-    if (!result.ok || !result.snapshot) setError(result.error ?? "Blocked.");
-    else { setError(""); setData(result.snapshot); }
+  async function apply(result: { ok: boolean; error?: string; snapshot?: typeof data }, okMsg?: string) {
+    if (!result.ok || !result.snapshot) {
+      setError(result.error ?? "Blocked.");
+      setSavedMsg("");
+    } else {
+      setError("");
+      setData(result.snapshot);
+      if (okMsg) setSavedMsg(okMsg);
+    }
+  }
+
+  function perfDataset() {
+    if (tab === "Goals") {
+      return {
+        filename: `${orgName}-goals`,
+        sheetName: "Goals",
+        headers: ["Employee", "Goal", "Pillar", "Status", "Year"],
+        rows: data.goals
+          .filter((g) => people.some((p) => p.id === g.personId))
+          .map((g) => [fullName(data.people.find((p) => p.id === g.personId)), g.title, g.pillar, g.status, g.year]),
+      };
+    }
+    if (tab === "Appraisals") {
+      return {
+        filename: `${orgName}-appraisals`,
+        sheetName: "Appraisals",
+        headers: ["Employee", "Cycle", "Stage", "Self Score", "Manager Score", "Final Score", "Grade"],
+        rows: data.appraisals
+          .filter((a) => people.some((p) => p.id === a.personId))
+          .map((a) => [fullName(data.people.find((p) => p.id === a.personId)), a.cycle, a.stage, a.selfScore ?? "", a.managerScore ?? "", a.finalScore ?? "", a.grade ?? ""]),
+      };
+    }
+    if (tab === "Assessments") {
+      return {
+        filename: `${orgName}-assessments`,
+        sheetName: "Assessments",
+        headers: ["Employee", "Category", "Method", "Score", "Date", "Status", "Notes"],
+        rows: data.assessments
+          .filter((a) => people.some((p) => p.id === a.personId))
+          .map((a) => [fullName(data.people.find((p) => p.id === a.personId)), a.category ?? "", a.kind, a.score, a.date, a.status ?? "", a.notes]),
+      };
+    }
+    if (tab === "PIPs") {
+      return {
+        filename: `${orgName}-pips`,
+        sheetName: "PIPs",
+        headers: ["Employee", "Start", "End", "Reason", "Targets", "Outcome"],
+        rows: data.pips
+          .filter((r) => people.some((p) => p.id === r.personId))
+          .map((r) => [fullName(data.people.find((p) => p.id === r.personId)), r.start, r.end, r.reason, r.targets, r.outcome]),
+      };
+    }
+    if (tab === "Check-ins") {
+      return {
+        filename: `${orgName}-checkins`,
+        sheetName: "Check-ins",
+        headers: ["Employee", "Kind", "Date", "Notes"],
+        rows: data.checkins
+          .filter((r) => people.some((p) => p.id === r.personId))
+          .map((r) => [fullName(data.people.find((p) => p.id === r.personId)), r.kind, r.date, r.notes]),
+      };
+    }
+    if (tab === "360") {
+      return {
+        filename: `${orgName}-360-feedback`,
+        sheetName: "360 Feedback",
+        headers: ["Subject", "Relationship", "Score", "Comments"],
+        rows: data.feedback360
+          .filter((r) => people.some((p) => p.id === r.subjectId))
+          .map((r) => [fullName(data.people.find((p) => p.id === r.subjectId)), r.relationship, r.score, r.comments]),
+      };
+    }
+    return {
+      filename: `${orgName}-kpis`,
+      sheetName: "KPIs",
+      headers: ["Employee", "KPI", "Weight %", "Actual", "Target", "Unit", "Status", "Period"],
+      rows: data.kpis
+        .filter((k) => people.some((p) => p.id === k.personId))
+        .map((k) => [fullName(data.people.find((p) => p.id === k.personId)), k.name, k.weight, k.actual, k.target, k.unit, rag(k), k.period]),
+    };
   }
 
   return (
     <div className="console-page studio-page">
-      <div className="room-hero">
-        <p className="kicker">{t("performance") === "performance" ? "Performance" : t("kpi")}</p>
-        <h1 className="display text-4xl">{copy("ui.perfLead")}</h1>
-        <p className="mt-2 text-sm text-[var(--muted)]">{prorateForLeave(0, paused, 180).note ?? "No protected leave is pausing the clock right now."}</p>
+      <div className="room-hero flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="kicker">{t("performance") === "performance" ? "Performance" : t("kpi")}</p>
+          <h1 className="display text-4xl">{copy("ui.perfLead")}</h1>
+          <p className="mt-2 text-sm text-[var(--muted)]">{prorateForLeave(0, paused, 180).note ?? "No protected leave is pausing the clock right now."}</p>
+        </div>
+        <ExportMenu getData={perfDataset} />
       </div>
+      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <Metrics items={[
         { tone: "teal", label: `Weighted ${t("kpi")}`, value: average ? formatScore(average) : "—", note: "5.00 means every weighted target is met" },
         { tone: "ink", label: "People with a score", value: String(scored.length), note: "Only people in your tree" },
@@ -121,9 +205,11 @@ export function PerformanceScreen() {
           {user.personId && (
             <form className="glass grid gap-2 p-4 md:grid-cols-[1fr_auto]" onSubmit={async (event) => {
               event.preventDefault();
-              const form = new FormData(event.currentTarget);
-              await apply(await addGoalAction(String(form.get("title")), String(form.get("pillar"))));
-              if (error === "") event.currentTarget.reset();
+              const formEl = event.currentTarget;
+              const form = new FormData(formEl);
+              const res = await addGoalAction(String(form.get("title")), String(form.get("pillar")));
+              await apply(res, "Goal added.");
+              if (res.ok) formEl.reset();
             }}>
               <input name="title" className="field" placeholder={copy("ui.goalPlaceholder")} required />
               <select name="pillar" className="field">{pack.pillars.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}</select>
@@ -183,13 +269,58 @@ export function PerformanceScreen() {
           );
         })}
       </section>}
-      {tab === "Assessments" && (
-        <ul className="space-y-2">
-          {data.assessments.filter((a) => people.some((p) => p.id === a.personId)).map((row) => (
-            <li key={row.id} className="glass p-4 text-sm"><span className="font-semibold">{fullName(data.people.find((p) => p.id === row.personId))}</span> · {row.kind} · {row.score} · {row.date}<span className="mt-1 block text-[var(--muted)]">{row.notes}</span></li>
-          ))}
-        </ul>
-      )}
+      {tab === "Assessments" && (() => {
+        const visibleAssessments = data.assessments.filter((a) => people.some((p) => p.id === a.personId));
+        const canDel = user.role !== "auditor" && user.role !== "employee" && user.role !== "super_admin";
+        const valid = selectedAssessments.filter((id) => visibleAssessments.some((r) => r.id === id));
+        return (
+          <div className="space-y-2">
+            {canDel && visibleAssessments.length > 0 && (
+              <BulkActionBar
+                selectedCount={valid.length}
+                totalCount={visibleAssessments.length}
+                allSelected={valid.length === visibleAssessments.length}
+                onToggleAll={() => setSelectedAssessments(valid.length === visibleAssessments.length ? [] : visibleAssessments.map((r) => r.id))}
+                onClear={() => setSelectedAssessments([])}
+                deleting={deletingBulk}
+                onDelete={async () => {
+                  if (!window.confirm(`Delete ${valid.length} assessment(s)?`)) return;
+                  setDeletingBulk(true);
+                  await apply(await deleteEntriesAction("assessment", valid), "Assessments deleted.");
+                  setDeletingBulk(false);
+                  setSelectedAssessments([]);
+                }}
+              />
+            )}
+            <ul className="space-y-2">
+              {visibleAssessments.map((row) => (
+                <li key={row.id} className="glass flex items-start justify-between gap-3 p-4 text-sm">
+                  <span className="inline-flex items-start gap-2.5">
+                    {canDel && (
+                      <input
+                        type="checkbox"
+                        className="mt-1 h-4 w-4 rounded accent-[var(--primary)]"
+                        checked={valid.includes(row.id)}
+                        onChange={() => setSelectedAssessments((prev) => prev.includes(row.id) ? prev.filter((id) => id !== row.id) : [...prev, row.id])}
+                        aria-label="Select assessment"
+                      />
+                    )}
+                    <span>
+                      <span className="font-semibold">{fullName(data.people.find((p) => p.id === row.personId))}</span> · {row.kind} · {row.score} · {row.date}
+                      <span className="mt-1 block text-[var(--muted)]">{row.notes}</span>
+                    </span>
+                  </span>
+                  {canDel && (
+                    <button type="button" className="btn ghost slim" onClick={() => deleteEntryAction("assessment", row.id).then((r) => apply(r, "Assessment deleted."))}>
+                      {copy("ui.delete")}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })()}
       {tab === "PIPs" && (
         <ul className="space-y-2">
           {data.pips.filter((row) => people.some((p) => p.id === row.personId)).map((row) => (
@@ -265,8 +396,11 @@ export function PerformanceScreen() {
           {user.personId && (
             <form className="glass grid gap-2 p-4" onSubmit={async (event) => {
               event.preventDefault();
-              const form = new FormData(event.currentTarget);
-              await apply(await addFeedbackAction(String(form.get("subjectId")), Number(form.get("score")), String(form.get("comments")), String(form.get("relationship"))));
+              const formEl = event.currentTarget;
+              const form = new FormData(formEl);
+              const res = await addFeedbackAction(String(form.get("subjectId")), Number(form.get("score")), String(form.get("comments")), String(form.get("relationship")));
+              await apply(res, "Feedback submitted.");
+              if (res.ok) formEl.reset();
             }}>
               <select name="subjectId" className="field">{people.filter((p) => p.id !== user.personId).map((p) => <option key={p.id} value={p.id}>{fullName(p)}</option>)}</select>
               <select name="relationship" className="field"><option>peer</option><option>manager</option><option>subordinate</option></select>

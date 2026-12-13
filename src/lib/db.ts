@@ -36,14 +36,20 @@ export function isDatabaseConfigured(): boolean {
 export function getPool(): Pool {
   loadEnvLocalIfNeeded();
   if (!globalThis.__aegisPgPool) {
-    const sslEnabled = process.env.PG_SSL === "true";
+    const conn = process.env.DATABASE_URL ?? "";
+    const autoSsl =
+      process.env.PG_SSL === "true" ||
+      (process.env.PG_SSL !== "false" &&
+        (Boolean(process.env.VERCEL) ||
+          /sslmode=(require|verify|prefer)|neon\.tech|supabase\.co|supabase\.com|vercel-storage\.com|railway\.app|render\.com/i.test(conn)));
+    const defaultMax = process.env.VERCEL ? 5 : 10;
     const config = process.env.DATABASE_URL
       ? {
           connectionString: process.env.DATABASE_URL,
-          max: Number(process.env.PG_POOL_MAX ?? 10),
+          max: Number(process.env.PG_POOL_MAX ?? defaultMax),
           idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS ?? 30000),
-          connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS ?? 5000),
-          ssl: sslEnabled ? { rejectUnauthorized: false } : false,
+          connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS ?? 10000),
+          ssl: autoSsl ? { rejectUnauthorized: false } : false,
         }
       : {
           host: process.env.PGHOST ?? "127.0.0.1",
@@ -51,10 +57,10 @@ export function getPool(): Pool {
           database: process.env.PGDATABASE ?? "aegis",
           user: process.env.PGUSER ?? "aegis_app",
           password: process.env.PGPASSWORD ?? "",
-          max: Number(process.env.PG_POOL_MAX ?? 10),
+          max: Number(process.env.PG_POOL_MAX ?? defaultMax),
           idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS ?? 30000),
-          connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS ?? 5000),
-          ssl: sslEnabled ? { rejectUnauthorized: false } : false,
+          connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS ?? 10000),
+          ssl: autoSsl ? { rejectUnauthorized: false } : false,
         };
 
     globalThis.__aegisPgPool = new Pool(config);

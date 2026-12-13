@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Download, MoreHorizontal, UserMinus } from "lucide-react";
+import { MoreHorizontal, UserMinus } from "lucide-react";
 import { Face, Modal, PageHead, StatTiles } from "@/components/workspace/console";
+import { ExportMenu } from "@/components/workspace/export-menu";
 import { ImportPanel } from "@/components/workspace/import-panel";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { deleteEntriesAction, importPeopleAction, separatePersonAction } from "@/lib/actions";
@@ -13,7 +14,7 @@ import { useWorkspace } from "@/components/workspace/state";
 import type { Person, Role } from "@/lib/types";
 
 export function PeopleScreen() {
-  const { data, setData, user, copy } = useWorkspace();
+  const { data, setData, user, copy, tx, orgName } = useWorkspace();
   const people = peopleInScope(data, user);
   const mayImport = can(user.role, "people.import") || can(user.role, "people.edit");
   const mayRemove = can(user.role, "people.remove");
@@ -38,19 +39,16 @@ export function PeopleScreen() {
   const active = people.filter((person) => person.status !== "separated" && matches(person));
   const former = people.filter((person) => person.status === "separated" && matches(person));
 
-  function exportDirectory() {
-    const lines = ["staffId,firstName,lastName,email,title,unit,role,status"];
-    for (const person of people) {
-      const unit = data.units.find((item) => item.id === person.unitId)?.name ?? person.unitId;
-      lines.push([person.staffId, person.firstName, person.lastName, person.email, person.title, unit, person.role, person.status].map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","));
-    }
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "aegis-directory.csv";
-    link.click();
-    URL.revokeObjectURL(url);
+  function directoryDataset() {
+    return {
+      filename: `${orgName}-employees`,
+      sheetName: "Employees",
+      headers: ["Staff ID", "First Name", "Last Name", "Email", "Title", "Department", "Role", "Status"],
+      rows: roster.map((person) => {
+        const unit = data.units.find((item) => item.id === person.unitId)?.name ?? person.unitId;
+        return [person.staffId, person.firstName, person.lastName, person.email, person.title, unit, person.role, person.status];
+      }),
+    };
   }
 
   async function remove(person: Person) {
@@ -95,9 +93,9 @@ export function PeopleScreen() {
         actions={(
           <>
             {former.length > 0 && <button type="button" className={showFormer ? "btn slim" : "btn ghost slim"} onClick={() => setShowFormer((value) => !value)}>{copy("ui.showFormer")}</button>}
-            <button type="button" className="btn ghost" onClick={exportDirectory}><Download size={15} /> Export</button>
-            {mayImport && <button type="button" className="btn ghost" onClick={() => setComposer("import")}>Import</button>}
-            {mayImport && <button type="button" className="btn" onClick={() => setComposer("add")}>+ Add Employee</button>}
+            <ExportMenu getData={directoryDataset} />
+            {mayImport && <button type="button" className="btn ghost" onClick={() => setComposer("import")}>{tx("Import")}</button>}
+            {mayImport && <button type="button" className="btn" onClick={() => setComposer("add")}>{tx("+ Add Employee")}</button>}
           </>
         )}
       />
@@ -140,7 +138,7 @@ export function PeopleScreen() {
       )}
       <section className="panel overflow-auto">
         <table className="data-table">
-          <thead><tr>{mayRemove && <th style={{ width: 36 }} aria-label="Select" />}<th>Photo</th><th>Name</th><th>Employee No.</th><th>Department</th><th>Position</th><th>Status</th><th>Actions</th></tr></thead>
+          <thead><tr>{mayRemove && <th style={{ width: 36 }} aria-label="Select" />}<th>{tx("Photo")}</th><th>{tx("Name")}</th><th>{tx("Employee No.")}</th><th>{tx("Department")}</th><th>{tx("Position")}</th><th>{tx("Status")}</th><th>{tx("Actions")}</th></tr></thead>
           <tbody>
             {slice.map((person) => {
               const unit = data.units.find((item) => item.id === person.unitId);
@@ -184,10 +182,10 @@ export function PeopleScreen() {
           </tbody>
         </table>
         <div className="mt-3 flex items-center justify-between text-sm text-[var(--muted)]">
-          <span>Showing {roster.length === 0 ? 0 : safePage * pageSize + 1} to {Math.min(roster.length, safePage * pageSize + pageSize)} of {roster.length} entries</span>
+          <span>{tx(`Showing ${roster.length === 0 ? 0 : safePage * pageSize + 1} to ${Math.min(roster.length, safePage * pageSize + pageSize)} of ${roster.length} entries`)}</span>
           <span className="flex gap-2">
-            <button type="button" className="btn ghost slim" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>Previous</button>
-            <button type="button" className="btn ghost slim" disabled={safePage >= pages - 1} onClick={() => setPage(safePage + 1)}>Next</button>
+            <button type="button" className="btn ghost slim" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>{tx("Previous")}</button>
+            <button type="button" className="btn ghost slim" disabled={safePage >= pages - 1} onClick={() => setPage(safePage + 1)}>{tx("Next")}</button>
           </span>
         </div>
       </section>
