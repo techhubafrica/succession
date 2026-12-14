@@ -727,6 +727,8 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
         credentials: [],
       });
       const userId = `user-${personId}`;
+      const inviteFullName = `${parsed.data.firstName.trim()} ${parsed.data.lastName.trim()}`;
+      const tenantOrgName = draft.tenant.brand?.brandName || draft.tenant.name;
       draft.users.push({
         id: userId,
         username,
@@ -734,9 +736,9 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
         passwordHash: hashPassword(parsed.data.password),
         role: invite.role,
         personId,
-        displayName: `${parsed.data.firstName.trim()} ${parsed.data.lastName.trim()}`,
+        displayName: inviteFullName,
         failedAttempts: 0,
-        portalCode: portalCodeFor(username),
+        portalCode: portalCodeFor(username, { orgName: tenantOrgName, displayName: inviteFullName }),
       });
       invite.status = "registered";
       invite.registeredUserId = userId;
@@ -1105,7 +1107,7 @@ export async function registerAction(input: {
           personId,
           displayName: personFullName,
           failedAttempts: 0,
-          portalCode: portalCodeFor(normalizedUser),
+          portalCode: portalCodeFor(normalizedUser, { orgName: matchedOrg?.name || draft.tenant.name, displayName: personFullName }),
         };
         draft.users.push(newUser);
         draft.hats.push({ userId: newUser.id, hats: ["employee"] });
@@ -1296,7 +1298,7 @@ export async function registerAction(input: {
         ...(personId ? { personId } : {}),
         displayName: adminLabel,
         failedAttempts: 0,
-        portalCode: portalCodeFor(normalizedUser),
+        portalCode: portalCodeFor(normalizedUser, { orgName, displayName: adminLabel }),
       };
       draft.users = [...platformStaff, newAdmin];
       draft.platformOrgs = draft.platformOrgs ?? [];

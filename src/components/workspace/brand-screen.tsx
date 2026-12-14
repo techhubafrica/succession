@@ -6,7 +6,7 @@ import { saveBrandAction, savePrefsAction, saveTermsAction } from "@/lib/actions
 import { LineTabs, PageHead, Panel, StatTiles, initials } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { contrastRatio, term } from "@/lib/packs";
-import { ROLE_DISPLAY } from "@/lib/portal";
+import { ROLE_DISPLAY, orgPortalCodeFor } from "@/lib/portal";
 import { useWorkspace } from "@/components/workspace/state";
 import type { ColorMode, Density } from "@/lib/types";
 
@@ -319,10 +319,48 @@ export function BrandScreen() {
         </Panel>
       )}
       {tab === "links" && (
-        <Panel title="Personal sign-in links">
-          <p className="text-sm text-[var(--muted)]">
-            Every account has a unique, branded sign-in URL. Opening it welcomes the user as {orgName}&apos;s role holder by name and takes them straight to their dashboard after signing in.
-          </p>
+        <div className="space-y-4">
+          <Panel title="Institution Sign-in URL">
+            <p className="text-sm text-[var(--muted)]">
+              Share your branded institution sign-in link with anyone in {orgName}. It displays {orgName}&apos;s logo and colours.
+            </p>
+            {(() => {
+              const orgPath = `/portal/${orgPortalCodeFor(orgName)}`;
+              return (
+                <div className="approval-card mt-3 flex-wrap">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold">{orgName}</p>
+                    <p className="text-xs text-[var(--muted)]">Institution branded sign-in portal</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="rounded-lg border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] px-2.5 py-1 text-xs text-[var(--primary)]">
+                      {orgPath}
+                    </code>
+                    <button
+                      type="button"
+                      className="btn ghost slim"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(`${window.location.origin}${orgPath}`);
+                        setCopiedId("__org__");
+                        window.setTimeout(() => setCopiedId(""), 1800);
+                      }}
+                    >
+                      {copiedId === "__org__" ? <Check size={13} /> : <Copy size={13} />}
+                      {copiedId === "__org__" ? tx("Copied") : tx("Copy link")}
+                    </button>
+                    <a href={orgPath} target="_blank" rel="noreferrer" className="btn ghost slim">
+                      <ExternalLink size={13} /> {tx("Open")}
+                    </a>
+                  </div>
+                </div>
+              );
+            })()}
+          </Panel>
+
+          <Panel title="Personal sign-in links">
+            <p className="text-sm text-[var(--muted)]">
+              Every account has a unique sign-in URL containing {orgName} and the person&apos;s name. Opening it welcomes the user and takes them straight to their dashboard after signing in.
+            </p>
           <ul className="mt-3 space-y-2 text-sm">
             {orgAccounts.map((account) => {
               const pathUrl = account.portalCode ? `/portal/${account.portalCode}` : "";
@@ -361,6 +399,7 @@ export function BrandScreen() {
             })}
           </ul>
         </Panel>
+        </div>
       )}
     </div>
   );

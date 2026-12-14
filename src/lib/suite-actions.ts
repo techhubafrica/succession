@@ -1019,7 +1019,7 @@ export async function platformCreateStaffAction(input: {
       role: "super_admin",
       displayName,
       failedAttempts: 0,
-      portalCode: portalCodeFor(username),
+      portalCode: portalCodeFor(username, { displayName, isPlatform: true }),
       platformRole: input.platformRole,
       platformPermissions: perms,
       mfaEnabled: false,

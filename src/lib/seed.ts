@@ -54,7 +54,7 @@ export function createSeed(): Snapshot {
     user(people[7], "kofi.asante"),
     user(people[8], "yaw.mensah"),
   ];
-  const accounts = withPortalCodes(users);
+  const accounts = withPortalCodes(users, "Meridian Bank");
   const nana = people.find((person) => person.id === "p-nana")!;
   const ama = people.find((person) => person.id === "p-ama")!;
   const abena = people.find((person) => person.id === "p-abena")!;
@@ -530,7 +530,7 @@ export function createCleanSnapshot(): Snapshot {
       failedAttempts: 0,
       mfaEnabled: false,
     },
-  ]);
+  ], "Aegis Workspace");
 
   return {
     version: 2,

@@ -21,7 +21,7 @@ import {
 } from "../src/lib/suite";
 import { translate } from "../src/lib/i18n";
 import { translatePhrase } from "../src/lib/i18n-phrases";
-import { buildPortalProfile, portalCodeFor } from "../src/lib/portal";
+import { buildPortalProfile, findPortalProfile, orgPortalCodeFor, portalCodeFor } from "../src/lib/portal";
 import { buildCsvString, buildXlsxBytes } from "../src/lib/export";
 import { decodeSession, encodeSession } from "../src/lib/session";
 import { DEMO_PASSWORD, PLATFORM_ADMIN_EMAIL, verifyPassword } from "../src/lib/password";
@@ -202,7 +202,7 @@ test("navigation modules, platform tabs, and common phrases translate across all
   }
 });
 
-test("every user gets a unique portal code and personalized welcome profile", () => {
+test("every user gets a unique portal code with org and person name, and institution URL resolves", () => {
   const snapshot = createSeed();
   const codes = new Set<string>();
   for (const user of snapshot.users) {
@@ -211,6 +211,20 @@ test("every user gets a unique portal code and personalized welcome profile", ()
     assert.equal(codes.has(code), false, `duplicate portal code for ${user.username}`);
     codes.add(code);
   }
+  const selorm = snapshot.users.find((u) => u.username === "admin")!;
+  assert.ok(selorm.portalCode?.includes("meridian-bank"), `expected org slug in ${selorm.portalCode}`);
+  assert.ok(selorm.portalCode?.includes("selorm-adepa"), `expected person name in ${selorm.portalCode}`);
+
+  const orgSlug = orgPortalCodeFor("Meridian Bank");
+  assert.equal(orgSlug, "meridian-bank");
+  const orgPortal = findPortalProfile(snapshot, orgSlug);
+  assert.ok(orgPortal);
+  assert.equal(orgPortal?.isOrgPortal, true);
+  assert.equal(orgPortal?.orgName, "Meridian Bank");
+
+  const resolvedUser = findPortalProfile(snapshot, selorm.portalCode!);
+  assert.equal(resolvedUser?.displayName, "Selorm Adepa");
+
   const auditor = snapshot.users.find((u) => u.role === "auditor")!;
   const profile = buildPortalProfile(snapshot, auditor);
   assert.equal(profile.orgName, "Meridian Bank");

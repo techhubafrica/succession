@@ -436,7 +436,7 @@ function platformUsers(snapshot: Snapshot) {
       platform.username = PLATFORM_ADMIN_EMAIL;
       platform.email = PLATFORM_ADMIN_EMAIL;
       platform.passwordHash = PLATFORM_ADMIN_PASSWORD_HASH;
-      platform.portalCode = portalCodeFor(PLATFORM_ADMIN_EMAIL);
+      platform.portalCode = portalCodeFor(PLATFORM_ADMIN_EMAIL, { displayName: platform.displayName, isPlatform: true });
     }
   }
   // Never treat legacy pre-seeded mfaEnabled=true without a configured TOTP secret as active 2FA.

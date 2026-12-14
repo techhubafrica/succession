@@ -35,9 +35,13 @@ async function persistJson(snapshot: Snapshot) {
 
 function normalizeSnapshot(parsed: Snapshot): { snapshot: Snapshot; dirty: boolean } {
   let dirty = false;
-  if (parsed.users?.some((user) => !user.portalCode)) {
-    parsed.users = withPortalCodes(parsed.users);
-    dirty = true;
+  const orgName = parsed.tenant?.brand?.brandName || parsed.tenant?.name || "";
+  if (Array.isArray(parsed.users)) {
+    const refreshed = withPortalCodes(parsed.users, orgName);
+    if (refreshed.some((u, idx) => u.portalCode !== parsed.users[idx]?.portalCode)) {
+      parsed.users = refreshed;
+      dirty = true;
+    }
   }
   const arrayFields = [
     "units", "people", "users", "leaveTypes", "holidays", "blackouts", "balances",
@@ -83,7 +87,7 @@ function normalizeSnapshot(parsed: Snapshot): { snapshot: Snapshot; dirty: boole
       platform.username = PLATFORM_ADMIN_EMAIL;
       platform.email = PLATFORM_ADMIN_EMAIL;
       platform.passwordHash = PLATFORM_ADMIN_PASSWORD_HASH;
-      platform.portalCode = portalCodeFor(PLATFORM_ADMIN_EMAIL);
+      platform.portalCode = portalCodeFor(PLATFORM_ADMIN_EMAIL, { displayName: platform.displayName, isPlatform: true });
       dirty = true;
     }
   }
@@ -171,8 +175,9 @@ export async function updateStore(mutate: (draft: Snapshot) => void) {
   const run = queue.then(async () => {
     const draft = await ensure();
     mutate(draft);
-    if (draft.users?.some((user) => !user.portalCode)) {
-      draft.users = withPortalCodes(draft.users);
+    const orgName = draft.tenant?.brand?.brandName || draft.tenant?.name || "";
+    if (Array.isArray(draft.users)) {
+      draft.users = withPortalCodes(draft.users, orgName);
     }
     syncOrgRelationships(draft);
     if (isDatabaseConfigured()) {

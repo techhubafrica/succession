@@ -57,6 +57,7 @@ import {
 } from "@/lib/suite-actions";
 import type { DbHealth } from "@/lib/db";
 import { PLATFORM_LABEL, hasPlatformPermission } from "@/lib/suite";
+import { orgPortalCodeFor } from "@/lib/portal";
 import { TODAY } from "@/lib/scope";
 import type { Notice, PlatformAccount, PlatformMember, PlatformUnit, Snapshot, SupportTicket } from "@/lib/types";
 
@@ -1453,6 +1454,7 @@ function OrgPortrait({ org, canWrite, onRun }: { org: PlatformAccount; canWrite:
         <div><dt>Industry</dt><dd>{org.industry}</dd></div>
         <div><dt>Contact</dt><dd>{org.contact.includes("@") ? <>{org.contact.split("@")[0]}@<wbr />{org.contact.split("@").slice(1).join("@")}</> : org.contact}</dd></div>
         <div><dt>Locations</dt><dd>{org.locations.join(", ") || "—"}</dd></div>
+        <div><dt>Portal URL</dt><dd><a href={`/portal/${orgPortalCodeFor(org.name)}`} target="_blank" rel="noreferrer" className="font-mono text-xs text-[var(--primary)] hover:underline">/portal/{orgPortalCodeFor(org.name)}</a></dd></div>
       </dl>
     </>
   );

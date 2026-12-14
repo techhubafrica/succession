@@ -55,12 +55,10 @@ function orgInitials(name: string) {
 }
 
 export function LoginView({
-  initialUsername = "",
   nextPath = "/app",
   closed = false,
   portal,
 }: {
-  initialUsername?: string;
   nextPath?: string;
   closed?: boolean;
   portal?: PortalProfile;
@@ -69,7 +67,7 @@ export function LoginView({
   const copy = useLocale();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  const [username, setUsername] = useState(portal?.username ?? initialUsername);
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [otp, setOtp] = useState("");
   const [needsOtp, setNeedsOtp] = useState(false);
@@ -160,24 +158,30 @@ export function LoginView({
               </Link>
             )}
             <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-white/90">
-              <Lock size={11} /> {portal ? "Personal" : "Secure"}
+              <Lock size={11} /> {portal ? (portal.isOrgPortal ? "Institution" : "Personal") : "Secure"}
             </span>
           </div>
 
           <div className="relative z-10 my-auto py-8">
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#F4A657]">
               {portal
-                ? `${portal.orgName} · ${portal.roleLabel}`
+                ? portal.isOrgPortal
+                  ? portal.orgName
+                  : `${portal.orgName} · ${portal.roleLabel}`
                 : "Organisation Workspace"}
             </p>
             <h2 className="display mt-3 text-4xl leading-[1.02] text-white sm:text-[2.65rem]">
               {portal
-                ? `Welcome back, ${portal.displayName}.`
+                ? portal.isOrgPortal
+                  ? `Welcome to ${portal.orgName}.`
+                  : `Welcome back, ${portal.displayName}.`
                 : "Lead every team with clarity."}
             </h2>
             <p className="mt-3.5 max-w-sm text-sm leading-relaxed text-white/80">
               {portal
-                ? `This private sign-in link belongs exclusively to ${portal.displayName} at ${portal.orgName}. Authenticate to open your ${portal.roleLabel.toLowerCase()} workspace.`
+                ? portal.isOrgPortal
+                  ? `Dedicated workspace sign-in portal for ${portal.orgName}. Authenticate with your credentials to open your dashboard.`
+                  : `This private sign-in link belongs exclusively to ${portal.displayName} at ${portal.orgName}. Authenticate to open your ${portal.roleLabel.toLowerCase()} workspace.`
                 : "Sign in to your institution workspace to manage employees, succession pipelines, performance reviews, and leave workflows."}
             </p>
 
@@ -227,7 +231,7 @@ export function LoginView({
                     </>
                   ) : portal ? (
                     <>
-                      <ShieldCheck size={12} /> Verified Personal Portal
+                      <ShieldCheck size={12} /> {portal.isOrgPortal ? "Institution Portal" : "Verified Personal Portal"}
                     </>
                   ) : (
                     <>
@@ -249,7 +253,7 @@ export function LoginView({
               </div>
             </div>
 
-            {portal && (
+            {portal && !portal.isOrgPortal && (
               <div className="mb-5 flex items-center gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_8%,var(--surface))] px-4 py-3">
                 {portal.avatarDataUrl ? (
                   /* eslint-disable-next-line @next/next/no-img-element */
@@ -280,20 +284,22 @@ export function LoginView({
               {needsOtp
                 ? "Authenticator verification"
                 : portal
-                  ? `Welcome back, ${portal.displayName.split(" ")[0]}`
+                  ? portal.isOrgPortal
+                    ? portal.orgName
+                    : `Welcome back, ${portal.displayName.split(" ")[0]}`
                   : copy.t("auth.loginTitle")}
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
               {needsOtp
-                ? "Two-factor verification is enabled on this account. Enter the 6-digit code from your authenticator app or a recovery code."
+                ? "Enter your verification code."
                 : portal
-                  ? `Enter your password to open your ${portal.orgName} ${portal.roleLabel.toLowerCase()} dashboard.`
-                  : initialUsername
-                    ? `Sign in to continue as ${initialUsername}.`
-                    : "Enter your workspace username or work email and password to sign in."}
+                  ? portal.isOrgPortal
+                    ? `Sign in to your ${portal.orgName} workspace.`
+                    : `Sign in to open your ${portal.orgName} ${portal.roleLabel.toLowerCase()} dashboard.`
+                  : "Sign in to your workspace."}
             </p>
 
-            <form onSubmit={onSubmit} className="mt-6 space-y-4">
+            <form onSubmit={onSubmit} autoComplete="off" className="mt-6 space-y-4">
               <AnimatePresence mode="wait" initial={false}>
                 {!needsOtp ? (
                   <motion.div
@@ -314,16 +320,14 @@ export function LoginView({
                           id="username"
                           name="username"
                           className="field leading-icon-input"
-                          autoComplete="username"
-                          autoFocus={!portal}
+                          autoComplete="off"
+                          autoFocus
                           required
-                          readOnly={Boolean(portal)}
                           value={username}
                           onChange={(event) => {
                             setUsername(event.target.value);
                             setError("");
                           }}
-                          placeholder="username or email@company.com"
                         />
                       </span>
                     </label>
@@ -332,7 +336,7 @@ export function LoginView({
                       id="password"
                       name="password"
                       label={copy.t("auth.password")}
-                      autoComplete="current-password"
+                      autoComplete="off"
                       required
                       value={password}
                       onChange={(value) => {
@@ -383,7 +387,7 @@ export function LoginView({
                         name="otp"
                         className="field font-mono text-base tracking-[0.28em]"
                         inputMode="numeric"
-                        autoComplete="one-time-code"
+                        autoComplete="off"
                         autoFocus
                         maxLength={8}
                         required
@@ -392,11 +396,7 @@ export function LoginView({
                           setOtp(event.target.value);
                           setError("");
                         }}
-                        placeholder="000 000"
                       />
-                      <span className="text-xs font-normal text-[var(--muted)]">
-                        Accepts your live 6-digit TOTP authenticator code or a one-time recovery code.
-                      </span>
                     </label>
                   </motion.div>
                 )}

@@ -47,13 +47,11 @@ const CONTROL_PLANE_PILLARS = [
 
 export function PlatformLoginView({
   nextPath = "/app/platform",
-  initialUsername = "",
   welcomeName,
   welcomeRole,
   portalCode,
 }: {
   nextPath?: string;
-  initialUsername?: string;
   welcomeName?: string;
   welcomeRole?: string;
   portalCode?: string;
@@ -62,7 +60,7 @@ export function PlatformLoginView({
   const { mode, toggle } = useColorMode();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  const [username, setUsername] = useState(initialUsername);
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [otp, setOtp] = useState("");
   const [needsOtp, setNeedsOtp] = useState(false);
@@ -227,11 +225,11 @@ export function PlatformLoginView({
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
               {needsOtp
-                ? "Two-factor verification is enabled on this administrator account. Enter the 6-digit code from your authenticator app or a recovery code."
-                : "Enter your platform administrator or monitor credentials to open the Aegis control plane."}
+                ? "Enter your verification code."
+                : "Sign in to open the Aegis control plane."}
             </p>
 
-            <form onSubmit={onSubmit} className="mt-6 space-y-4">
+            <form onSubmit={onSubmit} autoComplete="off" className="mt-6 space-y-4">
               <AnimatePresence mode="wait" initial={false}>
                 {!needsOtp ? (
                   <motion.div
@@ -253,16 +251,14 @@ export function PlatformLoginView({
                           name="username"
                           type="email"
                           className="field leading-icon-input"
-                          autoComplete="email"
-                          autoFocus={!portalCode}
+                          autoComplete="off"
+                          autoFocus
                           required
-                          readOnly={Boolean(portalCode)}
                           value={username}
                           onChange={(event) => {
                             setUsername(event.target.value);
                             setError("");
                           }}
-                          placeholder="events@techhubafrica.org"
                         />
                       </span>
                     </label>
@@ -271,7 +267,7 @@ export function PlatformLoginView({
                       id="platform-password"
                       name="password"
                       label="Password"
-                      autoComplete="current-password"
+                      autoComplete="off"
                       required
                       value={password}
                       onChange={(value) => {
@@ -322,7 +318,7 @@ export function PlatformLoginView({
                         name="otp"
                         className="field font-mono text-base tracking-[0.28em]"
                         inputMode="numeric"
-                        autoComplete="one-time-code"
+                        autoComplete="off"
                         autoFocus
                         maxLength={8}
                         required
@@ -331,11 +327,7 @@ export function PlatformLoginView({
                           setOtp(event.target.value);
                           setError("");
                         }}
-                        placeholder="000 000"
                       />
-                      <span className="text-xs font-normal text-[var(--muted)]">
-                        Accepts your live 6-digit TOTP authenticator code or a one-time recovery code.
-                      </span>
                     </label>
                   </motion.div>
                 )}
