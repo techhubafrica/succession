@@ -37,7 +37,10 @@ export function LanguageSwitch({
     host.current = (root.current?.closest(".studio, [data-mode]") as HTMLElement | null) ?? document.body;
     const rect = root.current?.getBoundingClientRect();
     if (!rect) return;
-    setBox({ top: rect.bottom + 8, right: Math.max(8, window.innerWidth - rect.right) });
+    const menuWidth = 208;
+    const maxRight = Math.max(12, window.innerWidth - menuWidth - 12);
+    const right = Math.max(12, Math.min(window.innerWidth - rect.right, maxRight));
+    setBox({ top: Math.min(rect.bottom + 8, window.innerHeight - 180), right });
   }
 
   useEffect(() => {
@@ -85,7 +88,7 @@ export function LanguageSwitch({
         <ul
           ref={menu}
           data-lang-menu="true"
-          className="lang-menu lang-menu-fixed"
+          className="lang-menu lang-menu-fixed max-h-[65dvh] overflow-y-auto"
           role="listbox"
           aria-label={label}
           style={{ top: box.top, right: box.right, zIndex: 9999 }}

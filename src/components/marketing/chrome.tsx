@@ -180,7 +180,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
                 {mode === "dark" ? <Sun size={16} /> : <Moon size={16} />}
               </button>
               <Link href="/login" className="btn ghost slim hidden sm:inline-flex">{copy.t("nav.login")}</Link>
-              <Link href="/register" className="btn slim hidden md:inline-flex">
+              <Link href="/register" className="btn slim hidden lg:inline-flex">
                 {copy.t("nav.trial")} <ArrowRight size={14} />
               </Link>
               <button type="button" className="icon-btn grid lg:hidden" aria-label="Menu" onClick={() => setOpen((value) => !value)}>
@@ -231,20 +231,20 @@ export function PublicShell({ children }: { children: ReactNode }) {
           <AnimatePresence>
             {open && (
               <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="mega lg:hidden">
-                <div className="glass flex flex-col gap-1.5 p-4">
+                <div className="glass flex max-h-[78dvh] flex-col gap-1 overflow-y-auto p-3.5">
                   {[...product, ...resources].map((item) => (
-                    <Link key={item.href} href={item.href} className="nav-item" onClick={() => setOpen(false)}>
+                    <Link key={item.href} href={item.href} className="nav-item !py-2.5" onClick={() => setOpen(false)}>
                       <strong>{item.title}</strong>
                       <span>{item.body}</span>
                     </Link>
                   ))}
-                  <button type="button" className="nav-item text-left" onClick={() => { setOpen(false); setMenu("industries"); }}>
+                  <button type="button" className="nav-item !py-2.5 text-left" onClick={() => { setOpen(false); setMenu("industries"); }}>
                     <strong>{copy.t("nav.industries")}</strong>
                     <span>Explore all sector packs</span>
                   </button>
                   <div className="mt-2 grid grid-cols-2 gap-2 border-t border-[var(--line)] pt-3">
-                    <Link href="/login" className="btn ghost slim" onClick={() => setOpen(false)}>{copy.t("nav.login")}</Link>
-                    <Link href="/register" className="btn slim" onClick={() => setOpen(false)}>{copy.t("nav.trial")}</Link>
+                    <Link href="/login" className="btn ghost slim w-full justify-center" onClick={() => setOpen(false)}>{copy.t("nav.login")}</Link>
+                    <Link href="/register" className="btn slim w-full justify-center" onClick={() => setOpen(false)}>{copy.t("nav.trial")}</Link>
                   </div>
                 </div>
               </motion.div>

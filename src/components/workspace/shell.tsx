@@ -490,10 +490,22 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </aside>
       <div className="min-w-0">
-        <header className="workspace-bar flex items-center gap-2 px-3 py-3 md:gap-3 md:px-5">
+        <header className="workspace-bar flex items-center gap-2 px-3 py-2.5 md:gap-3 md:px-5 md:py-3">
           <motion.div className="nav-progress" style={{ scaleX }} />
           <button type="button" className="icon-btn grid md:hidden" aria-label="Open menu" onClick={() => setMenu(true)}><Menu size={16} /></button>
-          <button type="button" className="icon-btn mobile-only" aria-label={copy("ui.search")} onClick={() => setOpen(true)}><Search size={16} /></button>
+          <Link href={homeHref} className="flex min-w-0 items-center gap-2 md:hidden">
+            {user.role === "super_admin" ? (
+              <ShieldMark className="h-7 w-7 shrink-0" />
+            ) : orgLogo ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img src={orgLogo} alt={orgName} className="h-7 w-7 shrink-0 rounded-lg object-cover" />
+            ) : (
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[0.65rem] font-bold text-white" style={{ background: "var(--primary)" }}>{initials(orgName)}</span>
+            )}
+            <span className="truncate text-sm font-bold tracking-tight text-[var(--ink)]">
+              {user.role === "super_admin" ? "Aegis Admin" : orgName}
+            </span>
+          </Link>
           {user.role !== "super_admin" && (
             <Link href="/app" className="hidden items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold lg:inline-flex">
               {orgLogo ? (
@@ -510,12 +522,15 @@ export function Shell({ children }: { children: ReactNode }) {
             <span className="truncate">{user.role === "super_admin" ? tx("Search organisations, features...") : tx("Search...")}</span>
             <kbd>Ctrl + K</kbd>
           </button>
-          <div className="bar-tools ml-auto flex items-center gap-1">
-            <LanguageSwitch
-              locale={locale}
-              label={copy("lang.label")}
-              onChange={(next) => void setLocale(next)}
-            />
+          <div className="bar-tools ml-auto flex shrink-0 items-center gap-1.5">
+            <button type="button" className="icon-btn mobile-only" aria-label={copy("ui.search")} onClick={() => setOpen(true)}><Search size={15} /></button>
+            <div className="hidden sm:block">
+              <LanguageSwitch
+                locale={locale}
+                label={copy("lang.label")}
+                onChange={(next) => void setLocale(next)}
+              />
+            </div>
             <div className="relative" ref={notesRef}>
               <button
                 type="button"
@@ -588,14 +603,14 @@ export function Shell({ children }: { children: ReactNode }) {
               )}
             </div>
             {user.role !== "super_admin" && (
-              <Link href="/app/messages" className="icon-btn relative grid" aria-label={copy("app.messages")}>
+              <Link href="/app/messages" className="icon-btn relative hidden sm:grid" aria-label={copy("app.messages")}>
                 <Mail size={16} />
                 {unreadMail > 0 && <span className="badge absolute -right-1 -top-1">{unreadMail}</span>}
               </Link>
             )}
             <button
               type="button"
-              className="btn ghost slim relative !rounded-full !px-2.5 sm:!px-3"
+              className="btn ghost slim relative h-[2.15rem] w-[2.15rem] !rounded-full !p-0 sm:h-auto sm:w-auto sm:!px-3 sm:!py-1.5"
               onClick={() => setAssist((value) => !value)}
               aria-expanded={assist}
               aria-label={copy("ui.assistant")}
@@ -607,7 +622,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </button>
             <button
               type="button"
-              className="icon-btn grid"
+              className="icon-btn hidden sm:grid"
               aria-label={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"}
               title={mode === "dark" ? tx("Light") : tx("Dark")}
               onClick={async () => {
@@ -676,6 +691,17 @@ export function Shell({ children }: { children: ReactNode }) {
                       label={copy("lang.label")}
                       onChange={(next) => void setLocale(next)}
                     />
+                    <button
+                      type="button"
+                      className="btn ghost slim"
+                      onClick={async () => {
+                        const result = await savePrefsAction({ mode: mode === "dark" ? "light" : "dark" });
+                        if (result.snapshot) setData(result.snapshot);
+                      }}
+                    >
+                      {mode === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+                      {mode === "dark" ? tx("Light") : tx("Dark")}
+                    </button>
                     <Link href={user.role === "super_admin" ? "/app/platform/configuration" : "/app/settings"} className="btn ghost slim" onClick={() => setAccountOpen(false)}><Settings size={14} /> {tx("Settings")}</Link>
                   </div>
                   <button className="btn ghost slim mt-2 w-full" onClick={async () => { const res = await logoutAction(); router.push(res?.redirectTo || (user.role === "super_admin" ? "/admin" : "/login")); router.refresh(); }}><LogOut size={14} /> {copy("app.signout")}</button>
