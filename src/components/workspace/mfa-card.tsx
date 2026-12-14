@@ -25,6 +25,7 @@ type SetupPayload = {
   secret: string;
   formattedSecret: string;
   otpauthUri: string;
+  qrDataUrl: string;
   issuer: string;
   accountName: string;
 };
@@ -32,7 +33,7 @@ type SetupPayload = {
 export function AuthenticatorCard({ id = "authenticator" }: { id?: string }) {
   const { data, setData, user } = useWorkspace();
   const account = data.users.find((row) => row.id === user.id);
-  const enabled = Boolean(account?.mfaEnabled);
+  const enabled = Boolean(account?.mfaEnabled && account?.mfaSecret);
   const remainingCodes = account?.mfaBackupCodes?.length ?? 0;
   const isPlatform = user.role === "super_admin";
 
@@ -63,6 +64,7 @@ export function AuthenticatorCard({ id = "authenticator" }: { id?: string }) {
       secret: result.secret,
       formattedSecret: result.formattedSecret,
       otpauthUri: result.otpauthUri,
+      qrDataUrl: result.qrDataUrl,
       issuer: result.issuer,
       accountName: result.accountName,
     });
@@ -254,38 +256,56 @@ export function AuthenticatorCard({ id = "authenticator" }: { id?: string }) {
 
       {setup && !enabled && (
         <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4 space-y-4">
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-5 lg:grid-cols-[1.15fr_0.85fr]">
             <div className="space-y-3">
               <p className="text-xs font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
-                Step 1 · Link Authenticator App
+                Step 1 · Scan QR Code with Authenticator App
               </p>
               <p className="text-sm text-[var(--muted)]">
-                Add this key to Google Authenticator, Microsoft Authenticator, Authy, or 1Password as a time-based (TOTP) 6-digit account.
+                Open Google Authenticator, Microsoft Authenticator, Authy, or 1Password and scan this QR code—or enter the setup key manually.
               </p>
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
-                  <span>Issuer: <strong className="text-[var(--ink)]">{setup.issuer}</strong></span>
-                  <span className="truncate">{setup.accountName}</span>
+              <div className="flex flex-col items-start gap-4 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 sm:flex-row sm:items-center">
+                <div className="shrink-0 rounded-2xl border border-black/10 bg-white p-2.5 shadow-sm">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={setup.qrDataUrl}
+                    alt={`Authenticator QR code for ${setup.accountName}`}
+                    width={168}
+                    height={168}
+                    className="block h-42 w-42"
+                    style={{ imageRendering: "pixelated" }}
+                  />
                 </div>
-                <code className="block break-all rounded-lg bg-[color-mix(in_oklab,var(--primary)_7%,var(--bg))] px-3 py-2.5 font-mono text-sm font-bold tracking-[0.12em] text-[var(--ink)]">
-                  {setup.formattedSecret}
-                </code>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <button
-                    type="button"
-                    className="btn ghost slim"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(setup.secret);
-                      setCopiedSecret(true);
-                      window.setTimeout(() => setCopiedSecret(false), 1800);
-                    }}
-                  >
-                    {copiedSecret ? <Check size={13} /> : <Copy size={13} />}
-                    {copiedSecret ? "Key copied" : "Copy setup key"}
-                  </button>
-                  <a href={setup.otpauthUri} className="btn ghost slim">
-                    <ExternalLink size={13} /> Open authenticator app
-                  </a>
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  <div className="text-xs text-[var(--muted)]">
+                    <p>Issuer: <strong className="text-[var(--ink)]">{setup.issuer}</strong></p>
+                    <p className="mt-0.5 truncate">Account: <strong className="text-[var(--ink)]">{setup.accountName}</strong></p>
+                  </div>
+                  <div>
+                    <p className="mb-1 text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
+                      Manual setup key
+                    </p>
+                    <code className="block break-all rounded-lg bg-[color-mix(in_oklab,var(--primary)_7%,var(--bg))] px-3 py-2 font-mono text-xs font-bold tracking-[0.12em] text-[var(--ink)]">
+                      {setup.formattedSecret}
+                    </code>
+                  </div>
+                  <div className="flex flex-wrap gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      className="btn ghost slim"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(setup.secret);
+                        setCopiedSecret(true);
+                        window.setTimeout(() => setCopiedSecret(false), 1800);
+                      }}
+                    >
+                      {copiedSecret ? <Check size={13} /> : <Copy size={13} />}
+                      {copiedSecret ? "Key copied" : "Copy key"}
+                    </button>
+                    <a href={setup.otpauthUri} className="btn ghost slim">
+                      <ExternalLink size={13} /> Open app
+                    </a>
+                  </div>
                 </div>
               </div>
             </div>

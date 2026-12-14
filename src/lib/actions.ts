@@ -21,6 +21,7 @@ import type { CompetencyLevel, DevelopmentPlan } from "./types";
 import { portalCodeFor } from "./portal";
 import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
 import { redactForPlatform } from "./suite";
+import { qrToSvgDataUrl } from "./qr";
 import {
   buildOtpAuthUri,
   formatTotpSecret,
@@ -118,11 +119,12 @@ export async function loginAction(formData: FormData) {
   }
   const otp = normalizeOtpInput(String(formData.get("otp") ?? ""));
   let usedBackupCode: string | undefined;
-  if (user.mfaEnabled) {
+  const mfaActive = Boolean(user.mfaEnabled && user.mfaSecret);
+  if (mfaActive) {
     if (!otp) {
       return { ok: false, mfa: true, mfaPrompt: true };
     }
-    const validTotp = user.mfaSecret ? verifyTotpCode(user.mfaSecret, otp) : otp === "246810";
+    const validTotp = verifyTotpCode(user.mfaSecret!, otp);
     const backupMatch = !validTotp ? (user.mfaBackupCodes ?? []).find((code) => code === otp) : undefined;
     if (!validTotp && !backupMatch) {
       await updateStore((draft) => {
@@ -1467,11 +1469,13 @@ export async function beginMfaSetupAction() {
       accountName: account.email || account.username,
       issuer,
     });
+    const qrDataUrl = qrToSvgDataUrl(otpauthUri);
     return {
       ok: true as const,
       secret,
       formattedSecret: formatTotpSecret(secret),
       otpauthUri,
+      qrDataUrl,
       issuer,
       accountName: account.email || account.username,
     };

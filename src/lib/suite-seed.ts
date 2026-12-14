@@ -432,12 +432,17 @@ function platformUsers(snapshot: Snapshot) {
   );
   if (platform) {
     platform.platformRole = platform.platformRole ?? "super_admin";
-    platform.mfaEnabled = platform.mfaEnabled ?? false;
     if (platform.username === "platform" || platform.email === "platform@aegis.local") {
       platform.username = PLATFORM_ADMIN_EMAIL;
       platform.email = PLATFORM_ADMIN_EMAIL;
       platform.passwordHash = PLATFORM_ADMIN_PASSWORD_HASH;
       platform.portalCode = portalCodeFor(PLATFORM_ADMIN_EMAIL);
+    }
+  }
+  // Never treat legacy pre-seeded mfaEnabled=true without a configured TOTP secret as active 2FA.
+  for (const user of snapshot.users) {
+    if (user.mfaEnabled && !user.mfaSecret) {
+      user.mfaEnabled = false;
     }
   }
   const extras = [

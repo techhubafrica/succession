@@ -17,6 +17,8 @@ import { decodeSession, encodeSession } from "../src/lib/session";
 import { DEMO_PASSWORD, PLATFORM_ADMIN_EMAIL, verifyPassword } from "../src/lib/password";
 import { syncOrgRelationships } from "../src/lib/org-sync";
 import { buildOtpAuthUri, generateBackupCodes, generateTotpCode, generateTotpSecret, verifyTotpCode } from "../src/lib/totp";
+import { generateQrMatrix, gfMul, qrToSvgDataUrl } from "../src/lib/qr";
+import { attachSuite } from "../src/lib/suite-seed";
 
 test("weekends and holidays drop out of annual leave", () => {
   const days = businessDays("2026-12-24", "2026-12-28", ["2026-12-25", "2026-12-26"], true);
@@ -281,4 +283,164 @@ test("authenticator verification is opt-in by default and TOTP codes verify clea
   const backupCodes = generateBackupCodes(6);
   assert.equal(backupCodes.length, 6);
   for (const item of backupCodes) assert.match(item, /^\d{6}$/);
+
+  // Legacy pre-seeded mfaEnabled=true without a configured secret must normalize back to false
+  platform.mfaEnabled = true;
+  platform.mfaSecret = undefined;
+  const changed = attachSuite(snapshot);
+  assert.equal(changed, true);
+  assert.equal(platform.mfaEnabled, false);
+});
+
+test("QR code generator produces ISO/IEC 18004 scannable matrices with valid RS ECC and payload", () => {
+  const secret = generateTotpSecret();
+  const uri = buildOtpAuthUri({ secret, accountName: PLATFORM_ADMIN_EMAIL, issuer: "Aegis Platform" });
+  const qr = generateQrMatrix(uri);
+  const { version, size, mask, modules } = qr;
+  assert.equal(size, version * 4 + 17);
+
+  // Verify dark module and timing patterns
+  assert.equal(modules[size - 8][8], 1);
+  for (let i = 8; i < size - 8; i++) {
+    assert.equal(modules[6][i], i % 2 === 0 ? 1 : 0);
+    assert.equal(modules[i][6], i % 2 === 0 ? 1 : 0);
+  }
+
+  // Verify both format information copies match and decode back to ECC-M (00) + mask
+  const topLeftCoords: [number, number][] = [
+    [8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8],
+    [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8],
+  ];
+  let fmt1 = 0;
+  for (const [r, c] of topLeftCoords) fmt1 = (fmt1 << 1) | modules[r][c];
+  let fmt2 = 0;
+  for (let i = 0; i < 7; i++) fmt2 = (fmt2 << 1) | modules[size - 1 - i][8];
+  for (let i = 0; i < 8; i++) fmt2 = (fmt2 << 1) | modules[8][size - 8 + i];
+  assert.equal(fmt1, fmt2);
+  const unmaskedFmt = fmt1 ^ 0x5412;
+  assert.equal((unmaskedFmt >>> 13) & 0b11, 0b00); // ECC Level M
+  assert.equal((unmaskedFmt >>> 10) & 0b111, mask);
+
+  // Build function-module mask and read back data+ECC bits in zigzag order
+  const alignmentsByVersion: Record<number, number[]> = {
+    1: [], 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34],
+    7: [6, 22, 38], 8: [6, 24, 42], 9: [6, 26, 46], 10: [6, 28, 50],
+  };
+  const isFn = Array.from({ length: size }, () => new Uint8Array(size));
+  const markRect = (r0: number, c0: number, r1: number, c1: number) => {
+    for (let r = Math.max(0, r0); r <= Math.min(size - 1, r1); r++) {
+      for (let c = Math.max(0, c0); c <= Math.min(size - 1, c1); c++) isFn[r][c] = 1;
+    }
+  };
+  markRect(0, 0, 8, 8);
+  markRect(0, size - 8, 8, size - 1);
+  markRect(size - 8, 0, size - 1, 8);
+  for (let i = 0; i < size; i++) { isFn[6][i] = 1; isFn[i][6] = 1; }
+  const alignList = alignmentsByVersion[version] ?? [];
+  const firstAlign = alignList[0];
+  const lastAlign = alignList[alignList.length - 1];
+  for (const r of alignList) {
+    for (const c of alignList) {
+      if (
+        (r === firstAlign && c === firstAlign) ||
+        (r === firstAlign && c === lastAlign) ||
+        (r === lastAlign && c === firstAlign)
+      ) {
+        continue;
+      }
+      markRect(r - 2, c - 2, r + 2, c + 2);
+    }
+  }
+  if (version >= 7) {
+    markRect(0, size - 11, 5, size - 9);
+    markRect(size - 11, 0, size - 9, 5);
+  }
+  const maskFn = (r: number, c: number) => {
+    switch (mask) {
+      case 0: return (r + c) % 2 === 0;
+      case 1: return r % 2 === 0;
+      case 2: return c % 3 === 0;
+      case 3: return (r + c) % 3 === 0;
+      case 4: return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
+      case 5: return ((r * c) % 2) + ((r * c) % 3) === 0;
+      case 6: return (((r * c) % 2) + ((r * c) % 3)) % 2 === 0;
+      case 7: return (((r + c) % 2) + ((r * c) % 3)) % 2 === 0;
+      default: return false;
+    }
+  };
+  const bits: number[] = [];
+  let upward = true;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let step = 0; step < size; step++) {
+      const r = upward ? size - 1 - step : step;
+      for (let dx = 0; dx < 2; dx++) {
+        const c = right - dx;
+        if (isFn[r][c]) continue;
+        const raw = modules[r][c] ^ (maskFn(r, c) ? 1 : 0);
+        bits.push(raw);
+      }
+    }
+    upward = !upward;
+  }
+
+  // Decode codewords for Version 6 or 7 ECC-M (4 equal blocks) and verify RS syndrome == 0
+  const totalBytes = Math.floor(bits.length / 8);
+  const codewords = new Uint8Array(totalBytes);
+  for (let i = 0; i < totalBytes; i++) {
+    let val = 0;
+    for (let b = 0; b < 8; b++) val = (val << 1) | bits[i * 8 + b];
+    codewords[i] = val;
+  }
+  const blockSpecByVer: Record<number, { blocks: number; dataLen: number; eccLen: number }> = {
+    5: { blocks: 2, dataLen: 43, eccLen: 24 },
+    6: { blocks: 4, dataLen: 27, eccLen: 16 },
+    7: { blocks: 4, dataLen: 31, eccLen: 18 },
+  };
+  const spec = blockSpecByVer[version];
+  assert.ok(spec, `unexpected QR version ${version} for TOTP URI`);
+  assert.equal(totalBytes, spec.blocks * (spec.dataLen + spec.eccLen));
+
+  // De-interleave and verify RS syndromes are all 0
+  const gfExp = new Uint8Array(256);
+  let x = 1;
+  for (let i = 0; i < 255; i++) { gfExp[i] = x; x <<= 1; if (x & 0x100) x ^= 0x11d; }
+  const dataOut: number[] = [];
+  for (let b = 0; b < spec.blocks; b++) {
+    const block: number[] = [];
+    for (let i = 0; i < spec.dataLen; i++) {
+      const cw = codewords[i * spec.blocks + b];
+      block.push(cw);
+      dataOut.push(cw);
+    }
+    const eccStart = spec.blocks * spec.dataLen;
+    for (let i = 0; i < spec.eccLen; i++) block.push(codewords[eccStart + i * spec.blocks + b]);
+    for (let root = 0; root < spec.eccLen; root++) {
+      const alpha = gfExp[root];
+      let syndrome = 0;
+      for (const coeff of block) syndrome = gfMul(syndrome, alpha) ^ coeff;
+      assert.equal(syndrome, 0, `RS syndrome failed for block ${b} root ${root}`);
+    }
+  }
+
+  // Decode Byte-mode payload and verify exact URI round-trip
+  const dataBits: number[] = [];
+  for (const byte of dataOut) {
+    for (let i = 7; i >= 0; i--) dataBits.push((byte >>> i) & 1);
+  }
+  const readBits = (pos: number, len: number) => {
+    let v = 0;
+    for (let i = 0; i < len; i++) v = (v << 1) | dataBits[pos + i];
+    return v;
+  };
+  assert.equal(readBits(0, 4), 0b0100); // Byte mode
+  const payloadLen = readBits(4, 8);
+  const payloadBytes = new Uint8Array(payloadLen);
+  for (let i = 0; i < payloadLen; i++) payloadBytes[i] = readBits(12 + i * 8, 8);
+  assert.equal(new TextDecoder().decode(payloadBytes), uri);
+
+  const svgDataUrl = qrToSvgDataUrl(uri);
+  assert.ok(svgDataUrl.startsWith("data:image/svg+xml;base64,"));
+  const svg = Buffer.from(svgDataUrl.split(",")[1], "base64").toString("utf8");
+  assert.ok(svg.includes("<svg ") && svg.includes("<path d=\"M"));
 });

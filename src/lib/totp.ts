@@ -60,9 +60,6 @@ export function buildOtpAuthUri({
   const params = new URLSearchParams({
     secret: secret.toUpperCase().replace(/[^A-Z2-7]/g, ""),
     issuer,
-    algorithm: "SHA1",
-    digits: "6",
-    period: "30",
   });
   return `otpauth://totp/${label}?${params.toString()}`;
 }
