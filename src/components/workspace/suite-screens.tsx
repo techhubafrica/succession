@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { Building2, Camera, CheckCircle2, ShieldCheck, Trash2, Users } from "lucide-react";
 import { deleteEntriesAction, deleteEntryAction } from "@/lib/actions";
 import {
   addCompetencyAction,
@@ -33,6 +33,7 @@ import { successionHealth } from "@/lib/succession-engine";
 import { motion } from "framer-motion";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { Bars, Donut, Face, HBars, HqArt, LineTabs, Modal, PageHead, Panel, ProgressBar, SparkRing, StatTiles, initials } from "@/components/workspace/console";
+import { useProfile } from "@/components/workspace/person-sheet";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
 import type { OrgHat, OrgSettings, Snapshot } from "@/lib/types";
@@ -78,6 +79,7 @@ function Hero({ kicker, title, body }: { kicker: string; title: string; body: st
 
 export function OrganisationScreen() {
   const { data, user, orgName, orgLogo, orgCover } = useWorkspace();
+  const openProfile = useProfile();
   const { error, savedMsg, run } = useSave();
   const settings: OrgSettings = data.tenant.settings ?? {
     type: "Organisation",
@@ -107,14 +109,21 @@ export function OrganisationScreen() {
   }
   const staff = data.people.filter((person) => person.status !== "separated");
   const established = staff.map((person) => person.hiredOn).sort()[0]?.slice(0, 4) ?? "—";
-  const contacts = data.users.filter((account) => !account.platformRole).map((account) => ({ account, hats: hatsFor(data, account.id) })).filter((row) => row.hats.some((hat) => ["org_admin", "hr_director", "hr_manager", "hr_officer", "executive"].includes(hat))).slice(0, 4);
+  const contacts = data.users
+    .filter((account) => !account.platformRole)
+    .map((account) => ({ account, hats: hatsFor(data, account.id) }))
+    .filter((row) => row.hats.some((hat) => ["org_admin", "hr_director", "hr_manager", "hr_officer", "executive"].includes(hat)))
+    .slice(0, 4);
+
   return (
     <div className="console-page">
       <PageHead
+        plain
         title="Organisation Profile"
         actions={edit ? <button type="button" className="btn" onClick={() => setTab("settings")}>Edit Profile</button> : undefined}
       />
       <LineTabs
+        variant="underline"
         value={tab}
         onChange={setTab}
         tabs={[
@@ -126,68 +135,127 @@ export function OrganisationScreen() {
       />
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       {tab === "profile" && (
-        <div className="org-profile">
-          <Panel className="org-hero">
-            {orgCover ? (
-              /* eslint-disable-next-line @next/next/no-img-element */
-              <img className="org-cover" src={orgCover} alt={`${orgName} headquarters`} />
-            ) : (
-              <HqArt label={`${orgName} headquarters`} />
-            )}
-            <div className="profile-identity">
-              {orgLogo ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img className="org-logo" src={orgLogo} alt={orgName} />
-              ) : (
-                <span className="org-logo grid place-items-center text-lg font-bold text-white" style={{ background: "var(--primary)" }}>
-                  {initials(orgName)}
-                </span>
-              )}
-              <h2 className="text-2xl font-bold">{orgName}</h2>
-              <p className="text-sm text-[var(--muted)]">{settings.industry}</p>
-            </div>
-            {edit && (
-              <div className="media-actions">
-                <label className="btn ghost slim">Replace logo<input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void onMedia(event.target.files?.[0], "logo")} /></label>
-                <label className="btn ghost slim">Replace cover<input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void onMedia(event.target.files?.[0], "cover")} /></label>
+        <div className="aegis-org-profile">
+          <motion.section
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+            className="org-profile-card"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="org-badge-circle">
+                {orgLogo ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img src={orgLogo} alt={orgName} className="h-full w-full object-cover" />
+                ) : (
+                  <Users size={22} />
+                )}
               </div>
-            )}
-            {mediaError && <p className="mt-2 text-sm text-[var(--danger)]">{mediaError}</p>}
-            <p className="verified mt-3">Verified Organisation</p>
-            <dl className="fact-list mt-4">
-              <div><dt>Established</dt><dd>{established}</dd></div>
-              <div><dt>Employees</dt><dd>{staff.length.toLocaleString()}</dd></div>
-              <div><dt>Headquarters</dt><dd>{settings.locations[0] ?? data.tenant.country}</dd></div>
-            </dl>
-          </Panel>
-          <div className="grid gap-3">
-            <Panel>
-              <dl className="fact-list">
-                <div><dt>Industry</dt><dd>{settings.industry}</dd></div>
-                <div><dt>Country</dt><dd>{data.tenant.country}</dd></div>
-                <div><dt>Financial Year</dt><dd>{settings.planningPeriod.replace("FY", "")}</dd></div>
-              </dl>
-            </Panel>
-            <Panel title="Key Contacts">
-              {contacts.map((row) => (
-                <div key={row.account.id} className="contact-row">
-                  <Face name={row.account.displayName} size={36} />
-                  <div className="min-w-0 flex-1">
-                    <p>{row.hats.map((hat) => HAT_LABEL[hat]).slice(0, 1)} — {row.account.displayName}</p>
-                    <span>{row.account.email}</span>
-                  </div>
-                  <span className={row.account.id === user.id ? "pill ok" : "pill"}>{row.account.id === user.id ? "Online" : "Active"}</span>
+              {edit && (
+                <div className="flex flex-wrap gap-1.5">
+                  <label className="btn ghost slim text-xs">
+                    <Camera size={13} /> Logo
+                    <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void onMedia(event.target.files?.[0], "logo")} />
+                  </label>
+                  <label className="btn ghost slim text-xs">
+                    <Building2 size={13} /> Cover
+                    <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void onMedia(event.target.files?.[0], "cover")} />
+                  </label>
                 </div>
-              ))}
-            </Panel>
-            <Panel title="Security & Compliance">
-              <ul className="space-y-2 text-sm">
-                <li className="flex items-center justify-between gap-3"><span>Record retention — {settings.retentionYears} years</span><span className="pill ok">Active</span></li>
-                <li className="flex items-center justify-between gap-3"><span>Plan approval — {settings.approvalOwner === "committee" ? "Succession committee" : "Executive management"}</span><span className="pill ok">In force</span></li>
-                <li className="flex items-center justify-between gap-3"><span>Session limit — {data.platformConfig.sessionMinutes} minutes</span><span className="pill ok">Active</span></li>
+              )}
+            </div>
+            <h2 className="mt-4 text-3xl font-extrabold tracking-tight">{orgName}</h2>
+            <p className="mt-1 text-sm text-[var(--muted)]">{settings.industry}</p>
+
+            <div className="org-cover-frame">
+              {orgCover ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img src={orgCover} alt={`${orgName} headquarters`} />
+              ) : (
+                <HqArt label={`${orgName} headquarters`} />
+              )}
+            </div>
+
+            {mediaError && <p className="mt-2 text-sm text-[var(--danger)]">{mediaError}</p>}
+
+            <div className="mt-4">
+              <span className="verified-pill">
+                <CheckCircle2 size={15} /> Verified Organisation
+              </span>
+            </div>
+
+            <dl className="profile-meta-dl mt-5">
+              <div><dt>Established:</dt><dd>{established}</dd></div>
+              <div><dt>Employees:</dt><dd>{staff.length.toLocaleString()}</dd></div>
+              <div><dt>Headquarters:</dt><dd>{settings.locations[0] ? `${settings.locations[0]}, ${data.tenant.country}` : data.tenant.country}</dd></div>
+            </dl>
+          </motion.section>
+
+          <motion.section
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.34, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+            className="org-profile-card space-y-7"
+          >
+            <dl className="profile-meta-dl">
+              <div><dt>Industry:</dt><dd>{settings.industry}</dd></div>
+              <div><dt>Country:</dt><dd>{data.tenant.country}</dd></div>
+              <div><dt>Financial Year:</dt><dd>{settings.planningPeriod.replace("FY", "")}</dd></div>
+            </dl>
+
+            <div className="border-t border-[var(--line)] pt-5">
+              <h3 className="mb-3 text-base font-bold">Key Contacts</h3>
+              <div className="space-y-2">
+                {contacts.map((row) => {
+                  const person = data.people.find((p) => p.id === row.account.personId);
+                  const isMe = row.account.id === user.id;
+                  return (
+                    <button
+                      key={row.account.id}
+                      type="button"
+                      className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition hover:bg-[color-mix(in_oklab,var(--primary)_5%,transparent)]"
+                      onClick={() => person && openProfile(person.id)}
+                    >
+                      <Face name={row.account.displayName} src={row.account.avatarDataUrl || person?.avatarDataUrl} size={40} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold">
+                          <span className="font-bold">{row.hats.map((hat) => HAT_LABEL[hat]).slice(0, 1)}</span>
+                          <span className="text-[var(--muted)]"> — </span>
+                          <span>{row.account.displayName}</span>
+                        </p>
+                        <p className="truncate text-xs text-[var(--muted)]">{row.account.email}</p>
+                      </div>
+                      <span className={isMe ? "pill ok" : "pill muted"}>{isMe ? "Online" : "Active"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="border-t border-[var(--line)] pt-5">
+              <h3 className="mb-3 text-base font-bold">Security & Compliance</h3>
+              <ul className="space-y-1.5">
+                <li className="compliance-item">
+                  <CheckCircle2 size={18} className="shrink-0 text-emerald-600" />
+                  <span>
+                    <b>Record Retention Policy</b> — Active ({settings.retentionYears} years audited)
+                  </span>
+                </li>
+                <li className="compliance-item">
+                  <CheckCircle2 size={18} className="shrink-0 text-emerald-600" />
+                  <span>
+                    <b>Succession Plan Governance</b> — {settings.approvalOwner === "committee" ? "Succession Committee" : "Executive Management"} (In Force)
+                  </span>
+                </li>
+                <li className="compliance-item">
+                  <ShieldCheck size={18} className="shrink-0 text-[#2563EB]" />
+                  <span>
+                    <b>Session & Audit Protection</b> — Active ({data.platformConfig.sessionMinutes}m timeout · SHA-256 chain)
+                  </span>
+                </li>
               </ul>
-            </Panel>
-          </div>
+            </div>
+          </motion.section>
         </div>
       )}
       {tab === "policies" && (

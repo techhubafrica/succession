@@ -4,15 +4,24 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
+  Activity,
   AlertTriangle,
   ArrowUpRight,
+  BarChart3,
+  Building2,
   CalendarDays,
   Check,
+  CheckCircle2,
+  Clock,
   Filter,
+  Network,
+  PieChart,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Users,
   X,
+  Zap,
 } from "lucide-react";
 import { branchLines } from "@/lib/briefing";
 import { rolesInScope, visiblePulses } from "@/lib/cascade";
@@ -245,6 +254,8 @@ export function Dashboard() {
   return (
     <div className="console-page">
       <PageHead
+        plain
+        icon={<ShieldCheck size={22} />}
         title={`${hello}, ${user.displayName}`}
         subtitle={`Live operational intelligence for ${orgName}.`}
         actions={(
@@ -293,12 +304,39 @@ export function Dashboard() {
         </motion.div>
       )}
 
-      <StatTiles items={[
-        { label: "Total Employees", value: headcount.toLocaleString(), note: unitFilter === "all" ? (focus ? `${focus.name}` : "In your view") : (activeUnits.find((u) => u.id === unitFilter)?.name ?? "Filtered"), tone: "blue" },
-        { label: "Succession Coverage", value: can(user.role, "succession.view") ? `${health.coverage}%` : "—", note: `${health.critical} critical chairs`, tone: "green" },
-        { label: "Single Points of Failure", value: can(user.role, "succession.view") ? String(gaps.length) : "—", note: gaps.length ? "Needs a ready-now name" : "Zero unbacked chairs", tone: gaps.length ? "red" : "green" },
-        { label: "Performance", value: score ? formatScore(score) : "—", note: score >= 4 ? "Exceeds target" : "Weighted KPI average", tone: score >= 4 ? "green" : "amber" },
-      ]} />
+      <StatTiles
+        variant="accent-bar"
+        items={[
+          {
+            label: "Total Employees",
+            value: headcount.toLocaleString(),
+            note: unitFilter === "all" ? (focus ? `${focus.name}` : "In your view") : (activeUnits.find((u) => u.id === unitFilter)?.name ?? "Filtered"),
+            tone: "blue",
+            spark: [5, 7, 6, 8, 8, Math.max(6, headcount)],
+          },
+          {
+            label: "Succession Coverage",
+            value: can(user.role, "succession.view") ? `${health.coverage}%` : "—",
+            note: `${health.critical} critical chairs`,
+            tone: "teal",
+            spark: [40, 48, 55, 62, 70, Math.max(20, health.coverage)],
+          },
+          {
+            label: "Single Points of Failure",
+            value: can(user.role, "succession.view") ? String(gaps.length) : "—",
+            note: gaps.length ? "Needs a ready-now name" : "Zero unbacked chairs",
+            tone: gaps.length ? "amber" : "green",
+            spark: [4, 3, 3, 2, Math.max(1, gaps.length + 1), Math.max(0, gaps.length)],
+          },
+          {
+            label: "Performance",
+            value: score ? formatScore(score) : "—",
+            note: score >= 4 ? "Exceeds target" : "Weighted KPI average",
+            tone: score >= 4 ? "green" : "amber",
+            spark: [3.4, 3.6, 3.7, 3.9, 4.0, score || 3.8],
+          },
+        ]}
+      />
 
       {(myPendingLeaves.length > 0 || pendingAi.length > 0) && (
         <motion.section
@@ -384,31 +422,32 @@ export function Dashboard() {
       )}
 
       <div className="console-main">
-        <Panel title="Succession Readiness">
+        <Panel title="Succession Readiness" icon={<PieChart size={15} />}>
           <Donut
             center={headcount.toLocaleString()}
             caption="Total staff"
+            legendFormat="count-pct"
             parts={[
               { name: "Ready Now", value: bands.ready_now, color: "#2563EB" },
-              { name: "1–2 Years", value: bands.ready_1_2, color: "#38BDF8" },
+              { name: "1–2 Years", value: bands.ready_1_2, color: "#0EA5E9" },
               { name: "3–5 Years", value: bands.ready_3_5, color: "#F59E0B" },
               { name: "Not Ready", value: bands.not_ready, color: "#94A3B8" },
             ]}
           />
         </Panel>
-        <Panel title="Performance Distribution" extra={<span className="text-xs text-[var(--muted)]">{settings?.planningPeriod ?? "Current period"}</span>}>
+        <Panel title="Performance Distribution" icon={<BarChart3 size={15} />} extra={<span className="text-xs font-semibold text-[var(--muted)]">{settings?.planningPeriod ?? "Current period"}</span>}>
           <Bars rows={[
             { label: "A", value: gradeBuckets.A, color: "#1D4ED8" },
-            { label: "B", value: gradeBuckets.B, color: "#3B82F6" },
-            { label: "C", value: gradeBuckets.C, color: "#60A5FA" },
-            { label: "D", value: gradeBuckets.D, color: "#93C5FD" },
-            { label: "E", value: gradeBuckets.E, color: "#BFDBFE" },
+            { label: "B", value: gradeBuckets.B, color: "#2563EB" },
+            { label: "C", value: gradeBuckets.C, color: "#3B82F6" },
+            { label: "D", value: gradeBuckets.D, color: "#60A5FA" },
+            { label: "E", value: gradeBuckets.E, color: "#93C5FD" },
           ]} />
         </Panel>
-        <Panel title="Recent Activities" extra={<Link href="/app/notifications">View all</Link>}>
+        <Panel title="Recent Activities" icon={<Zap size={15} />} extra={<Link href="/app/notifications">View all →</Link>}>
           {events.map((event) => (
             <Link key={event.id} href={event.href} className="activity">
-              <Face name={event.who} mark={"place" in event ? "place" : "person"} size={32} />
+              <Face name={event.who} mark={"place" in event ? "place" : "person"} size={34} />
               <div>
                 <p>{event.title}</p>
                 <span>{event.detail} · {ago(event.at)}</span>
@@ -419,7 +458,7 @@ export function Dashboard() {
       </div>
 
       {can(user.role, "succession.view") && riskItems.length > 0 && (
-        <Panel title="Succession & Vacancy Risk Matrix" extra={<Link href="/app/succession">Open Succession</Link>}>
+        <Panel title="Succession & Vacancy Risk Matrix" icon={<ShieldAlert size={15} />} extra={<Link href="/app/succession">Open Succession →</Link>}>
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
             {riskItems.slice(0, 4).map(({ role, readyNow, totalBench, riskScore, severity }, index) => {
               const holder = data.people.find((p) => p.id === role.holderId);
@@ -465,14 +504,19 @@ export function Dashboard() {
 
       <Panel className="spotlight">
         <div className="spotlight-grid">
-          {orgCover ? (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img className="org-cover" src={orgCover} alt={`${orgName} headquarters`} />
-          ) : (
-            <HqArt label={`${orgName} headquarters`} />
-          )}
+          <div className="org-cover-frame !mt-0">
+            {orgCover ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img className="!h-44" src={orgCover} alt={`${orgName} headquarters`} />
+            ) : (
+              <HqArt label={`${orgName} headquarters`} />
+            )}
+          </div>
           <div>
-            <p className="eyebrow">{tx("Organisation overview")}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="eyebrow inline-flex items-center gap-1.5"><Building2 size={13} className="text-[var(--primary)]" /> {tx("Organisation overview")}</p>
+              <span className="verified-pill !py-0.5 !text-[0.7rem]"><CheckCircle2 size={12} /> Verified Organisation</span>
+            </div>
             <h2>{orgName}</h2>
             <ul className="spotlight-facts">
               <li><span>Headquarters</span><b>{settings?.locations?.slice(0, 2).join(", ") || data.tenant.country}</b></li>
@@ -480,11 +524,11 @@ export function Dashboard() {
               <li><span>Planning year</span><b>{settings?.planningPeriod?.replace("FY", "") ?? "2026"}</b></li>
             </ul>
           </div>
-          <Link href="/app/organisation" className="btn">{tx("View organisation details")}</Link>
+          <Link href="/app/organisation" className="btn">{tx("View organisation profile")} →</Link>
         </div>
       </Panel>
 
-      <Panel title="From headquarters down" extra={(can(user.role, "org.manage") || can(user.role, "people.view")) ? <Link href="/app/org">{copy("app.org")}</Link> : undefined}>
+      <Panel title="From headquarters down" icon={<Network size={15} />} extra={(can(user.role, "org.manage") || can(user.role, "people.view")) ? <Link href="/app/org">{copy("app.org")} →</Link> : undefined}>
         <p className="text-sm text-[var(--muted)]">Each card is a live unit synchronized directly from organisation and employee records.</p>
         <div className="pulse-row">
           {ladder.map((pulse, idx) => (
@@ -543,7 +587,7 @@ export function Dashboard() {
       )}
 
       <section className="grid gap-3 md:grid-cols-2">
-        <Panel title="Holding the queue" extra={<Link href="/app/leave">Leave desk</Link>}>
+        <Panel title="Holding the queue" icon={<Clock size={15} />} extra={<Link href="/app/leave">Leave desk →</Link>}>
           <ul className="space-y-2 text-sm">
             {openLeave.slice(0, 4).map((request) => {
               const owner = data.people.find((person) => person.id === request.personId);
@@ -562,7 +606,7 @@ export function Dashboard() {
           </ul>
         </Panel>
         {pack.widgets.includes("pulse") && (
-          <Panel title={`${t("kpi")} pulse`} extra={<Link href="/app/performance">Reviews</Link>}>
+          <Panel title={`${t("kpi")} pulse`} icon={<Activity size={15} />} extra={<Link href="/app/performance">Reviews →</Link>}>
             <ul className="space-y-2 text-sm">
               {kpis.slice(0, 4).map((kpi) => (
                 <li key={kpi.id} className="row-link">

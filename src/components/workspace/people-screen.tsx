@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { MoreHorizontal, UserMinus } from "lucide-react";
+import { motion } from "framer-motion";
+import { Download, MoreVertical, Plus, Search, UserMinus } from "lucide-react";
 import { Face, Modal, PageHead, StatTiles } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { ImportPanel } from "@/components/workspace/import-panel";
@@ -67,7 +68,10 @@ export function PeopleScreen() {
   const pages = Math.max(1, Math.ceil(roster.length / pageSize));
   const safePage = Math.min(page, pages - 1);
   const slice = roster.slice(safePage * pageSize, safePage * pageSize + pageSize);
+  const totalNonSep = people.filter((person) => person.status !== "separated").length;
+  const activeCount = people.filter((person) => person.status === "active").length;
   const onLeave = people.filter((person) => person.status === "leave" || data.requests.some((request) => request.personId === person.id && ["approved", "in_progress"].includes(request.status))).length;
+  const onProbation = people.filter((person) => person.status === "probation").length;
   const removableSlice = slice.filter((person) => mayRemove && person.id !== user.personId && person.status !== "separated");
   const validSelected = selectedIds.filter((id) => roster.some((p) => p.id === id && p.id !== user.personId && p.status !== "separated"));
 
@@ -88,39 +92,97 @@ export function PeopleScreen() {
   return (
     <div className="console-page">
       <PageHead
+        plain
         title="Employees"
-        subtitle="Profiles, employment history, qualifications, and current position."
         actions={(
           <>
-            {former.length > 0 && <button type="button" className={showFormer ? "btn slim" : "btn ghost slim"} onClick={() => setShowFormer((value) => !value)}>{copy("ui.showFormer")}</button>}
+            {former.length > 0 && (
+              <button type="button" className={showFormer ? "btn slim" : "btn ghost slim"} onClick={() => setShowFormer((value) => !value)}>
+                {copy("ui.showFormer")}
+              </button>
+            )}
             <ExportMenu getData={directoryDataset} />
-            {mayImport && <button type="button" className="btn ghost" onClick={() => setComposer("import")}>{tx("Import")}</button>}
-            {mayImport && <button type="button" className="btn" onClick={() => setComposer("add")}>{tx("+ Add Employee")}</button>}
+            {mayImport && (
+              <button type="button" className="btn ghost" onClick={() => setComposer("import")}>
+                <Download size={15} /> {tx("Import")}
+              </button>
+            )}
+            {mayImport && (
+              <button type="button" className="btn" onClick={() => setComposer("add")}>
+                <Plus size={15} /> {tx("Add Employee")}
+              </button>
+            )}
           </>
         )}
       />
-      {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
-      <StatTiles items={[
-        { label: "Total", value: String(people.filter((person) => person.status !== "separated").length), tone: "blue" },
-        { label: "Active", value: String(people.filter((person) => person.status === "active").length), tone: "green" },
-        { label: "On Leave", value: String(onLeave), tone: "amber" },
-        { label: "On Probation", value: String(people.filter((person) => person.status === "probation").length), tone: "green" },
-      ]} />
-      <div className="filter-row">
-        <select className="field max-w-xs" aria-label="Department" value={unitId} onChange={(event) => { setUnitId(event.target.value); setPage(0); }}>
+
+      {error && (
+        <p className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2 text-sm text-[var(--danger)]">
+          {error}
+        </p>
+      )}
+
+      <StatTiles
+        variant="accent-bar"
+        items={[
+          { label: "Total", value: totalNonSep.toLocaleString(), tone: "blue" },
+          { label: "Active", value: activeCount.toLocaleString(), tone: "teal" },
+          { label: "On Leave", value: onLeave.toLocaleString(), tone: "amber" },
+          { label: "On Probation", value: onProbation.toLocaleString(), tone: "green" },
+        ]}
+      />
+
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.28, delay: 0.12 }}
+        className="emp-toolbar-card"
+      >
+        <select
+          className="field max-w-[13rem]"
+          aria-label="Department"
+          value={unitId}
+          onChange={(event) => { setUnitId(event.target.value); setPage(0); }}
+        >
           <option value="all">All Departments</option>
-          {data.units.filter((unit) => !unit.archived).map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
+          {data.units.filter((unit) => !unit.archived).map((unit) => (
+            <option key={unit.id} value={unit.id}>{unit.name}</option>
+          ))}
         </select>
-        <select className="field max-w-[10rem]" aria-label="Employment status" value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }}>
+        <select
+          className="field max-w-[11rem]"
+          aria-label="Employment status"
+          value={status}
+          onChange={(event) => { setStatus(event.target.value); setPage(0); }}
+        >
           <option value="all">All Statuses</option>
           <option value="active">Active</option>
-          <option value="probation">Probation</option>
-          <option value="leave">Leave</option>
+          <option value="probation">On Probation</option>
+          <option value="leave">On Leave</option>
           <option value="separated">Separated</option>
         </select>
-        <input className="field max-w-md" placeholder="Search employees..." aria-label="Search employees" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} />
-      </div>
-      {mayRemove && (
+        <div className="emp-search-wrap">
+          <Search size={15} />
+          <input
+            className="field"
+            placeholder="Search employees..."
+            aria-label="Search employees"
+            value={query}
+            onChange={(event) => { setQuery(event.target.value); setPage(0); }}
+          />
+        </div>
+        {(unitId !== "all" || status !== "all" || query.trim()) && (
+          <button
+            type="button"
+            className="ml-auto text-xs font-semibold text-[var(--primary)] hover:underline"
+            onClick={() => { setUnitId("all"); setStatus("all"); setQuery(""); setPage(0); }}
+          >
+            {tx("Clear filters")}
+          </button>
+        )}
+      </motion.div>
+
+      {mayRemove && validSelected.length > 0 && (
         <BulkActionBar
           selectedCount={validSelected.length}
           totalCount={removableSlice.length}
@@ -136,59 +198,135 @@ export function PeopleScreen() {
           deleteLabel="Remove selected"
         />
       )}
-      <section className="panel overflow-auto">
-        <table className="data-table">
-          <thead><tr>{mayRemove && <th style={{ width: 36 }} aria-label="Select" />}<th>{tx("Photo")}</th><th>{tx("Name")}</th><th>{tx("Employee No.")}</th><th>{tx("Department")}</th><th>{tx("Position")}</th><th>{tx("Status")}</th><th>{tx("Actions")}</th></tr></thead>
-          <tbody>
-            {slice.map((person) => {
-              const unit = data.units.find((item) => item.id === person.unitId);
-              const tone = person.status === "active" ? "ok" : person.status === "leave" ? "wait" : person.status === "separated" ? "bad" : "wait";
-              const canPick = mayRemove && person.id !== user.personId && person.status !== "separated";
-              return (
-                <tr key={person.id}>
-                  {mayRemove && (
-                    <td>
-                      {canPick && (
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 rounded accent-[var(--primary)]"
-                          checked={validSelected.includes(person.id)}
-                          onChange={() => setSelectedIds((prev) => prev.includes(person.id) ? prev.filter((id) => id !== person.id) : [...prev, person.id])}
-                          aria-label={`Select ${fullName(person)}`}
-                        />
-                      )}
-                    </td>
-                  )}
-                  <td><Face name={fullName(person)} src={person.avatarDataUrl} size={32} /></td>
-                  <td><button type="button" className="text-link" onClick={() => openProfile(person.id)}>{fullName(person)}</button></td>
-                  <td>{person.staffId}</td>
-                  <td>{unit?.name ?? "—"}</td>
-                  <td>{person.title}</td>
-                  <td><span className={`pill ${tone}`}>{person.status === "leave" ? "On Leave" : person.status === "probation" ? "On Probation" : person.status[0].toUpperCase() + person.status.slice(1)}</span></td>
-                  <td>
-                    <details className="row-menu">
-                      <summary aria-label={`Actions for ${fullName(person)}`}><MoreHorizontal size={16} /></summary>
-                      <div>
-                        <button type="button" onClick={() => openProfile(person.id)}>Profile</button>
-                        {mayRemove && person.id !== user.personId && person.status !== "separated" && (
-                          <button type="button" onClick={() => remove(person)}><UserMinus size={14} /> {copy("ui.remove")}</button>
+
+      <motion.section
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.32, delay: 0.16 }}
+        className="panel overflow-auto !p-0"
+      >
+        <div className="overflow-auto">
+          <table className="data-table">
+            <thead>
+              <tr>
+                {mayRemove && (
+                  <th style={{ width: 40 }} aria-label="Select all">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 rounded accent-[var(--primary)]"
+                      checked={removableSlice.length > 0 && removableSlice.every((p) => validSelected.includes(p.id))}
+                      onChange={() => {
+                        const ids = removableSlice.map((p) => p.id);
+                        const allOn = ids.every((id) => validSelected.includes(id));
+                        setSelectedIds(allOn ? validSelected.filter((id) => !ids.includes(id)) : [...new Set([...validSelected, ...ids])]);
+                      }}
+                    />
+                  </th>
+                )}
+                <th>{tx("Photo")}</th>
+                <th>{tx("Name")}</th>
+                <th>{tx("Employee No.")}</th>
+                <th>{tx("Department")}</th>
+                <th>{tx("Position")}</th>
+                <th>{tx("Status")}</th>
+                <th className="text-right">{tx("Actions")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {slice.map((person, index) => {
+                const unit = data.units.find((item) => item.id === person.unitId);
+                const tone =
+                  person.status === "active"
+                    ? "ok"
+                    : person.status === "leave"
+                      ? "wait"
+                      : person.status === "separated"
+                        ? "bad"
+                        : "wait";
+                const canPick = mayRemove && person.id !== user.personId && person.status !== "separated";
+                const statusText =
+                  person.status === "leave"
+                    ? "On Leave"
+                    : person.status === "probation"
+                      ? "On Probation"
+                      : person.status[0].toUpperCase() + person.status.slice(1);
+                return (
+                  <motion.tr
+                    key={person.id}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.24, delay: index * 0.03 }}
+                  >
+                    {mayRemove && (
+                      <td>
+                        {canPick && (
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 rounded accent-[var(--primary)]"
+                            checked={validSelected.includes(person.id)}
+                            onChange={() => setSelectedIds((prev) => prev.includes(person.id) ? prev.filter((id) => id !== person.id) : [...prev, person.id])}
+                            aria-label={`Select ${fullName(person)}`}
+                          />
                         )}
-                      </div>
-                    </details>
+                      </td>
+                    )}
+                    <td>
+                      <button type="button" className="block rounded-full transition hover:scale-105" onClick={() => openProfile(person.id)}>
+                        <Face name={fullName(person)} src={person.avatarDataUrl} size={40} />
+                      </button>
+                    </td>
+                    <td>
+                      <button type="button" className="text-left font-semibold text-[var(--ink)] transition hover:text-[var(--primary)]" onClick={() => openProfile(person.id)}>
+                        {fullName(person)}
+                      </button>
+                    </td>
+                    <td className="font-mono text-xs font-medium text-[var(--muted)]">{person.staffId}</td>
+                    <td className="font-medium">{unit?.name ?? "—"}</td>
+                    <td className="text-[var(--muted)]">{person.title}</td>
+                    <td>
+                      <span className={`pill ${tone}`}>{statusText}</span>
+                    </td>
+                    <td className="text-right">
+                      <details className="row-menu inline-block text-left">
+                        <summary aria-label={`Actions for ${fullName(person)}`}><MoreVertical size={16} /></summary>
+                        <div>
+                          <button type="button" onClick={() => openProfile(person.id)}>View profile</button>
+                          {mayRemove && person.id !== user.personId && person.status !== "separated" && (
+                            <button type="button" onClick={() => remove(person)} className="text-[var(--danger)]">
+                              <UserMinus size={14} className="mr-1 inline" /> {copy("ui.remove")}
+                            </button>
+                          )}
+                        </div>
+                      </details>
+                    </td>
+                  </motion.tr>
+                );
+              })}
+              {slice.length === 0 && (
+                <tr>
+                  <td colSpan={mayRemove ? 8 : 7} className="py-10 text-center text-sm text-[var(--muted)]">
+                    No employees match the current filters.
                   </td>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        <div className="mt-3 flex items-center justify-between text-sm text-[var(--muted)]">
-          <span>{tx(`Showing ${roster.length === 0 ? 0 : safePage * pageSize + 1} to ${Math.min(roster.length, safePage * pageSize + pageSize)} of ${roster.length} entries`)}</span>
-          <span className="flex gap-2">
-            <button type="button" className="btn ghost slim" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>{tx("Previous")}</button>
-            <button type="button" className="btn ghost slim" disabled={safePage >= pages - 1} onClick={() => setPage(safePage + 1)}>{tx("Next")}</button>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] px-5 py-3.5 text-sm text-[var(--muted)]">
+          <span>
+            {tx(`Showing ${roster.length === 0 ? 0 : safePage * pageSize + 1} to ${Math.min(roster.length, safePage * pageSize + pageSize)} of ${roster.length.toLocaleString()} entries`)}
+          </span>
+          <span className="flex items-center gap-2">
+            <button type="button" className="btn ghost slim" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>
+              {tx("Previous")}
+            </button>
+            <button type="button" className="btn ghost slim" disabled={safePage >= pages - 1} onClick={() => setPage(safePage + 1)}>
+              {tx("Next")}
+            </button>
           </span>
         </div>
-      </section>
+      </motion.section>
+
       {composer === "add" && <AddEmployee onClose={() => setComposer(null)} onError={setError} />}
       {composer === "import" && (
         <Modal title="Import employees" onClose={() => setComposer(null)}>

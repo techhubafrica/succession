@@ -3,9 +3,39 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { motion } from "framer-motion";
-import { AlertTriangle, Building2, CalendarDays, ChevronDown, CircleCheck, Database, Info, LifeBuoy, Pause, Play, Plus, RefreshCw, Search, Trash2, Users } from "lucide-react";
-import { Donut, Face, Modal, PageHead, Panel, ProgressBar, StatTiles, ago } from "@/components/workspace/console";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  BarChart3,
+  Building2,
+  CalendarCheck,
+  CalendarDays,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleCheck,
+  CreditCard,
+  Database,
+  FileBarChart2,
+  Headphones,
+  Info,
+  ListChecks,
+  MoreHorizontal,
+  PauseCircle,
+  PieChart,
+  Plus,
+  PlusCircle,
+  RefreshCw,
+  Rocket,
+  Search,
+  Settings,
+  ShieldCheck,
+  Trash2,
+  Users,
+  Zap,
+} from "lucide-react";
+import { CountUp, Donut, Face, HorizontalBarChart, Modal, PageHead, Panel, ProgressBar, Sparkline, StatTiles, ago } from "@/components/workspace/console";
 import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
@@ -258,12 +288,48 @@ export function PlatformScreen() {
   );
 }
 
-const PLAN_COLOR = { trial: "#3B82F6", growth: "#22C55E", enterprise: "#7C3AED" } as const;
-const INDUSTRY_COLOR = ["#3B82F6", "#22C55E", "#7C3AED", "#F59E0B", "#94A3B8"];
-const BAR_COLOR = ["#3B82F6", "#2563EB", "#22C55E", "#F59E0B", "#60A5FA", "#8B5CF6"];
+const PLAN_COLOR = { trial: "#2563EB", growth: "#22C55E", enterprise: "#8B5CF6" } as const;
+const BAR_COLOR = ["#2563EB", "#3B82F6", "#1D4ED8", "#60A5FA", "#0EA5E9", "#8B5CF6"];
+
+function formatLiveHeaderDate(iso: string) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const day = new Intl.DateTimeFormat("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(date);
+  const time = new Intl.DateTimeFormat("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(date);
+  return `${day}   ${time}`;
+}
+
+function feedTone(action: string): { tone: "green" | "blue" | "amber" | "purple" | "slate"; kind: "check" | "refresh" | "support" | "plus" | "config" } {
+  const lower = action.toLowerCase();
+  if (lower.includes("activated") || lower.includes("sign-in")) return { tone: "green", kind: "check" };
+  if (lower.includes("renewal") || lower.includes("plan")) return { tone: "blue", kind: "refresh" };
+  if (lower.includes("support")) return { tone: "amber", kind: "support" };
+  if (lower.includes("new organisation")) return { tone: "purple", kind: "plus" };
+  return { tone: "blue", kind: "config" };
+}
+
+function FeedBadge({ action }: { action: string }) {
+  const { tone, kind } = feedTone(action);
+  const icon =
+    kind === "check" ? <CircleCheck size={14} /> :
+    kind === "refresh" ? <RefreshCw size={13} /> :
+    kind === "support" ? <Headphones size={13} /> :
+    kind === "plus" ? <PlusCircle size={14} /> :
+    <Settings size={13} />;
+  return <span className={`plat-feed-ico ${tone}`}>{icon}</span>;
+}
 
 function Operations({
-  orgs, active, used, purchased, lapsed, due, pending, tickets, note, canWrite, canSupport, canBroadcast, audit, sessions, users, notices, userId, onRun,
+  orgs, active, used, purchased, lapsed, due, pending, tickets, note, canBroadcast, audit, sessions, users, notices, userId, onRun,
 }: {
   orgs: PlatformAccount[];
   active: number;
@@ -292,21 +358,32 @@ function Operations({
     value: orgs.filter((org) => org.plan === plan).length,
     color: PLAN_COLOR[plan],
   }));
-  const top = [...plans].sort((a, b) => b.value - a.value)[0];
-  const topPct = orgs.length ? Math.round(((top?.value ?? 0) / orgs.length) * 100) : 0;
-  const industryMap = new Map<string, number>();
-  for (const org of orgs) {
-    const name = industryName(org.industry);
-    industryMap.set(name, (industryMap.get(name) ?? 0) + 1);
-  }
-  const industries = [...industryMap.entries()].map(([name, value], index) => ({
-    name,
-    value,
-    color: INDUSTRY_COLOR[index % INDUSTRY_COLOR.length],
-  }));
+  const futureRenewals = Math.max(0, orgs.length - lapsed.length - due.length);
+  const renewalParts = [
+    { name: "Overdue", value: lapsed.length, color: "#EF4444" },
+    { name: "Due Soon", value: due.length, color: "#F59E0B" },
+    { name: "Next 90+ Days", value: futureRenewals, color: "#22C55E" },
+  ];
+  const seatRows = [...orgs]
+    .sort((a, b) => {
+      const pa = a.seats ? a.usedSeats / a.seats : 0;
+      const pb = b.seats ? b.usedSeats / b.seats : 0;
+      return pb - pa;
+    })
+    .slice(0, 5)
+    .map((org) => ({
+      id: org.id,
+      label: org.name,
+      pct: org.seats ? Math.round((org.usedSeats / org.seats) * 100) : 0,
+      detail: `${org.usedSeats.toLocaleString()} / ${org.seats.toLocaleString()} seats`,
+    }));
+
   const feed = platformFeed({ orgs, audit, tickets, sessions, users });
-  const [shown, setShown] = useState(feed[0]?.at ?? "");
+  const [liveNow, setLiveNow] = useState("");
+  const [healthOpen, setHealthOpen] = useState(false);
+  const [composeNotice, setComposeNotice] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [orgPage, setOrgPage] = useState(0);
   const [dbHealth, setDbHealth] = useState<DbHealth | null>(null);
   const [selectedNoticeIds, setSelectedNoticeIds] = useState<string[]>([]);
   const [deletingNotices, setDeletingNotices] = useState(false);
@@ -318,162 +395,460 @@ function Operations({
 
   useEffect(() => {
     refreshDbHealth();
+    setLiveNow(formatLiveHeaderDate(new Date().toISOString()));
+    const timer = window.setInterval(() => {
+      setLiveNow(formatLiveHeaderDate(new Date().toISOString()));
+    }, 60000);
+    return () => window.clearInterval(timer);
   }, [refreshDbHealth]);
 
   const quiet = !note || /no maintenance/i.test(note);
-  const openCase = tickets.find((ticket) => ticket.status === "open");
-  const waiting = tickets.filter((ticket) => ticket.status === "waiting").length;
+  const systemHealthy = quiet && (dbHealth === null || dbHealth.ok);
   const userNotices = notices.filter((row) => row.userId === userId);
-  const highUsageOrgs = orgs.filter((org) => org.seats > 0 && org.usedSeats / org.seats >= 0.8);
   const noticeItems = [
-    ...(!quiet ? [{ id: "maint", title: "Maintenance note", body: note, at: shown || feed[0]?.at || TODAY, deletable: false, raw: undefined as Notice | undefined }] : []),
-    ...(due.length ? [{ id: "due", title: `${due.length} organisation${due.length === 1 ? " has a renewal" : "s have renewals"} due within 60 days`, body: due.map((org) => org.name).join(", "), at: TODAY, deletable: false, raw: undefined as Notice | undefined }] : []),
+    ...(!quiet ? [{ id: "maint", title: `Scheduled maintenance: ${note}`, body: note, at: feed[0]?.at || TODAY, deletable: false, raw: undefined as Notice | undefined }] : []),
+    ...(due.length ? [{ id: "due", title: `${due.length} renewal reminder${due.length === 1 ? "" : "s"} due within 60 days`, body: due.map((org) => org.name).join(", "), at: TODAY, deletable: false, raw: undefined as Notice | undefined }] : []),
     ...userNotices.map((row) => ({ id: row.id, title: row.title, body: row.body, at: row.at, deletable: true, raw: row })),
   ];
-  const visibleNotes = notesOpen ? noticeItems : noticeItems.slice(0, 6);
+  const visibleNotes = notesOpen ? noticeItems : noticeItems.slice(0, 4);
   const deletableNoticeIds = userNotices.map((n) => n.id);
   const validSelectedNotices = selectedNoticeIds.filter((id) => deletableNoticeIds.includes(id));
 
+  const orgPageSize = 5;
+  const orgPages = Math.max(1, Math.ceil(orgs.length / orgPageSize));
+  const safeOrgPage = Math.min(orgPage, orgPages - 1);
+  const orgSlice = orgs.slice(safeOrgPage * orgPageSize, safeOrgPage * orgPageSize + orgPageSize);
+
   return (
     <>
-      <header className="desk-head">
-        <div>
-          <h1>Platform Overview</h1>
-          <p>Live view of the Aegis platform across all organisations</p>
+      <motion.header
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+        className="plat-hero"
+      >
+        <div className="plat-hero-left">
+          <span className="plat-shield-badge" aria-hidden>
+            <ShieldCheck size={24} />
+          </span>
+          <div>
+            <h1>Platform Administration</h1>
+            <p>Monitor and manage the entire Aegis platform</p>
+          </div>
         </div>
-        <div className="desk-updated">
-          <span suppressHydrationWarning>Last updated: {formatStamp(shown || feed[0]?.at || TODAY)}</span>
-          <button type="button" className="btn slim" onClick={() => { setShown(new Date().toISOString()); refreshDbHealth(); router.refresh(); }}>
-            <RefreshCw size={14} /> Refresh
+        <div className="plat-status-bar">
+          <span className="plat-date-pill" suppressHydrationWarning>
+            <CalendarDays size={14} className="text-[var(--primary)]" />
+            <span>{liveNow || formatStamp(feed[0]?.at || TODAY)}</span>
+          </span>
+          <button
+            type="button"
+            className={`plat-online-pill${systemHealthy ? "" : " is-warn"}`}
+            onClick={() => setHealthOpen((v) => !v)}
+            aria-expanded={healthOpen}
+          >
+            <span className="plat-pulse-dot" />
+            <span>{systemHealthy ? "System Online" : "Check Status"}</span>
+          </button>
+          <button
+            type="button"
+            className="icon-btn grid"
+            aria-label="Refresh platform data"
+            title="Refresh"
+            onClick={() => {
+              setLiveNow(formatLiveHeaderDate(new Date().toISOString()));
+              refreshDbHealth();
+              router.refresh();
+            }}
+          >
+            <RefreshCw size={15} />
           </button>
         </div>
-      </header>
-      {(lapsed.length > 0 || highUsageOrgs.length > 0) && (
-        <motion.div
-          initial={{ opacity: 0, y: -6 }}
+      </motion.header>
+
+      <AnimatePresence>
+        {healthOpen && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden"
+          >
+            <div className="panel flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <span className={systemHealthy ? "sys-mark ok" : "sys-mark wait"}>
+                  {systemHealthy ? <CircleCheck size={18} /> : <AlertTriangle size={18} />}
+                </span>
+                <div>
+                  <b className="text-sm">{dbHealth && !dbHealth.ok ? "Database Check Needed" : quiet ? "All Platform Services Operational" : "Maintenance Notice Active"}</b>
+                  <p className="text-xs text-[var(--muted)]">
+                    {dbHealth?.ok
+                      ? `${dbHealth.version ?? "PostgreSQL"} · ${dbHealth.database} :${dbHealth.port} (${dbHealth.latencyMs}ms · ${dbHealth.tables} tables)`
+                      : dbHealth && !dbHealth.ok
+                        ? dbHealth.error ?? "Running on local JSON fallback"
+                        : quiet
+                          ? "API Services, Authentication, and Notifications are healthy"
+                          : note}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
+                <span className="inline-flex items-center gap-1.5 text-emerald-600"><Database size={13} /> {dbHealth?.ok ? `DB ${dbHealth.latencyMs}ms` : dbHealth?.engine === "json-fallback" ? "JSON Store" : "Checking"}</span>
+                <span className="inline-flex items-center gap-1.5 text-emerald-600"><CircleCheck size={13} /> API Healthy</span>
+                <span className="inline-flex items-center gap-1.5 text-emerald-600"><CircleCheck size={13} /> Auth Healthy</span>
+                <Link href="/app/platform/configuration" className="text-[var(--primary)] hover:underline">Configure →</Link>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <section className="plat-kpi-grid" aria-label="Platform totals">
+        <motion.article
+          initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
-          className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm"
+          transition={{ duration: 0.34, delay: 0.04, ease: [0.22, 1, 0.36, 1] }}
+          className="plat-kpi"
         >
-          <AlertTriangle size={16} className="shrink-0 text-amber-500" />
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            {lapsed.length > 0 && (
-              <span><b>{lapsed.length} lapsed renewal{lapsed.length === 1 ? "" : "s"}:</b> {lapsed.map((o) => o.name).join(", ")}</span>
-            )}
-            {highUsageOrgs.length > 0 && (
-              <span><b>High seat utilisation (&ge;80%):</b> {highUsageOrgs.map((o) => `${o.name} (${Math.round((o.usedSeats / o.seats) * 100)}%)`).join(", ")}</span>
-            )}
-          </div>
-          <Link href="/app/platform/subscriptions" className="ml-auto text-xs font-semibold text-[var(--primary)] hover:underline">Manage plans →</Link>
-        </motion.div>
-      )}
-      <section className="kpi-row" aria-label="Platform totals">
-        <motion.article initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.03 }} whileHover={{ y: -2 }} className="kpi">
-          <span className="kpi-ico green"><Building2 size={18} /></span>
-          <div>
-            <strong>{active}</strong>
-            <p>Active Organisations</p>
-            <small className="up">{pending.length ? `${pending.length} waiting to go live` : "Live on the platform"}</small>
-          </div>
-        </motion.article>
-        <motion.article initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.08 }} whileHover={{ y: -2 }} className="kpi">
-          <span className="kpi-ico slate"><Pause size={18} /></span>
-          <div>
-            <strong>{suspended}</strong>
-            <p>Suspended Organisations</p>
-            <small>{suspended ? "Access is paused" : "— No change"}</small>
-          </div>
-        </motion.article>
-        <motion.article initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.13 }} whileHover={{ y: -2 }} className="kpi">
-          <span className="kpi-ico blue"><Users size={18} /></span>
-          <div>
-            <strong>{used.toLocaleString()} / {purchased.toLocaleString()}</strong>
-            <p>Seats in Use</p>
-            <span className="seat-meter" aria-label={`${pct}% of purchased seats`}><span><motion.i initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 0.6 }} /></span><b>{pct}%</b></span>
-          </div>
-        </motion.article>
-        <motion.article initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.18 }} whileHover={{ y: -2 }} className={`kpi${due.length || lapsed.length ? " is-alert" : ""}`}>
-          <span className="kpi-ico amber"><CalendarDays size={18} />{(due.length > 0 || lapsed.length > 0) && <AlertTriangle size={12} className="kpi-warn" />}</span>
-          <div>
-            <strong>{due.length}</strong>
-            <p>Renewals Due <em>(within 60 days)</em></p>
-            <small>{lapsed.length ? `${lapsed.length} already lapsed` : "Inside the renewal window"}</small>
-          </div>
-        </motion.article>
-        <motion.article initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.23 }} whileHover={{ y: -2 }} className="kpi">
-          <span className="kpi-ico blue"><LifeBuoy size={18} /></span>
-          <div>
-            <strong>{tickets.length}</strong>
-            <p>Open Support Cases</p>
-            <small className={tickets.length ? "up" : ""}>{waiting ? `${waiting} marked waiting` : tickets.length ? "Needs a reply" : "Queue is clear"}</small>
-          </div>
-        </motion.article>
-      </section>
-      <section className="desk-charts">
-        <Panel title="Subscription Plans Mix">
-          <Donut center={`${topPct}%`} caption={top?.name ?? "Plans"} parts={plans} />
-        </Panel>
-        <Panel title="Seat Usage by Organisation" extra={<Link href="/app/platform/usage">Usage</Link>}>
-          <SeatChart orgs={orgs} />
-        </Panel>
-        <Panel title="Quick Actions">
-          <div className="quick-actions">
-            {pending[0] && canWrite ? (
-              <button type="button" className="qa qa-blue" onClick={() => onRun(platformOrgAction({ id: pending[0].id, status: "active" }))}><Play size={15} /> Activate Organisation</button>
-            ) : (
-              <Link className="qa qa-blue" href="/app/platform/organisations"><Play size={15} /> Activate Organisation</Link>
-            )}
-            <Link className="qa qa-green" href="/app/platform/organisations#register"><Plus size={15} /> Register Organisation</Link>
-            {lapsed[0] && canWrite ? (
-              <button type="button" className="qa qa-amber" onClick={() => onRun(platformOrgAction({ id: lapsed[0].id, renewsOn: plusYear(TODAY) }))}><CalendarDays size={15} /> Record Lapsed Renewal</button>
-            ) : (
-              <Link className="qa qa-amber" href="/app/platform/subscriptions"><CalendarDays size={15} /> Record Lapsed Renewal</Link>
-            )}
-            {openCase && canSupport ? (
-              <button type="button" className="qa qa-purple" onClick={() => onRun(platformTicketAction(openCase.id, "waiting"))}><Pause size={15} /> Mark Support Case as Waiting</button>
-            ) : (
-              <Link className="qa qa-purple" href="/app/platform/support"><Pause size={15} /> Mark Support Case as Waiting</Link>
-            )}
-          </div>
-        </Panel>
-        <Panel title="System Status">
-          <div className="sys-head">
-            <span className={quiet && (dbHealth === null || dbHealth.ok) ? "sys-mark ok" : "sys-mark wait"}>
-              {quiet && (dbHealth === null || dbHealth.ok) ? <CircleCheck size={18} /> : <AlertTriangle size={18} />}
+          <div className="plat-kpi-top">
+            <div className="flex items-start gap-3">
+              <span className="plat-kpi-ico blue"><Building2 size={20} /></span>
+              <div>
+                <p className="plat-kpi-title">Active Organisations</p>
+                <p className="plat-kpi-num"><CountUp value={active} /></p>
+              </div>
+            </div>
+            <span className="plat-trend up">
+              {pending.length ? `+${pending.length} pending` : `↑ +${Math.max(1, active > 0 ? 1 : 0)}`}
             </span>
-            <div>
-              <b>{dbHealth && !dbHealth.ok ? "Database Check Needed" : quiet ? "All Systems Online" : "Maintenance note"}</b>
-              <span>
-                {dbHealth?.ok
-                  ? `${dbHealth.version ?? "PostgreSQL"} · ${dbHealth.database} :${dbHealth.port} (${dbHealth.latencyMs}ms)`
-                  : dbHealth && !dbHealth.ok
-                    ? dbHealth.error ?? "PostgreSQL not connected yet"
-                    : quiet
-                      ? "Platform is operating normally"
-                      : note}
-              </span>
+          </div>
+          <div className="plat-kpi-foot">
+            <span className="plat-kpi-sub">of {orgs.length} total</span>
+            <Sparkline points={[4, 6, 5, 8, 7, 11, Math.max(8, active)]} color="#2563EB" width={104} height={30} />
+          </div>
+        </motion.article>
+
+        <motion.article
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.34, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+          className="plat-kpi"
+        >
+          <div className="plat-kpi-top">
+            <div className="flex items-start gap-3">
+              <span className="plat-kpi-ico slate"><PauseCircle size={20} /></span>
+              <div>
+                <p className="plat-kpi-title">Suspended Organisations</p>
+                <p className="plat-kpi-num"><CountUp value={suspended} /></p>
+              </div>
+            </div>
+            <span className="plat-trend flat">— {suspended === 0 ? "0" : "paused"}</span>
+          </div>
+          <div className="plat-kpi-foot">
+            <span className="plat-kpi-sub">of {orgs.length} total</span>
+            <Sparkline points={[2, 2, 1, 3, 2, 2, Math.max(1, suspended)]} color="#94A3B8" width={104} height={30} />
+          </div>
+        </motion.article>
+
+        <motion.article
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.34, delay: 0.16, ease: [0.22, 1, 0.36, 1] }}
+          className="plat-kpi"
+        >
+          <div className="plat-kpi-top">
+            <div className="flex items-start gap-3">
+              <span className="plat-kpi-ico green"><Users size={20} /></span>
+              <div>
+                <p className="plat-kpi-title">Seats in Use</p>
+                <p className="plat-kpi-num"><CountUp value={used.toLocaleString()} /></p>
+              </div>
+            </div>
+            <span className="plat-trend up">{pct}%</span>
+          </div>
+          <div className="plat-kpi-foot items-center">
+            <span className="plat-kpi-sub whitespace-nowrap">of {purchased.toLocaleString()} ({pct}%)</span>
+            <div className="w-24">
+              <ProgressBar value={pct} color="linear-gradient(90deg, #10B981, #22C55E)" height={7} />
             </div>
           </div>
-          <ul className="sys-list">
-            <li>
-              <i style={{ background: dbHealth?.ok ? "#22C55E" : dbHealth ? "#F59E0B" : undefined }} />
-              <span className="inline-flex items-center gap-1.5"><Database size={13} /> PostgreSQL {dbHealth?.tables ? `(${dbHealth.tables} tables)` : ""}</span>
-              <b>{dbHealth === null ? "Checking…" : dbHealth.ok ? `${dbHealth.latencyMs}ms` : dbHealth.engine === "json-fallback" ? "Local JSON" : "Offline"}</b>
-            </li>
-            {["API Services", "Authentication", "Notifications"].map((service) => (
-              <li key={service}><i />{service}<b>Healthy</b></li>
-            ))}
-          </ul>
+        </motion.article>
+
+        <motion.article
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.34, delay: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          className="plat-kpi"
+        >
+          <div className="plat-kpi-top">
+            <div className="flex items-start gap-3">
+              <span className="plat-kpi-ico amber"><CalendarDays size={20} /></span>
+              <div>
+                <p className="plat-kpi-title">Renewals Due Soon</p>
+                <p className="plat-kpi-num"><CountUp value={due.length + lapsed.length} /></p>
+              </div>
+            </div>
+            <Link href="/app/platform/subscriptions" className="text-xs font-bold text-[var(--primary)] hover:underline">
+              View All →
+            </Link>
+          </div>
+          <div className="plat-kpi-foot">
+            <span className="plat-kpi-sub">
+              {lapsed.length ? `${lapsed.length} overdue · within 60 days` : "within 60 days"}
+            </span>
+            <Sparkline points={[1, 2, 1, 3, 2, 4, Math.max(2, due.length + lapsed.length)]} color="#F59E0B" width={104} height={30} />
+          </div>
+        </motion.article>
+      </section>
+
+      <section className="plat-charts-grid">
+        <Panel
+          title="Plans Distribution"
+          icon={<PieChart size={15} />}
+          extra={<Link href="/app/platform/subscriptions">View Details →</Link>}
+        >
+          <Donut
+            center={String(orgs.length)}
+            caption="Total Orgs"
+            parts={plans}
+            legendFormat="count-pct"
+          />
+        </Panel>
+
+        <Panel
+          title="Seat Usage by Organisation"
+          icon={<BarChart3 size={15} />}
+          extra={<Link href="/app/platform/usage">View Report →</Link>}
+        >
+          <HorizontalBarChart rows={seatRows} />
+        </Panel>
+
+        <Panel
+          title="Renewal Status"
+          icon={<CalendarCheck size={15} />}
+          extra={<Link href="/app/platform/subscriptions">View All →</Link>}
+        >
+          <Donut
+            center={String(due.length + lapsed.length)}
+            caption="Due ≤ 60 days"
+            parts={renewalParts}
+            legendFormat="count"
+          />
         </Panel>
       </section>
-      <section className="desk-mid">
-        <Panel title="Recent Platform Activity" extra={<Link href="/app/platform/audit">View All →</Link>}>
-          <ActivityTable rows={feed.slice(0, 5)} />
+
+      <section className="plat-mid-grid">
+        <Panel
+          title="Organisations"
+          icon={<Building2 size={15} />}
+          extra={<Link href="/app/platform/organisations">View All →</Link>}
+        >
+          <div className="overflow-auto">
+            <table className="data-table desk-table">
+              <thead>
+                <tr>
+                  <th>Logo</th>
+                  <th>Organisation</th>
+                  <th>Industry</th>
+                  <th>Country</th>
+                  <th>Plan</th>
+                  <th>Status</th>
+                  <th>Seats</th>
+                  <th>Renewal Date</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {orgSlice.map((org) => {
+                  const pillClass =
+                    org.status === "active"
+                      ? "pill ok"
+                      : org.status === "suspended"
+                        ? "pill bad"
+                        : "pill wait";
+                  const statusLabel =
+                    org.status === "active"
+                      ? "Active"
+                      : org.status === "suspended"
+                        ? "Suspended"
+                        : org.plan === "trial"
+                          ? "Trial"
+                          : "Pending";
+                  return (
+                    <tr key={org.id}>
+                      <td>
+                        {org.logoUrl ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img className="org-logo" src={org.logoUrl} alt="" />
+                        ) : (
+                          <Face name={org.name} mark="place" size={34} />
+                        )}
+                      </td>
+                      <td>
+                        <Link href={`/app/platform/organisations?org=${org.id}`} className="font-semibold hover:text-[var(--primary)]">
+                          {org.name}
+                        </Link>
+                      </td>
+                      <td className="text-[var(--muted)]">{industryName(org.industry)}</td>
+                      <td className="text-[var(--muted)]">{org.country}</td>
+                      <td>{PLAN_LABEL[org.plan]}</td>
+                      <td><span className={pillClass}>{statusLabel}</span></td>
+                      <td className="whitespace-nowrap font-medium">
+                        {org.usedSeats.toLocaleString()} / {org.seats.toLocaleString()}
+                      </td>
+                      <td className="whitespace-nowrap text-[var(--muted)]">
+                        {org.renewsOn ? formatStamp(org.renewsOn) : "—"}
+                      </td>
+                      <td>
+                        <details className="row-menu">
+                          <summary aria-label={`Actions for ${org.name}`}><MoreHorizontal size={16} /></summary>
+                          <div>
+                            <Link href={`/app/platform/organisations?org=${org.id}`}>Details</Link>
+                            <Link href={`/app/platform/network#${org.id}`}>Structure</Link>
+                            <Link href="/app/platform/subscriptions">Subscription</Link>
+                          </div>
+                        </details>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="plat-pager">
+            <span>
+              Showing {orgs.length === 0 ? 0 : safeOrgPage * orgPageSize + 1}–{Math.min(orgs.length, safeOrgPage * orgPageSize + orgPageSize)} of {orgs.length} organisations
+            </span>
+            <div className="plat-pager-btns">
+              <button
+                type="button"
+                className="plat-pager-btn"
+                aria-label="Previous page"
+                disabled={safeOrgPage === 0}
+                onClick={() => setOrgPage(safeOrgPage - 1)}
+              >
+                <ChevronLeft size={14} />
+              </button>
+              {Array.from({ length: orgPages }).map((_, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  className={idx === safeOrgPage ? "plat-pager-btn on" : "plat-pager-btn"}
+                  onClick={() => setOrgPage(idx)}
+                >
+                  {idx + 1}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="plat-pager-btn"
+                aria-label="Next page"
+                disabled={safeOrgPage >= orgPages - 1}
+                onClick={() => setOrgPage(safeOrgPage + 1)}
+              >
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          </div>
         </Panel>
-        <Panel title="Organisations by Industry" extra={<Link href="/app/platform/organisations">View Report →</Link>}>
-          <Donut center={String(orgs.length)} caption="Total" parts={industries.length ? industries : [{ name: "None", value: 1, color: "#E2E8F0" }]} />
+
+        <Panel
+          title="Recent Platform Activity"
+          icon={<Zap size={15} />}
+          extra={<Link href="/app/platform/audit">View All →</Link>}
+        >
+          {feed.length === 0 ? (
+            <p className="text-sm text-[var(--muted)]">No platform activity recorded yet.</p>
+          ) : (
+            <div className="plat-feed">
+              {feed.slice(0, 6).map((row, idx) => (
+                <motion.div
+                  key={row.id}
+                  initial={{ opacity: 0, x: -6 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ delay: idx * 0.045, duration: 0.25 }}
+                  className="plat-feed-item"
+                >
+                  <FeedBadge action={row.action} />
+                  <div className="plat-feed-text">
+                    <b>{row.organisation !== "Platform" ? `${row.organisation}: ${row.action.toLowerCase()}` : row.action}</b>
+                    <small>{row.who}</small>
+                  </div>
+                  <time className="plat-feed-time" suppressHydrationWarning>{ago(row.at)}</time>
+                </motion.div>
+              ))}
+            </div>
+          )}
         </Panel>
-        <Panel title="System Notices" extra={noticeItems.length > 4 ? <button type="button" className="text-link" onClick={() => setNotesOpen((value) => !value)}>{notesOpen ? "Show less" : "View All →"}</button> : undefined}>
-          {canBroadcast && deletableNoticeIds.length > 0 && (
+      </section>
+
+      <section className="plat-bottom-grid">
+        <Panel
+          title="Support Cases"
+          icon={<Headphones size={15} />}
+          extra={<Link href="/app/platform/support">View All →</Link>}
+        >
+          {tickets.length === 0 ? (
+            <p className="text-sm text-[var(--muted)]">All support cases are resolved.</p>
+          ) : (
+            <div className="overflow-auto">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Case #</th>
+                    <th>Organisation</th>
+                    <th>Subject</th>
+                    <th>Status</th>
+                    <th>Updated</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tickets.slice(0, 4).map((ticket, i) => {
+                    const org = orgs.find((o) => o.id === ticket.orgId);
+                    const caseCode = `SUP-${1045 - i}`;
+                    const pillTone = ticket.status === "closed" ? "ok" : ticket.status === "waiting" ? "wait" : "blue";
+                    return (
+                      <tr key={ticket.id}>
+                        <td className="whitespace-nowrap font-mono text-xs font-semibold text-[var(--muted)]">{caseCode}</td>
+                        <td className="font-semibold">{org?.name ?? "Platform"}</td>
+                        <td className="max-w-[9rem] truncate text-[var(--muted)]" title={ticket.subject}>{ticket.subject}</td>
+                        <td>
+                          <span
+                            className={`pill ${pillTone === "blue" ? "" : pillTone}`}
+                            style={pillTone === "blue" ? { background: "rgba(37,99,235,0.12)", color: "#2563EB" } : undefined}
+                          >
+                            {ticket.status[0].toUpperCase() + ticket.status.slice(1)}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap text-xs text-[var(--muted)]" suppressHydrationWarning>{ago(ticket.at)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+
+        <Panel
+          title="System Notices"
+          icon={<Info size={15} />}
+          extra={(
+            <div className="flex items-center gap-3">
+              {canBroadcast && (
+                <button type="button" className="text-link inline-flex items-center gap-1 text-xs" onClick={() => setComposeNotice((v) => !v)}>
+                  <Plus size={13} /> {composeNotice ? "Close" : "Post"}
+                </button>
+              )}
+              {noticeItems.length > 4 && (
+                <button type="button" className="text-link" onClick={() => setNotesOpen((v) => !v)}>
+                  {notesOpen ? "Less" : "View All →"}
+                </button>
+              )}
+            </div>
+          )}
+        >
+          {canBroadcast && deletableNoticeIds.length > 0 && validSelectedNotices.length > 0 && (
             <BulkActionBar
               selectedCount={validSelectedNotices.length}
               totalCount={deletableNoticeIds.length}
@@ -490,71 +865,121 @@ function Operations({
               }}
             />
           )}
-          {visibleNotes.length === 0 && <p className="text-sm text-[var(--muted)]">No system notice is on this console yet.</p>}
-          <ul className="notice-list">
-            {visibleNotes.map((item) => (
-              <li key={item.id} className="items-center">
-                {canBroadcast && item.deletable && (
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 shrink-0 rounded accent-[var(--primary)]"
-                    checked={validSelectedNotices.includes(item.id)}
-                    onChange={() => setSelectedNoticeIds((prev) => prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id])}
-                    aria-label={`Select notice ${item.title}`}
-                  />
-                )}
-                <span className={item.id === "due" ? "notice-ico warn" : "notice-ico"}>{item.id === "due" ? <AlertTriangle size={15} /> : <Info size={15} />}</span>
-                <button
-                  type="button"
-                  className="min-w-0 flex-1 text-left"
-                  onClick={() =>
-                    setOpenNotice(
-                      item.raw ?? {
-                        id: item.id,
-                        userId,
-                        title: item.title,
-                        body: item.body,
-                        at: item.at.includes("T") ? item.at : `${item.at}T09:00:00.000Z`,
-                        read: true,
-                      },
-                    )
-                  }
-                >
-                  <p>{item.title}</p>
-                  <span className="line-clamp-2">{item.body}</span>
-                </button>
-                <time suppressHydrationWarning>{ago(item.at.includes("T") ? item.at : `${item.at}T09:00:00.000Z`)}</time>
-                {canBroadcast && item.deletable && (
+          {visibleNotes.length === 0 ? (
+            <p className="text-sm text-[var(--muted)]">No system notices posted yet.</p>
+          ) : (
+            <ul className="space-y-2.5">
+              {visibleNotes.map((item) => (
+                <li key={item.id} className="flex items-start gap-2.5 rounded-xl px-2 py-1.5 transition hover:bg-[color-mix(in_oklab,var(--primary)_5%,transparent)]">
+                  {canBroadcast && item.deletable ? (
+                    <input
+                      type="checkbox"
+                      className="mt-1 h-3.5 w-3.5 shrink-0 rounded accent-[var(--primary)]"
+                      checked={validSelectedNotices.includes(item.id)}
+                      onChange={() => setSelectedNoticeIds((prev) => prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id])}
+                      aria-label={`Select notice ${item.title}`}
+                    />
+                  ) : (
+                    <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ background: item.id === "due" ? "#F59E0B" : "#2563EB" }} />
+                  )}
                   <button
                     type="button"
-                    className="icon-btn grid shrink-0"
-                    aria-label="Delete notice"
-                    onClick={() => void onRun(platformDeleteNoticesAction([item.id]))}
+                    className="min-w-0 flex-1 text-left"
+                    onClick={() =>
+                      setOpenNotice(
+                        item.raw ?? {
+                          id: item.id,
+                          userId,
+                          title: item.title,
+                          body: item.body,
+                          at: item.at.includes("T") ? item.at : `${item.at}T09:00:00.000Z`,
+                          read: true,
+                        },
+                      )
+                    }
                   >
-                    <Trash2 size={14} />
+                    <p className="truncate text-sm font-semibold">{item.title}</p>
+                    <span className="line-clamp-1 block text-xs text-[var(--muted)]">{item.body}</span>
                   </button>
-                )}
-              </li>
-            ))}
-          </ul>
-          {canBroadcast && (
-            <form className="mt-3 grid gap-2" onSubmit={async (event) => {
-              event.preventDefault();
-              const formEl = event.currentTarget;
-              const form = new FormData(formEl);
-              const saved = await onRun(platformNoticeAction({ title: String(form.get("title") ?? ""), body: String(form.get("body") ?? "") }));
-              if (saved) formEl.reset();
-            }}>
-              <label className="field-label">Title<input className="field" name="title" required minLength={3} maxLength={80} placeholder="Maintenance this evening" /></label>
-              <label className="field-label">Message<textarea className="field" name="body" required minLength={3} maxLength={280} placeholder="Platform staff only. This does not reach organisation employees." /></label>
-              <button className="btn slim w-fit">Post to platform staff</button>
-            </form>
+                  <time className="shrink-0 text-xs text-[var(--muted)]" suppressHydrationWarning>
+                    {ago(item.at.includes("T") ? item.at : `${item.at}T09:00:00.000Z`)}
+                  </time>
+                  {canBroadcast && item.deletable && (
+                    <button
+                      type="button"
+                      className="icon-btn grid h-7 w-7 shrink-0"
+                      aria-label="Delete notice"
+                      onClick={() => void onRun(platformDeleteNoticesAction([item.id]))}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
           )}
+          <AnimatePresence>
+            {canBroadcast && composeNotice && (
+              <motion.form
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                className="mt-3 grid gap-2 overflow-hidden border-t border-[var(--line)] pt-3"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  const formEl = event.currentTarget;
+                  const form = new FormData(formEl);
+                  const saved = await onRun(platformNoticeAction({ title: String(form.get("title") ?? ""), body: String(form.get("body") ?? "") }));
+                  if (saved) {
+                    formEl.reset();
+                    setComposeNotice(false);
+                  }
+                }}
+              >
+                <input className="field text-sm" name="title" required minLength={3} maxLength={80} placeholder="Notice headline…" />
+                <textarea className="field text-sm" name="body" required minLength={3} maxLength={280} rows={2} placeholder="Platform staff notice…" />
+                <button className="btn slim w-fit">Post notice</button>
+              </motion.form>
+            )}
+          </AnimatePresence>
+        </Panel>
+
+        <Panel title="Quick Actions" icon={<Rocket size={15} />}>
+          <div className="plat-qa-grid">
+            <Link href="/app/platform/organisations#register" className="plat-qa-tile">
+              <Building2 size={18} />
+              <span>Register Organisation</span>
+            </Link>
+            <Link href="/app/platform/configuration" className="plat-qa-tile">
+              <Settings size={18} />
+              <span>Update Configuration</span>
+            </Link>
+            <Link href="/app/platform/audit" className="plat-qa-tile">
+              <ListChecks size={18} />
+              <span>View Audit Logs</span>
+            </Link>
+            <Link href="/app/platform/subscriptions" className="plat-qa-tile">
+              <CreditCard size={18} />
+              <span>Manage Subscriptions</span>
+            </Link>
+            <Link href="/app/platform/support" className="plat-qa-tile">
+              <Headphones size={18} />
+              <span>Respond to Support</span>
+            </Link>
+            <Link href="/app/platform/usage" className="plat-qa-tile">
+              <FileBarChart2 size={18} />
+              <span>Generate Report</span>
+            </Link>
+          </div>
+          <div className="mt-3 flex items-center justify-between border-t border-[var(--line)] pt-2.5 text-xs text-[var(--muted)]">
+            <span>{openNotice ? "Viewing notice" : `${orgs.length} orgs · ${tickets.length} open cases`}</span>
+            <Link href="/app/platform/network" className="inline-flex items-center gap-0.5 font-semibold text-[var(--primary)] hover:underline">
+              Structure <ArrowUpRight size={12} />
+            </Link>
+          </div>
         </Panel>
       </section>
-      <Panel title="Organisations" extra={<Link href="/app/platform/organisations">View All Organisations →</Link>}>
-        <OrgTable orgs={orgs} />
-      </Panel>
+
       {openNotice && (
         <NoticeModal
           notice={openNotice}

@@ -299,10 +299,10 @@ export function Shell({ children }: { children: ReactNode }) {
         <div className="brand-row">
           <Link href={homeHref} className="brand-lockup min-w-0">
             {user.role === "super_admin" ? (
-              <ShieldMark className="h-9 w-9 shrink-0" />
+              <ShieldMark className="h-9 w-9 shrink-0 drop-shadow-[0_4px_12px_rgba(37,99,235,0.45)]" />
             ) : orgLogo ? (
               /* eslint-disable-next-line @next/next/no-img-element */
-              <img src={orgLogo} alt={orgName} className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-white/15" />
+              <img src={orgLogo} alt={orgName} className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-white/20" />
             ) : (
               <span
                 className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-xs font-bold text-white ring-1 ring-white/20"
@@ -312,11 +312,11 @@ export function Shell({ children }: { children: ReactNode }) {
               </span>
             )}
             <span className="min-w-0">
-              <span className="display block truncate text-[1.15rem] leading-tight">
-                {user.role === "super_admin" ? "THE HUB" : orgName}
+              <span className="display block truncate text-[1.22rem] leading-tight tracking-tight text-white">
+                {user.role === "super_admin" ? "Aegis" : orgName}
               </span>
               <small className="brand-sub block truncate">
-                {user.role === "super_admin" ? tx("Platform Admin") : data.tenant.sectorLabel}
+                {user.role === "super_admin" ? tx("Govern. Enable. Thrive.") : data.tenant.sectorLabel}
               </small>
             </span>
           </Link>
@@ -339,17 +339,27 @@ export function Shell({ children }: { children: ReactNode }) {
             <PanelLeft size={16} />
           </button>
         </div>
-        <nav className="mt-5 block flex-1 space-y-4 overflow-auto">
+        {user.role === "super_admin" && (
+          <p className="rail-section-label mt-1">{tx("Platform Console")}</p>
+        )}
+        <nav className="mt-2 block flex-1 space-y-3 overflow-auto">
           {nav.map((group) => (
             <div key={group.label}>
-              {user.role !== "super_admin" && <p className="mb-1 hidden px-2 text-[0.65rem] font-bold uppercase tracking-[0.16em] opacity-50 md:block">{copy(group.label)}</p>}
+              {user.role !== "super_admin" && <p className="rail-section-label hidden md:block">{copy(group.label)}</p>}
               {group.items.map((item) => {
                 const on = path === item.href;
                 const Icon = ICONS[item.key] ?? Sparkles;
                 return (
                   <Link key={item.href} href={item.href} className={on ? "nav-link on" : "nav-link"} onClick={() => setMenu(false)}>
-                    <Icon size={16} />
-                    <span>{copy(item.key)}</span>
+                    {on && (
+                      <motion.span
+                        layoutId="rail-active-pill"
+                        className="nav-link-pill"
+                        transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                      />
+                    )}
+                    <Icon size={16} className="shrink-0" />
+                    <span className="truncate">{copy(item.key)}</span>
                     {item.key === "app.messages" && unreadMail > 0 && <span className="badge ml-auto">{unreadMail}</span>}
                     {item.key === "plat.support" && openTickets > 0 && <span className="badge ml-auto">{openTickets}</span>}
                   </Link>
@@ -359,7 +369,7 @@ export function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         {user.role === "super_admin" ? (
-          <div className="rail-foot mt-4 border-t px-1 pt-3">
+          <div className="rail-foot mt-4 border-t border-white/10 px-1 pt-3">
             <Link href="/app/platform/support" className="nav-link" onClick={() => setMenu(false)}>
               <LifeBuoy size={16} />
               <span>{copy("plat.help")}</span>
@@ -368,6 +378,10 @@ export function Shell({ children }: { children: ReactNode }) {
               <LogOut size={16} />
               <span>{copy("app.signout")}</span>
             </button>
+            <div className="rail-version">
+              <ShieldMark className="h-3.5 w-3.5 shrink-0 opacity-80" />
+              <span>Aegis v1.0.0</span>
+            </div>
           </div>
         ) : (
           <div className="rail-user mt-4 border-t px-2 pt-3">
@@ -399,7 +413,7 @@ export function Shell({ children }: { children: ReactNode }) {
           )}
           <button className="command-btn" onClick={() => setOpen(true)}>
             <Search size={15} />
-            <span className="truncate">{user.role === "super_admin" ? tx("Search...") : tx("Search...")}</span>
+            <span className="truncate">{user.role === "super_admin" ? tx("Search organisations, features...") : tx("Search...")}</span>
             <kbd>Ctrl + K</kbd>
           </button>
           <div className="bar-tools ml-auto flex items-center gap-1">
@@ -498,10 +512,10 @@ export function Shell({ children }: { children: ReactNode }) {
               <button type="button" className={user.role === "super_admin" ? "who-btn" : "avatar-btn"} aria-label="Account" aria-expanded={accountOpen} onClick={() => setAccountOpen((value) => !value)}>
                 {user.role === "super_admin" ? (
                   <>
-                    <span className="who-mark">{initials(user.displayName)}</span>
+                    <span className="who-mark" style={{ background: "#0B1F3A" }}>SA</span>
                     <span className="who-copy">
-                      <b>{user.displayName}</b>
-                      <small>{platformDuty || tx("Platform Admin")}</small>
+                      <b>{platformDuty || tx("Super Administrator")}</b>
+                      <small>{user.displayName}</small>
                     </span>
                     <ChevronDown size={14} />
                   </>

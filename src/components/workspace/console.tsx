@@ -1,8 +1,8 @@
 "use client";
 
 import { AlertTriangle, ShieldCheck, Star, Users, X, type LucideIcon } from "lucide-react";
-import { motion } from "framer-motion";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useOptionalTx } from "@/components/workspace/state";
 
@@ -16,13 +16,37 @@ const PORTRAITS: Record<string, string> = {
   "abena owusu": "/portraits/abena.jpg",
   "kofi asante": "/portraits/kofi.jpg",
   "yaw mensah": "/portraits/yaw.jpg",
+  "adwoa nyarko": "/portraits/adwoa.jpg",
+  "kojo annan": "/portraits/kojo.jpg",
+  "esi quaye": "/portraits/esi.jpg",
+  "maame serwaa": "/portraits/yaa.jpg",
+  "james otieno": "/portraits/james.jpg",
+  "amina hassan": "/portraits/amina.jpg",
+  "peter mwangi": "/portraits/peter.jpg",
+  "fatuma ali": "/portraits/fatuma.jpg",
 };
+
+const PORTRAIT_POOL = Object.values(PORTRAITS);
 
 export const ORG_MARK = "/brand/meridian-mark.jpg";
 export const ORG_COVER = "/brand/meridian-hq.jpg";
 
 export function portraitFor(name: string) {
-  return PORTRAITS[name.trim().toLowerCase()];
+  const key = name.trim().toLowerCase();
+  if (!key) return undefined;
+  if (PORTRAITS[key]) return PORTRAITS[key];
+  // Match by first name if exact full name isn't in map
+  const first = key.split(/\s+/)[0];
+  const byFirst = Object.entries(PORTRAITS).find(([full]) => full.startsWith(`${first} `));
+  if (byFirst) return byFirst[1];
+  return undefined;
+}
+
+export function realisticPortraitFor(name: string) {
+  const direct = portraitFor(name);
+  if (direct) return direct;
+  if (!name.trim()) return undefined;
+  return PORTRAIT_POOL[seed(name) % PORTRAIT_POOL.length];
 }
 
 const COLORS = ["#2563EB", "#0EA5E9", "#16A34A", "#D97706", "#7C3AED", "#DB2777"];
@@ -67,9 +91,155 @@ function seed(name: string) {
   return n >>> 0;
 }
 
+/** Smoothly animates integer or formatted numeric strings on mount / update. */
+export function CountUp({
+  value,
+  duration = 720,
+  className,
+}: {
+  value: number | string;
+  duration?: number;
+  className?: string;
+}) {
+  const raw = String(value);
+  const match = raw.match(/^([^0-9-]*)([0-9,]+(?:\.[0-9]+)?)(.*)$/);
+  const targetNum = match ? Number(match[2].replace(/,/g, "")) : Number.NaN;
+  const decimals = match && match[2].includes(".") ? match[2].split(".")[1].length : 0;
+  const usesCommas = Boolean(match && match[2].includes(","));
+  const prefix = match?.[1] ?? "";
+  const suffix = match?.[3] ?? "";
+
+  const [display, setDisplay] = useState(raw);
+  const prevTargetRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!Number.isFinite(targetNum)) {
+      setDisplay(raw);
+      return;
+    }
+    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setDisplay(raw);
+      prevTargetRef.current = targetNum;
+      return;
+    }
+    const from = prevTargetRef.current ?? 0;
+    prevTargetRef.current = targetNum;
+    const start = performance.now();
+    let raf = 0;
+
+    const tick = (now: number) => {
+      const elapsed = now - start;
+      const progress = Math.min(1, elapsed / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const current = from + (targetNum - from) * eased;
+      const formatted = decimals > 0
+        ? current.toFixed(decimals)
+        : usesCommas
+          ? Math.round(current).toLocaleString()
+          : String(Math.round(current));
+      setDisplay(`${prefix}${formatted}${suffix}`);
+      if (progress < 1) {
+        raf = requestAnimationFrame(tick);
+      } else {
+        setDisplay(raw);
+      }
+    };
+
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [raw, targetNum, decimals, usesCommas, prefix, suffix, duration]);
+
+  return <span className={className} suppressHydrationWarning>{display}</span>;
+}
+
+/** Smooth animated SVG area sparkline for KPI cards. */
+export function Sparkline({
+  points,
+  color = "#2563EB",
+  width = 104,
+  height = 34,
+}: {
+  points: number[];
+  color?: string;
+  width?: number;
+  height?: number;
+}) {
+  const uid = useId().replace(/:/g, "");
+  const { linePath, areaPath, last } = useMemo(() => {
+    const safe = points.length >= 2 ? points : [0, 1];
+    const min = Math.min(...safe);
+    const max = Math.max(...safe);
+    const span = max - min || 1;
+    const padX = 3;
+    const padY = 5;
+    const coords = safe.map((v, i) => ({
+      x: padX + (i / (safe.length - 1)) * (width - padX * 2),
+      y: height - padY - ((v - min) / span) * (height - padY * 2),
+    }));
+    let d = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+    for (let i = 0; i < coords.length - 1; i += 1) {
+      const curr = coords[i];
+      const next = coords[i + 1];
+      const cx = ((curr.x + next.x) / 2).toFixed(1);
+      d += ` C ${cx} ${curr.y.toFixed(1)}, ${cx} ${next.y.toFixed(1)}, ${next.x.toFixed(1)} ${next.y.toFixed(1)}`;
+    }
+    const lastPt = coords[coords.length - 1];
+    const area = `${d} L ${lastPt.x.toFixed(1)} ${height} L ${coords[0].x.toFixed(1)} ${height} Z`;
+    return { linePath: d, areaPath: area, last: lastPt };
+  }, [points, width, height]);
+
+  return (
+    <svg
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      className="aegis-sparkline shrink-0 overflow-visible"
+      aria-hidden
+    >
+      <defs>
+        <linearGradient id={`spark-${uid}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity="0.28" />
+          <stop offset="100%" stopColor={color} stopOpacity="0.0" />
+        </linearGradient>
+      </defs>
+      <motion.path
+        d={areaPath}
+        fill={`url(#spark-${uid})`}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.7, ease: "easeOut" }}
+      />
+      <motion.path
+        d={linePath}
+        fill="none"
+        stroke={color}
+        strokeWidth="2"
+        strokeLinecap="round"
+        initial={{ pathLength: 0, opacity: 0.5 }}
+        animate={{ pathLength: 1, opacity: 1 }}
+        transition={{ duration: 0.95, ease: [0.22, 1, 0.36, 1] }}
+      />
+      <motion.circle
+        cx={last.x}
+        cy={last.y}
+        r="2.8"
+        fill={color}
+        initial={{ scale: 0, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        transition={{ delay: 0.75, duration: 0.25 }}
+      />
+    </svg>
+  );
+}
+
 export function Face({ name, src, size = 36, mark = "person" }: { name: string; src?: string; size?: number; mark?: "person" | "place" }) {
-  const photo = src || (mark === "person" ? portraitFor(name) : undefined);
-  if (photo) return <img src={photo} alt="" className="face" style={{ width: size, height: size }} />;
+  const photo = src || (mark === "person" ? realisticPortraitFor(name) : undefined);
+  if (photo) {
+    return (
+      /* eslint-disable-next-line @next/next/no-img-element */
+      <img src={photo} alt="" className="face" style={{ width: size, height: size }} />
+    );
+  }
   if (mark === "place") {
     return (
       <span className="face place" style={{ width: size, height: size, background: faceColor(name), fontSize: Math.max(10, size * 0.32) }}>
@@ -118,55 +288,118 @@ export function Modal({ title, onClose, children, wide = false }: { title: strin
   }, [onClose]);
   return createPortal(
     <div className={wide ? "sheet-scrim is-center" : "sheet-scrim"} onClick={onClose}>
-      <div className={wide ? "modal-card is-wide" : "modal-card"} role="dialog" aria-modal="true" aria-label={tx(title)} onClick={(event) => event.stopPropagation()}>
+      <motion.div
+        initial={{ opacity: 0, y: 14, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        className={wide ? "modal-card is-wide" : "modal-card"}
+        role="dialog"
+        aria-modal="true"
+        aria-label={tx(title)}
+        onClick={(event) => event.stopPropagation()}
+      >
         <header>
           <h2>{tx(title)}</h2>
           <button type="button" className="icon-btn grid" aria-label={tx("Close")} onClick={onClose}><X size={16} /></button>
         </header>
         {children}
-      </div>
+      </motion.div>
     </div>,
     document.body,
   );
 }
 
-export function PageHead({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
+export function PageHead({
+  title,
+  subtitle,
+  actions,
+  icon,
+  plain = false,
+}: {
+  title: string;
+  subtitle?: string;
+  actions?: ReactNode;
+  icon?: ReactNode;
+  plain?: boolean;
+}) {
   const tx = useOptionalTx();
   return (
     <motion.header
-      className="page-head"
-      initial={{ opacity: 0, y: 10 }}
+      className={plain ? "page-head is-plain" : "page-head"}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.28, ease: "easeOut" }}
+      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
     >
-      <div className="min-w-0">
-        <h1>{tx(title)}</h1>
-        {subtitle && <p>{tx(subtitle)}</p>}
+      <div className="flex min-w-0 items-center gap-3.5">
+        {icon && <div className="page-head-ico shrink-0">{icon}</div>}
+        <div className="min-w-0">
+          <h1>{tx(title)}</h1>
+          {subtitle && <p>{tx(subtitle)}</p>}
+        </div>
       </div>
       {actions && <div className="page-head-actions">{actions}</div>}
     </motion.header>
   );
 }
 
-export function StatTiles({ items }: { items: { label: string; value: string; note?: string; tone?: "blue" | "green" | "amber" | "red" }[] }) {
+export function StatTiles({
+  items,
+  variant = "default",
+}: {
+  items: {
+    label: string;
+    value: string;
+    note?: string;
+    tone?: "blue" | "green" | "amber" | "red" | "teal";
+    spark?: number[];
+  }[];
+  variant?: "default" | "accent-bar";
+}) {
   const tx = useOptionalTx();
+  const sparkTone: Record<string, string> = {
+    blue: "#2563EB",
+    teal: "#0EA5E9",
+    green: "#16A34A",
+    amber: "#F59E0B",
+    red: "#EF4444",
+  };
   return (
-    <div className="stat-tiles">
+    <div className={`stat-tiles${variant === "accent-bar" ? " is-accent-bar" : ""}`}>
       {items.map((item, index) => {
-        const Icon = TONE_ICON[item.tone ?? "blue"] ?? Users;
+        const tone = item.tone ?? "blue";
+        const Icon = TONE_ICON[tone === "teal" ? "blue" : tone] ?? Users;
         return (
           <motion.article
             key={item.label}
-            initial={{ opacity: 0, y: 14, scale: 0.98 }}
+            initial={{ opacity: 0, y: 14, scale: 0.985 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.32, delay: index * 0.055, ease: "easeOut" }}
+            transition={{ duration: 0.34, delay: index * 0.055, ease: [0.22, 1, 0.36, 1] }}
             whileHover={{ y: -3, transition: { duration: 0.18 } }}
-            className={`stat-tile tone-${item.tone ?? "blue"}`}
+            className={`stat-tile tone-${tone}${variant === "accent-bar" ? " is-accent-bar" : ""}`}
           >
-            <span className="stat-ico" aria-hidden><Icon size={16} /></span>
-            <p>{tx(item.label)}</p>
-            <strong>{item.value}</strong>
-            {item.note && <small>{tx(item.note)}</small>}
+            {variant === "accent-bar" ? (
+              <>
+                <span className={`accent-pill tone-${tone}`} aria-hidden />
+                <div className="mt-3.5 flex items-end justify-between gap-2">
+                  <div>
+                    <strong className="accent-value"><CountUp value={item.value} /></strong>
+                    <p className="accent-label">{tx(item.label)}</p>
+                    {item.note && <small className="accent-note">{tx(item.note)}</small>}
+                  </div>
+                  {item.spark && <Sparkline points={item.spark} color={sparkTone[tone]} width={82} height={30} />}
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="stat-ico" aria-hidden><Icon size={16} /></span>
+                <p>{tx(item.label)}</p>
+                <div className="mt-1.5 flex items-end justify-between gap-2">
+                  <strong><CountUp value={item.value} /></strong>
+                  {item.spark && <Sparkline points={item.spark} color={sparkTone[tone]} width={78} height={28} />}
+                </div>
+                {item.note && <small>{tx(item.note)}</small>}
+              </>
+            )}
           </motion.article>
         );
       })}
@@ -174,18 +407,35 @@ export function StatTiles({ items }: { items: { label: string; value: string; no
   );
 }
 
-export function Panel({ title, extra, children, className = "" }: { title?: string; extra?: ReactNode; children: ReactNode; className?: string }) {
+export function Panel({
+  title,
+  icon,
+  extra,
+  children,
+  className = "",
+}: {
+  title?: string;
+  icon?: ReactNode;
+  extra?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
   const tx = useOptionalTx();
   return (
     <motion.section
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, ease: "easeOut" }}
+      transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
       className={`panel ${className}`}
     >
       {(title || extra) && (
         <header className="panel-head">
-          {title && <h2>{tx(title)}</h2>}
+          {title && (
+            <h2 className="inline-flex items-center gap-2">
+              {icon && <span className="panel-head-ico">{icon}</span>}
+              <span>{tx(title)}</span>
+            </h2>
+          )}
           {extra}
         </header>
       )}
@@ -194,11 +444,21 @@ export function Panel({ title, extra, children, className = "" }: { title?: stri
   );
 }
 
-export function LineTabs({ tabs, value, onChange }: { tabs: { id: string; label: string }[]; value: string; onChange: (id: string) => void }) {
+export function LineTabs({
+  tabs,
+  value,
+  onChange,
+  variant = "pill",
+}: {
+  tabs: { id: string; label: string }[];
+  value: string;
+  onChange: (id: string) => void;
+  variant?: "pill" | "underline";
+}) {
   const groupId = useId();
   const tx = useOptionalTx();
   return (
-    <div className="line-tabs" role="tablist">
+    <div className={variant === "underline" ? "aegis-underline-tabs" : "line-tabs"} role="tablist">
       {tabs.map((tab) => {
         const active = value === tab.id;
         return (
@@ -210,14 +470,14 @@ export function LineTabs({ tabs, value, onChange }: { tabs: { id: string; label:
             className={active ? "on has-pill" : "has-pill"}
             onClick={() => onChange(tab.id)}
           >
+            {tx(tab.label)}
             {active && (
               <motion.span
                 layoutId={`tab-pill-${groupId}`}
-                className="line-tab-pill"
+                className={variant === "underline" ? "underline-tab-bar" : "line-tab-pill"}
                 transition={{ type: "spring", stiffness: 420, damping: 32 }}
               />
             )}
-            {tx(tab.label)}
           </button>
         );
       })}
@@ -285,33 +545,49 @@ export function ProgressBar({
         className="block h-full rounded-full"
         initial={{ width: "0%" }}
         animate={{ width: `${clamped}%` }}
-        transition={{ duration: 0.6, ease: "easeOut" }}
+        transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
         style={{ background: color ?? "linear-gradient(90deg, #2563EB, #38BDF8)" }}
       />
     </span>
   );
 }
 
-export function Donut({ center, caption, parts }: { center: string; caption?: string; parts: { name: string; value: number; color: string }[] }) {
+export function Donut({
+  center,
+  caption,
+  parts,
+  legendFormat = "pct",
+}: {
+  center: string;
+  caption?: string;
+  parts: { name: string; value: number; color: string }[];
+  legendFormat?: "pct" | "count-pct" | "count";
+}) {
   const tx = useOptionalTx();
   const [hovered, setHovered] = useState<string | null>(null);
   const total = parts.reduce((sum, part) => sum + part.value, 0) || 1;
-  const radius = 54;
+  const radius = 52;
   const circumference = 2 * Math.PI * radius;
   let offset = 0;
   const active = hovered ? parts.find((p) => p.name === hovered) : undefined;
-  const displayCenter = active ? `${Math.round((active.value / total) * 100)}%` : center;
+  const displayCenter = active
+    ? legendFormat === "count"
+      ? String(active.value)
+      : `${Math.round((active.value / total) * 100)}%`
+    : center;
   const displayCaption = active ? `${tx(active.name)} (${active.value})` : caption ? tx(caption) : undefined;
+
   return (
     <div className="donut">
       <svg viewBox="0 0 150 150" role="img" aria-label={caption ?? center}>
-        <circle cx="75" cy="75" r={radius} fill="none" stroke="color-mix(in oklab, var(--line) 85%, transparent)" strokeWidth="16" />
+        <circle cx="75" cy="75" r={radius} fill="none" stroke="color-mix(in oklab, var(--line) 80%, transparent)" strokeWidth="18" />
         {parts.map((part, index) => {
           const length = (part.value / total) * circumference;
           const currentOffset = offset;
           offset += length;
           const isHot = hovered === part.name;
           const dimmed = hovered !== null && !isHot;
+          if (part.value <= 0) return null;
           return (
             <motion.circle
               key={part.name}
@@ -320,24 +596,41 @@ export function Donut({ center, caption, parts }: { center: string; caption?: st
               r={radius}
               fill="none"
               stroke={part.color}
-              strokeWidth={isHot ? 19 : 16}
-              strokeDasharray={`${length} ${circumference - length}`}
-              initial={{ strokeDashoffset: circumference, opacity: 0.4 }}
-              animate={{ strokeDashoffset: -currentOffset, opacity: dimmed ? 0.35 : 1 }}
-              transition={{ duration: 0.65, delay: index * 0.08, ease: "easeOut" }}
+              strokeWidth={isHot ? 21 : 18}
+              strokeDasharray={`${Math.max(0, length - 1.5)} ${circumference - Math.max(0, length - 1.5)}`}
+              initial={{ strokeDashoffset: circumference, opacity: 0.35 }}
+              animate={{ strokeDashoffset: -currentOffset, opacity: dimmed ? 0.32 : 1 }}
+              transition={{ duration: 0.75, delay: index * 0.08, ease: [0.22, 1, 0.36, 1] }}
               transform="rotate(-90 75 75)"
-              style={{ cursor: "pointer", transition: "stroke-width 0.18s ease" }}
+              style={{
+                cursor: "pointer",
+                transition: "stroke-width 0.18s ease, filter 0.18s ease",
+                filter: isHot ? `drop-shadow(0 0 6px ${part.color}66)` : undefined,
+              }}
               onMouseEnter={() => setHovered(part.name)}
               onMouseLeave={() => setHovered(null)}
             />
           );
         })}
-        <text x="75" y="72" textAnchor="middle" fontSize="22" fontWeight="700" fill="currentColor">{displayCenter}</text>
-        {displayCaption && <text x="75" y="90" textAnchor="middle" fontSize="10" fill="var(--muted, #64748B)">{displayCaption}</text>}
+        <text x="75" y="71" textAnchor="middle" fontSize="22" fontWeight="800" fill="currentColor" style={{ letterSpacing: "-0.03em" }}>
+          {displayCenter}
+        </text>
+        {displayCaption && (
+          <text x="75" y="88" textAnchor="middle" fontSize="10" fontWeight="600" fill="var(--muted, #64748B)">
+            {displayCaption}
+          </text>
+        )}
       </svg>
       <ul>
         {parts.map((part) => {
           const isHot = hovered === part.name;
+          const pct = Math.round((part.value / total) * 100);
+          const stat =
+            legendFormat === "count-pct"
+              ? `${part.value} (${pct}%)`
+              : legendFormat === "count"
+                ? String(part.value)
+                : `${pct}%`;
           return (
             <li
               key={part.name}
@@ -345,18 +638,97 @@ export function Donut({ center, caption, parts }: { center: string; caption?: st
               onMouseLeave={() => setHovered(null)}
               style={{
                 cursor: "pointer",
-                opacity: hovered && !isHot ? 0.5 : 1,
+                opacity: hovered && !isHot ? 0.48 : 1,
                 transform: isHot ? "translateX(3px)" : undefined,
                 transition: "opacity 0.18s ease, transform 0.18s ease",
               }}
             >
               <i style={{ background: part.color }} />
               <span>{tx(part.name)}</span>
-              <b>{Math.round((part.value / total) * 100)}%</b>
+              <b>{stat}</b>
             </li>
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+/** Interactive horizontal bar chart with axis gridlines & hover tooltips (Image 1). */
+export function HorizontalBarChart({
+  rows,
+}: {
+  rows: { id: string; label: string; pct: number; detail?: string; color?: string }[];
+}) {
+  const [hovered, setHovered] = useState<string | null>(null);
+  if (rows.length === 0) {
+    return <p className="text-sm text-[var(--muted)]">No data available yet.</p>;
+  }
+  return (
+    <div className="aegis-hchart">
+      <div className="aegis-hchart-body">
+        <div className="aegis-hchart-grid" aria-hidden>
+          <span style={{ left: "0%" }} />
+          <span style={{ left: "25%" }} />
+          <span style={{ left: "50%" }} />
+          <span style={{ left: "75%" }} />
+          <span style={{ left: "100%" }} />
+        </div>
+        {rows.map((row, index) => {
+          const clamped = Math.max(0, Math.min(100, Math.round(row.pct)));
+          const isHot = hovered === row.id;
+          return (
+            <div
+              key={row.id}
+              className="aegis-hchart-row"
+              onMouseEnter={() => setHovered(row.id)}
+              onMouseLeave={() => setHovered(null)}
+              style={{ opacity: hovered && !isHot ? 0.55 : 1 }}
+            >
+              <span className="aegis-hchart-label" title={row.label}>{row.label}</span>
+              <div className="aegis-hchart-track">
+                <motion.div
+                  className="aegis-hchart-bar"
+                  initial={{ width: "0%" }}
+                  animate={{ width: `${Math.max(clamped, 3)}%` }}
+                  transition={{ duration: 0.72, delay: index * 0.065, ease: [0.22, 1, 0.36, 1] }}
+                  style={{
+                    background:
+                      row.color ??
+                      (clamped >= 90
+                        ? "linear-gradient(90deg, #1D4ED8, #2563EB)"
+                        : "linear-gradient(90deg, #2563EB, #3B82F6)"),
+                  }}
+                />
+                <span className="aegis-hchart-pct">{clamped}%</span>
+                <AnimatePresence>
+                  {isHot && row.detail && (
+                    <motion.span
+                      initial={{ opacity: 0, y: 4, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 3, scale: 0.96 }}
+                      transition={{ duration: 0.15 }}
+                      className="aegis-hchart-tip"
+                    >
+                      {row.detail}
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="aegis-hchart-axis" aria-hidden>
+        <span />
+        <div>
+          <span>0%</span>
+          <span>25%</span>
+          <span>50%</span>
+          <span>75%</span>
+          <span>100%</span>
+        </div>
+      </div>
     </div>
   );
 }
@@ -377,13 +749,19 @@ export function Bars({ rows }: { rows: { label: string; value: number; color?: s
             onMouseLeave={() => setHovered(null)}
             style={{ cursor: "pointer" }}
           >
-            <span className="vbar-value" style={{ fontWeight: isHot ? 700 : undefined }}>{row.value}</span>
+            <span className="vbar-value" style={{ fontWeight: isHot ? 800 : undefined, color: isHot ? "var(--primary)" : undefined }}>
+              {row.value}
+            </span>
             <span className="vbar-track">
               <motion.span
                 initial={{ height: "0%" }}
-                animate={{ height: `${pct}%`, opacity: hovered && !isHot ? 0.55 : 1 }}
-                transition={{ duration: 0.55, delay: index * 0.06, ease: "easeOut" }}
-                style={{ background: row.color ?? "#3B82F6", filter: isHot ? "brightness(1.1)" : undefined }}
+                animate={{ height: `${pct}%`, opacity: hovered && !isHot ? 0.45 : 1 }}
+                transition={{ duration: 0.65, delay: index * 0.06, ease: [0.22, 1, 0.36, 1] }}
+                style={{
+                  background: row.color ?? "#3B82F6",
+                  filter: isHot ? "brightness(1.1)" : undefined,
+                  boxShadow: isHot ? "0 8px 18px rgba(37, 99, 235, 0.25)" : undefined,
+                }}
               />
             </span>
             <span className="vbar-label">{row.label}</span>
@@ -404,7 +782,7 @@ export function HBars({ rows }: { rows: { label: string; value: number }[] }) {
             <motion.i
               initial={{ width: "0%" }}
               animate={{ width: `${Math.max(0, Math.min(100, row.value))}%` }}
-              transition={{ duration: 0.55, delay: index * 0.05, ease: "easeOut" }}
+              transition={{ duration: 0.65, delay: index * 0.05, ease: [0.22, 1, 0.36, 1] }}
             />
           </span>
           <b>{row.value}%</b>
