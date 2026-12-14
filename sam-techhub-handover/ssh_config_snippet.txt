@@ -1,0 +1,13 @@
+Host techhub-deploy
+    HostName server.kingadutechsolutions.com
+    User techhub
+    IdentityFile ~/.ssh/techhub_ed25519
+    IdentitiesOnly yes
+    StrictHostKeyChecking accept-new
+
+Host techhub-tailscale
+    HostName 100.114.166.108
+    User techhub
+    IdentityFile ~/.ssh/techhub_ed25519
+    IdentitiesOnly yes
+    StrictHostKeyChecking accept-new
