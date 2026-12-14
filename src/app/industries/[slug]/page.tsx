@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PublicShell } from "@/components/marketing/chrome";
 import { IndustryBody } from "@/components/marketing/industry-body";
@@ -12,7 +11,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const sector = sectorBySlug(slug);
-  return { title: sector ? sector.name : "Sector" };
+  return { title: sector ? `${sector.name} · Sector Pack` : "Sector" };
 }
 
 export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
@@ -22,9 +21,6 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
   return (
     <PublicShell>
       <IndustryBody sector={sector} />
-      <p className="mx-auto max-w-3xl px-4 pb-16 text-sm text-[var(--muted)]">
-        <Link href="/register">Start a trial in this sector</Link>
-      </p>
     </PublicShell>
   );
 }

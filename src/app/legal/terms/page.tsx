@@ -5,8 +5,25 @@ export const metadata: Metadata = { title: "Terms" };
 
 export default function Page() {
   return (
-    <Article kicker="Legal" title="Terms">
-      <p>Aegis in this build is a demonstration of the R0 product: packs, brand, organisation, performance, leave and a human-gated AutoPilot. It is not a certified HR system of record and it does not give legal advice on statutory leave. Confirm entitlements with your counsel before you rely on a number.</p>
+    <Article
+      kicker="Legal · Terms"
+      title="Terms of Service"
+      summary="Usage scope, human-in-the-loop governance responsibilities, and statutory compliance notices."
+    >
+      <h2 className="display text-2xl">1. Platform Governance</h2>
+      <p>
+        Aegis provides succession planning, performance appraisals, leave approval routing, organisational structure management, live Brand Studio theming, and human-gated AutoPilot recommendations. Institutions retain full authority over all staffing, leave, and promotion decisions.
+      </p>
+
+      <h2 className="display text-2xl">2. Human Responsibility & Statutory Leave</h2>
+      <p>
+        While Aegis models configurable statutory leave entitlements, weekend exclusions, and approval hierarchies, organisations should verify statutory minimums and employment policies with qualified legal counsel for their jurisdiction before relying on automated calculations.
+      </p>
+
+      <h2 className="display text-2xl">3. Account Security</h2>
+      <p>
+        Administrators are responsible for safeguarding personal portal URLs, enforcing strong passwords, and revoking access promptly when a member separates from the institution.
+      </p>
     </Article>
   );
 }

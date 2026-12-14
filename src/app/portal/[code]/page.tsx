@@ -33,6 +33,7 @@ export default async function PortalPage({ params }: { params: Promise<{ code: s
         initialUsername={profile.username}
         welcomeName={profile.displayName}
         welcomeRole={profile.roleLabel}
+        portalCode={profile.code}
       />
     );
   }

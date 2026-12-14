@@ -31,7 +31,14 @@ export function decodeSession(token?: string): SessionUser | null {
   try {
     const data = JSON.parse(Buffer.from(payload, "base64url").toString()) as SessionUser & { exp: number };
     if (!data.exp || data.exp < Date.now()) return null;
-    return { id: data.id, username: data.username, displayName: data.displayName, role: data.role, personId: data.personId };
+    return {
+      id: data.id,
+      username: data.username,
+      displayName: data.displayName,
+      role: data.role,
+      personId: data.personId,
+      ...(data.loginOrigin ? { loginOrigin: data.loginOrigin } : {}),
+    };
   } catch {
     return null;
   }

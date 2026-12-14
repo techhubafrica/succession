@@ -279,7 +279,13 @@ button.chip:hover, a.chip:hover {
 }
 .shield-draw path:nth-child(2) { animation-delay: 0.25s; }
 
-.site-header { position: sticky; top: 0; z-index: 40; padding: 0.85rem 0.85rem 0; }
+.site-header { position: sticky; top: 0; z-index: 40; padding: 0.9rem 1.25rem 0; }
+@media (min-width: 640px) {
+  .site-header { padding-left: 2rem; padding-right: 2rem; }
+}
+@media (min-width: 1024px) {
+  .site-header { padding-left: 3rem; padding-right: 3rem; }
+}
 .site-bar {
   position: relative;
   margin: 0 auto;
@@ -289,12 +295,13 @@ button.chip:hover, a.chip:hover {
   align-items: center;
   gap: 0.75rem;
   overflow: visible;
-  border: 1px solid rgba(23, 38, 32, 0.08);
+  border: 1px solid var(--line);
   border-radius: 999px;
-  padding: 0.45rem 0.5rem 0.55rem 0.9rem;
-  background: color-mix(in oklab, var(--bg) 88%, transparent);
-  backdrop-filter: blur(18px);
-  box-shadow: 0 16px 40px rgba(23, 38, 32, 0.08);
+  padding: 0.5rem 0.65rem 0.55rem 0.95rem;
+  background: color-mix(in oklab, var(--surface) 90%, var(--bg));
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 18px 44px rgba(15, 23, 20, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 .nav-drop {
   position: absolute;
@@ -350,10 +357,85 @@ button.chip:hover, a.chip:hover {
 .site-link:hover::after, .site-link.on::after { transform: scaleX(1); }
 .mega {
   margin: 0.65rem auto 0;
-  max-width: 72rem;
+  max-width: none;
+  width: 100%;
   overflow: hidden;
 }
-.site-footer { border-top: 1px solid var(--line); margin-top: 2rem; }
+.site-footer {
+  border-top: 1px solid var(--line);
+  margin-top: 3rem;
+  background: linear-gradient(180deg, transparent, color-mix(in oklab, var(--primary) 4%, var(--bg)));
+}
+.pub-wrap {
+  width: 100%;
+  max-width: none;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: 1.25rem;
+  padding-right: 1.25rem;
+}
+@media (min-width: 640px) {
+  .pub-wrap { padding-left: 2rem; padding-right: 2rem; }
+}
+@media (min-width: 1024px) {
+  .pub-wrap { padding-left: 3rem; padding-right: 3rem; }
+}
+.pub-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--primary) 26%, var(--line));
+  background: color-mix(in oklab, var(--primary) 8%, var(--surface));
+  padding: 0.4rem 0.9rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--primary);
+  box-shadow: 0 4px 16px color-mix(in oklab, var(--primary) 10%, transparent);
+}
+.pub-gradient-text {
+  background: linear-gradient(125deg, var(--primary) 0%, color-mix(in oklab, var(--primary) 55%, var(--accent)) 55%, var(--accent) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.pub-card {
+  position: relative;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: color-mix(in oklab, var(--surface) 94%, var(--bg));
+  box-shadow: 0 18px 48px rgba(15, 23, 20, 0.06);
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.35s ease, border-color 0.35s ease;
+}
+.pub-card:hover {
+  transform: translateY(-4px);
+  border-color: color-mix(in oklab, var(--primary) 38%, var(--line));
+  box-shadow: 0 26px 60px rgba(15, 23, 20, 0.1);
+}
+.pub-icon-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 14px;
+  border: 1px solid color-mix(in oklab, var(--primary) 24%, var(--line));
+  background: linear-gradient(145deg, color-mix(in oklab, var(--primary) 16%, var(--surface)), color-mix(in oklab, var(--accent) 10%, var(--surface)));
+  color: var(--primary);
+}
+.pub-cta-panel {
+  position: relative;
+  overflow: hidden;
+  border-radius: calc(var(--radius) * 1.35);
+  border: 1px solid color-mix(in oklab, var(--primary) 25%, var(--line));
+  background:
+    radial-gradient(640px 340px at 12% 10%, color-mix(in oklab, var(--primary) 34%, transparent), transparent 65%),
+    radial-gradient(640px 340px at 88% 92%, color-mix(in oklab, var(--accent) 30%, transparent), transparent 65%),
+    linear-gradient(135deg, color-mix(in oklab, var(--secondary) 94%, #08120e), color-mix(in oklab, var(--secondary) 82%, var(--primary)));
+  color: #f8faf9;
+  box-shadow: 0 32px 80px rgba(15, 23, 20, 0.22);
+}
 .footer-link {
   color: var(--muted);
   transition: color 0.2s ease, transform 0.2s ease;

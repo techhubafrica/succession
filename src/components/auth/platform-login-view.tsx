@@ -13,11 +13,13 @@ export function PlatformLoginView({
   initialUsername = "",
   welcomeName,
   welcomeRole,
+  portalCode,
 }: {
   nextPath?: string;
   initialUsername?: string;
   welcomeName?: string;
   welcomeRole?: string;
+  portalCode?: string;
 }) {
   const router = useRouter();
   const [error, setError] = useState("");
@@ -93,6 +95,7 @@ export function PlatformLoginView({
 
         <form action={onSubmit} className="mt-6 space-y-4">
           <input type="hidden" name="door" value="platform" />
+          <input type="hidden" name="loginOrigin" value={portalCode ? `/portal/${portalCode}` : "/admin"} />
 
           <label className="block text-xs font-semibold uppercase tracking-[0.12em] text-slate-300" htmlFor="platform-username">
             Administrator ID

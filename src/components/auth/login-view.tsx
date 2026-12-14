@@ -120,6 +120,7 @@ export function LoginView({
         </aside>
         <form action={onSubmit} className="auth-form flex flex-col justify-center">
           <input type="hidden" name="door" value="workspace" />
+          <input type="hidden" name="loginOrigin" value={portal ? `/portal/${portal.code}` : "/login"} />
           <div className="auth-tools mb-6 flex items-center justify-between gap-2">
             {portal ? (
               <div className="flex items-center gap-2.5 min-w-0">

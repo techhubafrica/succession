@@ -3,7 +3,28 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useInView } from "framer-motion";
-import { ArrowRight, Check } from "lucide-react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Building2,
+  CalendarClock,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Crown,
+  Gauge,
+  Globe2,
+  Layers,
+  Lock,
+  Network,
+  Palette,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  TrendingUp,
+  XCircle,
+} from "lucide-react";
 import { ThemeScope } from "@/components/theme";
 import { DashboardPreview } from "@/components/marketing/preview";
 import { Reveal } from "@/components/marketing/reveal";
@@ -13,23 +34,50 @@ import { SECTORS, SECTOR_GROUPS, searchSectors } from "@/lib/sectors";
 
 const FLAGSHIPS = ["banking", "schools", "universities", "healthcare", "corporate", "agriculture"];
 
-function Count({ to, suffix = "" }: { to: number; suffix?: string }) {
+const BRAND_SWATCHES = [
+  { name: "Amber", hex: "#D76909" },
+  { name: "Emerald", hex: "#15803D" },
+  { name: "Royal", hex: "#1D4ED8" },
+  { name: "Plum", hex: "#7E22CE" },
+  { name: "Crimson", hex: "#B91C1C" },
+  { name: "Teal", hex: "#0F766E" },
+];
+
+const COMPLIANCE_ITEMS = [
+  "GDPR Ready",
+  "Ghana Act 843",
+  "SOC 2 Controls",
+  "ISO 27001 Aligned",
+  "HIPAA-Ready Safeguards",
+  "Hash-Chained Audit",
+  "Human-in-the-Loop AI",
+  "10 Workspace Languages",
+];
+
+function Count({ to, prefix = "", suffix = "" }: { to: number; prefix?: string; suffix?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const inView = useInView(ref, { once: true, amount: 0.6 });
-  const [value, setValue] = useState(0);
+  const inView = useInView(ref, { once: true, amount: 0.4 });
+  const [value, setValue] = useState(to);
+  const hasAnimated = useRef(false);
+
   useEffect(() => {
     if (!inView) return;
+    const from = hasAnimated.current ? value : 0;
+    hasAnimated.current = true;
     let frame = 0;
     const start = performance.now();
     const tick = (now: number) => {
-      const p = Math.min(1, (now - start) / 900);
-      setValue(Math.round(to * (1 - Math.pow(1 - p, 3))));
+      const p = Math.min(1, (now - start) / 700);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setValue(Math.round(from + (to - from) * eased));
       if (p < 1) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inView, to]);
-  return <span ref={ref}>{value.toLocaleString()}{suffix}</span>;
+
+  return <span ref={ref}>{prefix}{value.toLocaleString()}{suffix}</span>;
 }
 
 export function Home() {
@@ -48,268 +96,851 @@ export function Home() {
     if (held) return;
     const timer = window.setInterval(() => {
       setSlug((current) => FLAGSHIPS[(FLAGSHIPS.indexOf(current) + 1) % FLAGSHIPS.length]);
-    }, 4200);
+    }, 4500);
     return () => window.clearInterval(timer);
   }, [held]);
 
-  const results = useMemo(() => (query ? searchSectors(query) : SECTORS.filter((sector) => FLAGSHIPS.includes(sector.slug) || sector.slug === "other")), [query]);
+  const results = useMemo(
+    () => (query ? searchSectors(query) : SECTORS.filter((sector) => FLAGSHIPS.includes(sector.slug) || sector.slug === "other")),
+    [query],
+  );
   const savings = Math.round(people * (turnover / 100) * 0.35 * 8500);
+  const impactedRoles = Math.max(1, Math.round(people * (turnover / 100) * 0.35));
   const pack = getPack(slug);
 
   return (
-    <main>
-      <section className="relative overflow-hidden px-4 pb-16 pt-10">
-        <div className="grid-fade pointer-events-none absolute inset-0" />
-        <div className="orb pointer-events-none absolute -left-10 top-0" />
-        <div className="orb gold pointer-events-none absolute" />
-        <div className="relative mx-auto grid w-full items-center gap-12 lg:grid-cols-[1.05fr_.95fr]">
-          <div>
-            <p className="hero-in inline-flex items-center gap-2 rounded-full border border-[var(--line)] bg-white px-3 py-1 text-xs font-bold uppercase tracking-[0.16em] text-[var(--primary)]">
-              <span className="live-dot" /> {t("hero.kicker")}
-            </p>
-            <h1 className="display hero-in delay-1 mt-5 text-5xl sm:text-7xl">{t("hero.title")}</h1>
-            <p className="hero-in delay-2 mt-6 max-w-xl text-lg leading-relaxed text-[var(--muted)]">{t("hero.sub")}</p>
-            <div className="hero-in delay-3 mt-8 flex flex-wrap gap-3">
-              <Link className="btn" href="/register">{t("nav.trial")} <ArrowRight size={16} /></Link>
-              <a className="btn ghost" href="#morph">{t("hero.watch")}</a>
+    <main className="overflow-x-clip">
+      {/* 1. HERO SECTION */}
+      <section className="relative overflow-hidden pb-20 pt-10 lg:pb-28 lg:pt-16">
+        <div className="grid-fade pointer-events-none absolute inset-0 opacity-75" />
+        <div className="orb pointer-events-none absolute -left-16 -top-10 opacity-70" />
+        <div className="orb gold pointer-events-none absolute opacity-65" />
+
+        <div className="pub-wrap relative">
+          <div className="grid items-center gap-12 lg:grid-cols-[1.06fr_0.94fr] lg:gap-14">
+            {/* Left column */}
+            <div>
+              <p className="pub-pill hero-in">
+                <span className="live-dot" /> {t("hero.kicker")}
+              </p>
+
+              <h1 className="display hero-in delay-1 mt-6 text-5xl leading-[0.98] sm:text-6xl xl:text-[4.5rem]">
+                {t("hero.title")}
+              </h1>
+
+              <p className="hero-in delay-2 mt-6 max-w-2xl text-base leading-relaxed text-[var(--muted)] sm:text-lg">
+                {t("hero.sub")}
+              </p>
+
+              <div className="hero-in delay-3 mt-8 flex flex-wrap items-center gap-3">
+                <Link className="btn px-6 py-3.5 text-sm sm:text-base" href="/register">
+                  {t("nav.trial")} <ArrowRight size={16} />
+                </Link>
+                <a className="btn ghost px-6 py-3.5 text-sm sm:text-base" href="#morph">
+                  {t("hero.watch")}
+                </a>
+                <Link
+                  href="/login"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-[var(--muted)] transition hover:text-[var(--primary)]"
+                >
+                  Open sample bank <ArrowUpRight size={15} />
+                </Link>
+              </div>
+
+              <div className="hero-in delay-4 mt-10 grid grid-cols-3 gap-3 sm:gap-4">
+                {[
+                  { n: 6, suffix: "+", label: t("hero.statPacks"), icon: Layers },
+                  { n: 21, suffix: "", label: t("hero.statSectors"), icon: Globe2 },
+                  { n: 100, suffix: "%", label: t("hero.statHuman"), icon: ShieldCheck },
+                ].map((stat) => (
+                  <div
+                    key={stat.label}
+                    className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--surface)_92%,var(--bg))] p-4 shadow-sm backdrop-blur-md"
+                  >
+                    <div className="flex items-center justify-between">
+                      <p className="display text-3xl font-bold text-[var(--primary)] sm:text-4xl">
+                        <Count to={stat.n} suffix={stat.suffix} />
+                      </p>
+                      <stat.icon size={16} className="hidden text-[var(--muted)] sm:block" />
+                    </div>
+                    <p className="mt-1.5 text-xs font-medium text-[var(--muted)]">{stat.label}</p>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="hero-in delay-4 mt-10 grid max-w-lg grid-cols-3 gap-3">
-              {[[6, "", t("hero.statPacks")], [21, "", t("hero.statSectors")], [100, "%", t("hero.statHuman")]].map(([n, suffix, label]) => (
-                <div key={String(label)} className="rounded-2xl border border-[var(--line)] bg-white p-3 shadow-sm">
-                  <p className="display text-3xl text-[var(--primary)]"><Count to={Number(n)} suffix={String(suffix)} /></p>
-                  <p className="mt-1 text-xs text-[var(--muted)]">{label}</p>
+
+            {/* Right column: framed preview */}
+            <div className="relative">
+              <div className="hero-frame">
+                <ThemeScope slug="banking" mode="light" brand={{ primary: "#D76909", accent: "#1F8A4C" }}>
+                  <DashboardPreview slug="banking" />
+                </ThemeScope>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 px-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--accent)_35%,var(--line))] bg-[color-mix(in_oklab,var(--accent)_14%,var(--surface))] px-3 py-1 text-xs font-semibold text-[var(--accent)]">
+                    <CheckCircle2 size={13} /> 9-Box · Ready Now
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 py-1 text-xs font-semibold text-[var(--ink)]">
+                    <Sparkles size={13} className="text-[var(--primary)]" /> AI Draft · Human Approves
+                  </span>
                 </div>
-              ))}
-            </div>
-          </div>
-          <div>
-            <div className="hero-frame float-y">
-              <ThemeScope slug="banking" mode="light" brand={{ primary: "#D76909", accent: "#1F8A4C" }}>
-                <DashboardPreview slug="banking" />
-              </ThemeScope>
-            </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <span className="chip float-y text-xs" style={{ background: "var(--mint, #c4f2de)" }}>9-box · ready now</span>
-              <span className="chip float-y-late text-xs">AI draft · a human approves</span>
+                <span className="text-xs font-medium text-[var(--muted)]">Interactive preview</span>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      <section className="marquee-wrap border-y border-[var(--line)] py-4">
-        <div className="marquee text-sm uppercase tracking-[0.22em] text-[var(--muted)]">
+      {/* 2. TRUST & COMPLIANCE MARQUEE */}
+      <section className="marquee-wrap border-y border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_4%,var(--bg))] py-4">
+        <div className="marquee text-xs font-semibold uppercase tracking-[0.2em] text-[var(--muted)]">
           {Array.from({ length: 2 }).map((_, loop) => (
-            <div key={loop} className="flex gap-10">
-              {["GDPR", "Ghana Act 843", "SOC 2 ready", "ISO 27001 ready", "HIPAA-ready controls", "Human in the loop"].map((item) => <span key={`${loop}-${item}`}>{item}</span>)}
+            <div key={loop} className="flex items-center gap-10">
+              {COMPLIANCE_ITEMS.map((item) => (
+                <span key={`${loop}-${item}`} className="inline-flex items-center gap-2.5 whitespace-nowrap">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--primary)]" />
+                  {item}
+                </span>
+              ))}
             </div>
           ))}
         </div>
       </section>
 
-      <section id="morph" className="mx-auto w-full px-6 lg:px-12 py-24">
-        <Reveal>
-          <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <p className="kicker">{t("home.morphKicker")}</p>
-              <h2 className="display mt-2 text-4xl sm:text-6xl">{t("home.morphTitle")}</h2>
+      {/* 3. LIVE INDUSTRY MORPH SHOWCASE */}
+      <section id="morph" className="py-20 lg:py-28">
+        <div className="pub-wrap">
+          <Reveal>
+            <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+              <div className="max-w-2xl">
+                <p className="kicker">{t("home.morphKicker")}</p>
+                <h2 className="display mt-2.5 text-4xl sm:text-5xl lg:text-6xl">{t("home.morphTitle")}</h2>
+              </div>
+              <p className="max-w-md text-sm leading-relaxed text-[var(--muted)] sm:text-base">{t("home.morphBody")}</p>
             </div>
-            <p className="max-w-sm text-sm leading-relaxed text-[var(--muted)]">{t("home.morphBody")}</p>
-          </div>
-          <div className="mb-4 flex flex-wrap gap-2">
-            {FLAGSHIPS.map((item) => (
-              <button key={item} className="chip cursor-pointer" style={{ background: slug === item ? "var(--primary)" : undefined, color: slug === item ? "#fff" : undefined }} onClick={() => { setHeld(true); setSlug(item); }}>
-                {getPack(item).codename}
-              </button>
-            ))}
-          </div>
-          <ThemeScope slug={slug} mode="light" brand={{ primary: slug === "banking" ? brand : "#D76909", accent: "#1F8A4C" }}>
-            <div className="rounded-[var(--radius)] p-4 sm:p-6" style={{ background: "color-mix(in oklab, var(--bg) 80%, transparent)" }}>
-              <div className="mb-4 flex items-center justify-between">
-                <div>
-                  <p className="text-xs text-[var(--muted)]">{pack.family} family</p>
-                  <p className="display text-3xl">{pack.name}</p>
+
+            {/* Sector pills & live brand palette toolbar */}
+            <div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3 shadow-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                {FLAGSHIPS.map((item) => {
+                  const active = slug === item;
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      className="rounded-full px-4 py-2 text-xs font-bold tracking-wide transition"
+                      style={{
+                        background: active ? "var(--primary)" : "transparent",
+                        color: active ? "#ffffff" : "var(--ink)",
+                        border: active ? "1px solid var(--primary)" : "1px solid var(--line)",
+                      }}
+                      onClick={() => {
+                        setHeld(true);
+                        setSlug(item);
+                      }}
+                    >
+                      {getPack(item).codename}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--line)] pt-2.5 sm:border-t-0 sm:pt-0">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--muted)]">
+                  <Palette size={14} className="text-[var(--primary)]" /> Brand colour:
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {BRAND_SWATCHES.map((swatch) => (
+                    <button
+                      key={swatch.hex}
+                      type="button"
+                      title={swatch.name}
+                      aria-label={`Apply ${swatch.name} brand colour`}
+                      onClick={() => {
+                        setHeld(true);
+                        setSlug("banking");
+                        setBrand(swatch.hex);
+                      }}
+                      className="h-6 w-6 rounded-full transition hover:scale-110"
+                      style={{
+                        background: swatch.hex,
+                        boxShadow: brand.toLowerCase() === swatch.hex.toLowerCase() && slug === "banking" ? "0 0 0 2px var(--bg), 0 0 0 4px var(--ink)" : "inset 0 0 0 1px rgba(0,0,0,0.15)",
+                      }}
+                    />
+                  ))}
+                  <input
+                    id="brand-gold"
+                    type="color"
+                    value={brand}
+                    aria-label="Custom brand colour"
+                    className="!h-7 !w-8 !rounded-full !p-0.5"
+                    onChange={(event) => {
+                      setHeld(true);
+                      setSlug("banking");
+                      setBrand(event.target.value);
+                    }}
+                  />
                 </div>
-                <span className="live-dot" aria-hidden />
               </div>
-              <DashboardPreview slug={slug} />
-              <p className="mt-4 text-sm text-[var(--muted)]">{pack.handoff.default}</p>
             </div>
-          </ThemeScope>
-          <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
-            <label htmlFor="brand-gold">Brand it yours</label>
-            <input id="brand-gold" type="color" value={brand} aria-label="Preview brand colour" onChange={(event) => { setHeld(true); setSlug("banking"); setBrand(event.target.value); }} />
-            <span className="text-[var(--muted)]">The banking preview takes your colour immediately.</span>
-          </div>
-        </Reveal>
+
+            {/* Live Stage */}
+            <div className="mt-5">
+              <ThemeScope slug={slug} mode="light" brand={{ primary: slug === "banking" ? brand : "#D76909", accent: "#1F8A4C" }}>
+                <div
+                  className="rounded-[calc(var(--radius)*1.15)] border border-[var(--line)] p-5 shadow-xl sm:p-8"
+                  style={{
+                    background:
+                      "radial-gradient(640px 280px at 0% 0%, color-mix(in oklab, var(--primary) 14%, transparent), transparent 65%), radial-gradient(640px 280px at 100% 100%, color-mix(in oklab, var(--accent) 12%, transparent), transparent 65%), color-mix(in oklab, var(--bg) 92%, var(--surface))",
+                  }}
+                >
+                  <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--primary)]">{pack.family} family pack</p>
+                      <p className="display mt-1 text-3xl sm:text-4xl">{pack.name}</p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      {held && (
+                        <button
+                          type="button"
+                          onClick={() => setHeld(false)}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--muted)] transition hover:text-[var(--ink)]"
+                        >
+                          <RotateCcw size={12} /> Resume tour
+                        </button>
+                      )}
+                      <span className="inline-flex items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold">
+                        <span className="live-dot" /> Live Terminology
+                      </span>
+                    </div>
+                  </div>
+
+                  <DashboardPreview slug={slug} />
+
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm">
+                    <p className="text-[var(--muted)]">
+                      <strong className="text-[var(--ink)]">Built-in handover prompt:</strong> {pack.handoff.default}
+                    </p>
+                    <Link href={`/industries/${slug}`} className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[var(--primary)] hover:underline">
+                      Explore {pack.codename} <ArrowRight size={13} />
+                    </Link>
+                  </div>
+                </div>
+              </ThemeScope>
+            </div>
+          </Reveal>
+        </div>
       </section>
 
-      <section className="mx-auto grid w-full gap-6 px-4 py-6 md:grid-cols-2">
-        <Reveal>
-          <article className="glass lift h-full p-6">
-            <p className="kicker">Before</p>
-            <h3 className="display mt-3 text-4xl">A key leader leaves on a Friday.</h3>
-            <ul className="mt-4 space-y-2 text-[var(--muted)]">
-              <li>The drawer, the class, the ward or the crew has no named cover.</li>
-              <li>Performance reviews punish the person who was on protected leave.</li>
-              <li>The board asks for a successor and the answer is a spreadsheet.</li>
-            </ul>
-          </article>
-        </Reveal>
-        <Reveal delay={0.08}>
-          <article className="glass lift h-full p-6" style={{ background: "color-mix(in oklab, var(--primary) 16%, var(--surface))" }}>
-            <p className="kicker">With Aegis</p>
-            <h3 className="display mt-3 text-4xl">The chair already has a story.</h3>
-            <ul className="mt-4 space-y-3">
-              {["Readiness, cover and the approval chain are visible before the absence.", "Protected leave pauses the evaluation clock.", "AutoPilot drafts. A person approves. The audit chain remembers both."].map((line) => (
-                <li key={line} className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-[var(--primary)]" />{line}</li>
-              ))}
-            </ul>
-          </article>
-        </Reveal>
-      </section>
-
-      <section className="mx-auto w-full px-6 lg:px-12 py-20">
-        <Reveal>
-          <p className="kicker">The work</p>
-          <h2 className="display mt-2 text-4xl sm:text-6xl">Five rooms. One operating picture.</h2>
-          <div className="mt-8 grid gap-4 md:grid-cols-6">
-            {[
-              ["Succession", "9-box, pipelines and the empty chair in Kumasi.", "md:col-span-3"],
-              ["Performance", "Goals cascade. Weights, RAG, and a review that moves stage by stage.", "md:col-span-3"],
-              ["Leave", "A pizza tracker, a nudge, and a chain that cannot skip the human.", "md:col-span-2"],
-              ["Organisation", "Zoom from group to teller. Merge a section and see who moves.", "md:col-span-2"],
-              ["AutoPilot", "Coverage at 86%. Nothing is decided until someone says so.", "md:col-span-2"],
-            ].map(([title, body, span]) => (
-              <article key={title} className={`glass lift p-5 ${span}`}>
-                <h3 className="display text-3xl">{title}</h3>
-                <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">{body}</p>
+      {/* 4. BEFORE vs WITH AEGIS */}
+      <section className="py-10 lg:py-16">
+        <div className="pub-wrap">
+          <div className="grid gap-6 md:grid-cols-2 lg:gap-8">
+            <Reveal>
+              <article className="pub-card flex h-full flex-col justify-between p-7 sm:p-9">
+                <div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--danger)_28%,var(--line))] bg-[color-mix(in_oklab,var(--danger)_8%,var(--surface))] px-3 py-1 text-xs font-bold uppercase tracking-[0.14em] text-[var(--danger)]">
+                      <XCircle size={13} /> Before Aegis
+                    </span>
+                    <span className="text-xs font-medium text-[var(--muted)]">Reactive handovers</span>
+                  </div>
+                  <h3 className="display mt-5 text-3xl sm:text-4xl">A key leader leaves on a Friday.</h3>
+                  <ul className="mt-6 space-y-4 text-sm leading-relaxed text-[var(--muted)] sm:text-base">
+                    {[
+                      "The branch, the class, the ward, or the crew has no named cover ready to step in.",
+                      "Performance reviews quietly penalise staff who took statutory protected leave.",
+                      "The board asks for a vetted successor slate and receives a stale spreadsheet.",
+                    ].map((line) => (
+                      <li key={line} className="flex items-start gap-3">
+                        <span className="mt-1 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[color-mix(in_oklab,var(--danger)_14%,transparent)] text-[var(--danger)]">
+                          <XCircle size={13} />
+                        </span>
+                        <span>{line}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               </article>
-            ))}
+            </Reveal>
+
+            <Reveal delay={0.08}>
+              <article
+                className="pub-card flex h-full flex-col justify-between p-7 sm:p-9"
+                style={{
+                  borderColor: "color-mix(in oklab, var(--primary) 35%, var(--line))",
+                  background:
+                    "radial-gradient(480px 240px at 100% 0%, color-mix(in oklab, var(--primary) 16%, transparent), transparent 65%), color-mix(in oklab, var(--primary) 6%, var(--surface))",
+                }}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--accent)_35%,var(--line))] bg-[color-mix(in_oklab,var(--accent)_14%,var(--surface))] px-3 py-1 text-xs font-bold uppercase tracking-[0.14em] text-[var(--accent)]">
+                      <CheckCircle2 size={13} /> With Aegis
+                    </span>
+                    <span className="text-xs font-semibold text-[var(--primary)]">Continuous readiness</span>
+                  </div>
+                  <h3 className="display mt-5 text-3xl sm:text-4xl">Every chair already has a story.</h3>
+                  <ul className="mt-6 space-y-4 text-sm leading-relaxed sm:text-base">
+                    {[
+                      "Readiness, named cover, and the approval chain are visible long before the absence.",
+                      "Protected leave automatically pauses the evaluation clock and flags fair adjustments.",
+                      "AutoPilot drafts recommendations. People approve. The hash-chained audit remembers both.",
+                    ].map((line) => (
+                      <li key={line} className="flex items-start gap-3">
+                        <span className="mt-1 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-white">
+                          <Check size={12} />
+                        </span>
+                        <span>{line}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </article>
+            </Reveal>
           </div>
-        </Reveal>
+        </div>
       </section>
 
-      <section className="mx-auto w-full px-6 lg:px-12 py-8">
-        <Reveal>
-          <div className="glass grid gap-6 p-6 md:grid-cols-[1fr_.8fr] md:p-8">
-            <div>
-              <p className="kicker">AutoPilot</p>
-              <h2 className="display mt-2 text-4xl">It drafts. You decide.</h2>
-              <p className="mt-3 text-[var(--muted)]">A coverage suggestion for a teller. Confidence, reasons, sources. The decline button does not exist for the machine.</p>
-              <div className="mt-5 rounded-[calc(var(--radius)*0.7)] border border-[var(--line)] p-4">
-                <p className="font-semibold">Cover for Abena Owusu · 14–18 Dec</p>
-                <p className="mt-1 text-sm text-[var(--muted)]">Nana Adjei · 86% · same team, credentials current, not already off.</p>
-                <button className="btn mt-4" type="button" onClick={() => setApproved(true)}>{approved ? "Approved by a person" : "Human approves"}</button>
+      {/* 5. BENTO FEATURE SHOWCASE */}
+      <section className="py-20 lg:py-28">
+        <div className="pub-wrap">
+          <Reveal>
+            <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
+              <div className="max-w-2xl">
+                <p className="kicker">The operating suite</p>
+                <h2 className="display mt-2.5 text-4xl sm:text-5xl lg:text-6xl">Five rooms. One operating picture.</h2>
               </div>
-            </div>
-            <ol className="space-y-4 text-sm">
-              {["Sign up and choose a sector", "The pack dresses the workspace", "Import people", "Run with a person on the loop"].map((step, index) => (
-                <li key={step} className="flex gap-3">
-                  <span className="display text-3xl text-[var(--primary)]">0{index + 1}</span>
-                  <span className="pt-2">{step}</span>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </Reveal>
-      </section>
-
-      <section className="mx-auto w-full px-6 lg:px-12 py-16">
-        <Reveal>
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <h2 className="display text-4xl sm:text-6xl">Every working sector.</h2>
-            <input className="field max-w-xs" placeholder="bank, mine, church, airline…" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search sectors" />
-          </div>
-          <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {results.slice(0, 8).map((sector) => (
-              <Link key={sector.slug} href={`/industries/${sector.slug}`} className="glass lift block p-4">
-                <p className="text-xs text-[var(--muted)]">{sector.group}</p>
-                <p className="mt-1 font-semibold">{sector.name}</p>
-                <p className="mt-2 text-sm text-[var(--muted)]">{sector.blurb}</p>
+              <Link href="/features" className="btn ghost slim w-fit">
+                Explore all features <ArrowRight size={15} />
               </Link>
-            ))}
-          </div>
-          <p className="mt-4 text-sm text-[var(--muted)]">{SECTOR_GROUPS.length} groups in the taxonomy. Flagship packs are bespoke. Everyone else inherits a family.</p>
-        </Reveal>
-      </section>
-
-      <section className="mx-auto grid w-full gap-8 px-4 py-10 lg:grid-cols-2">
-        <Reveal>
-          <p className="kicker">Impact</p>
-          <h2 className="display mt-2 text-5xl sm:text-6xl"><Count to={savings} /></h2>
-          <p className="mt-2 text-[var(--muted)]">Estimated annual leakage if a third of regretted attrition is a failed handover, at a blended replacement cost.</p>
-          <label className="field-label mt-6">People · {people}
-            <input type="range" min={40} max={2000} value={people} onChange={(event) => setPeople(Number(event.target.value))} />
-          </label>
-          <label className="field-label mt-4">Turnover · {turnover}%
-            <input type="range" min={4} max={40} value={turnover} onChange={(event) => setTurnover(Number(event.target.value))} />
-          </label>
-        </Reveal>
-        <Reveal delay={0.08}>
-          <div className="glass lift h-full p-6">
-            <p className="kicker">Security</p>
-            <h3 className="display mt-2 text-4xl">The record does not forget.</h3>
-            <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">Scoped roles, an append-only hash-chained audit, lockout after repeated sign-in failures, and a rule the model cannot break: never auto-decline leave, never decide promotion or discipline.</p>
-            <Link href="/security" className="btn ghost mt-5">Read the posture</Link>
-          </div>
-        </Reveal>
-      </section>
-
-      <section className="mx-auto w-full px-6 lg:px-12 py-12">
-        <Reveal>
-          <div className="mb-4 flex items-center gap-3">
-            <button type="button" className="chip cursor-pointer" onClick={() => setAnnual(true)} style={{ background: annual ? "var(--primary)" : undefined, color: annual ? "#081018" : undefined }}>Annual</button>
-            <button type="button" className="chip cursor-pointer" onClick={() => setAnnual(false)} style={{ background: !annual ? "var(--primary)" : undefined, color: !annual ? "#081018" : undefined }}>Monthly</button>
-          </div>
-          <div className="grid gap-4 md:grid-cols-3">
-            {[
-              ["Trial", annual ? "0" : "0", "Sample workspace, one institution, English and French.", false],
-              ["Growth", annual ? "18" : "22", "Brand studio, workflow builder, succession and leave.", true],
-              ["Enterprise", "Talk", "SSO, residency options, custom domain, audit export.", false],
-            ].map(([name, price, body, featured]) => (
-              <article key={String(name)} className="glass lift p-5" style={featured ? { outline: "1px solid var(--primary)", background: "color-mix(in oklab, var(--primary) 10%, var(--surface))" } : undefined}>
-                <p className="text-sm text-[var(--muted)]">{name}</p>
-                <p className="display mt-2 text-5xl">{price === "Talk" ? "Let’s talk" : `$${price}`}</p>
-                <p className="mt-3 text-sm text-[var(--muted)]">{body}</p>
-              </article>
-            ))}
-          </div>
-        </Reveal>
-      </section>
-
-      <section className="mx-auto max-w-3xl px-4 py-10">
-        {[
-          ["Does the AI approve leave?", "It may suggest cover and, when you allow it, prepare a routine approval for a person to confirm. It never declines leave and never decides promotion, discipline or termination."],
-          ["Are we stuck with six industries?", "No. The six flagship packs are the first tailored looks. Every other sector starts from a family pack, and you can rename every term."],
-          ["Where do the leave numbers come from?", "The sample bank uses the same entitlements as the performance system we modelled: 21 annual, 14 sick, 5 casual, 90 maternity, with weekend exclusion, notice and a supervisor-then-HR chain."],
-          ["Can a school and a hospital share one tenant?", "Yes. A unit can carry its own pack later. The schema already allows an override on the org unit."],
-        ].map(([question, answer], index) => (
-          <div key={question} className="faq-item" >
-            <button type="button" className="block w-full text-left" onClick={() => setFaq(faq === index ? null : index)} aria-expanded={faq === index}>
-              <span className="font-semibold">{question}</span>
-            </button>
-            <AnimatePresence initial={false}>
-              {faq === index && (
-                <motion.p initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden text-sm leading-relaxed text-[var(--muted)]">
-                  <span className="mt-2 block pb-1">{answer}</span>
-                </motion.p>
-              )}
-            </AnimatePresence>
-          </div>
-        ))}
-      </section>
-
-      <section className="px-4 py-16">
-        <Reveal>
-          <div className="mx-auto w-full rounded-[calc(var(--radius)*1.4)] px-6 py-16 text-center" style={{ background: "linear-gradient(120deg, color-mix(in oklab, var(--primary) 30%, var(--bg)), color-mix(in oklab, var(--accent) 28%, var(--bg)))" }}>
-            <h2 className="display text-5xl sm:text-7xl">Put a name next to every critical chair.</h2>
-            <div className="mt-8 flex flex-wrap justify-center gap-3">
-              <Link className="btn" href="/register">Start free trial</Link>
-              <Link className="btn ghost" href="/login">Enter the sample bank</Link>
             </div>
-            <p className="mt-6 text-xs text-[var(--muted)]">{listPacks().length} packs ship in this build, including Generic.</p>
+
+            <div className="mt-10 grid gap-5 md:grid-cols-6">
+              {[
+                {
+                  title: "Succession",
+                  tag: "Bench strength",
+                  body: "Map critical chairs, 9-box readiness horizons, competency gaps, and single-point-of-failure risks across every branch or campus.",
+                  metric: "Ready now · 1–2 yr · 3–5 yr",
+                  icon: Crown,
+                  span: "md:col-span-3",
+                },
+                {
+                  title: "Performance",
+                  tag: "Goal cascade",
+                  body: "Cascade institutional objectives into weighted KPIs with instant red-amber-green readings and stage-by-stage calibrated appraisals.",
+                  metric: "Weighted RAG · 360° feedback",
+                  icon: Gauge,
+                  span: "md:col-span-3",
+                },
+                {
+                  title: "Leave",
+                  tag: "Zero-gap cover",
+                  body: "Visual approval tracker, automated weekend & holiday exclusion, reliever checks, and polite nudges without manual chasing.",
+                  metric: "Live approval tracker",
+                  icon: CalendarClock,
+                  span: "md:col-span-2",
+                },
+                {
+                  title: "Organisation",
+                  tag: "Living tree",
+                  body: "Zoom from group headquarters down to every branch or ward. Rename or merge units and preview staff transitions before committing.",
+                  metric: "Multi-tier hierarchy",
+                  icon: Network,
+                  span: "md:col-span-2",
+                },
+                {
+                  title: "AutoPilot",
+                  tag: "Human-gated AI",
+                  body: "Evidence-backed coverage suggestions and successor drafts with confidence scores, sources, and hard governance guardrails.",
+                  metric: "86% match · Human confirms",
+                  icon: Sparkles,
+                  span: "md:col-span-2",
+                },
+              ].map((room) => (
+                <article key={room.title} className={`pub-card flex flex-col justify-between p-6 sm:p-7 ${room.span}`}>
+                  <div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="pub-icon-badge">
+                        <room.icon size={20} />
+                      </span>
+                      <span className="rounded-full border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_65%,var(--surface))] px-3 py-1 text-[0.7rem] font-semibold text-[var(--muted)]">
+                        {room.tag}
+                      </span>
+                    </div>
+                    <h3 className="display mt-5 text-2xl sm:text-3xl">{room.title}</h3>
+                    <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">{room.body}</p>
+                  </div>
+                  <div className="mt-6 flex items-center justify-between border-t border-[var(--line)] pt-4 text-xs font-semibold text-[var(--primary)]">
+                    <span>{room.metric}</span>
+                    <Link href={room.title === "AutoPilot" ? "/ai" : "/features"} className="inline-flex items-center gap-1 hover:underline">
+                      Learn more <ArrowUpRight size={13} />
+                    </Link>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* 6. AUTOPILOT HUMAN-IN-THE-LOOP SHOWCASE */}
+      <section className="py-10 lg:py-16">
+        <div className="pub-wrap">
+          <Reveal>
+            <div className="pub-card overflow-hidden p-6 sm:p-10 lg:p-12">
+              <div className="grid items-center gap-10 lg:grid-cols-[1.15fr_0.85fr] lg:gap-14">
+                <div>
+                  <p className="pub-pill">
+                    <Sparkles size={13} /> AutoPilot
+                  </p>
+                  <h2 className="display mt-4 text-4xl sm:text-5xl">It drafts. You decide.</h2>
+                  <p className="mt-4 max-w-xl text-sm leading-relaxed text-[var(--muted)] sm:text-base">
+                    Every AI suggestion shows its confidence, reasoning, and data sources. The machine can prepare coverage — it can never decline leave, promote, or discipline a person.
+                  </p>
+
+                  {/* Interactive Draft Card */}
+                  <div className="mt-6 rounded-2xl border border-[color-mix(in_oklab,var(--primary)_28%,var(--line))] bg-[color-mix(in_oklab,var(--primary)_6%,var(--bg))] p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold text-[var(--ink)]">Cover for Abena Owusu · 14–18 Dec</p>
+                      <span className="rounded-full bg-[color-mix(in_oklab,var(--accent)_16%,transparent)] px-2.5 py-0.5 text-xs font-bold text-[var(--accent)]">
+                        86% confidence
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm text-[var(--muted)]">
+                      Suggested reliever: <strong className="text-[var(--ink)]">Nana Adjei</strong> — same retail unit, current teller credentials, zero overlapping leave.
+                    </p>
+                    <div className="mt-3 h-2 overflow-hidden rounded-full bg-[color-mix(in_oklab,var(--ink)_10%,transparent)]">
+                      <div className="h-full w-[86%] rounded-full bg-gradient-to-r from-[var(--primary)] to-[var(--accent)]" />
+                    </div>
+                    <div className="mt-5 flex flex-wrap items-center gap-3">
+                      <button
+                        className="btn slim"
+                        type="button"
+                        style={approved ? { background: "var(--accent)" } : undefined}
+                        onClick={() => setApproved((v) => !v)}
+                      >
+                        {approved ? (
+                          <>
+                            <CheckCircle2 size={15} /> Approved by a person
+                          </>
+                        ) : (
+                          <>
+                            Human approves <ArrowRight size={14} />
+                          </>
+                        )}
+                      </button>
+                      <Link href="/ai" className="text-xs font-semibold text-[var(--primary)] hover:underline">
+                        Read AutoPilot rules
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right: 4-step rollout timeline */}
+                <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] p-6 sm:p-7">
+                  <p className="kicker">Launch in minutes</p>
+                  <h3 className="display mt-2 text-2xl sm:text-3xl">How institutions go live</h3>
+                  <ol className="mt-6 space-y-5">
+                    {[
+                      ["Sign up & choose your sector", "Pick from 21 working sectors or configure a bespoke institution profile."],
+                      ["Brand Studio dresses your workspace", "Upload your logo, pick your colours, and tailor every role & term."],
+                      ["Invite your team with personal links", "Every executive, auditor, and employee gets a verified private portal URL."],
+                      ["Run with humans on the loop", "Every approval, handover, and readiness change is signed in the audit chain."],
+                    ].map(([title, desc], index) => (
+                      <li key={title} className="flex items-start gap-4">
+                        <span className="display grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[color-mix(in_oklab,var(--primary)_28%,var(--line))] bg-[color-mix(in_oklab,var(--primary)_12%,var(--surface))] text-lg font-bold text-[var(--primary)]">
+                          0{index + 1}
+                        </span>
+                        <div>
+                          <p className="text-sm font-semibold text-[var(--ink)]">{title}</p>
+                          <p className="mt-0.5 text-xs leading-relaxed text-[var(--muted)]">{desc}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              </div>
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* 7. SECTOR EXPLORER */}
+      <section className="py-20 lg:py-24">
+        <div className="pub-wrap">
+          <Reveal>
+            <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
+              <div>
+                <p className="kicker">Industry taxonomy</p>
+                <h2 className="display mt-2.5 text-4xl sm:text-5xl lg:text-6xl">Every working sector.</h2>
+              </div>
+              <div className="relative w-full md:max-w-sm">
+                <Search size={16} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted)]" />
+                <input
+                  className="field pl-11"
+                  placeholder="Search bank, school, hospital, mine, airline…"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  aria-label="Search sectors"
+                />
+              </div>
+            </div>
+
+            <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {results.slice(0, 8).map((sector) => (
+                <Link key={sector.slug} href={`/industries/${sector.slug}`} className="pub-card group flex flex-col justify-between p-5">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-full border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_8%,var(--surface))] px-2.5 py-0.5 text-[0.68rem] font-semibold uppercase tracking-[0.1em] text-[var(--primary)]">
+                        {sector.group}
+                      </span>
+                      <ArrowUpRight size={15} className="text-[var(--muted)] transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--primary)]" />
+                    </div>
+                    <p className="mt-3.5 text-lg font-bold tracking-tight">{sector.name}</p>
+                    <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">{sector.blurb}</p>
+                  </div>
+                  <p className="mt-4 pt-3 text-xs font-semibold text-[var(--primary)] border-t border-[var(--line)]">
+                    View sector pack →
+                  </p>
+                </Link>
+              ))}
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 text-sm text-[var(--muted)]">
+              <p>{SECTOR_GROUPS.length} sector groups supported out of the box. Flagship packs ship bespoke; every other sector inherits its closest family.</p>
+              <Link href="/register" className="font-semibold text-[var(--primary)] hover:underline">
+                Configure your institution →
+              </Link>
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* 8. ROI IMPACT CALCULATOR & SECURITY POSTURE */}
+      <section className="py-12 lg:py-20">
+        <div className="pub-wrap">
+          <div className="grid gap-6 lg:grid-cols-2 lg:gap-8">
+            <Reveal>
+              <div className="pub-card flex h-full flex-col justify-between p-7 sm:p-9">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="kicker">Impact calculator</p>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] px-2.5 py-1 text-xs font-bold text-[var(--accent)]">
+                      <TrendingUp size={13} /> ~{impactedRoles} handovers / yr
+                    </span>
+                  </div>
+                  <p className="display pub-gradient-text mt-4 text-5xl font-bold sm:text-6xl">
+                    <Count to={savings} prefix="$" />
+                  </p>
+                  <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">
+                    Estimated annual institutional leakage when a third of regretted attrition results in an unprepared handover, at a blended replacement cost.
+                  </p>
+
+                  <div className="mt-7 space-y-5 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_65%,var(--surface))] p-5">
+                    <label className="block">
+                      <div className="mb-2 flex items-center justify-between text-xs font-semibold">
+                        <span className="uppercase tracking-[0.12em] text-[var(--muted)]">Workforce size</span>
+                        <span className="rounded-md bg-[var(--surface)] px-2 py-0.5 text-sm font-bold text-[var(--ink)]">{people.toLocaleString()} people</span>
+                      </div>
+                      <input type="range" min={40} max={2000} step={10} value={people} onChange={(event) => setPeople(Number(event.target.value))} />
+                    </label>
+                    <label className="block">
+                      <div className="mb-2 flex items-center justify-between text-xs font-semibold">
+                        <span className="uppercase tracking-[0.12em] text-[var(--muted)]">Annual turnover</span>
+                        <span className="rounded-md bg-[var(--surface)] px-2 py-0.5 text-sm font-bold text-[var(--ink)]">{turnover}%</span>
+                      </div>
+                      <input type="range" min={4} max={40} value={turnover} onChange={(event) => setTurnover(Number(event.target.value))} />
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </Reveal>
+
+            <Reveal delay={0.08}>
+              <div className="pub-card flex h-full flex-col justify-between p-7 sm:p-9">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="kicker">Security & Governance</p>
+                    <span className="pub-icon-badge !h-9 !w-9">
+                      <Lock size={16} />
+                    </span>
+                  </div>
+                  <h3 className="display mt-4 text-3xl sm:text-4xl">The record does not forget.</h3>
+                  <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">
+                    Built from the ground up for regulated institutions that require strict role isolation, verifiable audit logs, and personal sign-in portals.
+                  </p>
+
+                  <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                    {[
+                      ["Scoped RBAC", "Server-enforced permissions per role and org unit."],
+                      ["Hash-Chained Audit", "Append-only ledger links every event cryptographically."],
+                      ["Verified Portals", "Unique personal login URLs with lockout & MFA support."],
+                      ["AI Hard Limits", "No auto-declined leave, no automated promotion or discipline."],
+                    ].map(([title, desc]) => (
+                      <div key={title} className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_65%,var(--surface))] p-3.5">
+                        <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--ink)]">
+                          <ShieldCheck size={14} className="text-[var(--accent)]" /> {title}
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">{desc}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-6 pt-4 border-t border-[var(--line)]">
+                  <Link href="/security" className="btn ghost slim">
+                    Read the security posture <ArrowRight size={14} />
+                  </Link>
+                </div>
+              </div>
+            </Reveal>
           </div>
-        </Reveal>
+        </div>
+      </section>
+
+      {/* 9. PRICING SECTION */}
+      <section className="py-20 lg:py-24">
+        <div className="pub-wrap">
+          <Reveal>
+            <div className="mx-auto max-w-2xl text-center">
+              <p className="kicker">Pricing</p>
+              <h2 className="display mt-2.5 text-4xl sm:text-5xl lg:text-6xl">Start on the sample. Grow into the institution.</h2>
+              <p className="mt-3 text-sm text-[var(--muted)] sm:text-base">
+                Simple per-seat pricing with full Brand Studio, multi-format exports, and 10 languages built in.
+              </p>
+
+              <div className="mt-6 inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-sm">
+                <button
+                  type="button"
+                  className="rounded-full px-5 py-2 text-xs font-bold transition"
+                  onClick={() => setAnnual(true)}
+                  style={{
+                    background: annual ? "var(--primary)" : "transparent",
+                    color: annual ? "#ffffff" : "var(--muted)",
+                  }}
+                >
+                  Annual · Save 18%
+                </button>
+                <button
+                  type="button"
+                  className="rounded-full px-5 py-2 text-xs font-bold transition"
+                  onClick={() => setAnnual(false)}
+                  style={{
+                    background: !annual ? "var(--primary)" : "transparent",
+                    color: !annual ? "#ffffff" : "var(--muted)",
+                  }}
+                >
+                  Monthly
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-10 grid gap-6 lg:grid-cols-3">
+              {[
+                {
+                  name: "Trial",
+                  price: "$0",
+                  period: "Free forever sandbox",
+                  body: "Explore the live sample Meridian Bank workspace or spin up a fresh institution immediately.",
+                  features: [
+                    "Full workspace & sample data",
+                    "All 10 workspace languages",
+                    "CSV, Excel (.xlsx) & JSON exports",
+                    "Personal verified sign-in URLs",
+                  ],
+                  cta: "Start free trial",
+                  href: "/register",
+                  featured: false,
+                },
+                {
+                  name: "Growth",
+                  price: annual ? "$18" : "$22",
+                  period: "per person / month",
+                  body: "Everything a multi-branch institution needs to govern succession, appraisals, leave, and branding.",
+                  features: [
+                    "Full Brand Studio (logo, colours, sidebar, fonts)",
+                    "Custom multi-step approval workflows",
+                    "9-Box succession & competency gap tracking",
+                    "Direct & multi-recipient internal messaging",
+                  ],
+                  cta: "Launch Growth",
+                  href: "/register",
+                  featured: true,
+                },
+                {
+                  name: "Enterprise",
+                  price: "Custom",
+                  period: "tailored governance",
+                  body: "For regulated groups, universities, ministries, and multi-country networks.",
+                  features: [
+                    "Custom domain & white-label control",
+                    "Dedicated Postgres & data residency",
+                    "SSO, MFA enforcement & SLA support",
+                    "Dedicated onboarding & pack authoring",
+                  ],
+                  cta: "Talk to our team",
+                  href: "/book",
+                  featured: false,
+                },
+              ].map((tier) => (
+                <article
+                  key={tier.name}
+                  className="pub-card flex flex-col justify-between p-7 sm:p-8"
+                  style={
+                    tier.featured
+                      ? {
+                          borderColor: "var(--primary)",
+                          boxShadow: "0 26px 64px color-mix(in oklab, var(--primary) 18%, transparent)",
+                          background: "linear-gradient(180deg, color-mix(in oklab, var(--primary) 10%, var(--surface)), var(--surface))",
+                        }
+                      : undefined
+                  }
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-bold uppercase tracking-[0.14em] text-[var(--primary)]">{tier.name}</p>
+                      {tier.featured && (
+                        <span className="rounded-full bg-[var(--primary)] px-3 py-0.5 text-[0.68rem] font-bold uppercase tracking-wider text-white">
+                          Most Popular
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-4 flex items-baseline gap-2">
+                      <p className="display text-5xl font-bold">{tier.price}</p>
+                      <span className="text-xs font-medium text-[var(--muted)]">{tier.period}</span>
+                    </div>
+                    <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">{tier.body}</p>
+
+                    <ul className="mt-6 space-y-3 border-t border-[var(--line)] pt-5 text-sm">
+                      {tier.features.map((feat) => (
+                        <li key={feat} className="flex items-start gap-2.5">
+                          <Check size={15} className="mt-0.5 shrink-0 text-[var(--accent)]" />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <Link
+                    href={tier.href}
+                    className={tier.featured ? "btn mt-8 w-full" : "btn ghost mt-8 w-full"}
+                  >
+                    {tier.cta} <ArrowRight size={15} />
+                  </Link>
+                </article>
+              ))}
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* 10. FAQ ACCORDION */}
+      <section className="py-16 lg:py-24">
+        <div className="pub-wrap">
+          <Reveal>
+            <div className="mb-10 flex flex-col justify-between gap-4 md:flex-row md:items-end">
+              <div>
+                <p className="kicker">Questions & Answers</p>
+                <h2 className="display mt-2.5 text-4xl sm:text-5xl">Straight answers before you sign in.</h2>
+              </div>
+              <Link href="/contact" className="btn ghost slim w-fit">
+                Ask another question <ArrowRight size={14} />
+              </Link>
+            </div>
+
+            <div className="grid gap-4 lg:grid-cols-2">
+                {[
+                  [
+                    "Does the AI approve or decline leave?",
+                    "AutoPilot may suggest optimal cover and prepare a routine recommendation for a manager to review. It never declines leave and never makes promotion, discipline, or termination decisions.",
+                  ],
+                  [
+                    "Can our organisation use its own logo, colours, and name?",
+                    "Yes. Every institution can customize its name, logo, cover image, primary/accent/sidebar colours, typography, corner radius, and terminology from Brand Studio — reflected immediately on every employee's dashboard.",
+                  ],
+                  [
+                    "How do personal sign-in portals work?",
+                    "Every user receives a unique verified URL (/portal/...) that welcomes them by their organisation name, role, and personal name. Signing out returns them directly to their own portal.",
+                  ],
+                  [
+                    "Are we limited to six industries?",
+                    "Not at all. Six flagship packs ship with bespoke terminology and workflows, while 21+ sector groups inherit their closest family pack and let you rename every term.",
+                  ],
+                ].map(([question, answer], index) => {
+                  const open = faq === index;
+                  return (
+                    <div
+                      key={question}
+                      className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-5 py-4 transition hover:border-[color-mix(in_oklab,var(--primary)_35%,var(--line))]"
+                    >
+                      <button
+                        type="button"
+                        className="flex w-full items-center justify-between gap-4 text-left"
+                        onClick={() => setFaq(open ? null : index)}
+                        aria-expanded={open}
+                      >
+                        <span className="text-base font-semibold">{question}</span>
+                        <ChevronDown
+                          size={18}
+                          className={`shrink-0 text-[var(--primary)] transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+                        />
+                      </button>
+                      <AnimatePresence initial={false}>
+                        {open && (
+                          <motion.div
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: "auto", opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            className="overflow-hidden"
+                          >
+                            <p className="mt-3 border-t border-[var(--line)] pt-3 text-sm leading-relaxed text-[var(--muted)]">
+                              {answer}
+                            </p>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  );
+                })}
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* 11. FINAL CTA BANNER */}
+      <section className="pb-20 pt-8 lg:pb-28">
+        <div className="pub-wrap">
+          <Reveal>
+            <div className="pub-cta-panel px-6 py-16 text-center sm:px-12 sm:py-20">
+              <div className="relative z-10 mx-auto max-w-3xl">
+                <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-1.5 text-xs font-bold uppercase tracking-[0.18em] text-white/90">
+                  <Building2 size={13} /> {listPacks().length} Sector Packs Ready
+                </span>
+                <h2 className="display mt-6 text-4xl text-white sm:text-6xl lg:text-7xl">
+                  Put a name next to every critical chair.
+                </h2>
+                <p className="mx-auto mt-5 max-w-xl text-sm leading-relaxed text-white/80 sm:text-base">
+                  Create your institution&apos;s workspace in under two minutes or step directly into the Meridian Bank sample environment.
+                </p>
+                <div className="mt-9 flex flex-wrap items-center justify-center gap-3.5">
+                  <Link className="btn px-7 py-3.5 text-sm sm:text-base" href="/register">
+                    Start free trial <ArrowRight size={16} />
+                  </Link>
+                  <Link
+                    className="inline-flex items-center justify-center gap-2 rounded-full border border-white/30 bg-white/10 px-7 py-3.5 text-sm font-bold text-white backdrop-blur-md transition hover:bg-white/20 sm:text-base"
+                    href="/login"
+                  >
+                    Enter the sample bank
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </Reveal>
+        </div>
       </section>
     </main>
   );

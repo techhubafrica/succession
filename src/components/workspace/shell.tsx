@@ -364,7 +364,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <LifeBuoy size={16} />
               <span>{copy("plat.help")}</span>
             </Link>
-            <button type="button" className="nav-link" onClick={async () => { await logoutAction(); router.push("/admin"); router.refresh(); }}>
+            <button type="button" className="nav-link" onClick={async () => { const res = await logoutAction(); router.push(res?.redirectTo || "/admin"); router.refresh(); }}>
               <LogOut size={16} />
               <span>{copy("app.signout")}</span>
             </button>
@@ -544,7 +544,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     />
                     <Link href={user.role === "super_admin" ? "/app/platform/configuration" : "/app/settings"} className="btn ghost slim" onClick={() => setAccountOpen(false)}><Settings size={14} /> {tx("Settings")}</Link>
                   </div>
-                  <button className="btn ghost slim mt-2 w-full" onClick={async () => { await logoutAction(); router.push(user.role === "super_admin" ? "/admin" : "/login"); router.refresh(); }}><LogOut size={14} /> {copy("app.signout")}</button>
+                  <button className="btn ghost slim mt-2 w-full" onClick={async () => { const res = await logoutAction(); router.push(res?.redirectTo || (user.role === "super_admin" ? "/admin" : "/login")); router.refresh(); }}><LogOut size={14} /> {copy("app.signout")}</button>
                 </div>
               )}
             </div>

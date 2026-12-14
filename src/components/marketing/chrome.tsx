@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useScroll, useSpring } from "framer-motion";
-import { ChevronDown, Menu, MessageCircle, Moon, Sun, X } from "lucide-react";
+import { ArrowRight, ChevronDown, Menu, MessageCircle, Moon, Search, ShieldCheck, Sparkles, Sun, X } from "lucide-react";
 import { AssistantPanel } from "@/components/assistant/panel";
 import { translate, type Locale } from "@/lib/i18n";
 import { SECTOR_GROUPS, searchSectors } from "@/lib/sectors";
@@ -60,7 +60,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
       const timer = window.setTimeout(() => {
         setBooting(false);
         window.sessionStorage.setItem("aegis-boot", "1");
-      }, 1100);
+      }, 900);
       return () => window.clearTimeout(timer);
     }
   }, []);
@@ -79,14 +79,14 @@ export function PublicShell({ children }: { children: ReactNode }) {
   }, [menu]);
 
   const product = [
-    { href: "/features", title: copy.t("nav.product"), body: "Succession, performance and leave in one picture." },
-    { href: "/ai", title: copy.t("nav.ai"), body: "AutoPilot drafts. A person still decides." },
-    { href: "/security", title: copy.t("nav.security"), body: "Sessions, audit chain and locked accounts." },
+    { href: "/features", title: copy.t("nav.product"), body: "Succession, performance, leave, and Brand Studio in one picture." },
+    { href: "/ai", title: copy.t("nav.ai"), body: "AutoPilot drafts coverage and readiness notes. People decide." },
+    { href: "/security", title: copy.t("nav.security"), body: "Scoped roles, hash-chained audit trail, and isolated tenancy." },
   ];
   const resources = [
-    { href: "/pricing", title: copy.t("nav.pricing"), body: "Trial, Growth and Enterprise." },
-    { href: "/contact", title: "Contact", body: "Write to the team." },
-    { href: "/book", title: copy.t("nav.demo"), body: "See the workspace on your sector." },
+    { href: "/pricing", title: copy.t("nav.pricing"), body: "Transparent plans for trials, growing institutions, and enterprises." },
+    { href: "/contact", title: "Contact", body: "Speak directly with the implementation team." },
+    { href: "/book", title: copy.t("nav.demo"), body: "Walk through a live workspace configured for your sector." },
   ];
 
   const footer = [
@@ -101,36 +101,58 @@ export function PublicShell({ children }: { children: ReactNode }) {
         <div className="noise" aria-hidden />
         <AnimatePresence>
           {booting && (
-            <motion.div className="fixed inset-0 z-[90] grid place-items-center bg-[var(--bg)]" exit={{ opacity: 0 }} transition={{ duration: 0.45 }}>
+            <motion.div className="fixed inset-0 z-[90] grid place-items-center bg-[var(--bg)]" exit={{ opacity: 0 }} transition={{ duration: 0.4 }}>
               <div className="text-center">
-                <ShieldMark className="shield-draw mx-auto h-16 w-16" />
+                <ShieldMark className="mx-auto h-16 w-16 rounded-2xl shadow-lg" />
                 <p className="display mt-4 text-4xl">Aegis</p>
-                <p className="mt-2 text-sm text-[var(--muted)]">{copy.locale === "fr" ? "Ouverture du coffre…" : "Opening the vault…"}</p>
+                <p className="mt-2 text-sm text-[var(--muted)]">{copy.locale === "fr" ? "Ouverture du coffre…" : "Opening the workspace…"}</p>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
-        <div className="site-header">
+
+        <header className="site-header">
           <div className="site-bar">
             <motion.div className="nav-progress" style={{ scaleX }} />
-            <Link href="/" className="flex items-center gap-2 font-bold">
-              <ShieldMark className="h-8 w-8" />
-              <span className="display text-2xl">Aegis</span>
+            <Link href="/" className="flex items-center gap-2.5 font-bold">
+              <ShieldMark className="h-9 w-9" />
+              <div className="leading-none">
+                <span className="display block text-2xl">Aegis</span>
+                <span className="hidden text-[0.6rem] font-semibold uppercase tracking-[0.18em] text-[var(--muted)] sm:block">THE HUB</span>
+              </div>
             </Link>
-            <nav className="relative ml-4 hidden items-center gap-4 text-sm lg:flex">
-              <button type="button" className={menu === "product" ? "site-link on inline-flex items-center gap-1" : "site-link inline-flex items-center gap-1"} aria-expanded={menu === "product"} onClick={() => setMenu((value) => (value === "product" ? null : "product"))}>
+
+            <nav className="relative ml-5 hidden items-center gap-6 text-sm lg:flex">
+              <button
+                type="button"
+                className={menu === "product" ? "site-link on inline-flex items-center gap-1" : "site-link inline-flex items-center gap-1"}
+                aria-expanded={menu === "product"}
+                onClick={() => setMenu((value) => (value === "product" ? null : "product"))}
+              >
                 {copy.t("nav.product")} <ChevronDown size={14} className={menu === "product" ? "chev on" : "chev"} />
               </button>
-              <button type="button" className={menu === "industries" ? "site-link on inline-flex items-center gap-1" : "site-link inline-flex items-center gap-1"} aria-expanded={menu === "industries"} onClick={() => setMenu((value) => (value === "industries" ? null : "industries"))}>
+              <button
+                type="button"
+                className={menu === "industries" ? "site-link on inline-flex items-center gap-1" : "site-link inline-flex items-center gap-1"}
+                aria-expanded={menu === "industries"}
+                onClick={() => setMenu((value) => (value === "industries" ? null : "industries"))}
+              >
                 {copy.t("nav.industries")} <ChevronDown size={14} className={menu === "industries" ? "chev on" : "chev"} />
               </button>
+              <Link className="site-link" href="/pricing">{copy.t("nav.pricing")}</Link>
               <Link className="site-link" href="/security">{copy.t("nav.security")}</Link>
-              <button type="button" className={menu === "resources" ? "site-link on inline-flex items-center gap-1" : "site-link inline-flex items-center gap-1"} aria-expanded={menu === "resources"} onClick={() => setMenu((value) => (value === "resources" ? null : "resources"))}>
+              <button
+                type="button"
+                className={menu === "resources" ? "site-link on inline-flex items-center gap-1" : "site-link inline-flex items-center gap-1"}
+                aria-expanded={menu === "resources"}
+                onClick={() => setMenu((value) => (value === "resources" ? null : "resources"))}
+              >
                 {copy.t("nav.resources")} <ChevronDown size={14} className={menu === "resources" ? "chev on" : "chev"} />
               </button>
+
               <AnimatePresence>
                 {menu === "product" && (
-                  <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} className="nav-drop left-0">
+                  <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} className="nav-drop left-0 w-72">
                     {product.map((item) => (
                       <Link key={item.href} href={item.href} className="nav-item" onClick={() => setMenu(null)}>
                         <strong>{item.title}</strong>
@@ -140,7 +162,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
                   </motion.div>
                 )}
                 {menu === "resources" && (
-                  <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} className="nav-drop left-48">
+                  <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} className="nav-drop left-56 w-72">
                     {resources.map((item) => (
                       <Link key={item.href} href={item.href} className="nav-item" onClick={() => setMenu(null)}>
                         <strong>{item.title}</strong>
@@ -151,28 +173,53 @@ export function PublicShell({ children }: { children: ReactNode }) {
                 )}
               </AnimatePresence>
             </nav>
+
             <div className="site-actions ml-auto flex items-center gap-1.5 sm:gap-2">
               <LanguageSwitch locale={copy.locale} label={copy.t("lang.label")} onChange={copy.setLocale} />
-              <button type="button" className="icon-btn grid" aria-label="Colour mode" onClick={toggle}>{mode === "dark" ? <Moon size={16} /> : <Sun size={16} />}</button>
-              <Link href="/login" className="btn slim nav-login">{copy.t("nav.login")}</Link>
-              <Link href="/book" className="btn slim hidden md:inline-flex">{copy.t("nav.demo")}</Link>
-              <button type="button" className="icon-btn grid lg:hidden" aria-label="Menu" onClick={() => setOpen((value) => !value)}>{open ? <X size={16} /> : <Menu size={16} />}</button>
+              <button type="button" className="icon-btn grid" aria-label="Colour mode" onClick={toggle}>
+                {mode === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+              </button>
+              <Link href="/login" className="btn ghost slim hidden sm:inline-flex">{copy.t("nav.login")}</Link>
+              <Link href="/register" className="btn slim hidden md:inline-flex">
+                {copy.t("nav.trial")} <ArrowRight size={14} />
+              </Link>
+              <button type="button" className="icon-btn grid lg:hidden" aria-label="Menu" onClick={() => setOpen((value) => !value)}>
+                {open ? <X size={16} /> : <Menu size={16} />}
+              </button>
             </div>
           </div>
+
           <AnimatePresence>
             {menu === "industries" && (
               <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="mega">
-                <div className="form-card grid gap-4 p-4 md:grid-cols-[220px_1fr]">
-                  <div>
-                    <p className="text-sm font-semibold">Find a sector</p>
-                    <p className="mt-1 text-xs text-[var(--muted)]">Colours stay orange, white and green. The words change with the pack.</p>
-                    <input className="field mt-3" placeholder="Type a sector: bank, mine, church…" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search sectors" />
+                <div className="glass grid gap-6 p-5 md:grid-cols-[260px_1fr] md:p-6">
+                  <div className="flex flex-col justify-between gap-4 border-b border-[var(--line)] pb-4 md:border-b-0 md:border-r md:pb-0 md:pr-5">
+                    <div>
+                      <p className="kicker">Industry packs</p>
+                      <p className="mt-1.5 text-base font-semibold">Find your working sector</p>
+                      <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
+                        Every institution gets sector-native terminology, approval chains, and customizable branding from day one.
+                      </p>
+                      <div className="relative mt-3.5">
+                        <Search size={14} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)]" />
+                        <input
+                          className="field pl-9 py-2.5 text-sm"
+                          placeholder="Bank, school, hospital, mine…"
+                          value={query}
+                          onChange={(event) => setQuery(event.target.value)}
+                          aria-label="Search sectors"
+                        />
+                      </div>
+                    </div>
+                    <Link href="/register" onClick={() => setMenu(null)} className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--primary)] hover:underline">
+                      Custom sector setup <ArrowRight size={13} />
+                    </Link>
                   </div>
-                  <div className="grid max-h-72 gap-3 overflow-auto sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid max-h-72 gap-2.5 overflow-auto sm:grid-cols-2 lg:grid-cols-3">
                     {(query ? searchSectors(query) : SECTOR_GROUPS.map((group) => searchSectors(group)[0]).filter(Boolean)).slice(0, 12).map((sector) => (
                       <Link key={sector.slug} href={`/industries/${sector.slug}`} className="nav-item border border-[var(--line)]" onClick={() => setMenu(null)}>
-                        <span>{sector.group}</span>
-                        <strong>{sector.name}</strong>
+                        <span className="text-[0.68rem] uppercase tracking-[0.12em]">{sector.group}</span>
+                        <strong className="mt-0.5">{sector.name}</strong>
                       </Link>
                     ))}
                   </div>
@@ -180,45 +227,84 @@ export function PublicShell({ children }: { children: ReactNode }) {
               </motion.div>
             )}
           </AnimatePresence>
+
           <AnimatePresence>
             {open && (
               <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="mega lg:hidden">
-                <div className="form-card flex flex-col gap-2 p-4">
-                  {[...product, ...resources].map((item) => <Link key={item.href} href={item.href} className="nav-item" onClick={() => setOpen(false)}><strong>{item.title}</strong><span>{item.body}</span></Link>)}
-                  <button type="button" className="nav-item text-left" onClick={() => { setOpen(false); setMenu("industries"); }}><strong>{copy.t("nav.industries")}</strong></button>
-                  <Link href="/login" className="nav-item" onClick={() => setOpen(false)}><strong>{copy.t("nav.login")}</strong></Link>
-                  <Link href="/register" className="nav-item" onClick={() => setOpen(false)}><strong>{copy.t("nav.trial")}</strong></Link>
+                <div className="glass flex flex-col gap-1.5 p-4">
+                  {[...product, ...resources].map((item) => (
+                    <Link key={item.href} href={item.href} className="nav-item" onClick={() => setOpen(false)}>
+                      <strong>{item.title}</strong>
+                      <span>{item.body}</span>
+                    </Link>
+                  ))}
+                  <button type="button" className="nav-item text-left" onClick={() => { setOpen(false); setMenu("industries"); }}>
+                    <strong>{copy.t("nav.industries")}</strong>
+                    <span>Explore all sector packs</span>
+                  </button>
+                  <div className="mt-2 grid grid-cols-2 gap-2 border-t border-[var(--line)] pt-3">
+                    <Link href="/login" className="btn ghost slim" onClick={() => setOpen(false)}>{copy.t("nav.login")}</Link>
+                    <Link href="/register" className="btn slim" onClick={() => setOpen(false)}>{copy.t("nav.trial")}</Link>
+                  </div>
                 </div>
               </motion.div>
             )}
           </AnimatePresence>
-        </div>
+        </header>
+
         {children}
+
         <footer className="site-footer">
-          <div className="mx-auto w-full px-6 py-14 lg:px-10">
-            <div className="flex flex-wrap items-end justify-between gap-6 border-b border-[var(--line)] pb-10">
+          <div className="pub-wrap py-16">
+            <div className="grid gap-12 border-b border-[var(--line)] pb-12 lg:grid-cols-[1.25fr_1.75fr]">
               <div>
-                <div className="flex items-center gap-3">
-                  <ShieldMark className="h-10 w-10" />
-                  <p className="display text-4xl">Aegis</p>
-                </div>
-                <p className="mt-3 max-w-sm text-sm text-[var(--muted)]">{copy.t("footer.rights")}</p>
-              </div>
-              <Link className="btn" href="/book">{copy.t("nav.demo")}</Link>
-            </div>
-            <div className="grid gap-8 pt-10 sm:grid-cols-3">
-              {footer.map(([title, items]) => (
-                <div key={title}>
-                  <p className="text-sm font-semibold">{title}</p>
-                  <div className="mt-3 flex flex-col gap-2 text-sm">
-                    {items.map(([href, label]) => <Link key={href} className="footer-link" href={href}>{label}</Link>)}
+                <Link href="/" className="inline-flex items-center gap-3">
+                  <ShieldMark className="h-11 w-11" />
+                  <div>
+                    <p className="display text-3xl leading-none">Aegis</p>
+                    <p className="mt-1 text-[0.65rem] font-bold uppercase tracking-[0.2em] text-[var(--primary)]">Powered by THE HUB</p>
                   </div>
+                </Link>
+                <p className="mt-4 max-w-sm text-sm leading-relaxed text-[var(--muted)]">{copy.t("footer.rights")}</p>
+                <div className="mt-5 flex flex-wrap gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--muted)]">
+                    <ShieldCheck size={13} className="text-[var(--accent)]" /> Human-in-the-loop AI
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--muted)]">
+                    <Sparkles size={13} className="text-[var(--primary)]" /> Multi-sector Ready
+                  </span>
                 </div>
-              ))}
+                <div className="mt-6 flex flex-wrap gap-2.5">
+                  <Link className="btn slim" href="/register">{copy.t("nav.trial")} <ArrowRight size={14} /></Link>
+                  <Link className="btn ghost slim" href="/book">{copy.t("nav.demo")}</Link>
+                </div>
+              </div>
+
+              <div className="grid gap-8 sm:grid-cols-3">
+                {footer.map(([title, items]) => (
+                  <div key={title}>
+                    <p className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--ink)]">{title}</p>
+                    <div className="mt-4 flex flex-col gap-2.5 text-sm">
+                      {items.map(([href, label]) => (
+                        <Link key={href} className="footer-link w-fit" href={href}>{label}</Link>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
-            <p className="mt-10 text-xs text-[var(--muted)]">© {new Date().getFullYear()} Aegis</p>
+
+            <div className="mt-8 flex flex-wrap items-center justify-between gap-4 text-xs text-[var(--muted)]">
+              <p>© {new Date().getFullYear()} Aegis · THE HUB. All rights reserved.</p>
+              <div className="flex flex-wrap items-center gap-5">
+                <Link href="/security" className="footer-link">Security Posture</Link>
+                <Link href="/legal/privacy" className="footer-link">{copy.t("footer.privacy")}</Link>
+                <Link href="/legal/terms" className="footer-link">{copy.t("footer.terms")}</Link>
+              </div>
+            </div>
           </div>
         </footer>
+
         {cookie && (
           <div className="cookie-bar glass">
             <p className="text-sm">{copy.t("cookie.body")}</p>

@@ -24,8 +24,22 @@ import type { DirectMessage, Role, SessionUser, Snapshot, User, WorkflowRule } f
 
 const attempts = new Map<string, { count: number; until?: number }>();
 
-function sessionUser(user: User): SessionUser {
-  return { id: user.id, username: user.username, displayName: user.displayName, role: user.role, personId: user.personId };
+function sanitizeLoginOrigin(raw: unknown): string | undefined {
+  const value = String(raw ?? "").trim();
+  if (value === "/admin" || value === "/login") return value;
+  if (/^\/portal\/[a-zA-Z0-9_-]+$/.test(value)) return value;
+  return undefined;
+}
+
+function sessionUser(user: User, loginOrigin?: string): SessionUser {
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    role: user.role,
+    personId: user.personId,
+    ...(loginOrigin ? { loginOrigin } : {}),
+  };
 }
 
 function accountClosed(snapshot: Snapshot, user: { id: string; personId?: string }) {
@@ -98,12 +112,18 @@ export async function loginAction(formData: FormData) {
     draft.sessions.unshift({ id: `ses-${Date.now()}`, userId: user.id, at: new Date().toISOString(), result: "success", note: user.platformRole ? "Platform console. Employee records were not opened." : "Organisation workspace." });
     draft.sessions = draft.sessions.slice(0, 40);
   });
-  await setSession(sessionUser(user));
+  const loginOrigin = sanitizeLoginOrigin(formData.get("loginOrigin"));
+  await setSession(sessionUser(user, loginOrigin));
   return { ok: true, role: user.role };
 }
 
 export async function logoutAction() {
+  const session = await getSession();
+  const redirectTo =
+    sanitizeLoginOrigin(session?.loginOrigin) ??
+    (session?.role === "super_admin" ? "/admin" : "/login");
   await clearSession();
+  return { redirectTo };
 }
 
 export async function resetDemoAction() {

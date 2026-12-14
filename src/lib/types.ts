@@ -705,4 +705,5 @@ export type SessionUser = {
   displayName: string;
   role: Role;
   personId?: string;
+  loginOrigin?: string;
 };

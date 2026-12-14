@@ -13,6 +13,7 @@ import { translate } from "../src/lib/i18n";
 import { translatePhrase } from "../src/lib/i18n-phrases";
 import { buildPortalProfile, portalCodeFor } from "../src/lib/portal";
 import { buildCsvString, buildXlsxBytes } from "../src/lib/export";
+import { decodeSession, encodeSession } from "../src/lib/session";
 import { DEMO_PASSWORD, verifyPassword } from "../src/lib/password";
 import { syncOrgRelationships } from "../src/lib/org-sync";
 
@@ -237,4 +238,17 @@ test("CSV and Excel (.xlsx) export builders produce valid output", () => {
   assert.ok(decoded.includes("xl/worksheets/sheet1.xml"));
   assert.ok(decoded.includes("Ada"));
   assert.ok(decoded.includes("<v>95</v>"));
+});
+
+test("session token preserves personal portal loginOrigin for sign-out redirect", () => {
+  const token = encodeSession({
+    id: "user-auditor",
+    username: "auditor",
+    displayName: "Kofi Mensah",
+    role: "auditor",
+    loginOrigin: "/portal/auditor-a1b2c3",
+  });
+  const decoded = decodeSession(token);
+  assert.ok(decoded);
+  assert.equal(decoded?.loginOrigin, "/portal/auditor-a1b2c3");
 });
