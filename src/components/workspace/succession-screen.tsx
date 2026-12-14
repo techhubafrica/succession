@@ -38,7 +38,8 @@ import {
   riskIndex,
   successionHealth,
 } from "@/lib/succession-engine";
-import { Face, PageHead, Panel } from "@/components/workspace/console";
+import { GitBranch, ShieldAlert, Users } from "lucide-react";
+import { CountUp, Face, PageHead, Panel } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { CycleBar } from "@/components/workspace/suite-screens";
 import { Stage } from "@/components/workspace/stage";
@@ -151,12 +152,13 @@ export function SuccessionScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<GitBranch size={22} />}
         title="Succession Planning"
         subtitle="Nomination does not make someone ready. A person still decides."
         actions={(
           <>
             <ExportMenu getData={successionDataset} />
-            <span className="pill">{cycle?.period ?? data.tenant.settings?.planningPeriod ?? "Current"}</span>
+            <span className="pill ok">{cycle?.period ?? data.tenant.settings?.planningPeriod ?? "Current"}</span>
             <a className="btn" href="#planning-cycles">{tx("New Cycle")}</a>
           </>
         )}
@@ -168,11 +170,11 @@ export function SuccessionScreen() {
         ))}
       </div>
       <div className="grid gap-3 lg:grid-cols-[0.8fr_1.2fr]">
-        <Panel title="Critical Positions">
-          <p className="text-5xl font-bold tracking-tight">{health.critical}</p>
-          <p className="mt-2 text-sm text-[var(--muted)]">Chairs that need a named successor. Coverage is {health.coverage}%.</p>
+        <Panel title="Critical Positions" icon={<ShieldAlert size={15} />}>
+          <p className="text-5xl font-extrabold tracking-tight"><CountUp value={health.critical} /></p>
+          <p className="mt-2 text-sm text-[var(--muted)]">Chairs that need a named successor. Coverage is <b className="text-[var(--ink)]">{health.coverage}%</b>.</p>
         </Panel>
-        <Panel title="Top Successors">
+        <Panel title="Top Successors" icon={<Users size={15} />}>
           {successors.map((row) => {
             const person = data.people.find((item) => item.id === row.personId);
             return (

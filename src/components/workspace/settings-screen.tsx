@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Check, Copy, Moon, Sun } from "lucide-react";
+import { Check, Copy, Moon, SlidersHorizontal, Sun } from "lucide-react";
 import { Face, LineTabs, PageHead } from "@/components/workspace/console";
 import { LanguageSwitch } from "@/components/language-switch";
 import { resetDemoAction, saveBrandAction, savePrefsAction, updateProfileAction } from "@/lib/actions";
@@ -62,7 +62,7 @@ export function SettingsScreen() {
 
   return (
     <div className="console-page studio-page">
-      <PageHead title={copy("ui.settingsTitle")} subtitle={copy("ui.settingsLead")} />
+      <PageHead icon={<SlidersHorizontal size={22} />} title={copy("ui.settingsTitle")} subtitle={copy("ui.settingsLead")} />
       <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "look", label: copy("ui.appearance") }, { id: "profile", label: copy("ui.profile") }, { id: "access", label: copy("ui.rolePanel") }]} />
       {desk === "look" && (
         <section className="panel space-y-4">

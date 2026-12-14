@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { CheckCheck, MailOpen, Search, Send, Shield, Trash2, Users, X } from "lucide-react";
+import { CheckCheck, MailOpen, MessageSquare, Search, Send, Shield, Trash2, Users, X } from "lucide-react";
 import {
   deleteEntriesAction,
   deleteEntryAction,
@@ -11,7 +11,7 @@ import {
   sendMessageAction,
 } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
-import { Modal, PageHead, ago } from "@/components/workspace/console";
+import { Face, LineTabs, Modal, PageHead, ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { messageRecipients, type MessageAudience } from "@/lib/scope";
 import { useWorkspace } from "@/components/workspace/state";
@@ -178,6 +178,7 @@ export function MessagesScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<MessageSquare size={22} />}
         title={copy("ui.messagesTitle")}
         subtitle={copy("ui.messagesLead")}
         actions={(
@@ -287,13 +288,11 @@ export function MessagesScreen() {
         </section>
       ) : (
         <>
-          <div className="tab-row" role="tablist">
-            {AUDIENCES.map((item) => (
-              <button key={item.id} type="button" className={audience === item.id ? "tab on" : "tab"} onClick={() => setAudience(item.id)}>
-                {copy(item.label)}
-              </button>
-            ))}
-          </div>
+          <LineTabs
+            value={audience}
+            onChange={(v) => setAudience(v as MessageAudience)}
+            tabs={AUDIENCES.map((item) => ({ id: item.id, label: copy(item.label) }))}
+          />
           <div className="message-grid">
             <aside className="glass p-3">
               <div className="flex items-center justify-between gap-2 px-1">
@@ -353,9 +352,12 @@ export function MessagesScreen() {
                           setSelectedIds([]);
                         }}
                       >
-                        <span className="min-w-0">
-                          <span className="block truncate font-medium">{row.displayName}</span>
-                          <span className="block truncate text-[0.7rem] capitalize text-[var(--muted)]">{row.role.replaceAll("_", " ")}</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Face name={row.displayName} src={row.avatarDataUrl} size={30} />
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium">{row.displayName}</span>
+                            <span className="block truncate text-[0.7rem] capitalize text-[var(--muted)]">{row.role.replaceAll("_", " ")}</span>
+                          </span>
                         </span>
                         {unread > 0 && <span className="badge shrink-0">{unread}</span>}
                       </button>

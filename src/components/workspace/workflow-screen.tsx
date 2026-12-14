@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { CheckCircle2, Clock, Workflow } from "lucide-react";
 import { decideLeaveAction, decidePromotionAction, saveWorkflowAction } from "@/lib/actions";
 import { saveCycleAction } from "@/lib/suite-actions";
 import { Face, LineTabs, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
@@ -49,6 +50,7 @@ export function WorkflowScreen() {
   return (
     <div className="console-page">
       <PageHead
+        icon={<Workflow size={22} />}
         title="Approvals"
         subtitle="New requests use the chain you publish. Requests already on the road keep the chain they started with."
         actions={(
@@ -92,7 +94,7 @@ export function WorkflowScreen() {
       <LineTabs value={tab} onChange={setTab} tabs={[{ id: "pending", label: `Pending (${pendingCount})` }, { id: "history", label: "History" }, { id: "chains", label: "Chains" }]} />
       {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
       {tab === "pending" && (
-        <Panel>
+        <Panel title="Pending Decisions" icon={<Clock size={15} />}>
           {pendingLeave.map((request) => {
             const owner = data.people.find((person) => person.id === request.personId);
             return (
@@ -137,7 +139,7 @@ export function WorkflowScreen() {
         </Panel>
       )}
       {tab === "history" && (
-        <Panel title="Decided History">
+        <Panel title="Decided History" icon={<CheckCircle2 size={15} />}>
           <div className="overflow-auto">
             <table className="data-table">
               <thead><tr><th>Employee / Plan</th><th>Type</th><th>Period</th><th>Status</th></tr></thead>

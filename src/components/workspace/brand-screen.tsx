@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, ExternalLink, RotateCcw, Sparkles, Trash2 } from "lucide-react";
+import { Check, Copy, ExternalLink, Palette, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { resetDemoAction, saveBrandAction, savePrefsAction, saveTermsAction } from "@/lib/actions";
 import { LineTabs, PageHead, Panel, StatTiles, initials } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
@@ -104,6 +104,7 @@ export function BrandScreen() {
   return (
     <div className="console-page">
       <PageHead
+        icon={<Palette size={22} />}
         title="Brand studio"
         subtitle="Customise colours, logo, name, typography, and personal sign-in links for every user in your organisation."
         actions={(

@@ -4,26 +4,48 @@ import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import type { Pulse } from "@/lib/cascade";
 import { formatScore } from "@/lib/performance-engine";
+import { AlertTriangle, BarChart3, ShieldCheck, TrendingUp } from "lucide-react";
+import { CountUp, Sparkline } from "@/components/workspace/console";
 import { useOptionalTx } from "@/components/workspace/state";
+
+const METRIC_TONE: Record<"amber" | "teal" | "rose" | "ink", { pill: string; color: string; spark: number[]; Icon: typeof BarChart3 }> = {
+  ink: { pill: "blue", color: "#2563EB", spark: [4, 6, 5, 8, 9, 11], Icon: BarChart3 },
+  teal: { pill: "green", color: "#16A34A", spark: [5, 6, 7, 8, 9, 10], Icon: ShieldCheck },
+  amber: { pill: "amber", color: "#F59E0B", spark: [3, 5, 4, 6, 5, 7], Icon: TrendingUp },
+  rose: { pill: "red", color: "#EF4444", spark: [6, 5, 4, 5, 3, 4], Icon: AlertTriangle },
+};
 
 export function Metrics({ items }: { items: { label: string; value: string; note?: string; tone: "amber" | "teal" | "rose" | "ink" }[] }) {
   const tx = useOptionalTx();
   return (
-    <div className="metric-grid">
-      {items.map((item, index) => (
-        <motion.article
-          key={item.label}
-          className={`metric ${item.tone}`}
-          initial={{ opacity: 0, y: 14, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 0.32, delay: index * 0.055, ease: "easeOut" }}
-          whileHover={{ y: -3, transition: { duration: 0.18 } }}
-        >
-          <p className="metric-label">{tx(item.label)}</p>
-          <p className="metric-value">{item.value}</p>
-          {item.note && <p className="metric-note">{tx(item.note)}</p>}
-        </motion.article>
-      ))}
+    <div className="stat-tiles is-accent-bar">
+      {items.map((item, index) => {
+        const meta = METRIC_TONE[item.tone];
+        const Icon = meta.Icon;
+        return (
+          <motion.article
+            key={item.label}
+            className={`stat-tile tone-${meta.pill} is-accent-bar`}
+            initial={{ opacity: 0, y: 14, scale: 0.985 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.34, delay: index * 0.055, ease: [0.22, 1, 0.36, 1] }}
+            whileHover={{ y: -3, transition: { duration: 0.18 } }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className={`accent-pill tone-${meta.pill}`} aria-hidden />
+              <span className="stat-mini-ico" aria-hidden><Icon size={14} /></span>
+            </div>
+            <div className="mt-3 flex items-end justify-between gap-2">
+              <div className="min-w-0">
+                <strong className="accent-value"><CountUp value={item.value} /></strong>
+                <p className="accent-label">{tx(item.label)}</p>
+                {item.note && <small className="accent-note">{tx(item.note)}</small>}
+              </div>
+              <Sparkline points={meta.spark} color={meta.color} width={76} height={28} />
+            </div>
+          </motion.article>
+        );
+      })}
     </div>
   );
 }

@@ -3698,3 +3698,236 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   .aegis-grid-cards { grid-template-columns: 1fr; }
   .plat-qa-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ============================================================================
+   UNIFIED AEGIS ELEVATION ACROSS EVERY WORKSPACE TAB & SUB-PAGE
+   ============================================================================ */
+
+/* Mini corner icon on top-accent-bar KPI cards */
+.stat-mini-ico {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9px;
+  background: #EEF4FF;
+  color: #2563EB;
+}
+.tone-teal .stat-mini-ico { background: #E6F8FC; color: #0284C7; }
+.tone-green .stat-mini-ico { background: #E8F9EF; color: #16A34A; }
+.tone-amber .stat-mini-ico { background: #FEF3C7; color: #D97706; }
+.tone-red .stat-mini-ico { background: #FEE2E2; color: #DC2626; }
+.studio[data-mode="dark"] .stat-mini-ico { background: rgba(37, 99, 235, 0.2); color: #60A5FA; }
+.studio[data-mode="dark"] .tone-teal .stat-mini-ico { background: rgba(14, 165, 233, 0.2); color: #38BDF8; }
+.studio[data-mode="dark"] .tone-green .stat-mini-ico { background: rgba(22, 163, 74, 0.2); color: #4ADE80; }
+.studio[data-mode="dark"] .tone-amber .stat-mini-ico { background: rgba(217, 119, 6, 0.2); color: #FBBF24; }
+.studio[data-mode="dark"] .tone-red .stat-mini-ico { background: rgba(220, 38, 38, 0.2); color: #F87171; }
+
+/* Remove double-box styling on .stage and legacy .room-hero */
+.studio .stage {
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+.studio .console-page .room-hero,
+.studio .studio-page .room-hero {
+  padding: 0.15rem 0 0.25rem !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* Unified crisp floating filter toolbar (Image 2 style) across all tabs */
+.studio .filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.85rem 1rem;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid #E6ECF5;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 22px rgba(15, 23, 42, 0.035);
+}
+.studio[data-mode="dark"] .filter-row {
+  background: #121B2E;
+  border-color: rgba(148, 163, 184, 0.14);
+}
+.studio .icon-field svg {
+  bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+}
+
+/* Crisp elevated cards across every module */
+.studio .panel,
+.studio .suite-card,
+.studio .glass,
+.studio .form-card,
+.studio .person-card,
+.studio .leave-orb,
+.studio .region-card,
+.studio .org-card {
+  border-radius: 18px;
+  border: 1px solid #E6ECF5;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 10px 28px rgba(15, 23, 42, 0.045);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.22s ease;
+}
+.studio[data-mode="dark"] .panel,
+.studio[data-mode="dark"] .suite-card,
+.studio[data-mode="dark"] .glass,
+.studio[data-mode="dark"] .form-card,
+.studio[data-mode="dark"] .person-card,
+.studio[data-mode="dark"] .leave-orb,
+.studio[data-mode="dark"] .region-card,
+.studio[data-mode="dark"] .org-card {
+  background: #121B2E;
+  border-color: rgba(148, 163, 184, 0.14);
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.36);
+}
+.studio .leave-orb {
+  position: relative;
+  overflow: hidden;
+  padding: 1.15rem 1.25rem;
+}
+.studio .leave-orb::before {
+  content: "";
+  display: block;
+  width: 2.1rem;
+  height: 3.5px;
+  border-radius: 999px;
+  margin-bottom: 0.7rem;
+  background: linear-gradient(90deg, #2563EB, #38BDF8);
+}
+.studio .leave-orb:nth-child(2)::before { background: linear-gradient(90deg, #06B6D4, #0EA5E9); }
+.studio .leave-orb:nth-child(3)::before { background: linear-gradient(90deg, #F59E0B, #FBBF24); }
+.studio .leave-orb:nth-child(4)::before { background: linear-gradient(90deg, #16A34A, #22C55E); }
+.studio .leave-orb:hover,
+.studio .person-card:hover,
+.studio .region-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(37, 99, 235, 0.3);
+  box-shadow: 0 16px 34px rgba(15, 23, 42, 0.08);
+}
+
+/* Sleek Stepper bar (Succession / Workflows) */
+.studio .stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  padding: 0.7rem 0.95rem;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid #E6ECF5;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.03);
+}
+.studio[data-mode="dark"] .stepper {
+  background: #121B2E;
+  border-color: rgba(148, 163, 184, 0.14);
+}
+.studio .stepper span {
+  padding: 0.32rem 0.75rem;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--bg) 65%, var(--surface));
+  border: 1px solid var(--line);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.studio .stepper span.done {
+  background: #ECFDF3;
+  border-color: #BBF7D0;
+  color: #15803D;
+}
+.studio .stepper span.now {
+  background: linear-gradient(135deg, #2563EB, #1D4ED8);
+  border-color: transparent;
+  color: #FFFFFF;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.28);
+}
+
+/* Crisp Process Step Strip (Succession 8-step workflow) */
+.studio .console-page .process {
+  width: 100%;
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(8.2rem, 1fr));
+  gap: 0.45rem;
+  padding: 0.45rem;
+  border-radius: 18px;
+}
+.studio .console-page .process button {
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: 13px;
+  transition: transform 0.18s ease, background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+.studio .console-page .process button:hover:not(.on) {
+  transform: translateY(-2px);
+}
+
+/* Elevated 9-Box Talent Matrix */
+.studio .nine {
+  border-radius: 16px;
+  border: 1px solid #DCE6F5;
+  background-color: color-mix(in oklab, var(--bg) 45%, var(--surface));
+  background-image:
+    linear-gradient(rgba(37, 99, 235, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(37, 99, 235, 0.08) 1px, transparent 1px);
+  background-size: 33.333% 33.333%;
+  min-height: 20rem;
+}
+.studio .nine-dot {
+  width: 2.5rem;
+  height: 2.5rem;
+  margin: -1.25rem;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.18);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+}
+.studio .nine-dot:hover {
+  transform: scale(1.22);
+  z-index: 6;
+  box-shadow: 0 12px 28px rgba(37, 99, 235, 0.32);
+}
+
+/* Elevated Path Rung (Career Progression) */
+.studio .path-rung article {
+  border-radius: 14px;
+  background: color-mix(in oklab, var(--bg) 35%, var(--surface));
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.studio .path-rung article:hover {
+  transform: translateX(3px);
+  border-color: rgba(37, 99, 235, 0.35);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.06);
+}
+
+/* Elevated Org Pick Rail Cards (Platform Structure) */
+.studio .org-pick {
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.studio .org-pick:hover {
+  transform: translateY(-2px);
+  border-color: rgba(37, 99, 235, 0.35);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
+}
+
+/* Crisp Approval & List Cards */
+.studio .approval-card {
+  border-radius: 15px;
+  border: 1px solid #E6ECF5;
+  background: color-mix(in oklab, var(--bg) 28%, var(--surface));
+  padding: 0.95rem 1.05rem;
+  margin-bottom: 0.6rem;
+}
+.studio[data-mode="dark"] .approval-card {
+  border-color: rgba(148, 163, 184, 0.14);
+  background: rgba(23, 34, 59, 0.55);
+}
+.studio .approval-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(37, 99, 235, 0.32);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
+}

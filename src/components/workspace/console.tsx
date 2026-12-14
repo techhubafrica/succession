@@ -314,7 +314,7 @@ export function PageHead({
   subtitle,
   actions,
   icon,
-  plain = false,
+  plain = true,
 }: {
   title: string;
   subtitle?: string;
@@ -344,7 +344,7 @@ export function PageHead({
 
 export function StatTiles({
   items,
-  variant = "default",
+  variant = "accent-bar",
 }: {
   items: {
     label: string;
@@ -379,9 +379,12 @@ export function StatTiles({
           >
             {variant === "accent-bar" ? (
               <>
-                <span className={`accent-pill tone-${tone}`} aria-hidden />
-                <div className="mt-3.5 flex items-end justify-between gap-2">
-                  <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`accent-pill tone-${tone}`} aria-hidden />
+                  <span className="stat-mini-ico" aria-hidden><Icon size={14} /></span>
+                </div>
+                <div className="mt-3 flex items-end justify-between gap-2">
+                  <div className="min-w-0">
                     <strong className="accent-value"><CountUp value={item.value} /></strong>
                     <p className="accent-label">{tx(item.label)}</p>
                     {item.note && <small className="accent-note">{tx(item.note)}</small>}
@@ -448,7 +451,7 @@ export function LineTabs({
   tabs,
   value,
   onChange,
-  variant = "pill",
+  variant = "underline",
 }: {
   tabs: { id: string; label: string }[];
   value: string;

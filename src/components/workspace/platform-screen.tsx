@@ -22,6 +22,7 @@ import {
   Info,
   ListChecks,
   MoreHorizontal,
+  Network,
   PauseCircle,
   PieChart,
   Plus,
@@ -289,7 +290,6 @@ export function PlatformScreen() {
 }
 
 const PLAN_COLOR = { trial: "#2563EB", growth: "#22C55E", enterprise: "#8B5CF6" } as const;
-const BAR_COLOR = ["#2563EB", "#3B82F6", "#1D4ED8", "#60A5FA", "#0EA5E9", "#8B5CF6"];
 
 function formatLiveHeaderDate(iso: string) {
   const date = new Date(iso);
@@ -1012,46 +1012,6 @@ function TicketStatus({ status }: { status: SupportTicket["status"] }) {
   return <span className={`status-dot ${tone}`}><i />{label}</span>;
 }
 
-function SeatChart({ orgs }: { orgs: PlatformAccount[] }) {
-  const rows = orgs.slice(0, 6);
-  const [hovered, setHovered] = useState<string | null>(null);
-  return (
-    <div className="seat-chart">
-      <div className="seat-axis" aria-hidden>
-        {["100%", "75%", "50%", "25%", "0%"].map((mark) => <span key={mark}>{mark}</span>)}
-      </div>
-      <div className="seat-plot">
-        {rows.map((org, index) => {
-          const pct = org.seats ? Math.round((org.usedSeats / org.seats) * 100) : 0;
-          const isHot = hovered === org.id;
-          return (
-            <div
-              key={org.id}
-              className="seat-col"
-              onMouseEnter={() => setHovered(org.id)}
-              onMouseLeave={() => setHovered(null)}
-              style={{ cursor: "pointer", opacity: hovered && !isHot ? 0.55 : 1, transition: "opacity 0.18s ease" }}
-              title={`${org.name}: ${org.usedSeats} / ${org.seats} seats (${pct}%)`}
-            >
-              <b>{pct}%</b>
-              <span className="seat-track">
-                <motion.i
-                  initial={{ height: "0%" }}
-                  animate={{ height: `${Math.max(pct, 2)}%` }}
-                  transition={{ duration: 0.55, delay: index * 0.06, ease: "easeOut" }}
-                  style={{ background: BAR_COLOR[index % BAR_COLOR.length] }}
-                />
-              </span>
-              <small>{org.name}</small>
-            </div>
-          );
-        })}
-        {rows.length === 0 && <p className="text-sm text-[var(--muted)]">No organisations yet.</p>}
-      </div>
-    </div>
-  );
-}
-
 function ActivityTable({ rows }: { rows: FeedRow[] }) {
   if (rows.length === 0) return <p className="text-sm text-[var(--muted)]">No platform activity yet.</p>;
   return (
@@ -1146,6 +1106,7 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
   return (
     <>
       <PageHead
+        icon={<Building2 size={22} />}
         title="Organisations"
         subtitle="Directory, details, and registration. Open an organisation to see its image, regions, branches, and the people named on each unit."
         actions={(
@@ -1159,6 +1120,12 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
           />
         )}
       />
+      <StatTiles items={[
+        { label: "Total Organisations", value: String(orgs.length), tone: "blue", spark: [4, 6, 7, 9, 11, orgs.length] },
+        { label: "Active", value: String(orgs.filter((o) => o.status === "active").length), tone: "green", spark: [3, 4, 5, 7, 8, orgs.filter((o) => o.status === "active").length] },
+        { label: "Pending", value: String(orgs.filter((o) => o.status === "pending").length), tone: "amber" },
+        { label: "Suspended", value: String(orgs.filter((o) => o.status === "suspended").length), tone: "red" },
+      ]} />
       <div className="filter-row">
         <label className="icon-field max-w-md flex-1">
           <Search size={15} />
@@ -1286,7 +1253,7 @@ function Structure({ orgs, canWrite, onRun }: { orgs: PlatformAccount[]; canWrit
   const children = selected ? units.filter((unit) => unit.parentId === selected.id) : [];
   return (
     <>
-      <PageHead title="Structure" subtitle="Organisation hierarchy management. Pick an organisation, then read its regions, branches, and the people named on each unit." />
+      <PageHead icon={<Network size={22} />} title="Structure" subtitle="Organisation hierarchy management. Pick an organisation, then read its regions, branches, and the people named on each unit." />
       <div className="structure-desk">
         <aside className="org-rail" aria-label="Organisations">
           {orgs.map((item) => (
@@ -1535,6 +1502,7 @@ function Subscriptions({ orgs, lapsed, due, canWrite, onRun }: { orgs: PlatformA
   return (
     <>
       <PageHead
+        icon={<CreditCard size={22} />}
         title="Subscriptions"
         subtitle={`Plans and renewals. ${lapsed.length} lapsed and ${due.length} due within 60 days. A renewal records the next date. It does not open the organisation's workspace.`}
         actions={(
@@ -1549,8 +1517,8 @@ function Subscriptions({ orgs, lapsed, due, canWrite, onRun }: { orgs: PlatformA
         )}
       />
       <StatTiles items={[
-        { label: "Total Subscriptions", value: String(orgs.length), tone: "blue" },
-        { label: "Active Plans", value: String(activeCount), tone: "green" },
+        { label: "Total Subscriptions", value: String(orgs.length), tone: "blue", spark: [5, 7, 8, 10, orgs.length] },
+        { label: "Active Plans", value: String(activeCount), tone: "green", spark: [4, 5, 6, 8, activeCount] },
         { label: "Due in 60 Days", value: String(due.length), tone: due.length ? "amber" : "green" },
         { label: "Lapsed Renewals", value: String(lapsed.length), tone: lapsed.length ? "red" : "green" },
       ]} />
@@ -1609,6 +1577,7 @@ function Support({ tickets, orgs, canSupport, onRun }: { tickets: SupportTicket[
   return (
     <>
       <PageHead
+        icon={<Headphones size={22} />}
         title="Support"
         subtitle="Support case management. Closing or deleting a case records the decision. It does not change employee files."
         actions={(
@@ -1622,6 +1591,12 @@ function Support({ tickets, orgs, canSupport, onRun }: { tickets: SupportTicket[
           />
         )}
       />
+      <StatTiles items={[
+        { label: "Total Cases", value: String(tickets.length), tone: "blue" },
+        { label: "Open", value: String(tickets.filter((t) => t.status === "open").length), tone: "amber" },
+        { label: "Waiting", value: String(tickets.filter((t) => t.status === "waiting").length), tone: "teal" },
+        { label: "Resolved", value: String(tickets.filter((t) => t.status === "closed").length), tone: "green" },
+      ]} />
       {canSupport && tickets.length > 0 && (
         <BulkActionBar
           selectedCount={valid.length}
@@ -1691,6 +1666,7 @@ function Usage({ orgs, used, purchased }: { orgs: PlatformAccount[]; used: numbe
   return (
     <>
       <PageHead
+        icon={<BarChart3 size={22} />}
         title="Usage"
         subtitle="Platform seat utilisation. Counts only. Names of employees are not on this page."
         actions={(
@@ -1705,13 +1681,22 @@ function Usage({ orgs, used, purchased }: { orgs: PlatformAccount[]; used: numbe
         )}
       />
       <StatTiles items={[
-        { label: "Seats in use", value: used.toLocaleString(), tone: "blue" },
-        { label: "Seats purchased", value: purchased.toLocaleString(), tone: "green" },
+        { label: "Seats in use", value: used.toLocaleString(), tone: "blue", spark: [300, 420, 510, 590, used] },
+        { label: "Seats purchased", value: purchased.toLocaleString(), tone: "green", spark: [600, 750, 900, 1000, purchased] },
         { label: "Utilisation", value: purchased ? `${Math.round((used / purchased) * 100)}%` : "—", tone: "amber" },
-        { label: "Organisations", value: String(orgs.length), tone: "blue" },
+        { label: "Organisations", value: String(orgs.length), tone: "teal" },
       ]} />
-      <Panel title="Seat Usage by Organisation">
-        <SeatChart orgs={orgs} />
+      <Panel title="Seat Usage by Organisation" icon={<BarChart3 size={15} />}>
+        <HorizontalBarChart
+          rows={[...orgs]
+            .sort((a, b) => (b.seats ? b.usedSeats / b.seats : 0) - (a.seats ? a.usedSeats / a.seats : 0))
+            .map((org) => ({
+              id: org.id,
+              label: org.name,
+              pct: org.seats ? Math.round((org.usedSeats / org.seats) * 100) : 0,
+              detail: `${org.usedSeats.toLocaleString()} / ${org.seats.toLocaleString()} seats`,
+            }))}
+        />
       </Panel>
       <div className="suite-card overflow-auto">
         <table className="data-table">
@@ -1748,6 +1733,7 @@ function Staff({ data }: { data: Snapshot }) {
   return (
     <>
       <PageHead
+        icon={<Users size={22} />}
         title="Platform Staff"
         subtitle="Administrator and console sessions. Only the super administrator signs in here. Organisation employees are not listed."
         actions={(
@@ -1799,7 +1785,7 @@ function Configuration({ power, config, onRun }: { power: PlatformRole; config: 
   const locked = power !== "super_admin";
   return (
     <>
-      <PageHead title="Configuration" subtitle={locked ? "Global platform settings. The super administrator is the only role that changes these rules." : "Global platform settings. Session length, retention, the export rule, and the maintenance note apply across the system."} />
+      <PageHead icon={<Settings size={22} />} title="Configuration" subtitle={locked ? "Global platform settings. The super administrator is the only role that changes these rules." : "Global platform settings. Session length, retention, the export rule, and the maintenance note apply across the system."} />
       <form className="suite-card grid gap-3 md:grid-cols-2" onSubmit={async (event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
@@ -1828,6 +1814,7 @@ function Audit({ data }: { data: Snapshot }) {
   return (
     <>
       <PageHead
+        icon={<ListChecks size={22} />}
         title="Audit"
         subtitle="Platform action history. Organisation audit rows stay inside the organisation."
         actions={(

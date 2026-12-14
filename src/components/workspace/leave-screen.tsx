@@ -2,12 +2,13 @@
 
 import { useMemo, useState } from "react";
 import { motion } from "framer-motion";
+import { CalendarDays, Clock, Plus } from "lucide-react";
 import { addDelegationAction, confirmReturnAction, decideLeaveAction, deleteEntriesAction, deleteEntryAction, nudgeLeaveAction, submitLeaveAction } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { closingBalance } from "@/lib/leave-engine";
 import { getPack } from "@/lib/packs";
 import { fullName, peopleInScope, TODAY } from "@/lib/scope";
-import { PageHead, Panel } from "@/components/workspace/console";
+import { CountUp, Face, LineTabs, PageHead, Panel } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { Stage } from "@/components/workspace/stage";
 import { useWorkspace } from "@/components/workspace/state";
@@ -145,24 +146,26 @@ export function LeaveScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<CalendarDays size={22} />}
         title="Leave"
         subtitle={copy("ui.leaveLead")}
         actions={(
           <>
             <ExportMenu getData={leaveDataset} />
-            <button type="button" className="btn" onClick={() => setTab("Request")}>{tx("+ Request Leave")}</button>
+            <button type="button" className="btn" onClick={() => setTab("Request")}><Plus size={15} /> {tx("Request Leave")}</button>
           </>
         )}
       />
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <div className="grid gap-3 lg:grid-cols-[1.1fr_0.9fr]">
-        <Panel>
-          <p className="text-sm text-[var(--muted)]">{tx("Annual Leave Balance")}</p>
-          <p className="mt-2 text-3xl font-bold">{annual ? `${annual.days} ${copy("ui.days")}` : "—"}</p>
-          <p className="mt-1 text-sm text-[var(--muted)]">as at 9 Dec 2026</p>
-          <button type="button" className="btn mt-4" onClick={() => setTab("Request")}>{tx("Request Leave")}</button>
+        <Panel title={tx("Annual Leave Balance")} icon={<Clock size={15} />}>
+          <p className="mt-1 text-4xl font-extrabold tracking-tight">
+            {annual ? <><CountUp value={annual.days} /> <span className="text-lg font-semibold text-[var(--muted)]">{copy("ui.days")}</span></> : "—"}
+          </p>
+          <p className="mt-1 text-sm text-[var(--muted)]">Available balance as at {TODAY}</p>
+          <button type="button" className="btn mt-4" onClick={() => setTab("Request")}><Plus size={15} /> {tx("Request Leave")}</button>
         </Panel>
-        <Panel title={monthLabel}>
+        <Panel title={monthLabel} icon={<CalendarDays size={15} />}>
           <div className="mini-cal">
             {["S", "M", "T", "W", "T", "F", "S"].map((label, index) => <b key={label + index} className="dow">{label}</b>)}
             {cells.map((day, index) => {
@@ -177,17 +180,17 @@ export function LeaveScreen() {
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {balances.slice(0, 4).map((row, index) => (
           <motion.article key={row.type.key} className="leave-orb" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * 0.05 }}>
-            <p className="text-xs uppercase tracking-[0.14em] text-[var(--muted)]">{row.type.name}</p>
-            <strong>{row.days}</strong>
-            <p className="mt-2 text-xs text-[var(--muted)]">{copy("ui.days")}</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">{row.type.name}</p>
+            <strong><CountUp value={row.days} /></strong>
+            <p className="mt-1.5 text-xs text-[var(--muted)]">{copy("ui.days")} remaining</p>
           </motion.article>
         ))}
       </div>
-      <div className="tab-row" role="tablist">
-        {TABS.map(([id, key]) => (
-          <button key={id} className={tab === id ? "tab on" : "tab"} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{copy(key)}</button>
-        ))}
-      </div>
+      <LineTabs
+        value={tab}
+        onChange={setTab}
+        tabs={TABS.map(([id, key]) => ({ id, label: copy(key) }))}
+      />
       <Stage tab={tab}>
         {tab === "Request" && me && (
           <form className="form-card grid gap-3 p-5 md:grid-cols-2" onSubmit={async (event) => {
@@ -361,7 +364,7 @@ export function LeaveScreen() {
               return (
                 <motion.article key={request.id} className="glass p-4 sm:p-5" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index, 6) * 0.04 }}>
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <h2 className="inline-flex items-center gap-2 font-semibold">
+                    <h2 className="inline-flex items-center gap-2.5 font-semibold">
                       {ownerCanWithdraw && (
                         <input
                           type="checkbox"
@@ -371,7 +374,8 @@ export function LeaveScreen() {
                           aria-label="Select leave request"
                         />
                       )}
-                      {fullName(owner)} · {request.typeKey} · {request.days} {copy("ui.days")}
+                      <Face name={fullName(owner)} src={owner?.avatarDataUrl} size={32} />
+                      <span>{fullName(owner)} · <span className="capitalize">{request.typeKey}</span> · {request.days} {copy("ui.days")}</span>
                     </h2>
                     <span className="chip text-xs">{request.status.replaceAll("_", " ")}{request.pauseKpi ? ` · ${copy("ui.clockPaused")}` : ""}</span>
                   </div>

@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { Target } from "lucide-react";
 import { addFeedbackAction, addGoalAction, advanceAppraisalAction, deleteEntriesAction, deleteEntryAction, updateKpiAction } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { formatScore, gradeFromScore, prorateForLeave, rag, weightedScore } from "@/lib/performance-engine";
 import { can } from "@/lib/permissions";
 import { fullName, peopleInScope } from "@/lib/scope";
 import { Metrics } from "@/components/workspace/command";
+import { LineTabs, PageHead } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { Stage } from "@/components/workspace/stage";
 import { useWorkspace } from "@/components/workspace/state";
@@ -109,14 +111,12 @@ export function PerformanceScreen() {
 
   return (
     <div className="console-page studio-page">
-      <div className="room-hero flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="kicker">{t("performance") === "performance" ? "Performance" : t("kpi")}</p>
-          <h1 className="display text-4xl">{copy("ui.perfLead")}</h1>
-          <p className="mt-2 text-sm text-[var(--muted)]">{prorateForLeave(0, paused, 180).note ?? "No protected leave is pausing the clock right now."}</p>
-        </div>
-        <ExportMenu getData={perfDataset} />
-      </div>
+      <PageHead
+        icon={<Target size={22} />}
+        title={copy("ui.perfLead")}
+        subtitle={prorateForLeave(0, paused, 180).note ?? "No protected leave is pausing the clock right now."}
+        actions={<ExportMenu getData={perfDataset} />}
+      />
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <Metrics items={[
         { tone: "teal", label: `Weighted ${t("kpi")}`, value: average ? formatScore(average) : "—", note: "5.00 means every weighted target is met" },
@@ -124,8 +124,10 @@ export function PerformanceScreen() {
         { tone: "amber", label: "Open reviews", value: String(data.appraisals.filter((row) => people.some((person) => person.id === row.personId) && row.stage !== "finalized").length), note: "Not finalized" },
         { tone: "rose", label: "Protected days", value: String(paused), note: "Leave that pauses the clock" },
       ]} />
-      <div className="tab-row" role="tablist">
-        {([
+      <LineTabs
+        value={tab}
+        onChange={setTab}
+        tabs={([
           ["Goals", "ui.tab.goals"],
           ["KPIs", "ui.tab.kpis"],
           ["Appraisals", "ui.tab.appraisals"],
@@ -133,10 +135,8 @@ export function PerformanceScreen() {
           ["PIPs", "ui.tab.pips"],
           ["Check-ins", "ui.tab.checkins"],
           ["360", "ui.tab.feedback"],
-        ] as const).map(([name, key]) => (
-          <button key={name} className={tab === name ? "tab on" : "tab"} role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>{copy(key)}</button>
-        ))}
-      </div>
+        ] as const).map(([name, key]) => ({ id: name, label: copy(key) }))}
+      />
       {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
       <Stage tab={tab}>
       {tab === "Goals" && (

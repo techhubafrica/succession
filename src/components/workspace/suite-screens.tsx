@@ -2,7 +2,26 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { Building2, Camera, CheckCircle2, ShieldCheck, Trash2, Users } from "lucide-react";
+import {
+  AlertTriangle,
+  BarChart3,
+  Bell,
+  BookOpen,
+  Briefcase,
+  Building2,
+  Camera,
+  CheckCircle2,
+  ClipboardCheck,
+  Gauge,
+  GraduationCap,
+  Library,
+  PieChart,
+  Route,
+  Shield,
+  ShieldCheck,
+  Trash2,
+  Users,
+} from "lucide-react";
 import { deleteEntriesAction, deleteEntryAction } from "@/lib/actions";
 import {
   addCompetencyAction,
@@ -65,16 +84,6 @@ function useSave() {
     return true;
   }
   return { error, savedMsg, run };
-}
-
-function Hero({ kicker, title, body }: { kicker: string; title: string; body: string }) {
-  return (
-    <div className="room-hero">
-      <p className="kicker">{kicker}</p>
-      <h1 className="display mt-2 text-3xl md:text-4xl">{title}</h1>
-      <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">{body}</p>
-    </div>
-  );
 }
 
 export function OrganisationScreen() {
@@ -370,6 +379,7 @@ export function PositionsScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<Briefcase size={22} />}
         title="Positions & Critical Roles"
         subtitle="A position can exist without a succession plan. Strategic chairs carry their own requirements."
         actions={(
@@ -403,10 +413,10 @@ export function PositionsScreen() {
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
       <StatTiles items={[
-        { label: "Total Positions", value: String(roles.length), tone: "blue" },
-        { label: "Critical Positions", value: String(strategic), tone: "red" },
-        { label: "Coverage", value: roles.length ? `${Math.round((covered / roles.length) * 100)}%` : "—", tone: "green" },
-        { label: "At Risk", value: String(atRisk), tone: "red" },
+        { label: "Total Positions", value: String(roles.length), tone: "blue", spark: [3, 4, 5, 5, roles.length] },
+        { label: "Critical Positions", value: String(strategic), tone: "red", spark: [2, 3, 3, 4, strategic] },
+        { label: "Coverage", value: roles.length ? `${Math.round((covered / roles.length) * 100)}%` : "—", tone: "green", spark: [30, 45, 55, 65, roles.length ? Math.round((covered / roles.length) * 100) : 0] },
+        { label: "At Risk", value: String(atRisk), tone: "amber" },
       ]} />
       <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "all", label: "All positions" }, { id: "strategic", label: "Critical" }, { id: "risk", label: "At risk" }]} />
       <div className="filter-row">
@@ -619,6 +629,7 @@ export function CompetencyScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<Library size={22} />}
         title="Competency Framework"
         subtitle="Proficiency is basic, intermediate, advanced, or expert, scored against a position."
         actions={(
@@ -653,9 +664,9 @@ export function CompetencyScreen() {
         { id: "requirements", label: "Requirements" },
       ]} />
       <StatTiles items={[
-        { label: "Total Competencies", value: String(data.competencies.length), tone: "blue" },
-        { label: "Categories", value: String(categories.length), tone: "blue" },
-        { label: "Linked to Positions", value: String(linked), tone: "green" },
+        { label: "Total Competencies", value: String(data.competencies.length), tone: "blue", spark: [5, 6, 7, 8, data.competencies.length] },
+        { label: "Categories", value: String(categories.length), tone: "teal" },
+        { label: "Linked to Positions", value: String(linked), tone: "green", spark: [3, 4, 6, 7, linked] },
         { label: "Open gaps", value: String(competencyGaps(data).length), tone: "amber" },
       ]} />
       {tab === "categories" && (
@@ -955,6 +966,7 @@ export function ReadinessScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<Gauge size={22} />}
         title="Readiness Overview"
         subtitle="Ready now means the person meets the approved requirements for this chair."
         actions={(
@@ -982,19 +994,20 @@ export function ReadinessScreen() {
         )}
       />
       <div className="console-split lg:grid-cols-[1.2fr_0.8fr]" style={{ display: "grid", gridTemplateColumns: "minmax(0,1.2fr) minmax(16rem,0.8fr)" }}>
-        <Panel title="Ready now">
+        <Panel title="Ready now" icon={<PieChart size={15} />}>
           <Donut
             center={`${readyShare}%`}
             caption="Ready"
+            legendFormat="count-pct"
             parts={[
               { name: "Ready Now", value: counts.ready_now, color: "#2563EB" },
-              { name: "1–2 Years", value: counts.ready_1_2, color: "#38BDF8" },
+              { name: "1–2 Years", value: counts.ready_1_2, color: "#0EA5E9" },
               { name: "3–5 Years", value: counts.ready_3_5, color: "#F59E0B" },
               { name: "Not Ready", value: counts.not_ready, color: "#94A3B8" },
             ]}
           />
         </Panel>
-        <Panel title="By Department">
+        <Panel title="By Department" icon={<BarChart3 size={15} />}>
           <HBars rows={[...byUnit.entries()].slice(0, 6).map(([name, row]) => ({ label: name, value: row.all ? Math.round((row.ready / row.all) * 100) : 0 }))} />
         </Panel>
       </div>
@@ -1081,6 +1094,7 @@ export function DevelopmentScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<GraduationCap size={22} />}
         title="Development Plans"
         subtitle="An individual plan says what the person still has to learn. Completing it does not promote them."
         actions={(
@@ -1109,10 +1123,10 @@ export function DevelopmentScreen() {
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <LineTabs value={tab} onChange={setTab} tabs={[{ id: "mine", label: "My Plans" }, { id: "team", label: "Team" }, { id: "progress", label: "Progress" }]} />
       <StatTiles items={[
-        { label: "Plans in view", value: String(visiblePlans.length), tone: "blue" },
+        { label: "Plans in view", value: String(visiblePlans.length), tone: "blue", spark: [2, 3, 4, 4, visiblePlans.length] },
         { label: "In progress", value: String(visiblePlans.filter((plan) => plan.status === "in_progress").length), tone: "amber" },
         { label: "Completed", value: String(visiblePlans.filter((plan) => plan.status === "completed").length), tone: "green" },
-        { label: "Waiting", value: String(visiblePlans.filter((plan) => plan.status === "planned").length), tone: "blue" },
+        { label: "Waiting", value: String(visiblePlans.filter((plan) => plan.status === "planned").length), tone: "teal" },
       ]} />
       <div className="grid gap-3 md:grid-cols-2">
         {visibleGroups.map(([personId, rows], idx) => {
@@ -1258,6 +1272,7 @@ export function TrainingScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<BookOpen size={22} />}
         title="Training Programmes"
         subtitle="Completion feeds a development plan. It does not change a person's job."
         actions={(
@@ -1277,8 +1292,8 @@ export function TrainingScreen() {
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <LineTabs value={tab} onChange={setTab} tabs={[{ id: "upcoming", label: "Upcoming" }, { id: "completed", label: "Completed" }, { id: "all", label: "All" }]} />
       <StatTiles items={[
-        { label: "Programmes", value: String(data.courses.length), tone: "blue" },
-        { label: "Budget", value: spend.toLocaleString(), tone: "blue" },
+        { label: "Programmes", value: String(data.courses.length), tone: "blue", spark: [2, 3, 3, 4, data.courses.length] },
+        { label: "Budget", value: spend.toLocaleString(), tone: "teal" },
         { label: "Completions", value: String(done), tone: "green" },
         { label: "Categories", value: String(categories.length), tone: "amber" },
       ]} />
@@ -1443,6 +1458,7 @@ export function CareerScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<Route size={22} />}
         title="Career Paths"
         subtitle="A path shows a possible progression. It is not a promise of promotion."
         actions={(
@@ -1604,35 +1620,39 @@ export function SecurityScreen() {
   const [securityTab, setSecurityTab] = useState("roles");
   return (
     <div className="console-page studio-page">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <Hero kicker="Security" title="Access is a role, plus a boundary" body="Platform staff do not receive employee records. Inside the organisation, hats can be combined, and the approval rule decides whether the committee or executive management signs the plan." />
-        <ExportMenu
-          getData={() =>
-            securityTab === "history"
-              ? {
-                  filename: `${orgName}-signin-history`,
-                  sheetName: "Sign-in History",
-                  headers: ["Timestamp", "Account", "Result", "Note"],
-                  rows: data.sessions.map((row) => [
-                    row.at,
-                    data.users.find((a) => a.id === row.userId)?.displayName ?? "Account",
-                    row.result,
-                    row.note,
-                  ]),
-                }
-              : {
-                  filename: `${orgName}-security-roles`,
-                  sheetName: "Security Roles",
-                  headers: ["Account", "System Role", "Hats"],
-                  rows: orgUsers.map((account) => [
-                    account.displayName,
-                    account.role,
-                    hatsFor(data, account.id).map((h) => HAT_LABEL[h]).join("; "),
-                  ]),
-                }
-          }
-        />
-      </div>
+      <PageHead
+        icon={<Shield size={22} />}
+        title="Security & Access Control"
+        subtitle="Access is a role plus a boundary. Platform staff never receive employee records, and approval rules enforce committee or executive governance."
+        actions={(
+          <ExportMenu
+            getData={() =>
+              securityTab === "history"
+                ? {
+                    filename: `${orgName}-signin-history`,
+                    sheetName: "Sign-in History",
+                    headers: ["Timestamp", "Account", "Result", "Note"],
+                    rows: data.sessions.map((row) => [
+                      row.at,
+                      data.users.find((a) => a.id === row.userId)?.displayName ?? "Account",
+                      row.result,
+                      row.note,
+                    ]),
+                  }
+                : {
+                    filename: `${orgName}-security-roles`,
+                    sheetName: "Security Roles",
+                    headers: ["Account", "System Role", "Hats"],
+                    rows: orgUsers.map((account) => [
+                      account.displayName,
+                      account.role,
+                      hatsFor(data, account.id).map((h) => HAT_LABEL[h]).join("; "),
+                    ]),
+                  }
+            }
+          />
+        )}
+      />
       <LineTabs value={securityTab} onChange={setSecurityTab} tabs={[{ id: "roles", label: "Roles" }, { id: "access", label: "Your access" }, { id: "history", label: "Sign-in history" }]} />
       <StatTiles items={[
         { label: "Organisation accounts", value: String(orgUsers.length), tone: "blue" },
@@ -1730,6 +1750,7 @@ export function AssessmentDesk() {
   return (
     <section className="console-page studio-page">
       <PageHead
+        icon={<ClipboardCheck size={22} />}
         title="Assessments"
         subtitle="Each record stays evidence for one person and one method."
         actions={(
@@ -1908,7 +1929,9 @@ export function SuccessionReports() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<BarChart3 size={22} />}
         title="Reports & Analytics"
+        subtitle="Succession coverage, leadership pipeline, and retirement risk across critical chairs."
         actions={(
           <>
             <ExportMenu
@@ -1933,19 +1956,19 @@ export function SuccessionReports() {
         )}
       />
       <StatTiles items={[
-        { label: "Coverage", value: `${health.coverage}%`, tone: "green" },
+        { label: "Coverage", value: `${health.coverage}%`, tone: "green", spark: [35, 48, 56, 65, health.coverage] },
         { label: "Critical without ready now", value: String(uncovered.length), tone: "red" },
         { label: "Competency gaps", value: String(gaps.length), tone: "amber" },
         { label: "Conflicts", value: String(conflicts.length), tone: "blue" },
       ]} />
       <div className="console-main">
-        <Panel title="Succession Coverage">
+        <Panel title="Succession Coverage" icon={<PieChart size={15} />}>
           <Donut center={`${health.coverage}%`} caption="Covered" parts={[{ name: "Covered", value: health.coverage, color: "#2563EB" }, { name: "Open", value: Math.max(0, 100 - health.coverage), color: "#E2E8F0" }]} />
         </Panel>
-        <Panel title="Talent Pipeline">
+        <Panel title="Talent Pipeline" icon={<BarChart3 size={15} />}>
           <Bars rows={pipeline.length ? pipeline : [{ label: "Bench", value: people.length, color: "#3B82F6" }]} />
         </Panel>
-        <Panel title="Retirement Risk">
+        <Panel title="Retirement Risk" icon={<AlertTriangle size={15} />}>
           <Bars rows={risk.slice(0, 6).map((value, index) => ({ label: roles[index]?.title.split(" ")[0] ?? String(index + 1), value, color: value >= 4 ? "#DC2626" : "#93C5FD" }))} />
         </Panel>
       </div>
@@ -1998,7 +2021,7 @@ export function NoticePrefs() {
     { key: "subscription", label: "Subscription notices" },
   ];
   return (
-    <form className="suite-card" onSubmit={async (event) => {
+    <form className="panel space-y-4" onSubmit={async (event) => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
       await run(await saveNoticePrefAction({
@@ -2012,18 +2035,23 @@ export function NoticePrefs() {
         subscription: form.get("subscription") === "on",
       }));
     }}>
-      <h2 className="font-semibold">Notification preferences</h2>
-      <p className="mt-1 text-sm text-[var(--muted)]">Email is recorded as a preference. This workspace does not send mail yet. In-app notices still arrive when the preference is on.</p>
-      <div className="mt-3 flex flex-wrap gap-3 text-sm">
+      <div className="flex items-center gap-3">
+        <span className="page-head-ico !h-10 !w-10 shrink-0"><Bell size={18} /></span>
+        <div>
+          <h2 className="text-base font-bold">Notification Preferences</h2>
+          <p className="text-sm text-[var(--muted)]">Choose which workspace updates and reminders appear in your alert stream.</p>
+        </div>
+      </div>
+      <div className="grid gap-2.5 sm:grid-cols-2">
         {fields.map((field) => (
-          <label key={field.key} className="inline-flex items-center gap-2">
-            <input type="checkbox" name={field.key} defaultChecked={Boolean(pref[field.key])} />
-            {field.label}
+          <label key={field.key} className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_40%,var(--surface))] px-3.5 py-2.5 text-sm font-medium transition hover:border-[var(--primary)]/40">
+            <span>{field.label}</span>
+            <input type="checkbox" className="h-4 w-4 rounded accent-[var(--primary)]" name={field.key} defaultChecked={Boolean(pref[field.key])} />
           </label>
         ))}
       </div>
-      <button className="btn slim mt-3">Save preferences</button>
-      {error && <p className="mt-2 text-sm text-[var(--danger)]">{error}</p>}
+      <button className="btn slim">Save preferences</button>
+      {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
     </form>
   );
 }

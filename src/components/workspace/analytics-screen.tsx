@@ -1,5 +1,6 @@
 "use client";
 
+import { Activity, AlertTriangle, BarChart3, Building2, PieChart, Target, Trophy } from "lucide-react";
 import { branchLines, credentialFlags, establishment, measureMix, personScores, reviewStages, spans, waitingLeave } from "@/lib/briefing";
 import { visiblePulses } from "@/lib/cascade";
 import { formatScore, rag } from "@/lib/performance-engine";
@@ -40,6 +41,7 @@ export function AnalyticsScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<BarChart3 size={22} />}
         title="Workforce & Performance Analytics"
         subtitle={`Quarter intelligence as of ${TODAY}. Establishment fill, KPI achievement, readiness coverage, and compliance flags.`}
         actions={(
@@ -64,10 +66,11 @@ export function AnalyticsScreen() {
       ]} />
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title="KPI Target Attainment Mix" extra={<span className="text-xs text-[var(--muted)]">{mix.total} active KPIs</span>}>
+        <Panel title="KPI Target Attainment Mix" icon={<PieChart size={15} />} extra={<span className="text-xs text-[var(--muted)]">{mix.total} active KPIs</span>}>
           <Donut
             center={`${targetPct}%`}
             caption="On Target"
+            legendFormat="count-pct"
             parts={[
               { name: "On Target", value: mix.green, color: "#16A34A" },
               { name: "Close", value: mix.amber, color: "#F59E0B" },
@@ -75,7 +78,7 @@ export function AnalyticsScreen() {
             ]}
           />
         </Panel>
-        <Panel title="Appraisal Pipeline by Stage" extra={<span className="text-xs text-[var(--muted)]">{reviews.graded}/{reviews.total} graded</span>}>
+        <Panel title="Appraisal Pipeline by Stage" icon={<BarChart3 size={15} />} extra={<span className="text-xs text-[var(--muted)]">{reviews.graded}/{reviews.total} graded</span>}>
           <Bars
             rows={reviews.stages.map((stage, i) => ({
               label: STAGE[stage.stage] ?? stage.stage,
@@ -86,7 +89,7 @@ export function AnalyticsScreen() {
         </Panel>
       </div>
 
-      <Panel title="Establishment Fill by Branch & Unit" extra={<span className="pill ok">{posts.fill}% overall</span>}>
+      <Panel title="Establishment Fill by Branch & Unit" icon={<Building2 size={15} />} extra={<span className="pill ok">{posts.fill}% overall</span>}>
         {lines.length > 0 ? (
           <div className="overflow-auto">
             <table className="data-table">
@@ -125,7 +128,7 @@ export function AnalyticsScreen() {
       </Panel>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title="Individual KPI Measures" extra={<span className="text-xs text-[var(--muted)]">Target &ge; 95%</span>}>
+        <Panel title="Individual KPI Measures" icon={<Target size={15} />} extra={<span className="text-xs text-[var(--muted)]">Target &ge; 95%</span>}>
           <ul className="space-y-2 text-sm">
             {mix.kpis.map((kpi) => {
               const owner = people.find((person) => person.id === kpi.personId);
@@ -146,7 +149,7 @@ export function AnalyticsScreen() {
             {mix.kpis.length === 0 && <li className="text-[var(--muted)]">No measures are recorded for the people in view.</li>}
           </ul>
         </Panel>
-        <Panel title="Credentials & Probation Watch" extra={<span className={`pill ${flags.length ? "bad" : "ok"}`}>{flags.length + probation.length} items</span>}>
+        <Panel title="Credentials & Probation Watch" icon={<AlertTriangle size={15} />} extra={<span className={`pill ${flags.length ? "bad" : "ok"}`}>{flags.length + probation.length} items</span>}>
           <ul className="space-y-2 text-sm">
             {flags.map((flag) => (
               <li key={flag.person.id + flag.label} className="row-link">
@@ -172,7 +175,7 @@ export function AnalyticsScreen() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title="Individual Performance Leaderboard">
+        <Panel title="Individual Performance Leaderboard" icon={<Trophy size={15} />}>
           {scores.length > 0 ? (
             <div className="space-y-2.5">
               {scores.map((row) => {
@@ -192,7 +195,7 @@ export function AnalyticsScreen() {
             <p className="text-sm text-[var(--muted)]">No individual scores in view yet.</p>
           )}
         </Panel>
-        <Panel title="Span of Control" extra={<span className="text-xs text-[var(--muted)]">Direct reports</span>}>
+        <Panel title="Span of Control" icon={<Activity size={15} />} extra={<span className="text-xs text-[var(--muted)]">Direct reports</span>}>
           <ul className="space-y-2 text-sm">
             {bench.map((row) => (
               <li key={row.person.id} className="row-link">
@@ -208,7 +211,7 @@ export function AnalyticsScreen() {
         </Panel>
       </div>
 
-      <Panel title="Leave Requests Waiting on Approval" extra={<span className={`pill ${queue.length ? "wait" : "ok"}`}>{queue.length} open</span>}>
+      <Panel title="Leave Requests Waiting on Approval" icon={<Activity size={15} />} extra={<span className={`pill ${queue.length ? "wait" : "ok"}`}>{queue.length} open</span>}>
         <ul className="space-y-2 text-sm">
           {queue.map(({ request, waited }) => {
             const owner = people.find((person) => person.id === request.personId);

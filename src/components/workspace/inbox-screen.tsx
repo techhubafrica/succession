@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Trash2 } from "lucide-react";
+import { Inbox, Sparkles, Trash2 } from "lucide-react";
 import { decideAiAction, deleteEntriesAction, deleteEntryAction } from "@/lib/actions";
 import { AssistantPanel } from "@/components/assistant/panel";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
@@ -35,6 +35,7 @@ export function InboxScreen() {
   return (
     <div className="console-page">
       <PageHead
+        icon={<Inbox size={22} />}
         title="AutoPilot inbox"
         subtitle="Each card is a suggestion with reasons and a confidence. Approving can write a reliever or a distant successor. Nothing here declines leave or promotes anyone."
         actions={(
@@ -61,7 +62,7 @@ export function InboxScreen() {
       ]} />
       {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
       <div className="grid gap-4 xl:grid-cols-[1.3fr_.7fr]">
-        <Panel title={tab === "decided" ? "Decisions" : "Drafts"}>
+        <Panel title={tab === "decided" ? "Decisions" : "Drafts"} icon={<Sparkles size={15} />}>
           <BulkActionBar
             selectedCount={validSelected.length}
             totalCount={shown.length}

@@ -1,7 +1,24 @@
 "use client";
 
 import { useState } from "react";
-import { Bell, Check, CheckCheck, Copy, ExternalLink, MailOpen, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  Award,
+  BarChart3,
+  Bell,
+  Check,
+  CheckCheck,
+  Copy,
+  ExternalLink,
+  Flag,
+  HeartPulse,
+  MailOpen,
+  Scale,
+  ScrollText,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Users,
+} from "lucide-react";
 import { motion } from "framer-motion";
 import { addWellbeingAction, decidePromotionAction, deleteEntriesAction, deleteEntryAction, giveKudoAction, markNoticeReadAction, markNoticesReadAction, respondSurveyAction } from "@/lib/actions";
 import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
@@ -19,16 +36,6 @@ import { Bars, Face, LineTabs, PageHead, Panel, ProgressBar, SparkRing, StatTile
 import { useProfile } from "@/components/workspace/person-sheet";
 import { performanceBand } from "@/lib/performance-engine";
 import { useWorkspace } from "@/components/workspace/state";
-
-function Head({ kicker, title, body }: { kicker: string; title: string; body: string }) {
-  return (
-    <div className="room-hero">
-      <p className="kicker">{kicker}</p>
-      <h1 className="display mt-2 text-3xl">{title}</h1>
-      <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">{body}</p>
-    </div>
-  );
-}
 
 export function TalentScreen() {
   const { data, setData, user, copy, orgName } = useWorkspace();
@@ -60,6 +67,7 @@ export function TalentScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<Award size={22} />}
         title="Talent Pool"
         subtitle="Identification is a development signal. It does not appoint anyone to a vacant chair."
         actions={(
@@ -107,9 +115,10 @@ export function TalentScreen() {
         )}
       />
       <StatTiles items={[
-        { label: "High Potential", value: String(high || people.filter((person) => person.potential === 3).length), tone: "blue" },
-        { label: "Leadership Ready", value: String(ready || people.filter((person) => person.potential === 3).length), tone: "green" },
+        { label: "High Potential", value: String(high || people.filter((person) => person.potential === 3).length), tone: "blue", spark: [2, 3, 3, 4, high || 4] },
+        { label: "Leadership Ready", value: String(ready || people.filter((person) => person.potential === 3).length), tone: "green", spark: [1, 2, 2, 3, ready || 3] },
         { label: "In Development", value: String(developing), tone: "amber" },
+        { label: "Total Kudos", value: String(data.kudos.length), tone: "teal" },
       ]} />
       <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "pool", label: "Pool" }, { id: "recognition", label: "Recognition" }, { id: "promotions", label: "Promotions" }]} />
       {desk === "pool" && (
@@ -247,6 +256,7 @@ export function OkrScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<Flag size={22} />}
         title={copy("ui.okrTitle")}
         subtitle={copy("ui.okrBody")}
         actions={(
@@ -265,9 +275,9 @@ export function OkrScreen() {
         )}
       />
       <StatTiles items={[
-        { label: "Strategic Objectives", value: String(data.objectives.length), tone: "blue" },
-        { label: "Average Progress", value: `${avgProgress}%`, tone: avgProgress >= 70 ? "green" : "amber" },
-        { label: "Aligned Goals", value: String(visibleGoals.length), tone: "blue" },
+        { label: "Strategic Objectives", value: String(data.objectives.length), tone: "blue", spark: [2, 2, 3, 3, data.objectives.length] },
+        { label: "Average Progress", value: `${avgProgress}%`, tone: avgProgress >= 70 ? "green" : "amber", spark: [38, 46, 55, 63, avgProgress] },
+        { label: "Aligned Goals", value: String(visibleGoals.length), tone: "teal" },
         { label: "Readiness Goals", value: String(visibleGoals.filter((g) => g.readiness).length), tone: "green" },
       ]} />
       <div className="grid gap-3 md:grid-cols-3">
@@ -339,10 +349,12 @@ export function ReportsScreen() {
   });
   return (
     <div className="console-page studio-page">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <Head kicker={copy("app.reports")} title={copy("ui.reportsTitle")} body={copy("ui.reportsBody")} />
-        <ExportMenu getData={performanceDataset} label="Export Report" />
-      </div>
+      <PageHead
+        icon={<BarChart3 size={22} />}
+        title={copy("ui.reportsTitle")}
+        subtitle={copy("ui.reportsBody")}
+        actions={<ExportMenu getData={performanceDataset} label="Export Report" />}
+      />
       <Metrics items={[
         { tone: "ink", label: "Posts filled", value: posts.target ? `${posts.people} of ${posts.target}` : String(people.length), note: posts.target ? `${posts.fill}% of the published target` : "People this role can see" },
         { tone: "amber", label: "Approved leave days", value: String(leaveDays), note: "Already decided" },
@@ -407,6 +419,7 @@ export function CalibrationScreen() {
   return (
     <div className="console-page">
       <PageHead
+        icon={<Scale size={22} />}
         title={copy("ui.calibrationTitle")}
         subtitle={copy("ui.calibrationBody")}
         actions={(
@@ -427,33 +440,34 @@ export function CalibrationScreen() {
         )}
       />
       <StatTiles items={[
-        { label: "Reviews", value: String(data.appraisals.length), tone: "blue" },
+        { label: "Reviews", value: String(data.appraisals.length), tone: "blue", spark: [3, 4, 5, 6, data.appraisals.length] },
         { label: "Still open", value: String(open), tone: "amber" },
         { label: "Grade A", value: String(buckets[0]), tone: "green" },
         { label: "Grade E", value: String(buckets[4]), tone: "red" },
       ]} />
       <LineTabs value={tab} onChange={setTab} tabs={[{ id: "bands", label: "Bands" }, { id: "reviews", label: "Reviews" }]} />
       {tab === "bands" && (
-        <Panel title="Score bands" extra={<span className="text-xs text-[var(--muted)]">Outstanding sits near 5</span>}>
+        <Panel title="Score bands" icon={<BarChart3 size={15} />} extra={<span className="text-xs text-[var(--muted)]">Outstanding sits near 5</span>}>
           <Bars rows={grades.map((grade, index) => ({ label: grade, value: buckets[index], color: ["#1D4ED8", "#3B82F6", "#60A5FA", "#93C5FD", "#BFDBFE"][index] }))} />
           <p className="mt-4 text-sm text-[var(--muted)]">A pile of A grades is a conversation, not a target.</p>
         </Panel>
       )}
       {tab === "reviews" && (
-        <Panel title="People in the session">
+        <Panel title="People in the session" icon={<Users size={15} />}>
           <div className="overflow-auto">
             <table className="data-table">
               <thead><tr><th>Person</th><th>Cycle</th><th>Stage</th><th>Score</th><th>Grade</th></tr></thead>
               <tbody>
                 {data.appraisals.map((row) => {
                   const score = row.finalScore ?? row.managerScore ?? row.selfScore;
+                  const person = data.people.find((p) => p.id === row.personId);
                   return (
                     <tr key={row.id}>
-                      <td>{fullName(data.people.find((person) => person.id === row.personId))}</td>
+                      <td><span className="inline-flex items-center gap-2"><Face name={fullName(person)} src={person?.avatarDataUrl} size={28} /><span className="font-semibold">{fullName(person)}</span></span></td>
                       <td>{row.cycle}</td>
                       <td className="capitalize">{row.stage.replaceAll("_", " ")}</td>
-                      <td>{score ?? "—"}</td>
-                      <td>{row.grade ?? "—"}</td>
+                      <td className="font-semibold">{score ?? "—"}</td>
+                      <td><span className={`pill ${row.grade === "Outstanding" || row.grade === "Exceeds" ? "ok" : row.grade ? "wait" : "muted"}`}>{row.grade ?? "—"}</span></td>
                     </tr>
                   );
                 })}
@@ -474,9 +488,11 @@ export function WellbeingScreen() {
   const manager = can(user.role, "insights.view");
   return (
     <div className="console-page studio-page">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <Head kicker={copy("app.wellbeing")} title={copy("ui.wellbeingTitle")} body={copy("ui.wellbeingBody")} />
-        {manager && (
+      <PageHead
+        icon={<HeartPulse size={22} />}
+        title={copy("ui.wellbeingTitle")}
+        subtitle={copy("ui.wellbeingBody")}
+        actions={manager ? (
           <ExportMenu
             getData={() => ({
               filename: `${orgName}-wellbeing-notes`,
@@ -490,8 +506,14 @@ export function WellbeingScreen() {
               ]),
             })}
           />
-        )}
-      </div>
+        ) : undefined}
+      />
+      <StatTiles items={[
+        { label: "Active Surveys", value: String(data.surveys.length), tone: "blue" },
+        { label: "Survey Responses", value: String(data.surveys.reduce((s, sv) => s + sv.responses.length, 0)), tone: "green" },
+        { label: "Pulse Notes", value: String(data.wellbeing.length), tone: "teal" },
+        { label: "Anonymous Notes", value: String(data.wellbeing.filter((n) => n.kind === "anonymous").length), tone: "amber" },
+      ]} />
       {data.surveys.map((survey) => {
         const avg = survey.responses.length ? survey.responses.reduce((s, r) => s + r.score, 0) / survey.responses.length : 0;
         return (
@@ -588,6 +610,7 @@ export function GovernanceScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<ScrollText size={22} />}
         title={copy("ui.governanceTitle")}
         subtitle={copy("ui.governanceBody")}
         actions={(
@@ -675,6 +698,7 @@ export function NoticesScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<Bell size={22} />}
         title={copy("ui.noticesTitle")}
         subtitle={copy("ui.noticesBody")}
         actions={(
@@ -811,6 +835,7 @@ export function AdminScreen() {
   return (
     <div className="console-page">
       <PageHead
+        icon={<Users size={22} />}
         title={copy("ui.adminTitle")}
         subtitle={copy("ui.adminBody")}
         actions={(
@@ -832,14 +857,14 @@ export function AdminScreen() {
         )}
       />
       <StatTiles items={[
-        { label: "Accounts", value: String(orgUsers.length), tone: "blue" },
+        { label: "Accounts", value: String(orgUsers.length), tone: "blue", spark: [5, 7, 8, 10, orgUsers.length] },
         { label: "Sign-in links", value: String(linked), tone: "green" },
         { label: copy("ui.blocked"), value: String(blocked), tone: blocked ? "red" : "green" },
         { label: "Roles", value: String(roles.length), tone: "amber" },
       ]} />
       <LineTabs value={tab} onChange={setTab} tabs={[{ id: "accounts", label: "Accounts" }, { id: "roles", label: "Roles" }]} />
       {tab === "accounts" && (
-        <Panel title="Who can sign in">
+        <Panel title="Who can sign in" icon={<Sparkles size={15} />}>
           <div className="overflow-auto">
             <table className="data-table">
               <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Person</th><th>Personal Sign-in URL</th></tr></thead>

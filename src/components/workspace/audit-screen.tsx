@@ -53,6 +53,7 @@ export function AuditScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead
+        icon={<ShieldCheck size={22} />}
         title="Audit Ledger"
         subtitle={intact ? "Every write is cryptographically hash-chained and verified intact." : "Hash chain mismatch detected. Inspect immediately."}
         actions={(
@@ -97,7 +98,7 @@ export function AuditScreen() {
         </select>
       </div>
 
-      <Panel title={`Ledger Entries (${rows.length})`}>
+      <Panel title={`Ledger Entries (${rows.length})`} icon={<ShieldCheck size={15} />}>
         <div className="overflow-auto">
           <table className="data-table">
             <thead>
