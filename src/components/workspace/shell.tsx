@@ -279,6 +279,15 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [path]);
 
   useEffect(() => {
+    if (!menu) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [menu]);
+
+  useEffect(() => {
     const saved = window.localStorage.getItem("aegis-rail");
     if (saved === "collapsed") setCollapsed(true);
   }, []);
@@ -408,7 +417,8 @@ export function Shell({ children }: { children: ReactNode }) {
               });
             }}
           >
-            <PanelLeft size={16} />
+            <PanelLeft size={16} className="hidden md:block" />
+            <X size={16} className="block md:hidden" />
           </button>
         </div>
         {user.role === "super_admin" && (
@@ -585,7 +595,7 @@ export function Shell({ children }: { children: ReactNode }) {
             )}
             <button
               type="button"
-              className="btn ghost slim relative !rounded-full !px-3"
+              className="btn ghost slim relative !rounded-full !px-2.5 sm:!px-3"
               onClick={() => setAssist((value) => !value)}
               aria-expanded={assist}
               aria-label={copy("ui.assistant")}
@@ -883,7 +893,7 @@ export function Shell({ children }: { children: ReactNode }) {
             initial={{ opacity: 0, y: 14, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.2 }}
-            className="fixed bottom-4 right-4 z-40 w-[min(100vw-2rem,26rem)] overflow-hidden rounded-[var(--radius)] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl"
+            className="fixed inset-x-3 bottom-3 z-40 max-h-[82dvh] overflow-auto rounded-[var(--radius)] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-[26rem]"
           >
             <AssistantPanel
               kicker={user.role === "super_admin" ? "Aegis Control Plane AI" : "Aegis AI"}

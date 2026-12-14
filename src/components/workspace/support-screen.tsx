@@ -152,6 +152,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
   const [issuedTempPass, setIssuedTempPass] = useState<{ userName: string; password: string } | null>(null);
   const [copiedPass, setCopiedPass] = useState(false);
   const threadEndRef = useRef<HTMLDivElement>(null);
+  const chatPaneRef = useRef<HTMLElement>(null);
 
   const tickets = useMemo(() => {
     const base = isPlatform
@@ -605,7 +606,14 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
                         ? "bg-[color-mix(in_oklab,var(--primary)_9%,var(--surface))] shadow-[inset_3px_0_0_var(--primary)]"
                         : "hover:bg-[color-mix(in_oklab,var(--primary)_4%,transparent)]"
                     }`}
-                    onClick={() => setActiveId(ticket.id)}
+                    onClick={() => {
+                      setActiveId(ticket.id);
+                      if (typeof window !== "undefined" && window.innerWidth < 1180) {
+                        window.setTimeout(() => {
+                          chatPaneRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        }, 60);
+                      }
+                    }}
                   >
                     {isPlatform && canSupport && (
                       <input
@@ -678,7 +686,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
         </aside>
 
         {/* Right pane: Live two-way chat */}
-        <section className="aegis-support-chat">
+        <section ref={chatPaneRef} className="aegis-support-chat">
           {!activeTicket ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
               <span className="aegis-kpi-circle tone-blue h-14 w-14"><LifeBuoy size={26} /></span>

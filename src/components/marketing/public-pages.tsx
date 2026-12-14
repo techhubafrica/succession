@@ -49,7 +49,7 @@ function PageHero({
           <p className="pub-pill hero-in">
             <span className="live-dot" /> {kicker}
           </p>
-          <h1 className="display hero-in delay-1 mt-6 text-5xl sm:text-6xl lg:text-7xl">{title}</h1>
+          <h1 className="display hero-in delay-1 mt-5 text-[2.15rem] sm:mt-6 sm:text-5xl lg:text-7xl">{title}</h1>
           <p className="hero-in delay-2 mx-auto mt-6 max-w-2xl text-base leading-relaxed text-[var(--muted)] sm:text-lg">
             {subtitle}
           </p>
@@ -85,7 +85,7 @@ function PageCta({
               <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1 text-xs font-bold uppercase tracking-[0.16em] text-white/90">
                 {kicker}
               </span>
-              <h2 className="display mt-5 text-4xl text-white sm:text-5xl">{title}</h2>
+              <h2 className="display mt-5 text-3xl text-white sm:text-5xl">{title}</h2>
               <p className="mx-auto mt-4 max-w-xl text-sm leading-relaxed text-white/80 sm:text-base">{body}</p>
               <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
                 <Link href="/register" className="btn px-6 py-3.5 text-sm sm:text-base">

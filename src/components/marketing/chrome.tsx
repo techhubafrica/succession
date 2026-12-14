@@ -114,10 +114,10 @@ export function PublicShell({ children }: { children: ReactNode }) {
         <header className="site-header">
           <div className="site-bar">
             <motion.div className="nav-progress" style={{ scaleX }} />
-            <Link href="/" className="flex items-center gap-2.5 font-bold">
-              <ShieldMark className="h-9 w-9" />
+            <Link href="/" className="flex shrink-0 items-center gap-2 font-bold sm:gap-2.5">
+              <ShieldMark className="h-8 w-8 sm:h-9 sm:w-9" />
               <div className="leading-none">
-                <span className="display block text-2xl">Aegis</span>
+                <span className="display block text-xl sm:text-2xl">Aegis</span>
                 <span className="hidden text-[0.6rem] font-semibold uppercase tracking-[0.18em] text-[var(--muted)] sm:block">THE HUB</span>
               </div>
             </Link>
@@ -174,7 +174,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
               </AnimatePresence>
             </nav>
 
-            <div className="site-actions ml-auto flex items-center gap-1.5 sm:gap-2">
+            <div className="site-actions ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
               <LanguageSwitch locale={copy.locale} label={copy.t("lang.label")} onChange={copy.setLocale} />
               <button type="button" className="icon-btn grid" aria-label="Colour mode" onClick={toggle}>
                 {mode === "dark" ? <Sun size={16} /> : <Moon size={16} />}

@@ -1284,7 +1284,7 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
         subtitle="Configure global security policies, delegate system monitors with access control, publish system-wide announcements, manage feature flags, and verify system health."
       />
 
-      <div className="flex flex-wrap gap-2 border-b border-[var(--line)] pb-3" role="tablist" aria-label="Platform settings sections">
+      <div className="flex flex-nowrap gap-2 overflow-x-auto border-b border-[var(--line)] pb-3 sm:flex-wrap" role="tablist" aria-label="Platform settings sections">
         {tabs
           .filter((item) => item.visible)
           .map((item) => {
@@ -1297,7 +1297,7 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                className={`inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                   active
                     ? "bg-[var(--primary)] text-white shadow-sm"
                     : "border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"

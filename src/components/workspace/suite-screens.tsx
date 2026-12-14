@@ -994,7 +994,7 @@ export function ReadinessScreen() {
           </div>
         )}
       />
-      <div className="console-split lg:grid-cols-[1.2fr_0.8fr]" style={{ display: "grid", gridTemplateColumns: "minmax(0,1.2fr) minmax(16rem,0.8fr)" }}>
+      <div className="console-split grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
         <Panel title="Ready now" icon={<PieChart size={15} />}>
           <Donut
             center={`${readyShare}%`}

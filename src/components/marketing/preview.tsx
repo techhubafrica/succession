@@ -52,10 +52,10 @@ export function DashboardPreview({ slug, compact = false }: { slug: string; comp
       </div>
 
       {/* Main dashboard content */}
-      <div className={`grid gap-3.5 p-4 sm:p-5 ${compact ? "" : "md:grid-cols-[1.22fr_0.78fr]"}`}>
+      <div className={`grid gap-3 p-3 sm:gap-3.5 sm:p-5 ${compact ? "" : "md:grid-cols-[1.22fr_0.78fr]"}`}>
         {/* Left column: metrics + tracker + AI note */}
-        <div className="space-y-3.5">
-          <div className="grid grid-cols-3 gap-2.5">
+        <div className="min-w-0 space-y-3 sm:space-y-3.5">
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
             {[
               { label: t("leave"), value: "12.4d", delta: "74% left", pct: 74, accent: "var(--accent)" },
               { label: t("kpi"), value: "4.2", delta: "+0.4 Q4", pct: 84, accent: "var(--primary)" },
@@ -63,11 +63,11 @@ export function DashboardPreview({ slug, compact = false }: { slug: string; comp
             ].map((item) => (
               <div
                 key={item.label}
-                className="rounded-[calc(var(--radius)*0.55)] border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_68%,var(--surface))] p-3"
+                className="min-w-0 rounded-[calc(var(--radius)*0.55)] border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_68%,var(--surface))] p-2 sm:p-3"
               >
-                <p className="truncate text-[0.65rem] font-semibold uppercase tracking-[0.1em] text-[var(--muted)]">{item.label}</p>
+                <p className="truncate text-[0.6rem] font-semibold uppercase tracking-[0.08em] text-[var(--muted)] sm:text-[0.65rem] sm:tracking-[0.1em]">{item.label}</p>
                 <div className="mt-1 flex items-baseline justify-between gap-1">
-                  <p className="display text-2xl font-bold">{item.value}</p>
+                  <p className="display text-lg font-bold sm:text-2xl">{item.value}</p>
                   <span className="hidden items-center gap-0.5 text-[0.65rem] font-semibold sm:inline-flex" style={{ color: item.accent }}>
                     <TrendingUp size={10} /> {item.delta}
                   </span>

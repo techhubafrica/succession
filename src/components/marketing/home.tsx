@@ -124,30 +124,30 @@ export function Home() {
                 <span className="live-dot" /> {t("hero.kicker")}
               </p>
 
-              <h1 className="display hero-in delay-1 mt-6 text-5xl leading-[0.98] sm:text-6xl xl:text-[4.5rem]">
+              <h1 className="display hero-in delay-1 mt-5 text-[2.25rem] leading-[1.02] sm:mt-6 sm:text-5xl lg:text-6xl xl:text-[4.5rem]">
                 {t("hero.title")}
               </h1>
 
-              <p className="hero-in delay-2 mt-6 max-w-2xl text-base leading-relaxed text-[var(--muted)] sm:text-lg">
+              <p className="hero-in delay-2 mt-4 max-w-2xl text-sm leading-relaxed text-[var(--muted)] sm:mt-6 sm:text-lg">
                 {t("hero.sub")}
               </p>
 
-              <div className="hero-in delay-3 mt-8 flex flex-wrap items-center gap-3">
-                <Link className="btn px-6 py-3.5 text-sm sm:text-base" href="/register">
+              <div className="hero-in delay-3 mt-6 flex flex-wrap items-center gap-2.5 sm:mt-8 sm:gap-3">
+                <Link className="btn px-5 py-3 text-sm sm:px-6 sm:py-3.5 sm:text-base" href="/register">
                   {t("nav.trial")} <ArrowRight size={16} />
                 </Link>
-                <a className="btn ghost px-6 py-3.5 text-sm sm:text-base" href="#morph">
+                <a className="btn ghost px-5 py-3 text-sm sm:px-6 sm:py-3.5 sm:text-base" href="#morph">
                   {t("hero.watch")}
                 </a>
                 <Link
                   href="/login"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-[var(--muted)] transition hover:text-[var(--primary)]"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-2 text-sm font-semibold text-[var(--muted)] transition hover:text-[var(--primary)]"
                 >
                   Open sample bank <ArrowUpRight size={15} />
                 </Link>
               </div>
 
-              <div className="hero-in delay-4 mt-10 grid grid-cols-3 gap-3 sm:gap-4">
+              <div className="hero-in delay-4 mt-8 grid grid-cols-3 gap-2 sm:mt-10 sm:gap-4">
                 {[
                   { n: 6, suffix: "+", label: t("hero.statPacks"), icon: Layers },
                   { n: 21, suffix: "", label: t("hero.statSectors"), icon: Globe2 },
@@ -155,15 +155,15 @@ export function Home() {
                 ].map((stat) => (
                   <div
                     key={stat.label}
-                    className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--surface)_92%,var(--bg))] p-4 shadow-sm backdrop-blur-md"
+                    className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--surface)_92%,var(--bg))] p-2.5 shadow-sm backdrop-blur-md sm:p-4"
                   >
                     <div className="flex items-center justify-between">
-                      <p className="display text-3xl font-bold text-[var(--primary)] sm:text-4xl">
+                      <p className="display text-2xl font-bold text-[var(--primary)] sm:text-3xl lg:text-4xl">
                         <Count to={stat.n} suffix={stat.suffix} />
                       </p>
                       <stat.icon size={16} className="hidden text-[var(--muted)] sm:block" />
                     </div>
-                    <p className="mt-1.5 text-xs font-medium text-[var(--muted)]">{stat.label}</p>
+                    <p className="mt-1 text-[0.7rem] leading-tight font-medium text-[var(--muted)] sm:mt-1.5 sm:text-xs">{stat.label}</p>
                   </div>
                 ))}
               </div>
@@ -216,7 +216,7 @@ export function Home() {
             <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
               <div className="max-w-2xl">
                 <p className="kicker">{t("home.morphKicker")}</p>
-                <h2 className="display mt-2.5 text-4xl sm:text-5xl lg:text-6xl">{t("home.morphTitle")}</h2>
+                <h2 className="display mt-2.5 text-3xl sm:text-5xl lg:text-6xl">{t("home.morphTitle")}</h2>
               </div>
               <p className="max-w-md text-sm leading-relaxed text-[var(--muted)] sm:text-base">{t("home.morphBody")}</p>
             </div>
@@ -411,7 +411,7 @@ export function Home() {
             <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
               <div className="max-w-2xl">
                 <p className="kicker">The operating suite</p>
-                <h2 className="display mt-2.5 text-4xl sm:text-5xl lg:text-6xl">Five rooms. One operating picture.</h2>
+                <h2 className="display mt-2.5 text-3xl sm:text-5xl lg:text-6xl">Five rooms. One operating picture.</h2>
               </div>
               <Link href="/features" className="btn ghost slim w-fit">
                 Explore all features <ArrowRight size={15} />
@@ -497,7 +497,7 @@ export function Home() {
                   <p className="pub-pill">
                     <Sparkles size={13} /> AutoPilot
                   </p>
-                  <h2 className="display mt-4 text-4xl sm:text-5xl">It drafts. You decide.</h2>
+                  <h2 className="display mt-4 text-3xl sm:text-5xl">It drafts. You decide.</h2>
                   <p className="mt-4 max-w-xl text-sm leading-relaxed text-[var(--muted)] sm:text-base">
                     Every AI suggestion shows its confidence, reasoning, and data sources. The machine can prepare coverage — it can never decline leave, promote, or discipline a person.
                   </p>
@@ -576,7 +576,7 @@ export function Home() {
             <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
               <div>
                 <p className="kicker">Industry taxonomy</p>
-                <h2 className="display mt-2.5 text-4xl sm:text-5xl lg:text-6xl">Every working sector.</h2>
+                <h2 className="display mt-2.5 text-3xl sm:text-5xl lg:text-6xl">Every working sector.</h2>
               </div>
               <div className="relative w-full md:max-w-sm">
                 <Search size={16} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted)]" />
@@ -633,7 +633,7 @@ export function Home() {
                       <TrendingUp size={13} /> ~{impactedRoles} handovers / yr
                     </span>
                   </div>
-                  <p className="display pub-gradient-text mt-4 text-5xl font-bold sm:text-6xl">
+                  <p className="display pub-gradient-text mt-4 text-4xl font-bold sm:text-6xl">
                     <Count to={savings} prefix="$" />
                   </p>
                   <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">
@@ -708,7 +708,7 @@ export function Home() {
           <Reveal>
             <div className="mx-auto max-w-2xl text-center">
               <p className="kicker">Pricing</p>
-              <h2 className="display mt-2.5 text-4xl sm:text-5xl lg:text-6xl">Start on the sample. Grow into the institution.</h2>
+              <h2 className="display mt-2.5 text-3xl sm:text-5xl lg:text-6xl">Start on the sample. Grow into the institution.</h2>
               <p className="mt-3 text-sm text-[var(--muted)] sm:text-base">
                 Simple per-seat pricing with full Brand Studio, multi-format exports, and 10 languages built in.
               </p>
@@ -845,7 +845,7 @@ export function Home() {
             <div className="mb-10 flex flex-col justify-between gap-4 md:flex-row md:items-end">
               <div>
                 <p className="kicker">Questions & Answers</p>
-                <h2 className="display mt-2.5 text-4xl sm:text-5xl">Straight answers before you sign in.</h2>
+                <h2 className="display mt-2.5 text-3xl sm:text-5xl">Straight answers before you sign in.</h2>
               </div>
               <Link href="/contact" className="btn ghost slim w-fit">
                 Ask another question <ArrowRight size={14} />
@@ -920,7 +920,7 @@ export function Home() {
                 <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-1.5 text-xs font-bold uppercase tracking-[0.18em] text-white/90">
                   <Building2 size={13} /> {listPacks().length} Sector Packs Ready
                 </span>
-                <h2 className="display mt-6 text-4xl text-white sm:text-6xl lg:text-7xl">
+                <h2 className="display mt-6 text-3xl text-white sm:text-6xl lg:text-7xl">
                   Put a name next to every critical chair.
                 </h2>
                 <p className="mx-auto mt-5 max-w-xl text-sm leading-relaxed text-white/80 sm:text-base">

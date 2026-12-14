@@ -31,7 +31,7 @@
 
 * { box-sizing: border-box; scrollbar-width: none; }
 *::-webkit-scrollbar { width: 0; height: 0; display: none; }
-html { scroll-behavior: smooth; scrollbar-width: none; }
+html { scroll-behavior: smooth; scrollbar-width: none; overflow-x: clip; }
 body {
   margin: 0;
   min-height: 100vh;
@@ -39,6 +39,8 @@ body {
   color: var(--ink);
   font-family: var(--font-body), "Outfit", sans-serif;
   text-rendering: optimizeLegibility;
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: inherit; text-decoration: none; }
@@ -577,8 +579,12 @@ input[type="color"] {
 }
 @media (max-width: 720px) {
   .display { letter-spacing: -0.03em; }
-  .site-bar { border-radius: 22px; }
-  .ask-launch.up, .cookie-bar { left: 0.75rem; right: 0.75rem; max-width: none; }
+  .site-bar { border-radius: 20px; }
+  .cookie-bar { left: 0.75rem; right: 0.75rem; max-width: none; flex-wrap: wrap; bottom: 0.75rem; }
+  .ask-launch { right: 0.75rem; bottom: 0.85rem; padding: 0.7rem 0.95rem; font-size: 0.82rem; }
+  .ask-launch.up { bottom: 6.75rem; right: 0.75rem; left: auto; }
+  .ask-panel { left: 0.75rem; right: 0.75rem; width: auto; bottom: 4.5rem; max-height: 70dvh; }
+  .ask-panel.up { bottom: 10.25rem; }
 }
 
 .studio {
@@ -812,10 +818,11 @@ input[type="color"] {
 .auth-stage {
   position: relative;
   isolation: isolate;
-  min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-items: center;
-  overflow: hidden;
+  overflow-x: clip;
+  overflow-y: auto;
   padding: 1.5rem;
   background:
     radial-gradient(680px 380px at 8% 0%, color-mix(in oklab, var(--primary) 22%, transparent), transparent 60%),
@@ -1366,26 +1373,32 @@ input[type="color"] {
     top: 0;
     bottom: 0;
     left: 0;
-    width: min(18.5rem, 88vw);
+    width: min(19rem, 86vw);
     transform: translateX(-110%);
-    transition: transform 0.28s ease;
-    overflow: auto;
-    background: var(--bg);
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
   }
-  .rail.open { transform: translateX(0); box-shadow: 24px 0 60px rgba(0, 0, 0, 0.28); }
+  .rail.open { transform: translateX(0); box-shadow: 24px 0 60px rgba(0, 0, 0, 0.35); }
   .workspace-bar .command-btn { display: none; }
-  .site-header { padding: 0.45rem; }
-  .site-bar { gap: 0.4rem; padding: 0.35rem 0.4rem 0.4rem 0.6rem; border-radius: 18px; flex-wrap: wrap; }
+  .site-header { padding: 0.55rem 0.65rem 0; }
+  .site-bar { gap: 0.45rem; padding: 0.42rem 0.55rem 0.42rem 0.7rem; border-radius: 18px; flex-wrap: nowrap; }
   .auth-stage { padding: 0.75rem; align-items: start; }
-  .auth-card { border-radius: 20px; }
-  .auth-card form, .auth-card .auth-form { padding: 1.15rem 1rem 1.4rem; }
+  .auth-card { width: 100%; border-radius: 20px; }
+  .auth-card > form, .auth-card > .auth-form { padding: 1.25rem 1.1rem 1.5rem; }
   .auth-tools { flex-wrap: wrap; }
   .btn { max-width: 100%; }
   .room-hero { border-radius: 18px; padding: 1rem; }
   .tab-row { flex-wrap: nowrap; }
   .stack-actions { grid-template-columns: 1fr !important; }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }
-@media (min-width: 640px) {
+@media (min-width: 768px) {
   .mobile-only { display: none; }
 }
 .suite-stats { display: grid; gap: 0.75rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2167,7 +2180,9 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 .studio[data-mode="dark"] .studio-page .process button { color: #cbd5e1; }
 
 .brand-sub { display: block; margin-top: 0.28rem; color: color-mix(in oklab, var(--rail-ink, #F2F7F4) 64%, transparent); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.01em; }
-.app-frame.is-collapsed .brand-sub { display: none; }
+@media (min-width: 768px) {
+  .app-frame.is-collapsed .brand-sub { display: none; }
+}
 .rail-foot { display: grid; gap: 0.1rem; }
 .rail-foot .nav-link { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
 .is-platform .command-btn { max-width: 32rem; }
@@ -2748,10 +2763,12 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   font-size: 0.72rem;
   color: rgba(148, 163, 184, 0.72);
 }
-.app-frame.is-collapsed .rail-section-label,
-.app-frame.is-collapsed .rail-status-card,
-.app-frame.is-collapsed .rail-version span {
-  display: none;
+@media (min-width: 768px) {
+  .app-frame.is-collapsed .rail-section-label,
+  .app-frame.is-collapsed .rail-status-card,
+  .app-frame.is-collapsed .rail-version span {
+    display: none;
+  }
 }
 
 /* Crisp frosted white workspace top bar */
@@ -4321,4 +4338,364 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 @media (max-width: 680px) {
   .aegis-kpi-grid { grid-template-columns: 1fr; }
   .aegis-pie-grid { flex-direction: column; }
+}
+
+/* ============================================================================
+   COMPREHENSIVE RESPONSIVE POLISH — PHONES, TABLETS & SMALL SCREENS
+   ============================================================================ */
+
+.studio,
+.app-frame,
+.app-frame > div {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.overflow-auto,
+.overflow-x-auto,
+.tab-row,
+.line-tabs,
+.tree-scroll,
+.aegis-tree-stage {
+  -webkit-overflow-scrolling: touch;
+}
+
+.aegis-network-stage {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* Tablet refinement (768px – 1024px) */
+@media (max-width: 1024px) {
+  .command-btn kbd { display: none; }
+  .app-frame { grid-template-columns: 232px minmax(0, 1fr); }
+}
+
+/* Mobile & small tablet (< 768px) */
+@media (max-width: 767px) {
+  .app-frame {
+    display: block;
+    min-height: 100dvh;
+  }
+
+  .workspace-bar {
+    gap: 0.35rem;
+    padding: 0.55rem 0.75rem;
+  }
+
+  .workspace-bar .bar-tools {
+    gap: 0.3rem;
+  }
+
+  /* Keep dropdown popovers completely inside the mobile viewport */
+  .notice-pop,
+  .account-menu,
+  .studio .lang-menu,
+  .site-header .lang-menu {
+    position: fixed;
+    left: 0.75rem;
+    right: 0.75rem;
+    top: 3.85rem;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    max-height: 75dvh;
+    overflow-y: auto;
+    z-index: 95;
+  }
+
+  .page-enter {
+    padding: 0.9rem 0.75rem 2.25rem !important;
+  }
+
+  /* Page heads & action buttons */
+  .studio .console-page .page-head,
+  .studio .studio-page .page-head,
+  .studio .console-page .desk-head {
+    padding: 0.95rem 1rem;
+    border-radius: 16px;
+    gap: 0.65rem;
+  }
+
+  .studio .console-page .page-head h1,
+  .studio .studio-page .page-head h1,
+  .plat-hero h1 {
+    font-size: 1.32rem;
+    line-height: 1.2;
+  }
+
+  .studio .console-page .page-head p,
+  .studio .studio-page .page-head p,
+  .plat-hero p {
+    font-size: 0.82rem;
+  }
+
+  .page-head-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  /* Panel & card breathing room */
+  .panel,
+  .suite-card,
+  .org-profile-card,
+  .org-view-card {
+    padding: 0.9rem;
+    border-radius: 15px;
+  }
+
+  .panel-head {
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-bottom: 0.7rem;
+  }
+
+  /* Filter & toolbar bars stack cleanly at full width */
+  .studio .filter-row,
+  .emp-toolbar-card,
+  .aegis-filter-card {
+    padding: 0.75rem;
+    gap: 0.55rem;
+  }
+
+  .emp-search-wrap,
+  .aegis-filter-group {
+    min-width: 0;
+    max-width: none;
+    flex: 1 1 100%;
+  }
+
+  .studio .filter-row > label,
+  .studio .filter-row > select,
+  .studio .filter-row > input {
+    max-width: none !important;
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  /* Platform header & status pills */
+  .plat-hero {
+    gap: 0.75rem;
+  }
+
+  .plat-shield-badge {
+    width: 2.45rem;
+    height: 2.45rem;
+    border-radius: 12px;
+  }
+
+  .plat-status-bar {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 0.4rem;
+  }
+
+  .plat-date-pill {
+    font-size: 0.7rem;
+    padding: 0.35rem 0.65rem;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .plat-online-pill {
+    font-size: 0.72rem;
+    padding: 0.35rem 0.7rem;
+  }
+
+  /* Tables stay smoothly scrollable without cramping cells */
+  .data-table {
+    font-size: 0.8rem;
+  }
+
+  .data-table th,
+  .data-table td {
+    padding: 0.55rem 0.6rem;
+  }
+
+  /* Org masthead & banner logo stack cleanly instead of squishing */
+  .org-banner {
+    margin-bottom: 0.85rem;
+  }
+
+  .org-banner .cover {
+    height: 6.5rem;
+    border-radius: 14px;
+  }
+
+  .banner-logo {
+    width: 3.5rem;
+    height: 3.5rem;
+    bottom: -1.1rem;
+    left: 0.85rem;
+    border-radius: 12px;
+  }
+
+  .org-mast.is-over {
+    padding-left: 0;
+    padding-top: 1.35rem;
+  }
+
+  .org-mast h2 {
+    font-size: 1.2rem;
+  }
+
+  /* Horizontal bar charts fit narrow viewports */
+  .aegis-hchart-row,
+  .aegis-hchart-axis {
+    grid-template-columns: 5.2rem minmax(0, 1fr);
+    gap: 0.45rem;
+  }
+
+  .aegis-hchart-grid {
+    left: 5.65rem;
+    right: 2.1rem;
+  }
+
+  .aegis-hchart-track,
+  .aegis-hchart-axis > div {
+    padding-right: 2.1rem;
+  }
+
+  .aegis-hchart-label {
+    font-size: 0.72rem;
+  }
+
+  /* Donut & pie charts stack centered */
+  .donut {
+    flex-direction: column;
+    align-items: center;
+    gap: 0.85rem;
+  }
+
+  .donut svg {
+    width: 8.25rem;
+    height: 8.25rem;
+  }
+
+  /* Support desk mobile ergonomics */
+  .aegis-support-desk {
+    min-height: 0;
+    gap: 0.85rem;
+  }
+
+  .aegis-support-list {
+    max-height: 17.5rem;
+  }
+
+  .aegis-support-chat {
+    min-height: 27rem;
+  }
+
+  .aegis-chat-bubble {
+    max-width: 90%;
+    font-size: 0.84rem;
+    padding: 0.68rem 0.85rem;
+  }
+
+  /* Bottom-sheet modals on mobile */
+  .sheet-scrim.is-center {
+    align-items: end;
+    justify-items: stretch;
+    padding: 0;
+  }
+
+  .modal-card,
+  .modal-card.is-wide {
+    width: 100%;
+    max-height: 92dvh;
+    border-radius: 22px 22px 0 0;
+    padding: 1rem 1rem max(1.25rem, env(safe-area-inset-bottom));
+  }
+
+  .modal-card > header h2 {
+    font-size: 1.1rem;
+  }
+
+  /* Succession process bar & 9-box */
+  .studio .console-page .process {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .nine,
+  .studio .nine {
+    min-height: 15.5rem;
+    height: 15.5rem;
+    margin: 0.5rem 0.5rem 1.4rem 1.45rem;
+  }
+
+  /* Profile metadata stacks cleanly */
+  .profile-meta-dl div {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
+
+  .profile-banner {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .fact-list div {
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  /* Tabs scroll smoothly on mobile */
+  .studio .console-page .line-tabs,
+  .studio .studio-page .line-tabs,
+  .studio .console-page .tab-row,
+  .studio .studio-page .tab-row {
+    width: 100%;
+    max-width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .studio .console-page .line-tabs button,
+  .studio .studio-page .line-tabs button {
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+
+  /* Public pages hero frame padding */
+  .hero-frame {
+    padding: 0.4rem;
+    border-radius: calc(var(--radius) + 4px);
+  }
+
+  .pub-wrap {
+    padding-left: 0.9rem;
+    padding-right: 0.9rem;
+  }
+}
+
+/* Extra-small phones (<= 430px) */
+@media (max-width: 430px) {
+  .workspace-bar .icon-btn {
+    width: 2.05rem;
+    height: 2.05rem;
+  }
+
+  .who-mark {
+    width: 1.95rem;
+    height: 1.95rem;
+  }
+
+  .lang-btn {
+    padding: 0.36rem 0.55rem;
+    font-size: 0.76rem;
+  }
+
+  .plat-kpi-num,
+  .aegis-kpi-val,
+  .stat-tile strong {
+    font-size: 1.45rem;
+  }
+
+  .plat-qa-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .suite-stats {
+    grid-template-columns: 1fr;
+  }
 }
