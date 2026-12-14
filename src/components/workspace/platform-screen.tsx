@@ -37,6 +37,7 @@ import {
   Zap,
 } from "lucide-react";
 import { CountUp, Donut, Face, HorizontalBarChart, Modal, PageHead, Panel, ProgressBar, Sparkline, StatTiles, ago } from "@/components/workspace/console";
+import { AiInsightsStrip } from "@/components/assistant/insights-strip";
 import { AuditScreen } from "@/components/workspace/audit-screen";
 import { PlatformReportsView } from "@/components/workspace/reports-hub";
 import { SupportDesk } from "@/components/workspace/support-screen";
@@ -606,6 +607,8 @@ function Operations({
           </div>
         </motion.article>
       </section>
+
+      <AiInsightsStrip />
 
       <section className="plat-charts-grid">
         <Panel

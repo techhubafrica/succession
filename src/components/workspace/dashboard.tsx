@@ -29,6 +29,7 @@ import { Trend } from "@/components/workspace/command";
 import { decideAiAction, decideLeaveAction } from "@/lib/actions";
 import { closingBalance } from "@/lib/leave-engine";
 import { formatScore, gradeFromScore, weightedScore, rag } from "@/lib/performance-engine";
+import { AiInsightsStrip } from "@/components/assistant/insights-strip";
 import { Bars, Donut, Face, HqArt, KpiCardGrid, PageHead, Panel, ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { useProfile } from "@/components/workspace/person-sheet";
@@ -342,6 +343,8 @@ export function Dashboard() {
           },
         ]}
       />
+
+      <AiInsightsStrip showScan />
 
       {(myPendingLeaves.length > 0 || pendingAi.length > 0) && (
         <motion.section

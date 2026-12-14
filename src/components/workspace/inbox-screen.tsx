@@ -2,8 +2,9 @@
 
 import { useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Inbox, Sparkles, Trash2 } from "lucide-react";
-import { decideAiAction, deleteEntriesAction, deleteEntryAction } from "@/lib/actions";
+import { Inbox, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { decideAiAction, deleteEntriesAction, deleteEntryAction, runAutopilotScanAction } from "@/lib/actions";
+import { answerAssistantQuery, getContextualPrompts } from "@/lib/ai-engine";
 import { AssistantPanel } from "@/components/assistant/panel";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
@@ -11,12 +12,14 @@ import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
 
 export function InboxScreen() {
-  const { data, setData, orgName, tx } = useWorkspace();
+  const { data, setData, user, orgName, t, tx } = useWorkspace();
   const [focus, setFocus] = useState(data.ai[0]?.id ?? "");
   const [kick, setKick] = useState("");
   const [tab, setTab] = useState("pending");
   const [selected, setSelected] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanMessage, setScanMessage] = useState("");
   const [error, setError] = useState("");
   const panel = useRef<HTMLDivElement>(null);
   const pending = data.ai.filter((item) => item.status === "pending");
@@ -32,21 +35,52 @@ export function InboxScreen() {
     requestAnimationFrame(() => panel.current?.scrollIntoView({ behavior: "smooth", block: "center" }));
   }
 
+  async function handleRunScan() {
+    setScanning(true);
+    setError("");
+    setScanMessage("");
+    const result = await runAutopilotScanAction();
+    setScanning(false);
+    if (!result.ok) {
+      setError(result.error ?? "Could not run AutoPilot scan.");
+      return;
+    }
+    setData(result.snapshot);
+    if (result.createdCount > 0) {
+      setTab("pending");
+      setFocus(result.snapshot.ai[0]?.id ?? "");
+      setScanMessage(`AutoPilot scan complete: generated ${result.createdCount} new recommendation${result.createdCount === 1 ? "" : "s"} for review.`);
+    } else {
+      setScanMessage("AutoPilot scan complete: all open leave requests, critical chairs, KPIs, and credentials are up to date.");
+    }
+  }
+
   return (
     <div className="console-page">
       <PageHead
         icon={<Inbox size={22} />}
         title="AutoPilot inbox"
-        subtitle="Each card is a suggestion with reasons and a confidence. Approving can write a reliever or a distant successor. Nothing here declines leave or promotes anyone."
+        subtitle="Scan live leave requests, critical positions, KPIs, and credentials to draft explainable recommendations. Every decision stays human-approved."
         actions={(
-          <ExportMenu
-            getData={() => ({
-              filename: `${orgName}-autopilot-inbox`,
-              sheetName: "AutoPilot Drafts",
-              headers: ["Title", "Kind", "Status", "Confidence %", "Summary", "Sources", "Created At"],
-              rows: shown.map((item) => [item.title, item.kind, item.status, item.confidence, item.summary, item.sources.join("; "), item.createdAt]),
-            })}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn slim"
+              disabled={scanning}
+              onClick={() => void handleRunScan()}
+            >
+              <RefreshCw size={14} className={scanning ? "animate-spin" : undefined} />
+              {scanning ? "Scanning workspace…" : "Run AutoPilot Scan"}
+            </button>
+            <ExportMenu
+              getData={() => ({
+                filename: `${orgName}-autopilot-inbox`,
+                sheetName: "AutoPilot Drafts",
+                headers: ["Title", "Kind", "Status", "Confidence %", "Summary", "Sources", "Created At"],
+                rows: shown.map((item) => [item.title, item.kind, item.status, item.confidence, item.summary, item.sources.join("; "), item.createdAt]),
+              })}
+            />
+          </div>
         )}
       />
       <StatTiles items={[
@@ -60,6 +94,11 @@ export function InboxScreen() {
         { id: "decided", label: `Decided (${decided.length})` },
         { id: "all", label: "All" },
       ]} />
+      {scanMessage && (
+        <div className="rounded-2xl border border-[var(--primary)]/30 bg-[color-mix(in_oklab,var(--primary)_10%,var(--surface))] px-4 py-3 text-sm font-medium text-[var(--ink)]">
+          {scanMessage}
+        </div>
+      )}
       {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
       <div className="grid gap-4 xl:grid-cols-[1.3fr_.7fr]">
         <Panel title={tab === "decided" ? "Decisions" : "Drafts"} icon={<Sparkles size={15} />}>
@@ -127,28 +166,81 @@ export function InboxScreen() {
               </div>
             </motion.article>
           ))}
-          {shown.length === 0 && <p className="text-sm text-[var(--muted)]">{tab === "pending" ? "Nothing is waiting for a person." : "No drafts in this view."}</p>}
+          {shown.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-[var(--line)] p-6 text-center">
+              <p className="text-sm font-medium text-[var(--ink)]">
+                {tab === "pending" ? "No AutoPilot drafts waiting right now." : "No drafts in this view."}
+              </p>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Run an on-demand AutoPilot scan to analyze leave cover, succession risks, KPI trends, and compliance credentials.
+              </p>
+              <button
+                type="button"
+                className="btn slim mt-4"
+                disabled={scanning}
+                onClick={() => void handleRunScan()}
+              >
+                <Sparkles size={14} /> {scanning ? "Scanning…" : "Run AutoPilot Scan"}
+              </button>
+            </div>
+          )}
         </Panel>
-        {current && (
-          <div ref={panel} className={kick.startsWith(current.id) ? "panel-pop" : undefined}>
+        <div ref={panel} className={current && kick.startsWith(current.id) ? "panel-pop" : undefined}>
+          {current ? (
             <AssistantPanel
               key={current.id}
-              kicker="This draft"
+              kicker="AutoPilot Draft Analyst"
+              contextBadge={`${current.confidence}% confidence`}
               title={current.title}
-              hint="Ask what would happen if a person approved it."
+              hint="Ask what happens if you approve this draft, why it scored this confidence, or ask any broader workspace question."
               kick={kick.startsWith(`${current.id}:`) ? kick : undefined}
-              prompts={["What happens if I approve?", "Why this confidence?", "What can you not do?"]}
+              prompts={["What happens if I approve?", "Why this confidence?", "What can you not do?", "Executive briefing"]}
               reply={(question) => {
                 const q = question.toLowerCase();
-                if (q.includes("not") || q.includes("cannot") || q.includes("can't")) return "I cannot decline leave, skip an approver, or decide a promotion. A person has to press Approve or Reject.";
-                if (q.includes("why") || q.includes("confidence")) return `${current.confidence}% because ${current.reasoning[0] ?? current.summary} Sources: ${current.sources.join(", ")}.`;
-                if (current.kind === "coverage") return `Approving writes the suggested reliever onto the related leave request, if that request is still open. Rejecting only records the decision. ${current.summary}`;
-                if (current.kind === "successor") return `Approving adds the person to the chair at three-to-five years, if they are not already listed. ${current.summary}`;
-                return `${current.summary} Status is ${current.status}. A person still has to decide.`;
+                if (q.includes("not") || q.includes("cannot") || q.includes("can't")) {
+                  return "I cannot decline leave, skip an approver, issue discipline, or decide a promotion. A person must explicitly press Approve or Reject.";
+                }
+                if (q.includes("why") || q.includes("confidence")) {
+                  return `Confidence is ${current.confidence}% based on:\n• ${current.reasoning.join("\n• ")}\nSources: ${current.sources.join(", ")}.`;
+                }
+                if (q.includes("approve") || q.includes("happen")) {
+                  if (current.kind === "coverage") {
+                    return `Approving assigns the suggested reliever onto the open leave request and notifies them. Rejecting only logs the decision in the audit trail.\n\n${current.summary}`;
+                  }
+                  if (current.kind === "successor") {
+                    return `Approving adds the candidate onto the critical position's succession slate (3–5 year horizon) for leadership review. It does not promote anyone.\n\n${current.summary}`;
+                  }
+                  if (current.suggestion?.kind === "compliance") {
+                    return `Approving sends a credential renewal reminder notification to the employee and records the action in the audit log.\n\n${current.summary}`;
+                  }
+                  return `Approving shares this manager-reviewed note as a notification and logs it in the audit trail. No rating or promotion is altered automatically.\n\n${current.summary}`;
+                }
+                return answerAssistantQuery(data, user, question, "/app/inbox", {
+                  kpi: t("kpi"),
+                  leave: t("leave"),
+                  successor: t("successor"),
+                  employees: t("employees"),
+                });
               }}
             />
-          </div>
-        )}
+          ) : (
+            <AssistantPanel
+              kicker="Aegis AI"
+              contextBadge="AutoPilot Inbox"
+              title={`Assistant for ${user.displayName}`}
+              hint="Ask Aegis AI to analyze your workspace, check succession gaps, find leave cover, or explain how AutoPilot works."
+              prompts={getContextualPrompts(user, "/app/inbox")}
+              reply={(question) =>
+                answerAssistantQuery(data, user, question, "/app/inbox", {
+                  kpi: t("kpi"),
+                  leave: t("leave"),
+                  successor: t("successor"),
+                  employees: t("employees"),
+                })
+              }
+            />
+          )}
+        </div>
       </div>
     </div>
   );

@@ -12,10 +12,7 @@ import { AssistantPanel } from "@/components/assistant/panel";
 import { ProfileHost } from "@/components/workspace/person-sheet";
 import { ShieldMark } from "@/components/marketing/chrome";
 import { initials } from "@/components/workspace/console";
-import { answerAboutTree } from "@/lib/cascade";
-import { closingBalance } from "@/lib/leave-engine";
-import { weightedScore } from "@/lib/performance-engine";
-import { TODAY } from "@/lib/scope";
+import { answerAssistantQuery, getAssistantContextLabel, getContextualPrompts } from "@/lib/ai-engine";
 import { deleteEntryAction, logoutAction, markNoticeReadAction, markNoticesReadAction, savePrefsAction } from "@/lib/actions";
 import { syncWorkspaceSnapshotAction } from "@/lib/suite-actions";
 import { NoticeModal } from "@/components/workspace/bulk-bar";
@@ -145,6 +142,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [notes, setNotes] = useState(false);
   const [activeNoticeId, setActiveNoticeId] = useState<string | null>(null);
   const [assist, setAssist] = useState(false);
+  const [assistKick, setAssistKick] = useState<string | undefined>();
   const [accountOpen, setAccountOpen] = useState(false);
   const [copiedPortal, setCopiedPortal] = useState(false);
   const [railClock, setRailClock] = useState("");
@@ -170,76 +168,19 @@ export function Shell({ children }: { children: ReactNode }) {
   const account = data.users.find((row) => row.id === user.id);
   const platformDuty = account?.platformRole ? PLATFORM_LABEL[account.platformRole] : "";
   const openTickets = data.tickets.filter((ticket) => ticket.status !== "closed").length;
+  const pendingAiCount = can(user.role, "ai.review") ? data.ai.filter((item) => item.status === "pending").length : 0;
   const homeHref = user.role === "super_admin" ? "/app/platform" : "/app";
   const portal = account?.portalCode ? `/portal/${account.portalCode}` : "";
+  const aiContextLabel = getAssistantContextLabel(path, user.role);
+  const aiPrompts = useMemo(() => getContextualPrompts(user, path), [path, user]);
 
   function assistReply(question: string) {
-    const q = question.toLowerCase();
-    if (user.role === "super_admin") {
-      const orgs = data.platformOrgs;
-      const openCases = data.tickets.filter((ticket) => ticket.status !== "closed");
-      const duty = PLATFORM_LABEL[account?.platformRole ?? "super_admin"];
-      if (/region|branch|structure|network|tree/.test(q)) {
-        const lines = orgs.map((org) => {
-          const regions = (org.units ?? []).filter((unit) => unit.kind === "region").length;
-          const branches = (org.units ?? []).filter((unit) => unit.kind === "branch" || unit.kind === "office").length;
-          return `${org.name}: ${regions} regions, ${branches} branches`;
-        });
-        return `${lines.join(". ")}. Open Structure to add or remove a unit. Employee records stay with each organisation.`;
-      }
-      if (/org|tenant|institution|compan/.test(q)) {
-        const live = orgs.filter((org) => org.status === "active").length;
-        return `${orgs.length} organisations are registered, ${live} of them active. Employee records stay with each organisation.`;
-      }
-      if (/ticket|support|case/.test(q)) {
-        return openCases.length ? `${openCases.length} support case${openCases.length === 1 ? "" : "s"} still open. The first is “${openCases[0].subject}”.` : "The support queue is clear.";
-      }
-      if (/renew|subscription|plan|seat|usage/.test(q)) {
-        const used = orgs.reduce((sum, org) => sum + org.usedSeats, 0);
-        const bought = orgs.reduce((sum, org) => sum + org.seats, 0);
-        return `${used} of ${bought} purchased seats are in use. Renewal dates are on the subscriptions page.`;
-      }
-      if (/config|session|retention|maintenance/.test(q)) {
-        return `Sessions last ${data.platformConfig.sessionMinutes} minutes. Default retention is ${data.platformConfig.retentionYears} years. ${data.platformConfig.maintenanceNote || "No maintenance note is posted."}`;
-      }
-      return `You are on the platform console as ${duty}. Ask about organisations, subscriptions, support, or configuration.`;
-    }
-    const me = data.people.find((person) => person.id === user.personId);
-    const people = peopleInScope(data, user);
-    if (/leave|balance|congé|absence/.test(q)) {
-      if (!me) return "This account has no staff record, so there is no personal leave balance. Open the leave desk to see the queue in your scope.";
-      const lines = data.leaveTypes.slice(0, 4).map((type) => {
-        const row = data.balances.find((balance) => balance.personId === me.id && balance.typeKey === type.key && balance.year === 2026);
-        const days = closingBalance({ type, hiredOn: me.hiredOn, year: 2026, asOf: TODAY, opening: row?.opening ?? 0, carried: row?.carried ?? 0, used: row?.used ?? 0, encashed: row?.encashed ?? 0 });
-        return `${type.name}: ${days} days`;
-      });
-      const openCount = data.requests.filter((request) => people.some((person) => person.id === request.personId) && ["in_review", "submitted", "in_progress"].includes(request.status)).length;
-      return `${lines.join(". ")}. Open requests in view: ${openCount}. I can describe the balance. A person still approves every request.`;
-    }
-    if (/kpi|score|performance|review|grade/.test(q)) {
-      const kpis = data.kpis.filter((kpi) => people.some((person) => person.id === kpi.personId));
-      const score = kpis.length ? weightedScore(kpis).toFixed(2) : "—";
-      return `Weighted ${t("kpi")} across people you can see is ${score} out of 5. Move an actual on the performance page. I do not change a grade.`;
-    }
-    if (/succession|successor|bench|coverage|chair|relève/.test(q)) {
-      if (!can(user.role, "succession.view") && user.role === "employee") return "You see readiness goals assigned to you. Other people's slates stay with managers.";
-      return `${answerAboutTree(data, user, question)} Naming a successor still needs a person.`;
-    }
-    if (/region|branch|headquarter|statistic|how many|headcount|director|supervisor|tree/.test(q)) {
-      return answerAboutTree(data, user, question);
-    }
-    if (/who|people|team|staff|directory/.test(q)) {
-      const names = people.slice(0, 6).map((person) => fullName(person));
-      return names.length ? `In your view: ${names.join(", ")}${people.length > 6 ? ` and ${people.length - 6} more` : ""}.` : "Nobody is in your current scope.";
-    }
-    if (/ai|autopilot|inbox|draft/.test(q)) {
-      const pending = data.ai.filter((item) => item.status === "pending").length;
-      return pending ? `${pending} AutoPilot draft${pending === 1 ? "" : "s"} waiting. Approving coverage can write a reliever. It cannot decline leave or promote anyone.` : "The AutoPilot inbox is clear. Drafts stay suggestions until someone approves them.";
-    }
-    if (/link|url|portal|sign in|login/.test(q)) {
-      return portal ? `Your personal sign-in link is ${portal}. It opens the login page with your username ready. The password is still required.` : "A personal link appears once this account has a portal code.";
-    }
-    return `I can answer about leave balances, the ${t("kpi")} score, succession coverage, people in view, and AutoPilot drafts for ${user.displayName}. Ask one of those.`;
+    return answerAssistantQuery(data, user, question, path, {
+      kpi: t("kpi"),
+      leave: t("leave"),
+      successor: t("successor"),
+      employees: t("employees"),
+    });
   }
 
   const hits = useMemo(() => {
@@ -265,6 +206,10 @@ export function Shell({ children }: { children: ReactNode }) {
         event.preventDefault();
         setOpen(true);
       }
+      if (event.altKey && event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        setAssist((value) => !value);
+      }
       if (event.key === "Escape") {
         setOpen(false);
         setNotes(false);
@@ -272,8 +217,19 @@ export function Shell({ children }: { children: ReactNode }) {
         setAssist(false);
       }
     }
+    function onOpenAi(event: Event) {
+      const detail = (event as CustomEvent<{ prompt?: string }>).detail;
+      setAssist(true);
+      if (detail?.prompt) {
+        setAssistKick(`ext:${Date.now()}:${detail.prompt}`);
+      }
+    }
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("aegis:open-ai", onOpenAi);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("aegis:open-ai", onOpenAi);
+    };
   }, []);
 
   useEffect(() => {
@@ -563,8 +519,17 @@ export function Shell({ children }: { children: ReactNode }) {
                 {unreadMail > 0 && <span className="badge absolute -right-1 -top-1">{unreadMail}</span>}
               </Link>
             )}
-            <button className="icon-btn grid" onClick={() => setAssist((value) => !value)} aria-expanded={assist} aria-label={copy("ui.assistant")}>
-              <MessageSquare size={16} />
+            <button
+              type="button"
+              className="btn ghost slim relative !rounded-full !px-3"
+              onClick={() => setAssist((value) => !value)}
+              aria-expanded={assist}
+              aria-label={copy("ui.assistant")}
+              title="Open Aegis AI Assistant (Alt+A)"
+            >
+              <Sparkles size={15} className="text-[var(--primary)]" />
+              <span className="hidden sm:inline font-semibold">Aegis AI</span>
+              {pendingAiCount > 0 && <span className="badge absolute -right-1 -top-1">{pendingAiCount}</span>}
             </button>
             <button
               type="button"
@@ -647,16 +612,27 @@ export function Shell({ children }: { children: ReactNode }) {
         </header>
         <div className="page-enter px-4 py-6 md:px-8"><ProfileHost>{children}</ProfileHost></div>
         {assist && (
-          <div className="fixed bottom-4 right-4 z-40 w-[min(100vw-2rem,24rem)] overflow-hidden rounded-[var(--radius)] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl">
+          <motion.div
+            initial={{ opacity: 0, y: 14, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.2 }}
+            className="fixed bottom-4 right-4 z-40 w-[min(100vw-2rem,26rem)] overflow-hidden rounded-[var(--radius)] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl"
+          >
             <AssistantPanel
-              kicker={user.role === "super_admin" ? "Platform" : "Workspace"}
+              kicker={user.role === "super_admin" ? "Aegis Control Plane AI" : "Aegis AI"}
+              contextBadge={aiContextLabel}
               title={`Assistant for ${user.displayName}`}
-              hint={user.role === "super_admin" ? "Ask about organisations, subscriptions, support, or configuration. Employee records stay with each organisation." : "Ask about your leave, the score in view, succession, or the AutoPilot inbox. I read this workspace. I do not approve anything."}
-              prompts={user.role === "super_admin" ? ["Organisations", "Subscriptions", "Support", "Configuration"] : ["My leave", "KPI score", "Succession", "Who is in view"]}
+              hint={
+                user.role === "super_admin"
+                  ? "Ask for an executive briefing, organisation details by name, renewal risks, seat utilisation, open support tickets, or security & audit status. Employee records stay isolated inside each organisation."
+                  : "Ask for an executive briefing, look up any employee or critical role by name, check leave cover, KPI performance, credentials, or AutoPilot drafts. I analyze live data — a person approves every decision."
+              }
+              prompts={aiPrompts}
+              kick={assistKick}
               reply={assistReply}
               onClose={() => setAssist(false)}
             />
-          </div>
+          </motion.div>
         )}
       </div>
       {activeNotice && (

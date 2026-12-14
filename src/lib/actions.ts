@@ -17,6 +17,7 @@ import {
 } from "./leave-engine";
 import { gradeFromScore, nextStage, weightedScore } from "./performance-engine";
 import { assessSuccessor } from "./succession-engine";
+import { generateAutopilotDrafts } from "./ai-engine";
 import type { CompetencyLevel, DevelopmentPlan } from "./types";
 import { portalCodeFor } from "./portal";
 import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
@@ -401,6 +402,32 @@ export async function advanceAppraisalAction(appraisalId: string, score: number 
   }
 }
 
+export async function runAutopilotScanAction() {
+  const session = await actor();
+  if (!can(session.role, "ai.review")) {
+    return { ok: false as const, error: "AutoPilot scans are available for HR and administrators." };
+  }
+  let createdCount = 0;
+  try {
+    const snapshot = await updateStore((draft) => {
+      const fresh = generateAutopilotDrafts(draft, session);
+      createdCount = fresh.length;
+      if (fresh.length > 0) {
+        draft.ai.unshift(...fresh);
+        appendAudit(draft, {
+          actor: session.displayName,
+          action: "AUTOPILOT_SCAN_COMPLETED",
+          entity: "ai:inbox",
+          after: `${fresh.length} new draft${fresh.length === 1 ? "" : "s"} generated for human review`,
+        });
+      }
+    });
+    return { ok: true as const, snapshot, createdCount };
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "Could not run AutoPilot scan." };
+  }
+}
+
 export async function decideAiAction(id: string, status: "approved" | "rejected") {
   const session = await actor();
   if (!can(session.role, "ai.review")) return { ok: false, error: "AI suggestions wait for HR or an admin." };
@@ -411,12 +438,40 @@ export async function decideAiAction(id: string, status: "approved" | "rejected"
       if (item.kind === "coverage" && status === "approved" && item.relatedId && item.suggestion?.relieverId) {
         const request = draft.requests.find((r) => r.id === item.relatedId);
         if (request && ["declined", "cancelled", "completed"].includes(request.status)) throw new Error("The leave is no longer open.");
-        if (request) request.relieverId = item.suggestion.relieverId;
+        if (request) {
+          request.relieverId = item.suggestion.relieverId;
+          const relieverUser = draft.users.find((u) => u.personId === item.suggestion?.relieverId);
+          if (relieverUser) {
+            notice(draft, relieverUser.id, "Leave cover assigned", `You were assigned as reliever on ${request.start}–${request.end} (${request.typeKey}).`, "/app/leave");
+          }
+        }
       }
       if (item.kind === "successor" && status === "approved" && item.relatedId && item.suggestion?.personId) {
         const role = draft.roles.find((r) => r.id === item.relatedId);
         if (role && !role.successors.some((s) => s.personId === item.suggestion?.personId)) {
           role.successors.push({ personId: item.suggestion.personId, readiness: "ready_3_5", note: "Added from an approved AutoPilot suggestion." });
+        }
+      }
+      if (item.kind === "review_draft" && status === "approved" && item.suggestion?.personId) {
+        const targetUser = draft.users.find((u) => u.personId === item.suggestion?.personId);
+        if (targetUser) {
+          if (item.suggestion.kind === "compliance") {
+            notice(
+              draft,
+              targetUser.id,
+              `Credential renewal reminder · ${item.suggestion.credential ?? "Compliance"}`,
+              `${session.displayName} approved a compliance reminder: ${item.summary}`,
+              "/app/people",
+            );
+          } else {
+            notice(
+              draft,
+              targetUser.id,
+              item.suggestion.kind === "coaching" ? "Performance check-in scheduled" : "Performance recognition note",
+              `${session.displayName} shared an approved review note: ${item.summary}`,
+              "/app/performance",
+            );
+          }
         }
       }
       item.status = status;

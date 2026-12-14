@@ -3,7 +3,8 @@ import test from "node:test";
 import { buildSteps, businessDays, matchWorkflow, validateLeave } from "../src/lib/leave-engine";
 import { gradeFromScore, rag, weightedScore } from "../src/lib/performance-engine";
 import { getPack } from "../src/lib/packs";
-import { createSeed } from "../src/lib/seed";
+import { createCleanSnapshot, createSeed } from "../src/lib/seed";
+import { answerAssistantQuery, computeDashboardInsights, generateAutopilotDrafts, getContextualPrompts } from "../src/lib/ai-engine";
 import { branchLines, establishment, measureMix } from "../src/lib/briefing";
 import { visiblePulses } from "../src/lib/cascade";
 import { peopleInScope } from "../src/lib/scope";
@@ -443,4 +444,56 @@ test("QR code generator produces ISO/IEC 18004 scannable matrices with valid RS 
   assert.ok(svgDataUrl.startsWith("data:image/svg+xml;base64,"));
   const svg = Buffer.from(svgDataUrl.split(",")[1], "base64").toString("utf8");
   assert.ok(svg.includes("<svg ") && svg.includes("<path d=\"M"));
+});
+
+test("AutoPilot scan generates deduplicated, explainable drafts and respects platform isolation", () => {
+  const snapshot = createSeed();
+  snapshot.ai = [];
+  // Ensure at least one open leave request has no reliever assigned
+  const openReq = snapshot.requests.find((r) => ["submitted", "in_review"].includes(r.status));
+  if (openReq) openReq.relieverId = undefined;
+
+  const hrUser = { id: "user-p-akosua", username: "akosua", role: "hr" as const, personId: "p-akosua", displayName: "Akosua Mensah" };
+  const firstRun = generateAutopilotDrafts(snapshot, hrUser);
+  assert.ok(firstRun.length >= 2, "expected coverage, successor, or compliance drafts");
+  assert.ok(firstRun.every((d) => d.status === "pending" && d.confidence > 0 && d.reasoning.length > 0));
+
+  // Deduplication: adding them to snapshot.ai and re-running should produce zero duplicates
+  snapshot.ai.unshift(...firstRun);
+  const secondRun = generateAutopilotDrafts(snapshot, hrUser);
+  assert.equal(secondRun.length, 0);
+
+  // Platform super_admin must never generate tenant-level employee drafts
+  const superUser = { id: "user-platform", username: PLATFORM_ADMIN_EMAIL, role: "super_admin" as const, displayName: "Platform Admin" };
+  assert.equal(generateAutopilotDrafts(snapshot, superUser).length, 0);
+});
+
+test("Aegis AI answers contextually on user and platform dashboards while enforcing tenant isolation", () => {
+  const snapshot = createSeed();
+  const hrUser = { id: "user-p-akosua", username: "akosua", role: "hr" as const, personId: "p-akosua", displayName: "Akosua Mensah" };
+
+  // Employee lookup by name
+  const personReply = answerAssistantQuery(snapshot, hrUser, "Tell me about Efua Sarpong", "/app/people");
+  assert.ok(personReply.text.includes("Efua Sarpong"));
+  assert.ok(personReply.text.includes("Retail Supervisor"));
+
+  // Executive briefing on dashboard
+  const briefing = answerAssistantQuery(snapshot, hrUser, "Executive briefing", "/app");
+  assert.ok(briefing.text.includes("Workforce in scope:"));
+  assert.ok(briefing.text.includes("Succession:"));
+
+  // Platform admin strict boundary check: redacted snapshot never leaks employee names
+  const redacted = redactForPlatform(snapshot);
+  const superUser = { id: "user-platform", username: PLATFORM_ADMIN_EMAIL, role: "super_admin" as const, displayName: "Platform Admin" };
+  const platReply = answerAssistantQuery(redacted, superUser, "Tell me about Efua Sarpong and executive briefing", "/app/platform/reports");
+  assert.ok(!platReply.text.includes("Efua Sarpong"));
+  assert.ok(platReply.text.includes("Platform Executive Briefing"));
+
+  // Clean empty workspace gives helpful onboarding guidance
+  const clean = createCleanSnapshot();
+  const newAdmin = { id: "u-1", username: "founder", role: "institution_admin" as const, displayName: "Founder" };
+  const insights = computeDashboardInsights(clean, newAdmin, "/app");
+  assert.ok(insights.length >= 1);
+  assert.ok(getContextualPrompts(superUser, "/app/platform/audit").includes("Security & failed logins"));
+  assert.ok(getContextualPrompts(hrUser, "/app/succession").includes("Single points of failure"));
 });
