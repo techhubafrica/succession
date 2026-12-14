@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, ExternalLink, Palette, RotateCcw, Sparkles, Trash2 } from "lucide-react";
-import { resetDemoAction, saveBrandAction, savePrefsAction, saveTermsAction } from "@/lib/actions";
+import { Check, Copy, ExternalLink, Palette, Sparkles, Trash2 } from "lucide-react";
+import { saveBrandAction, savePrefsAction, saveTermsAction } from "@/lib/actions";
 import { LineTabs, PageHead, Panel, StatTiles, initials } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { contrastRatio, term } from "@/lib/packs";
@@ -31,7 +31,7 @@ const FONTS = [
 ];
 
 export function BrandScreen() {
-  const { data, setData, user, orgName, orgLogo, orgCover, tx } = useWorkspace();
+  const { data, setData, orgName, orgLogo, orgCover, tx } = useWorkspace();
   const [primary, setPrimary] = useState(data.tenant.brand.primary ?? "#D76909");
   const [accent, setAccent] = useState(data.tenant.brand.accent ?? "#1F8A4C");
   const [secondary, setSecondary] = useState(data.tenant.brand.secondary ?? "#172620");
@@ -256,29 +256,6 @@ export function BrandScreen() {
                     if (result.snapshot) { setData(result.snapshot); setNotice("Switched to dark mode."); }
                   }}
                 >{tx("Dark")}</button>
-                {(user.role === "institution_admin" || user.role === "super_admin") && (
-                  <button
-                    type="button"
-                    className="btn ghost slim"
-                    onClick={async () => {
-                      if (!window.confirm("Reset the workspace back to the sample Meridian Bank data?")) return;
-                      const result = await resetDemoAction();
-                      if (result.ok && result.snapshot) {
-                        setData(result.snapshot);
-                        setName(result.snapshot.tenant.brand.brandName || result.snapshot.tenant.name);
-                        setWelcome(result.snapshot.tenant.welcome);
-                        setPrimary(result.snapshot.tenant.brand.primary ?? "#D76909");
-                        setAccent(result.snapshot.tenant.brand.accent ?? "#1F8A4C");
-                        setSecondary(result.snapshot.tenant.brand.secondary ?? "#172620");
-                        setSidebarColor(result.snapshot.tenant.brand.sidebarColor ?? "#172620");
-                        setRadius(result.snapshot.tenant.brand.radius ?? "16px");
-                        setLogoPreview(result.snapshot.tenant.brand.logoDataUrl ?? "");
-                        setCoverPreview(result.snapshot.tenant.brand.coverDataUrl ?? "");
-                        setNotice("Sample institution restored.");
-                      }
-                    }}
-                  ><RotateCcw size={13} /> {tx("Reset sample data")}</button>
-                )}
               </div>
             </div>
           </Panel>

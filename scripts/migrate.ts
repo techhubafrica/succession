@@ -2,7 +2,7 @@ import { checkDbHealth, closePool } from "../src/lib/db";
 import { hasAnyOrgInPg, runMigrations, writeSnapshotToPg } from "../src/lib/pg-store";
 import { readJsonFileIfPresent } from "../src/lib/store";
 import { syncOrgRelationships } from "../src/lib/org-sync";
-import { createSeed } from "../src/lib/seed";
+import { createCleanSnapshot } from "../src/lib/seed";
 
 async function main() {
   console.log("==> Checking PostgreSQL connection...");
@@ -32,9 +32,9 @@ async function main() {
       await writeSnapshotToPg(existingJson);
       console.log("Successfully migrated data/aegis.json into PostgreSQL (original JSON file preserved).");
     } else {
-      console.log("Seeding initial Aegis dataset into PostgreSQL...");
-      await writeSnapshotToPg(syncOrgRelationships(createSeed()));
-      console.log("Initial seed complete.");
+      console.log("Seeding clean Aegis workspace into PostgreSQL...");
+      await writeSnapshotToPg(syncOrgRelationships(createCleanSnapshot()));
+      console.log("Initial clean workspace complete.");
     }
   }
 }

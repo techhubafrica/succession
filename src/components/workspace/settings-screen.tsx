@@ -6,7 +6,7 @@ import { Check, Copy, Moon, ShieldCheck, SlidersHorizontal, Sun } from "lucide-r
 import { Face, LineTabs, PageHead } from "@/components/workspace/console";
 import { AuthenticatorCard } from "@/components/workspace/mfa-card";
 import { LanguageSwitch } from "@/components/language-switch";
-import { resetDemoAction, saveBrandAction, savePrefsAction, updateProfileAction } from "@/lib/actions";
+import { saveBrandAction, savePrefsAction, updateProfileAction } from "@/lib/actions";
 import { can, permissionsFor } from "@/lib/permissions";
 import { useWorkspace } from "@/components/workspace/state";
 
@@ -232,20 +232,6 @@ export function SettingsScreen() {
                 }
               }}
             >{copy("ui.publish")}</button>
-            {(user.role === "institution_admin" || user.role === "super_admin") && (
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={async () => {
-                  const result = await resetDemoAction();
-                  if (!result.ok || !result.snapshot) setError(result.error ?? "Could not reset.");
-                  else {
-                    setData(result.snapshot);
-                    setSaved(copy("ui.restored"));
-                  }
-                }}
-              >{copy("ui.restore")}</button>
-            )}
           </div>
         </section>
       )}

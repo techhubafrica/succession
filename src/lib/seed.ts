@@ -529,16 +529,6 @@ export function createCleanSnapshot(): Snapshot {
       failedAttempts: 0,
       mfaEnabled: false,
     },
-    {
-      id: "user-admin",
-      username: "admin",
-      email: "admin@aegis.local",
-      passwordHash: DEMO_PASSWORD_HASH,
-      role: "institution_admin",
-      displayName: "Workspace Administrator",
-      failedAttempts: 0,
-      mfaEnabled: false,
-    },
   ]);
 
   return {
@@ -560,7 +550,7 @@ export function createCleanSnapshot(): Snapshot {
       settings: {
         type: "Organisation",
         industry: "Enterprise",
-        contactEmail: "admin@aegis.local",
+        contactEmail: "",
         contactPhone: "",
         locations: ["Headquarters"],
         financialYearStart: "01-01",
@@ -625,7 +615,7 @@ export function createCleanSnapshot(): Snapshot {
     readinessLog: [],
     platformOrgs: [],
     tickets: [],
-    hats: [{ userId: "user-admin", hats: ["org_admin", "executive"] }],
+    hats: [],
     noticePrefs: [],
     sessions: [],
     platformConfig: {

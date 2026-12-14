@@ -870,8 +870,10 @@ export async function searchRegisteredOrgsAction(query: string): Promise<PublicO
   const seen = new Set<string>();
   const list: PublicOrgSummary[] = [];
 
+  const hasWorkspaceUsers = snapshot.users.some((u) => !u.platformRole && !u.blocked);
   for (const org of snapshot.platformOrgs ?? []) {
     if (org.status === "suspended") continue;
+    if (org.id === "ten-aegis" && !hasWorkspaceUsers) continue;
     const key = org.name.trim().toLowerCase();
     if (!key || seen.has(key)) continue;
     seen.add(key);
@@ -884,7 +886,8 @@ export async function searchRegisteredOrgsAction(query: string): Promise<PublicO
     });
   }
   const activeName = snapshot.tenant.brand?.brandName || snapshot.tenant.name;
-  if (activeName && !seen.has(activeName.trim().toLowerCase())) {
+  const isEmptyPlaceholder = snapshot.tenant.id === "ten-aegis" && !hasWorkspaceUsers;
+  if (activeName && !isEmptyPlaceholder && !seen.has(activeName.trim().toLowerCase())) {
     list.unshift({
       id: snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id,
       name: activeName,

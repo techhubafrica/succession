@@ -367,7 +367,7 @@ function AddEmployee({ onClose, onError }: { onClose: () => void; onError: (mess
         if (result.imported) onClose();
       }}>
         <label className="field-label">Employee number<input className="field" name="staffId" required minLength={2} placeholder="MB-1500" /></label>
-        <label className="field-label">Work email<input className="field" name="email" type="email" required placeholder="name@meridian.bank" /></label>
+        <label className="field-label">Work email<input className="field" name="email" type="email" required placeholder="name@company.com" /></label>
         <label className="field-label">First name<input className="field" name="firstName" required /></label>
         <label className="field-label">Last name<input className="field" name="lastName" required /></label>
         <label className="field-label">Position<input className="field" name="title" required minLength={2} placeholder="Teller" /></label>
