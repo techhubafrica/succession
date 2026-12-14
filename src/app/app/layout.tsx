@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { Shell } from "@/components/workspace/shell";
 import { WorkspaceProvider } from "@/components/workspace/state";
 import { redactForPlatform } from "@/lib/suite";
-import { clearSession, getSession } from "@/lib/session";
+import { clearSession, getSession, setSession } from "@/lib/session";
 import { readStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +12,31 @@ export default async function Layout({ children }: { children: React.ReactNode }
   if (!session) redirect("/login");
   const stored = await readStore();
   const signedIn = stored.users.find((user) => user.id === session.id);
-  if (session.role === "super_admin" && signedIn?.platformRole !== "super_admin") {
+
+  // Validate active consent-gated assisted support impersonation
+  if (session.impersonation) {
+    const ticket = stored.tickets.find((t) => t.id === session.impersonation?.ticketId);
+    const req = ticket?.accessRequest;
+    const expired = !req || !req.expiresAt || new Date(req.expiresAt).getTime() <= Date.now();
+    const stillValid = Boolean(req && req.id === session.impersonation.accessRequestId && req.status === "active" && !expired);
+    if (!stillValid) {
+      const admin = stored.users.find((u) => u.id === session.impersonation?.adminId && Boolean(u.platformRole) && !u.blocked);
+      if (admin) {
+        await setSession({
+          id: admin.id,
+          username: admin.username,
+          displayName: admin.displayName,
+          role: "super_admin",
+          ...(session.impersonation.adminLoginOrigin ? { loginOrigin: session.impersonation.adminLoginOrigin } : {}),
+        });
+        redirect(`/app/platform/support?ticket=${session.impersonation.ticketId}`);
+      }
+      await clearSession();
+      redirect("/admin");
+    }
+  }
+
+  if (session.role === "super_admin" && (!signedIn?.platformRole || signedIn.blocked)) {
     await clearSession();
     redirect("/admin");
   }

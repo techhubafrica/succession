@@ -5,8 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion, useScroll, useSpring } from "framer-motion";
 import {
-  Award, BarChart3, Bell, BookOpen, Briefcase, Building2, CalendarDays, Check, ClipboardCheck, Copy, FileBarChart2, FileText, Flag, Gauge, GitBranch, GraduationCap, HeartPulse,
-  ChevronDown, CreditCard, Inbox, LayoutDashboard, Library, LifeBuoy, LogOut, Mail, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, SlidersHorizontal, Sparkles, Sun, Users, Workflow,
+  AlertTriangle, Award, BarChart3, Bell, BookOpen, Briefcase, Building2, CalendarDays, Check, CheckCircle2, ClipboardCheck, Copy, ExternalLink, FileBarChart2, FileText, Flag, Gauge, GitBranch, GraduationCap, HeartPulse,
+  ChevronDown, CreditCard, Inbox, Info, KeyRound, LayoutDashboard, Library, LifeBuoy, LogOut, Mail, Megaphone, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, ShieldAlert, SlidersHorizontal, Sparkles, Sun, Users, Workflow, Wrench, X,
 } from "lucide-react";
 import { AssistantPanel } from "@/components/assistant/panel";
 import { ProfileHost } from "@/components/workspace/person-sheet";
@@ -14,17 +14,22 @@ import { ShieldMark } from "@/components/marketing/chrome";
 import { initials } from "@/components/workspace/console";
 import { answerAssistantQuery, getAssistantContextLabel, getContextualPrompts } from "@/lib/ai-engine";
 import { deleteEntryAction, logoutAction, markNoticeReadAction, markNoticesReadAction, savePrefsAction } from "@/lib/actions";
-import { syncWorkspaceSnapshotAction } from "@/lib/suite-actions";
+import {
+  acknowledgeAnnouncementAction,
+  exitSupportAccessAction,
+  respondSupportAccessAction,
+  syncWorkspaceSnapshotAction,
+} from "@/lib/suite-actions";
 import { NoticeModal } from "@/components/workspace/bulk-bar";
-import type { Notice } from "@/lib/types";
+import type { Notice, PlatformPermission, SystemAnnouncement } from "@/lib/types";
 import { can, type Permission } from "@/lib/permissions";
-import { PLATFORM_LABEL } from "@/lib/suite";
+import { PLATFORM_LABEL, hasPlatformPermission, resolvePlatformConfig, visibleAnnouncementsForUser } from "@/lib/suite";
 import { fullName, peopleInScope } from "@/lib/scope";
 import { LanguageSwitch } from "@/components/language-switch";
 import { Face } from "@/components/workspace/console";
 import { useWorkspace } from "@/components/workspace/state";
 
-type Item = { href: string; key: string; perm?: Permission; also?: Permission };
+type Item = { href: string; key: string; perm?: Permission; also?: Permission; platformPerm?: PlatformPermission };
 
 const ICONS: Record<string, typeof LayoutDashboard> = {
   "mod.dashboard": LayoutDashboard,
@@ -108,18 +113,18 @@ const GROUPS: { label: string; items: Item[] }[] = [
 
 const PLATFORM: { label: string; items: Item[] }[] = [
   { label: "plat.operate", items: [
-    { href: "/app/platform", key: "plat.home" },
-    { href: "/app/platform/organisations", key: "plat.orgs" },
-    { href: "/app/platform/network", key: "plat.network" },
-    { href: "/app/platform/subscriptions", key: "plat.plans" },
-    { href: "/app/platform/support", key: "plat.support" },
+    { href: "/app/platform", key: "plat.home", platformPerm: "platform.dashboard" },
+    { href: "/app/platform/organisations", key: "plat.orgs", platformPerm: "platform.orgs.view" },
+    { href: "/app/platform/network", key: "plat.network", platformPerm: "platform.orgs.view" },
+    { href: "/app/platform/subscriptions", key: "plat.plans", platformPerm: "platform.subscriptions" },
+    { href: "/app/platform/support", key: "plat.support", platformPerm: "platform.support.chat" },
   ]},
   { label: "plat.system", items: [
-    { href: "/app/platform/usage", key: "plat.usage" },
-    { href: "/app/platform/reports", key: "plat.reports" },
-    { href: "/app/platform/audit", key: "plat.audit" },
-    { href: "/app/platform/staff", key: "plat.staff" },
-    { href: "/app/platform/configuration", key: "plat.config" },
+    { href: "/app/platform/usage", key: "plat.usage", platformPerm: "platform.usage" },
+    { href: "/app/platform/reports", key: "plat.reports", platformPerm: "platform.usage" },
+    { href: "/app/platform/audit", key: "plat.audit", platformPerm: "platform.audit" },
+    { href: "/app/platform/staff", key: "plat.staff", platformPerm: "platform.staff.manage" },
+    { href: "/app/platform/configuration", key: "plat.config", platformPerm: "platform.config" },
   ]},
 ];
 
@@ -146,6 +151,12 @@ export function Shell({ children }: { children: ReactNode }) {
   const [accountOpen, setAccountOpen] = useState(false);
   const [copiedPortal, setCopiedPortal] = useState(false);
   const [railClock, setRailClock] = useState("");
+  const [impersonationLeft, setImpersonationLeft] = useState("");
+  const [exitModalOpen, setExitModalOpen] = useState(false);
+  const [exitNote, setExitNote] = useState("");
+  const [exitingAssist, setExitingAssist] = useState(false);
+  const [accessBusyId, setAccessBusyId] = useState<string | null>(null);
+  const [openAnnouncement, setOpenAnnouncement] = useState<SystemAnnouncement | null>(null);
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, { stiffness: 120, damping: 30, restDelta: 0.001 });
   const [query, setQuery] = useState("");
@@ -163,10 +174,38 @@ export function Shell({ children }: { children: ReactNode }) {
     return count + (ticket.messages ?? []).filter((m) => m.senderRole === incomingRole && !m.read).length;
   }, 0);
   const people = peopleInScope(data, user);
-  const source = user.role === "super_admin" ? PLATFORM : GROUPS;
-  const nav = source.map((group) => ({ ...group, items: group.items.filter((item) => allowed(user.role, item)) })).filter((group) => group.items.length);
   const account = data.users.find((row) => row.id === user.id);
+  const source = user.role === "super_admin" ? PLATFORM : GROUPS;
+  const nav = source
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => {
+        if (user.role === "super_admin") {
+          if (item.href === "/app/platform/configuration") {
+            return (
+              hasPlatformPermission(account, "platform.config") ||
+              hasPlatformPermission(account, "platform.staff.manage") ||
+              hasPlatformPermission(account, "platform.announcements")
+            );
+          }
+          if (!item.platformPerm) return true;
+          return hasPlatformPermission(account, item.platformPerm);
+        }
+        return allowed(user.role, item);
+      }),
+    }))
+    .filter((group) => group.items.length);
   const platformDuty = account?.platformRole ? PLATFORM_LABEL[account.platformRole] : "";
+  const cfg = resolvePlatformConfig(data.platformConfig);
+  const activeAnnouncements = useMemo(() => visibleAnnouncementsForUser(data, user), [data, user]);
+  const pendingAccessTickets = useMemo(() => {
+    if (user.role === "super_admin" || user.impersonation) return [];
+    return data.tickets.filter(
+      (t) =>
+        t.accessRequest?.status === "pending" &&
+        (t.accessRequest.targetUserId === user.id || user.role === "institution_admin"),
+    );
+  }, [data.tickets, user.id, user.impersonation, user.role]);
   const openTickets = data.tickets.filter((ticket) => ticket.status !== "closed").length;
   const pendingAiCount = can(user.role, "ai.review") ? data.ai.filter((item) => item.status === "pending").length : 0;
   const homeHref = user.role === "super_admin" ? "/app/platform" : "/app";
@@ -266,10 +305,35 @@ export function Shell({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (!user.impersonation?.expiresAt) {
+      setImpersonationLeft("");
+      return;
+    }
+    const updateRemaining = () => {
+      const ms = new Date(user.impersonation!.expiresAt).getTime() - Date.now();
+      if (ms <= 0) {
+        setImpersonationLeft("Expired");
+        return;
+      }
+      const mins = Math.floor(ms / 60000);
+      const secs = Math.floor((ms % 60000) / 1000);
+      setImpersonationLeft(`${mins}m ${String(secs).padStart(2, "0")}s`);
+    };
+    updateRemaining();
+    const id = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(id);
+  }, [user.impersonation]);
+
+  useEffect(() => {
     const sync = () => {
       if (document.visibilityState !== "visible") return;
       void syncWorkspaceSnapshotAction()
         .then((res) => {
+          if (res.ok && "impersonationEnded" in res && res.impersonationEnded) {
+            router.push(res.redirectTo || "/app/platform/support");
+            router.refresh();
+            return;
+          }
           if (res.ok && res.snapshot) setData(res.snapshot);
         })
         .catch(() => undefined);
@@ -280,7 +344,7 @@ export function Shell({ children }: { children: ReactNode }) {
       window.clearInterval(interval);
       window.removeEventListener("focus", sync);
     };
-  }, [setData]);
+  }, [router, setData]);
 
   useEffect(() => {
     function onPointer(event: PointerEvent) {
@@ -610,6 +674,209 @@ export function Shell({ children }: { children: ReactNode }) {
             </div>
           </div>
         </header>
+        {user.impersonation && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/35 px-4 py-2.5 text-xs text-white md:px-8"
+            style={{ background: "linear-gradient(90deg, #9A3412, #D97706)" }}
+            role="status"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-white/15">
+                <KeyRound size={15} />
+              </span>
+              <div className="min-w-0">
+                <p className="font-bold">
+                  Assisted Support Mode · Signed in as {user.displayName} ({pack.roleTitles[user.role] || user.role.replaceAll("_", " ")})
+                </p>
+                <p className="text-[0.72rem] text-white/85">
+                  Operator: {user.impersonation.adminDisplayName} · Case {user.impersonation.ticketId.toUpperCase()}
+                  {impersonationLeft ? ` · Time left: ${impersonationLeft}` : ""} · Every change is recorded in the audit log.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`/app/support?ticket=${user.impersonation.ticketId}`}
+                className="rounded-lg border border-white/25 bg-white/10 px-2.5 py-1.5 font-semibold text-white transition hover:bg-white/20"
+              >
+                View Ticket
+              </Link>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 font-bold text-amber-900 shadow-sm transition hover:bg-amber-50"
+                disabled={exitingAssist}
+                onClick={() => setExitModalOpen(true)}
+              >
+                <LogOut size={13} /> End Session &amp; Return to Platform Admin
+              </button>
+            </div>
+          </div>
+        )}
+
+        {pendingAccessTickets.length > 0 && (
+          <div className="space-y-2 border-b border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_7%,var(--surface))] px-4 py-3 md:px-8">
+            {pendingAccessTickets.map((ticket) => {
+              const req = ticket.accessRequest!;
+              const busy = accessBusyId === ticket.id;
+              return (
+                <div key={ticket.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--primary)]/30 bg-[var(--surface)] px-4 py-3 shadow-sm">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--primary)]/12 text-[var(--primary)]">
+                      <ShieldAlert size={18} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[var(--ink)]">
+                        Platform Support is requesting temporary access to your account ({req.durationMinutes} min)
+                      </p>
+                      <p className="mt-0.5 text-xs text-[var(--muted)]">
+                        <strong className="text-[var(--ink)]">{req.requestedByAdminName}</strong> asked to log in to help with{" "}
+                        <strong className="text-[var(--ink)]">“{ticket.subject}”</strong>: {req.reason}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="btn slim !rounded-xl"
+                      onClick={async () => {
+                        setAccessBusyId(ticket.id);
+                        const res = await respondSupportAccessAction({ ticketId: ticket.id, decision: "approved" });
+                        setAccessBusyId(null);
+                        if (res.ok && res.snapshot) setData(res.snapshot);
+                      }}
+                    >
+                      <CheckCircle2 size={14} /> {busy ? "Saving…" : "Approve Access"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="btn ghost slim !rounded-xl"
+                      onClick={async () => {
+                        setAccessBusyId(ticket.id);
+                        const res = await respondSupportAccessAction({ ticketId: ticket.id, decision: "declined" });
+                        setAccessBusyId(null);
+                        if (res.ok && res.snapshot) setData(res.snapshot);
+                      }}
+                    >
+                      Decline
+                    </button>
+                    <Link href={`/app/support?ticket=${ticket.id}`} className="text-xs font-semibold text-[var(--primary)] hover:underline">
+                      Open Chat →
+                    </Link>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {cfg.maintenanceMode && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--warning)]/30 bg-[color-mix(in_oklab,var(--warning)_14%,var(--surface))] px-4 py-2 text-xs font-medium text-[var(--ink)] md:px-8" role="status">
+            <span className="inline-flex items-center gap-2">
+              <Wrench size={14} className="shrink-0 text-[var(--warning)]" />
+              <strong>Scheduled Maintenance Mode Active:</strong>{" "}
+              <span>{cfg.maintenanceNote || "Platform maintenance is currently underway."}</span>
+            </span>
+            {user.role === "super_admin" && (
+              <Link href="/app/platform/configuration" className="font-bold text-[var(--primary)] hover:underline">
+                Manage in Settings →
+              </Link>
+            )}
+          </div>
+        )}
+
+        {activeAnnouncements.length > 0 && (
+          <div className="space-y-2 border-b border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] px-4 py-2.5 md:px-8">
+            {activeAnnouncements.map((ann) => {
+              const toneColor =
+                ann.severity === "critical"
+                  ? "var(--danger)"
+                  : ann.severity === "warning"
+                    ? "var(--warning)"
+                    : ann.severity === "success"
+                      ? "var(--success)"
+                      : "var(--primary)";
+              const Icon =
+                ann.severity === "critical" || ann.severity === "warning"
+                  ? AlertTriangle
+                  : ann.severity === "success"
+                    ? CheckCircle2
+                    : Megaphone;
+              return (
+                <div
+                  key={ann.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs shadow-sm"
+                  style={{
+                    borderColor: `color-mix(in oklab, ${toneColor} 32%, var(--line))`,
+                    background: `color-mix(in oklab, ${toneColor} 9%, var(--surface))`,
+                  }}
+                >
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <span
+                      className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-lg"
+                      style={{
+                        background: `color-mix(in oklab, ${toneColor} 16%, transparent)`,
+                        color: toneColor,
+                      }}
+                    >
+                      <Icon size={14} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-[var(--ink)]">{ann.title}</span>
+                        <span
+                          className="rounded-full px-2 py-0.5 text-[0.62rem] font-bold uppercase tracking-wider"
+                          style={{
+                            background: `color-mix(in oklab, ${toneColor} 16%, transparent)`,
+                            color: toneColor,
+                          }}
+                        >
+                          {ann.severity === "info" ? "Announcement" : ann.severity}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 line-clamp-2 text-[var(--muted)]">{ann.body}</p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {ann.body.length > 130 && (
+                      <button
+                        type="button"
+                        className="font-semibold text-[var(--primary)] hover:underline"
+                        onClick={() => setOpenAnnouncement(ann)}
+                      >
+                        Read more
+                      </button>
+                    )}
+                    {ann.ctaLabel && ann.ctaHref && (
+                      <Link
+                        href={ann.ctaHref}
+                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold text-white"
+                        style={{ background: toneColor }}
+                      >
+                        {ann.ctaLabel} <ExternalLink size={11} />
+                      </Link>
+                    )}
+                    {ann.dismissible !== false && (
+                      <button
+                        type="button"
+                        aria-label={`Dismiss announcement ${ann.title}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1 font-semibold text-[var(--muted)] transition hover:text-[var(--ink)]"
+                        onClick={async () => {
+                          const res = await acknowledgeAnnouncementAction(ann.id);
+                          if (res.ok && res.snapshot) setData(res.snapshot);
+                        }}
+                      >
+                        <X size={12} /> Dismiss
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         <div className="page-enter px-4 py-6 md:px-8"><ProfileHost>{children}</ProfileHost></div>
         {assist && (
           <motion.div
@@ -651,6 +918,96 @@ export function Shell({ children }: { children: ReactNode }) {
             if (result.ok && result.snapshot) setData(result.snapshot);
           }}
         />
+      )}
+      {exitModalOpen && user.impersonation && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4 backdrop-blur-sm" onClick={() => !exitingAssist && setExitModalOpen(false)}>
+          <div className="glass pop-in w-full max-w-md space-y-4 p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-[var(--ink)]">End Assisted Support Session</h2>
+                <p className="mt-0.5 text-xs text-[var(--muted)]">
+                  Return to your Platform Admin console and notify {user.displayName} that you have exited their account.
+                </p>
+              </div>
+              <button type="button" className="icon-btn grid" onClick={() => setExitModalOpen(false)} aria-label="Close">
+                <X size={15} />
+              </button>
+            </div>
+            <label className="field-label">
+              Summary of what you fixed (optional — posted to support thread)
+              <textarea
+                rows={3}
+                className="field text-sm"
+                placeholder="e.g., Added the missing branch unit and configured the leave approval chain."
+                value={exitNote}
+                onChange={(e) => setExitNote(e.target.value)}
+              />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn ghost slim" disabled={exitingAssist} onClick={() => setExitModalOpen(false)}>
+                Keep Working
+              </button>
+              <button
+                type="button"
+                className="btn slim"
+                disabled={exitingAssist}
+                onClick={async () => {
+                  setExitingAssist(true);
+                  const res = await exitSupportAccessAction(exitNote);
+                  setExitingAssist(false);
+                  if (res.ok) {
+                    setExitModalOpen(false);
+                    router.push(res.redirectTo);
+                    router.refresh();
+                  }
+                }}
+              >
+                <LogOut size={14} /> {exitingAssist ? "Returning…" : "End Session & Return"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {openAnnouncement && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4 backdrop-blur-sm" onClick={() => setOpenAnnouncement(null)}>
+          <div className="glass pop-in w-full max-w-lg space-y-4 p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Info size={18} className="text-[var(--primary)]" />
+                <h2 className="text-base font-bold text-[var(--ink)]">{openAnnouncement.title}</h2>
+              </div>
+              <button type="button" className="icon-btn grid" onClick={() => setOpenAnnouncement(null)} aria-label="Close">
+                <X size={15} />
+              </button>
+            </div>
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">{openAnnouncement.body}</p>
+            <p className="text-xs text-[var(--muted)]">
+              Published by {openAnnouncement.createdBy}
+              {openAnnouncement.publishedAt ? ` · ${new Date(openAnnouncement.publishedAt).toLocaleString()}` : ""}
+            </p>
+            <div className="flex justify-end gap-2">
+              {openAnnouncement.ctaLabel && openAnnouncement.ctaHref && (
+                <Link href={openAnnouncement.ctaHref} className="btn slim" onClick={() => setOpenAnnouncement(null)}>
+                  {openAnnouncement.ctaLabel} <ExternalLink size={13} />
+                </Link>
+              )}
+              {openAnnouncement.dismissible !== false && (
+                <button
+                  type="button"
+                  className="btn ghost slim"
+                  onClick={async () => {
+                    const id = openAnnouncement.id;
+                    setOpenAnnouncement(null);
+                    const res = await acknowledgeAnnouncementAction(id);
+                    if (res.ok && res.snapshot) setData(res.snapshot);
+                  }}
+                >
+                  Acknowledge &amp; Dismiss
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
       {open && (
         <div className="fixed inset-0 z-50 grid place-items-start bg-black/45 px-4 pt-24 backdrop-blur-sm" onClick={() => setOpen(false)}>

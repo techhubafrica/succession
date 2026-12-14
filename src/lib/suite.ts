@@ -1,9 +1,15 @@
 import type {
   NoticePref,
   OrgHat,
+  PlatformConfig,
+  PlatformFeatureFlags,
+  PlatformPermission,
+  PlatformRole,
   Role,
   SessionUser,
   Snapshot,
+  SystemAnnouncement,
+  User,
 } from "./types";
 import { assessSuccessor } from "./succession-engine";
 
@@ -26,8 +32,120 @@ export const PLATFORM_LABEL = {
   super_admin: "Super Administrator",
   support: "Platform Support Officer",
   subscription_admin: "Subscription Administrator",
-  platform_auditor: "Platform Auditor",
+  platform_auditor: "Platform Monitor / Auditor",
 } as const;
+
+export const ALL_PLATFORM_PERMISSIONS: PlatformPermission[] = [
+  "platform.dashboard",
+  "platform.orgs.view",
+  "platform.orgs.manage",
+  "platform.subscriptions",
+  "platform.support.chat",
+  "platform.support.assist",
+  "platform.usage",
+  "platform.announcements",
+  "platform.audit",
+  "platform.staff.manage",
+  "platform.config",
+];
+
+export const PLATFORM_PERMISSION_META: Record<PlatformPermission, { label: string; description: string; group: "Monitoring" | "Operations" | "Support" | "Governance" }> = {
+  "platform.dashboard": { label: "System Dashboard", description: "View live platform overview, health, and KPIs", group: "Monitoring" },
+  "platform.orgs.view": { label: "View Organisations", description: "Inspect organisations and structural trees", group: "Monitoring" },
+  "platform.usage": { label: "Usage & Reports", description: "View seat utilisation and platform reports", group: "Monitoring" },
+  "platform.audit": { label: "Audit Logs & Sessions", description: "Inspect audit chain and sign-in history", group: "Monitoring" },
+  "platform.orgs.manage": { label: "Manage Organisations", description: "Register, activate, suspend, edit, or delete organisations", group: "Operations" },
+  "platform.subscriptions": { label: "Manage Subscriptions", description: "Update plans, seat quotas, and renewals", group: "Operations" },
+  "platform.announcements": { label: "Publish Announcements", description: "Create, publish, and manage system-wide announcements", group: "Operations" },
+  "platform.support.chat": { label: "Support Messaging", description: "Read and reply to organisation support tickets", group: "Support" },
+  "platform.support.assist": { label: "Assisted Account Login", description: "Request user permission and log in to fix issues", group: "Support" },
+  "platform.staff.manage": { label: "Manage Platform Team", description: "Add monitors, edit access controls, suspend or remove staff", group: "Governance" },
+  "platform.config": { label: "Global Settings & Security", description: "Edit security policies, feature flags, and maintenance mode", group: "Governance" },
+};
+
+export const DEFAULT_PLATFORM_PERMISSIONS: Record<PlatformRole, PlatformPermission[]> = {
+  super_admin: [...ALL_PLATFORM_PERMISSIONS],
+  support: [
+    "platform.dashboard",
+    "platform.orgs.view",
+    "platform.support.chat",
+    "platform.support.assist",
+  ],
+  subscription_admin: [
+    "platform.dashboard",
+    "platform.orgs.view",
+    "platform.orgs.manage",
+    "platform.subscriptions",
+    "platform.usage",
+  ],
+  platform_auditor: [
+    "platform.dashboard",
+    "platform.orgs.view",
+    "platform.usage",
+    "platform.audit",
+  ],
+};
+
+export function platformPermissionsFor(user: Pick<User, "platformRole" | "platformPermissions" | "blocked"> | undefined): PlatformPermission[] {
+  if (!user || !user.platformRole || user.blocked) return [];
+  if (user.platformRole === "super_admin") return [...ALL_PLATFORM_PERMISSIONS];
+  if (Array.isArray(user.platformPermissions) && user.platformPermissions.length > 0) {
+    return user.platformPermissions;
+  }
+  return [...(DEFAULT_PLATFORM_PERMISSIONS[user.platformRole] ?? [])];
+}
+
+export function hasPlatformPermission(
+  user: Pick<User, "platformRole" | "platformPermissions" | "blocked"> | undefined,
+  permission: PlatformPermission,
+): boolean {
+  return platformPermissionsFor(user).includes(permission);
+}
+
+export const DEFAULT_PLATFORM_FEATURES: PlatformFeatureFlags = {
+  aiAssistant: true,
+  selfRegistration: true,
+  supportAssistedAccess: true,
+  dataExports: true,
+  publicPortalLinks: true,
+  multiLanguage: true,
+};
+
+export function resolvePlatformConfig(config?: Partial<PlatformConfig>): Required<PlatformConfig> {
+  return {
+    sessionMinutes: config?.sessionMinutes ?? 480,
+    retentionYears: config?.retentionYears ?? 7,
+    exportRole: config?.exportRole ?? "HR and auditors may export. Platform staff may not.",
+    maintenanceNote: config?.maintenanceNote ?? "",
+    maintenanceMode: Boolean(config?.maintenanceMode),
+    requireMfaForPlatformStaff: Boolean(config?.requireMfaForPlatformStaff),
+    maxFailedLoginAttempts: config?.maxFailedLoginAttempts ?? 5,
+    lockoutMinutes: config?.lockoutMinutes ?? 10,
+    passwordMinLength: config?.passwordMinLength ?? 8,
+    allowSelfRegistration: config?.allowSelfRegistration ?? true,
+    allowSupportImpersonation: config?.allowSupportImpersonation ?? true,
+    maxImpersonationMinutes: config?.maxImpersonationMinutes ?? 60,
+    defaultTrialDays: config?.defaultTrialDays ?? 30,
+    defaultTrialSeats: config?.defaultTrialSeats ?? 25,
+    supportEmail: config?.supportEmail ?? "support@aegis.africa",
+    features: {
+      ...DEFAULT_PLATFORM_FEATURES,
+      ...(config?.features ?? {}),
+    },
+  };
+}
+
+export function visibleAnnouncementsForUser(snapshot: Snapshot, user: SessionUser, nowIso = new Date().toISOString()): SystemAnnouncement[] {
+  const list = snapshot.announcements ?? [];
+  return list.filter((ann) => {
+    if (ann.status !== "published") return false;
+    if (ann.expiresAt && ann.expiresAt < nowIso) return false;
+    if (ann.dismissible !== false && ann.acknowledgedBy?.includes(user.id)) return false;
+    if (ann.audience === "workspace_users" && user.role === "super_admin") return false;
+    if (ann.audience === "admins_only" && !["super_admin", "institution_admin", "hr"].includes(user.role)) return false;
+    return true;
+  });
+}
 
 export const ROLE_HATS: Partial<Record<Role, OrgHat[]>> = {
   institution_admin: ["org_admin", "executive"],

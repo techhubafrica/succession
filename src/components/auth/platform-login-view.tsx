@@ -140,8 +140,8 @@ export function PlatformLoginView({
             </h2>
             <p className="mt-3.5 max-w-sm text-sm leading-relaxed text-white/80">
               {welcomeName
-                ? "Your dedicated super administrator portal. Authenticate to manage organisations, subscriptions, and global platform controls."
-                : "Dedicated sign-in portal for the Aegis platform super administrator. Built for multi-organisation oversight and strict boundary control."}
+                ? "Your dedicated platform console portal. Authenticate to monitor and manage Aegis within your granted access controls."
+                : "Dedicated sign-in portal for Aegis platform administrators, support officers, and system monitors."}
             </p>
 
             <ul className="mt-7 space-y-3.5">
@@ -190,7 +190,7 @@ export function PlatformLoginView({
                     </>
                   ) : (
                     <>
-                      <ShieldCheck size={12} /> Super Admin Portal
+                      <ShieldCheck size={12} /> Platform Console
                     </>
                   )}
                 </span>
@@ -228,7 +228,7 @@ export function PlatformLoginView({
             <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
               {needsOtp
                 ? "Two-factor verification is enabled on this administrator account. Enter the 6-digit code from your authenticator app or a recovery code."
-                : "Enter your super administrator credentials to open the Aegis platform console."}
+                : "Enter your platform administrator or monitor credentials to open the Aegis control plane."}
             </p>
 
             <form onSubmit={onSubmit} className="mt-6 space-y-4">

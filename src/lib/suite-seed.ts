@@ -499,6 +499,7 @@ export function attachSuite(snapshot: Snapshot) {
   if (!snapshot.hats) snapshot.hats = [];
   if (!snapshot.noticePrefs) snapshot.noticePrefs = [];
   if (!snapshot.sessions) snapshot.sessions = [];
+  if (!snapshot.announcements) snapshot.announcements = [];
   if (!snapshot.platformConfig) {
     snapshot.platformConfig = config();
     changed = true;

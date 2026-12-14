@@ -1,18 +1,31 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  Check,
   CheckCheck,
+  CheckCircle2,
   Clock,
+  Copy,
   Headphones,
+  KeyRound,
   LifeBuoy,
+  Lock,
+  LogIn,
   MessageSquarePlus,
   Search,
   Send,
+  ShieldAlert,
   ShieldCheck,
+  ShieldOff,
   Sparkles,
+  StickyNote,
   Trash2,
+  Unlock,
+  UserCheck,
+  Wrench,
   X,
 } from "lucide-react";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
@@ -21,12 +34,20 @@ import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
 import {
   createSupportTicketAction,
+  enterSupportAccessAction,
   markSupportTicketReadAction,
   platformDeleteTicketsAction,
+  platformSupportAccountToolAction,
+  platformSupportAddNoteAction,
+  platformSupportUpdateMetaAction,
   platformTicketAction,
   replySupportTicketAction,
+  requestSupportAccessAction,
+  respondSupportAccessAction,
+  revokeSupportAccessAction,
   syncWorkspaceSnapshotAction,
 } from "@/lib/suite-actions";
+import { hasPlatformPermission, resolvePlatformConfig } from "@/lib/suite";
 import type { SupportMessage, SupportTicket } from "@/lib/types";
 
 const CATEGORIES = ["Technical", "Account & Access", "Billing & Subscription", "Onboarding", "General"] as const;
@@ -96,13 +117,17 @@ function formatChatTime(iso: string) {
 }
 
 export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
+  const router = useRouter();
   const { data, setData, user, orgName } = useWorkspace();
   const isPlatform = mode === "platform";
   const myRole: "user" | "platform_admin" = isPlatform ? "platform_admin" : "user";
   const primaryOrgId = data.tenant.id === "ten-meridian" ? "org-meridian" : data.tenant.id;
 
   const account = data.users.find((u) => u.id === user.id);
-  const canSupport = !isPlatform || account?.platformRole === "super_admin" || account?.platformRole === "support";
+  const canSupport = !isPlatform || hasPlatformPermission(account, "platform.support.chat");
+  const canAssist = isPlatform && hasPlatformPermission(account, "platform.support.assist");
+  const cfg = resolvePlatformConfig(data.platformConfig);
+  const assistEnabledGlobally = cfg.allowSupportImpersonation && cfg.features.supportAssistedAccess;
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<"all" | "open" | "waiting" | "closed">("all");
@@ -115,6 +140,17 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
   const [error, setError] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
+  const [accessModalOpen, setAccessModalOpen] = useState(false);
+  const [accessReason, setAccessReason] = useState("");
+  const [accessDuration, setAccessDuration] = useState(30);
+  const [accessTargetUserId, setAccessTargetUserId] = useState("");
+  const [accessBusy, setAccessBusy] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [noteInput, setNoteInput] = useState("");
+  const [savingNote, setSavingNote] = useState(false);
+  const [issuedTempPass, setIssuedTempPass] = useState<{ userName: string; password: string } | null>(null);
+  const [copiedPass, setCopiedPass] = useState(false);
   const threadEndRef = useRef<HTMLDivElement>(null);
 
   const tickets = useMemo(() => {
@@ -138,19 +174,24 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
     }
   }, [activeId, tickets]);
 
-  // Live poll every 4 seconds for real-time two-way texting
+  // Live poll every 4 seconds for real-time two-way texting & access approvals
   useEffect(() => {
     const poll = () => {
       if (document.visibilityState !== "visible") return;
       void syncWorkspaceSnapshotAction()
         .then((res) => {
+          if (res.ok && "impersonationEnded" in res && res.impersonationEnded) {
+            router.push(res.redirectTo || "/app/platform/support");
+            router.refresh();
+            return;
+          }
           if (res.ok && res.snapshot) setData(res.snapshot);
         })
         .catch(() => undefined);
     };
     const id = window.setInterval(poll, 4000);
     return () => window.clearInterval(id);
-  }, [setData]);
+  }, [router, setData]);
 
   const activeTicket = useMemo(
     () => tickets.find((t) => t.id === activeId) ?? null,
@@ -268,6 +309,144 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
     ? data.platformOrgs.find((o) => o.id === activeTicket.orgId)
     : undefined;
 
+  const workspaceUsers = useMemo(
+    () => data.users.filter((u) => !u.platformRole),
+    [data.users],
+  );
+
+  const ticketUser = useMemo(() => {
+    if (!activeTicket) return undefined;
+    if (activeTicket.createdByUserId) {
+      return workspaceUsers.find((u) => u.id === activeTicket.createdByUserId);
+    }
+    return workspaceUsers.find((u) => u.role === "institution_admin" && !u.blocked) ?? workspaceUsers[0];
+  }, [activeTicket, workspaceUsers]);
+
+  const accessReq = activeTicket?.accessRequest;
+  const accessExpired = Boolean(
+    accessReq?.expiresAt && new Date(accessReq.expiresAt).getTime() <= Date.now(),
+  );
+  const accessReadyToEnter = Boolean(
+    accessReq && (accessReq.status === "approved" || accessReq.status === "active") && !accessExpired,
+  );
+  const accessPending = accessReq?.status === "pending";
+
+  async function handleRequestAccess(event: React.FormEvent) {
+    event.preventDefault();
+    if (!activeTicket || accessBusy) return;
+    setAccessBusy(true);
+    setError("");
+    setFeedback("");
+    const res = await requestSupportAccessAction({
+      ticketId: activeTicket.id,
+      targetUserId: accessTargetUserId || ticketUser?.id,
+      reason: accessReason,
+      durationMinutes: accessDuration,
+    });
+    setAccessBusy(false);
+    if (!res.ok) {
+      setError(res.error ?? "Could not send access request.");
+      return;
+    }
+    setData(res.snapshot);
+    setAccessReason("");
+    setAccessModalOpen(false);
+    setFeedback("Permission request sent to the user. Once they approve, you can log in directly to their account.");
+  }
+
+  async function handleRespondAccess(decision: "approved" | "declined") {
+    if (!activeTicket || accessBusy) return;
+    setAccessBusy(true);
+    setError("");
+    setFeedback("");
+    const res = await respondSupportAccessAction({ ticketId: activeTicket.id, decision });
+    setAccessBusy(false);
+    if (!res.ok) {
+      setError(res.error ?? "Could not record decision.");
+      return;
+    }
+    setData(res.snapshot);
+    setFeedback(
+      decision === "approved"
+        ? "Access approved. Platform Support has been notified and can now enter your account to help. You can revoke access anytime."
+        : "Assisted access request declined.",
+    );
+  }
+
+  async function handleRevokeAccess() {
+    if (!activeTicket || accessBusy) return;
+    setAccessBusy(true);
+    setError("");
+    const res = await revokeSupportAccessAction(activeTicket.id);
+    setAccessBusy(false);
+    if (!res.ok) {
+      setError(res.error ?? "Could not revoke access.");
+      return;
+    }
+    setData(res.snapshot);
+    setFeedback("Assisted support access has been revoked.");
+  }
+
+  async function handleEnterAccount() {
+    if (!activeTicket || accessBusy) return;
+    setAccessBusy(true);
+    setError("");
+    const res = await enterSupportAccessAction(activeTicket.id);
+    setAccessBusy(false);
+    if (!res.ok) {
+      setError(res.error ?? "Could not log in to user account.");
+      return;
+    }
+    router.push(res.redirectTo);
+    router.refresh();
+  }
+
+  async function handleAddInternalNote(event: React.FormEvent) {
+    event.preventDefault();
+    if (!activeTicket || !noteInput.trim() || savingNote) return;
+    setSavingNote(true);
+    setError("");
+    const res = await platformSupportAddNoteAction(activeTicket.id, noteInput);
+    setSavingNote(false);
+    if (!res.ok) {
+      setError(res.error ?? "Could not save note.");
+      return;
+    }
+    setData(res.snapshot);
+    setNoteInput("");
+  }
+
+  async function handleAccountTool(tool: "unlock" | "reset_mfa" | "temp_password") {
+    if (!activeTicket || !ticketUser) return;
+    const labels = {
+      unlock: `Unlock and unblock ${ticketUser.displayName}'s account?`,
+      reset_mfa: `Reset 2FA authenticator for ${ticketUser.displayName}? They will need to re-enrol.`,
+      temp_password: `Generate a one-time temporary password for ${ticketUser.displayName}? This replaces their current password.`,
+    };
+    if (!window.confirm(labels[tool])) return;
+    setError("");
+    setFeedback("");
+    const res = await platformSupportAccountToolAction({
+      ticketId: activeTicket.id,
+      targetUserId: ticketUser.id,
+      tool,
+    });
+    if (!res.ok) {
+      setError(res.error ?? "Action failed.");
+      return;
+    }
+    setData(res.snapshot);
+    if ("tempPassword" in res && res.tempPassword) {
+      setIssuedTempPass({ userName: ticketUser.displayName, password: res.tempPassword });
+    } else {
+      setFeedback(
+        tool === "unlock"
+          ? `${ticketUser.displayName}'s account has been unlocked.`
+          : `2FA authenticator reset for ${ticketUser.displayName}.`,
+      );
+    }
+  }
+
   return (
     <div className="console-page studio-page">
       <PageHead
@@ -275,8 +454,8 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
         title={isPlatform ? "Support Center" : "Support"}
         subtitle={
           isPlatform
-            ? "Receive live support notifications from organisations and chat directly to resolve requests."
-            : "Message the Aegis Platform Support team directly and follow every reply in real time."
+            ? "Chat with users in real time, run account diagnostics, and request consent-gated account login to fix issues directly."
+            : "Message the Aegis Platform Support team directly and optionally grant temporary assisted access if you need hands-on help."
         }
         actions={(
           <div className="flex flex-wrap items-center gap-2">
@@ -475,6 +654,16 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
                               {ticket.priority}
                             </span>
                           )}
+                          {ticket.accessRequest?.status === "pending" && (
+                            <span className="aegis-pill amber !px-2 !py-0.5 !text-[0.68rem]">
+                              Access Requested
+                            </span>
+                          )}
+                          {(ticket.accessRequest?.status === "approved" || ticket.accessRequest?.status === "active") && (
+                            <span className="aegis-pill green !px-2 !py-0.5 !text-[0.68rem]">
+                              {ticket.accessRequest.status === "active" ? "In Session" : "Access Approved"}
+                            </span>
+                          )}
                         </div>
                         {unreadCount > 0 && (
                           <span className="badge">{unreadCount}</span>
@@ -540,9 +729,69 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
                 </div>
 
                 {isPlatform && canSupport && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canAssist && assistEnabledGlobally && activeTicket.status !== "closed" && ticketUser && (
+                      accessReadyToEnter ? (
+                        <button
+                          type="button"
+                          disabled={accessBusy}
+                          className="btn slim !rounded-xl !px-3 !py-1.5 !text-xs"
+                          style={{ background: "var(--success)" }}
+                          onClick={() => void handleEnterAccount()}
+                        >
+                          <LogIn size={13} /> {accessBusy ? "Entering…" : `Login as ${accessReq?.targetUserName}`}
+                        </button>
+                      ) : !accessPending ? (
+                        <button
+                          type="button"
+                          className="btn slim !rounded-xl !px-3 !py-1.5 !text-xs"
+                          onClick={() => {
+                            setAccessTargetUserId(ticketUser.id);
+                            setAccessDuration(Math.min(30, cfg.maxImpersonationMinutes));
+                            setAccessModalOpen(true);
+                          }}
+                        >
+                          <KeyRound size={13} /> Request Account Access
+                        </button>
+                      ) : null
+                    )}
+                    {canAssist && ticketUser && (
+                      <button
+                        type="button"
+                        className={`btn ghost slim !rounded-xl !px-2.5 !py-1.5 !text-xs ${toolsOpen ? "!border-[var(--primary)] !text-[var(--primary)]" : ""}`}
+                        onClick={() => setToolsOpen((v) => !v)}
+                        title="Account diagnostic & support tools"
+                      >
+                        <Wrench size={13} /> Tools
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={`btn ghost slim !rounded-xl !px-2.5 !py-1.5 !text-xs ${notesOpen ? "!border-[var(--primary)] !text-[var(--primary)]" : ""}`}
+                      onClick={() => setNotesOpen((v) => !v)}
+                      title="Private internal support notes"
+                    >
+                      <StickyNote size={13} /> Notes{(activeTicket.internalNotes?.length ?? 0) > 0 ? ` (${activeTicket.internalNotes!.length})` : ""}
+                    </button>
                     <select
-                      className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)]"
+                      className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)]"
+                      aria-label="Conversation priority"
+                      value={activeTicket.priority ?? "normal"}
+                      onChange={async (e) => {
+                        const res = await platformSupportUpdateMetaAction({
+                          ticketId: activeTicket.id,
+                          priority: e.target.value as "low" | "normal" | "high" | "urgent",
+                        });
+                        if (res.ok && res.snapshot) setData(res.snapshot);
+                      }}
+                    >
+                      <option value="low">Low</option>
+                      <option value="normal">Normal</option>
+                      <option value="high">High</option>
+                      <option value="urgent">Urgent</option>
+                    </select>
+                    <select
+                      className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)]"
                       aria-label="Conversation status"
                       value={activeTicket.status}
                       onChange={(e) => void handleStatusChange(activeTicket.id, e.target.value as SupportTicket["status"])}
@@ -564,11 +813,234 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
                 )}
               </header>
 
+              {/* Assisted Account Access Status / Consent Strip */}
+              {accessReq && (accessPending || accessReadyToEnter) && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-3 text-xs"
+                  style={{
+                    background: accessReadyToEnter
+                      ? "color-mix(in oklab, var(--success) 11%, var(--surface))"
+                      : "color-mix(in oklab, var(--warning) 12%, var(--surface))",
+                  }}
+                >
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <span
+                      className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg"
+                      style={{
+                        background: accessReadyToEnter
+                          ? "color-mix(in oklab, var(--success) 18%, transparent)"
+                          : "color-mix(in oklab, var(--warning) 18%, transparent)",
+                        color: accessReadyToEnter ? "var(--success)" : "var(--warning)",
+                      }}
+                    >
+                      {accessReadyToEnter ? <UserCheck size={15} /> : <ShieldAlert size={15} />}
+                    </span>
+                    <div className="min-w-0">
+                      {accessPending ? (
+                        isPlatform ? (
+                          <>
+                            <p className="font-bold text-[var(--ink)]">
+                              Waiting for {accessReq.targetUserName} to approve account access ({accessReq.durationMinutes} min)
+                            </p>
+                            <p className="mt-0.5 text-[var(--muted)]">Reason: {accessReq.reason}</p>
+                          </>
+                        ) : (
+                          <>
+                            <p className="font-bold text-[var(--ink)]">
+                              {accessReq.requestedByAdminName} (Platform Support) requests permission to log in to your account for {accessReq.durationMinutes} min
+                            </p>
+                            <p className="mt-0.5 text-[var(--muted)]">
+                              Reason: <strong className="text-[var(--ink)]">{accessReq.reason}</strong> · All actions are audit-logged and you can revoke access anytime.
+                            </p>
+                          </>
+                        )
+                      ) : (
+                        <>
+                          <p className="font-bold text-[var(--ink)]">
+                            {isPlatform
+                              ? `${accessReq.targetUserName} approved assisted access${accessReq.status === "active" ? " (Session Active)" : ""}`
+                              : `Assisted support access granted to ${accessReq.requestedByAdminName}`}
+                          </p>
+                          <p className="mt-0.5 text-[var(--muted)]">
+                            Expires {accessReq.expiresAt ? formatChatTime(accessReq.expiresAt) : `in ${accessReq.durationMinutes}m`} · Reason: {accessReq.reason}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!isPlatform && accessPending && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={accessBusy}
+                          className="btn slim !rounded-xl !px-3 !py-1.5 !text-xs"
+                          onClick={() => void handleRespondAccess("approved")}
+                        >
+                          <CheckCircle2 size={13} /> {accessBusy ? "Saving…" : "Approve Access"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={accessBusy}
+                          className="btn ghost slim !rounded-xl !px-3 !py-1.5 !text-xs"
+                          onClick={() => void handleRespondAccess("declined")}
+                        >
+                          Decline
+                        </button>
+                      </>
+                    )}
+                    {isPlatform && accessReadyToEnter && canAssist && (
+                      <button
+                        type="button"
+                        disabled={accessBusy}
+                        className="btn slim !rounded-xl !px-3 !py-1.5 !text-xs"
+                        style={{ background: "var(--success)" }}
+                        onClick={() => void handleEnterAccount()}
+                      >
+                        <LogIn size={13} /> {accessBusy ? "Entering…" : `Login to ${accessReq.targetUserName}'s Account`}
+                      </button>
+                    )}
+                    {(accessReadyToEnter || (isPlatform && accessPending)) && (
+                      <button
+                        type="button"
+                        disabled={accessBusy}
+                        className="btn ghost slim !rounded-xl !px-3 !py-1.5 !text-xs"
+                        style={{ color: "var(--danger)" }}
+                        onClick={() => void handleRevokeAccess()}
+                      >
+                        <ShieldOff size={13} /> {isPlatform && accessPending ? "Cancel Request" : "Revoke Access"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Platform Admin Quick Account Diagnostic & Fix Tools */}
+              {isPlatform && canAssist && toolsOpen && ticketUser && (
+                <div className="border-b border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-5 py-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-[var(--ink)]">{ticketUser.displayName}</span>
+                      <span className="font-mono text-[var(--muted)]">{ticketUser.email}</span>
+                      <span className="pill">{ticketUser.role.replaceAll("_", " ")}</span>
+                      <span className={`pill ${ticketUser.blocked ? "bad" : "ok"}`}>
+                        {ticketUser.blocked ? "Blocked" : ticketUser.lockedUntil ? "Locked" : "Active"}
+                      </span>
+                      <span className={`pill ${ticketUser.mfaEnabled ? "ok" : "wait"}`}>
+                        2FA {ticketUser.mfaEnabled ? "On" : "Off"}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button type="button" className="btn ghost slim !px-2.5 !py-1 !text-xs" onClick={() => void handleAccountTool("unlock")}>
+                        <Unlock size={12} /> Unlock Account
+                      </button>
+                      {ticketUser.mfaEnabled && (
+                        <button type="button" className="btn ghost slim !px-2.5 !py-1 !text-xs" onClick={() => void handleAccountTool("reset_mfa")}>
+                          <ShieldOff size={12} /> Reset 2FA
+                        </button>
+                      )}
+                      <button type="button" className="btn ghost slim !px-2.5 !py-1 !text-xs" onClick={() => void handleAccountTool("temp_password")}>
+                        <Lock size={12} /> Issue Temp Password
+                      </button>
+                    </div>
+                  </div>
+                  {issuedTempPass && (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--success)]/35 bg-[var(--success)]/10 px-3 py-2">
+                      <span>
+                        Temporary password for <strong>{issuedTempPass.userName}</strong>:{" "}
+                        <code className="rounded bg-[var(--surface)] px-1.5 py-0.5 font-mono font-bold text-[var(--ink)]">{issuedTempPass.password}</code>
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 font-semibold text-[var(--primary)] hover:underline"
+                          onClick={async () => {
+                            await navigator.clipboard.writeText(issuedTempPass.password);
+                            setCopiedPass(true);
+                            window.setTimeout(() => setCopiedPass(false), 1800);
+                          }}
+                        >
+                          {copiedPass ? <Check size={12} /> : <Copy size={12} />} {copiedPass ? "Copied" : "Copy"}
+                        </button>
+                        <button type="button" className="text-[var(--muted)] hover:text-[var(--ink)]" onClick={() => setIssuedTempPass(null)}>
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Internal Admin-Only Notes Panel */}
+              {isPlatform && notesOpen && (
+                <div className="border-b border-[var(--line)] bg-[color-mix(in_oklab,var(--warning)_7%,var(--surface))] px-5 py-3 text-xs space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[var(--ink)]">
+                      <StickyNote size={13} className="text-[var(--warning)]" /> Internal Support Notes (Hidden from Customer)
+                    </span>
+                    <button type="button" className="text-[var(--muted)] hover:text-[var(--ink)]" onClick={() => setNotesOpen(false)}>
+                      Close
+                    </button>
+                  </div>
+                  <form onSubmit={handleAddInternalNote} className="flex gap-2">
+                    <input
+                      className="field flex-1 !py-1.5 !text-xs"
+                      placeholder="Add a private handover note for other platform support officers…"
+                      value={noteInput}
+                      onChange={(e) => setNoteInput(e.target.value)}
+                    />
+                    <button type="submit" disabled={savingNote || !noteInput.trim()} className="btn slim !py-1.5 !text-xs">
+                      Add Note
+                    </button>
+                  </form>
+                  {(activeTicket.internalNotes ?? []).length > 0 && (
+                    <ul className="space-y-1.5 max-h-32 overflow-auto">
+                      {activeTicket.internalNotes!.map((n) => (
+                        <li key={n.id} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
+                          <div className="flex items-center justify-between text-[0.68rem] text-[var(--muted)]">
+                            <strong className="text-[var(--ink)]">{n.authorName}</strong>
+                            <span>{formatChatTime(n.at)}</span>
+                          </div>
+                          <p className="mt-0.5 text-[var(--ink)]">{n.body}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
               <div className="flex-1 space-y-3 overflow-auto p-5" style={{ maxHeight: "26rem" }}>
                 <AnimatePresence initial={false}>
                   {activeMessages.map((msg) => {
                     const isMine = msg.senderRole === myRole;
                     const isAdminSender = msg.senderRole === "platform_admin";
+                    const isSystemEvent = Boolean(msg.kind && msg.kind !== "text");
+                    if (isSystemEvent) {
+                      const eventTone =
+                        msg.kind === "access_approved" || msg.kind === "access_started"
+                          ? "var(--success)"
+                          : msg.kind === "access_declined" || msg.kind === "access_revoked"
+                            ? "var(--danger)"
+                            : "var(--primary)";
+                      return (
+                        <motion.div
+                          key={msg.id}
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.2 }}
+                          className="mx-auto max-w-lg rounded-2xl border px-4 py-2.5 text-center text-xs"
+                          style={{
+                            borderColor: `color-mix(in oklab, ${eventTone} 30%, var(--line))`,
+                            background: `color-mix(in oklab, ${eventTone} 8%, var(--surface))`,
+                          }}
+                        >
+                          <p className="font-bold text-[var(--ink)]">{msg.body}</p>
+                          <p className="mt-1 text-[0.68rem] text-[var(--muted)]">
+                            {msg.senderName} · {formatChatTime(msg.at)}
+                          </p>
+                        </motion.div>
+                      );
+                    }
                     return (
                       <motion.div
                         key={msg.id}
@@ -651,6 +1123,69 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
           )}
         </section>
       </section>
+
+      {accessModalOpen && isPlatform && activeTicket && (
+        <Modal title="Request Assisted Account Login" onClose={() => setAccessModalOpen(false)}>
+          <form onSubmit={handleRequestAccess} className="space-y-4">
+            <p className="text-sm text-[var(--muted)]">
+              Ask the user for explicit temporary permission to log into their account and resolve the issue directly on their dashboard. Nothing is accessed until they click <strong>Approve Access</strong>.
+            </p>
+            <label className="field-label">
+              Target User Account
+              <select
+                className="field"
+                value={accessTargetUserId || ticketUser?.id || ""}
+                onChange={(e) => setAccessTargetUserId(e.target.value)}
+                required
+              >
+                {workspaceUsers
+                  .filter((u) => !u.blocked)
+                  .map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.displayName} ({u.role.replaceAll("_", " ")} · {u.email})
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="field-label">
+              Access Window Duration
+              <select
+                className="field"
+                value={accessDuration}
+                onChange={(e) => setAccessDuration(Number(e.target.value))}
+              >
+                {[15, 30, 45, 60]
+                  .filter((m) => m <= cfg.maxImpersonationMinutes)
+                  .map((mins) => (
+                    <option key={mins} value={mins}>
+                      {mins} minutes (auto-expires)
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="field-label">
+              Reason shown to the user
+              <textarea
+                className="field min-h-24"
+                required
+                minLength={5}
+                maxLength={300}
+                placeholder="e.g., Log in to configure your leave approval chain and add the missing branch structure."
+                value={accessReason}
+                onChange={(e) => setAccessReason(e.target.value)}
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" className="btn ghost slim !rounded-xl" onClick={() => setAccessModalOpen(false)}>
+                Cancel
+              </button>
+              <button type="submit" disabled={accessBusy} className="btn slim !rounded-xl !px-5">
+                <KeyRound size={14} /> {accessBusy ? "Sending Request…" : "Send Permission Request"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
 
       {newOpen && !isPlatform && (
         <Modal title="New Support Request" onClose={() => setNewOpen(false)}>

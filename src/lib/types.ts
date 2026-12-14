@@ -173,6 +173,19 @@ export type Person = {
 
 export type PlatformRole = "super_admin" | "support" | "subscription_admin" | "platform_auditor";
 
+export type PlatformPermission =
+  | "platform.dashboard"
+  | "platform.orgs.view"
+  | "platform.orgs.manage"
+  | "platform.subscriptions"
+  | "platform.support.chat"
+  | "platform.support.assist"
+  | "platform.usage"
+  | "platform.announcements"
+  | "platform.audit"
+  | "platform.staff.manage"
+  | "platform.config";
+
 export type User = {
   id: string;
   username: string;
@@ -191,6 +204,8 @@ export type User = {
   blockedReason?: string;
   /** Set only on platform accounts. These accounts do not receive employee records. */
   platformRole?: PlatformRole;
+  /** Optional granular permission overrides for platform staff / system monitors. */
+  platformPermissions?: PlatformPermission[];
   mfaEnabled?: boolean;
   mfaSecret?: string;
   mfaBackupCodes?: string[];
@@ -641,6 +656,33 @@ export type SupportMessage = {
   body: string;
   at: string;
   read?: boolean;
+  kind?: "text" | "system" | "access_request" | "access_approved" | "access_declined" | "access_started" | "access_ended" | "access_revoked";
+};
+
+export type SupportAccessRequest = {
+  id: string;
+  ticketId: string;
+  requestedByAdminId: string;
+  requestedByAdminName: string;
+  targetUserId: string;
+  targetUserName: string;
+  reason: string;
+  durationMinutes: number;
+  status: "pending" | "approved" | "declined" | "active" | "ended" | "expired" | "revoked";
+  requestedAt: string;
+  decidedAt?: string;
+  startedAt?: string;
+  endedAt?: string;
+  expiresAt?: string;
+  summaryNote?: string;
+};
+
+export type SupportInternalNote = {
+  id: string;
+  authorId: string;
+  authorName: string;
+  body: string;
+  at: string;
 };
 
 export type SupportTicket = {
@@ -656,7 +698,40 @@ export type SupportTicket = {
   at: string;
   updatedAt?: string;
   messages?: SupportMessage[];
+  accessRequest?: SupportAccessRequest;
+  internalNotes?: SupportInternalNote[];
 };
+
+export type AnnouncementSeverity = "info" | "success" | "warning" | "critical";
+export type AnnouncementAudience = "all" | "workspace_users" | "admins_only";
+
+export type SystemAnnouncement = {
+  id: string;
+  title: string;
+  body: string;
+  severity: AnnouncementSeverity;
+  audience: AnnouncementAudience;
+  status: "draft" | "published" | "archived";
+  pinned?: boolean;
+  dismissible?: boolean;
+  ctaLabel?: string;
+  ctaHref?: string;
+  expiresAt?: string;
+  publishedAt?: string;
+  createdAt: string;
+  createdBy: string;
+  acknowledgedBy: string[];
+};
+
+export type PlatformFeatureFlags = {
+  aiAssistant: boolean;
+  selfRegistration: boolean;
+  supportAssistedAccess: boolean;
+  dataExports: boolean;
+  publicPortalLinks: boolean;
+  multiLanguage: boolean;
+};
+
 export type NoticePref = {
   userId: string;
   inApp: boolean;
@@ -669,7 +744,24 @@ export type NoticePref = {
   subscription: boolean;
 };
 export type SessionLog = { id: string; userId: string; at: string; result: "success" | "failed" | "locked"; note: string };
-export type PlatformConfig = { sessionMinutes: number; retentionYears: number; exportRole: string; maintenanceNote: string };
+export type PlatformConfig = {
+  sessionMinutes: number;
+  retentionYears: number;
+  exportRole: string;
+  maintenanceNote: string;
+  maintenanceMode?: boolean;
+  requireMfaForPlatformStaff?: boolean;
+  maxFailedLoginAttempts?: number;
+  lockoutMinutes?: number;
+  passwordMinLength?: number;
+  allowSelfRegistration?: boolean;
+  allowSupportImpersonation?: boolean;
+  maxImpersonationMinutes?: number;
+  defaultTrialDays?: number;
+  defaultTrialSeats?: number;
+  supportEmail?: string;
+  features?: PlatformFeatureFlags;
+};
 
 export type Snapshot = {
   version: number;
@@ -722,6 +814,18 @@ export type Snapshot = {
   noticePrefs: NoticePref[];
   sessions: SessionLog[];
   platformConfig: PlatformConfig;
+  announcements?: SystemAnnouncement[];
+};
+
+export type SupportImpersonation = {
+  adminId: string;
+  adminUsername: string;
+  adminDisplayName: string;
+  adminLoginOrigin?: string;
+  ticketId: string;
+  accessRequestId: string;
+  expiresAt: string;
+  startedAt: string;
 };
 
 export type SessionUser = {
@@ -731,4 +835,5 @@ export type SessionUser = {
   role: Role;
   personId?: string;
   loginOrigin?: string;
+  impersonation?: SupportImpersonation;
 };

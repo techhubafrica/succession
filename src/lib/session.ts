@@ -38,6 +38,7 @@ export function decodeSession(token?: string): SessionUser | null {
       role: data.role,
       personId: data.personId,
       ...(data.loginOrigin ? { loginOrigin: data.loginOrigin } : {}),
+      ...(data.impersonation ? { impersonation: data.impersonation } : {}),
     };
   } catch {
     return null;

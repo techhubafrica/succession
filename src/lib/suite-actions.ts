@@ -1,12 +1,41 @@
 "use server";
 
+import { createHash, randomBytes } from "crypto";
 import { appendAudit, readStore, updateStore } from "./store";
 import { checkDbHealth, type DbHealth } from "./db";
-import { getSession } from "./session";
+import { getSession, setSession } from "./session";
 import { can } from "./permissions";
-import { canApprovePlan, canEditSuite, canReviewPlan, defaultNoticePref, redactForPlatform } from "./suite";
+import { hashPassword } from "./password";
+import { portalCodeFor } from "./portal";
+import {
+  ALL_PLATFORM_PERMISSIONS,
+  DEFAULT_PLATFORM_PERMISSIONS,
+  canApprovePlan,
+  canEditSuite,
+  canReviewPlan,
+  defaultNoticePref,
+  hasPlatformPermission,
+  redactForPlatform,
+  resolvePlatformConfig,
+} from "./suite";
 import { TODAY } from "./scope";
-import type { CompetencyItem, CriticalRole, NoticePref, OrgHat, OrgSettings, PlatformAccount, Snapshot, TrainingCourse } from "./types";
+import type {
+  AnnouncementAudience,
+  AnnouncementSeverity,
+  CompetencyItem,
+  CriticalRole,
+  NoticePref,
+  OrgHat,
+  OrgSettings,
+  PlatformAccount,
+  PlatformConfig,
+  PlatformPermission,
+  PlatformRole,
+  Snapshot,
+  SystemAnnouncement,
+  TrainingCourse,
+  User,
+} from "./types";
 
 async function gate() {
   const session = await getSession();
@@ -26,10 +55,15 @@ function notice(snapshot: Snapshot, userId: string, title: string, body: string,
   });
 }
 
-function platformActor(snapshot: Snapshot, userId: string) {
+function platformActor(snapshot: Snapshot, userId: string, required?: PlatformPermission): User {
   const user = snapshot.users.find((row) => row.id === userId);
-  if (!user || user.role !== "super_admin" || user.platformRole !== "super_admin") throw new Error("Only the super administrator can use the platform console.");
-  return "super_admin";
+  if (!user || user.role !== "super_admin" || !user.platformRole || user.blocked) {
+    throw new Error("Platform console access is required.");
+  }
+  if (required && !hasPlatformPermission(user, required)) {
+    throw new Error("Your platform access level does not allow this action.");
+  }
+  return user;
 }
 
 export async function saveOrgMediaAction(input: { logoDataUrl?: string; coverDataUrl?: string }) {
@@ -453,8 +487,12 @@ export async function platformOrgAction(input: {
 }) {
   const session = await gate();
   return updateStore((draft) => {
-    const power = platformActor(draft, session.id);
-    if (power === "platform_auditor" || power === "support") throw new Error("Support and platform audit cannot change an organisation's subscription.");
+    const actor = platformActor(draft, session.id);
+    const isSubscriptionOnly = Boolean(input.id && !input.name && !input.industry && !input.type && !input.country && !input.contact && !input.locations && !input.status && (input.plan || input.renewsOn || input.seats != null));
+    const allowed = isSubscriptionOnly
+      ? hasPlatformPermission(actor, "platform.subscriptions") || hasPlatformPermission(actor, "platform.orgs.manage")
+      : hasPlatformPermission(actor, "platform.orgs.manage");
+    if (!allowed) throw new Error("Your platform role cannot change organisation accounts or subscriptions.");
     const plan = enumValue(input.plan, ORG_PLANS, "Plan");
     const status = enumValue(input.status, ORG_STATUSES, "Status");
     if (input.renewsOn && !/^\d{4}-\d{2}-\d{2}$/.test(input.renewsOn)) throw new Error("Renewal date needs a calendar day.");
@@ -513,11 +551,11 @@ function seatCount(value: number, used: number) {
 export async function platformTicketAction(id: string, status: "open" | "waiting" | "closed") {
   const session = await gate();
   return updateStore((draft) => {
-    const power = platformActor(draft, session.id);
-    if (power === "platform_auditor" || power === "subscription_admin") throw new Error("Subscription staff and platform audit do not handle support cases.");
+    platformActor(draft, session.id, "platform.support.chat");
     const ticket = draft.tickets.find((row) => row.id === id);
     if (!ticket) throw new Error("That case is not open.");
     ticket.status = status;
+    ticket.updatedAt = new Date().toISOString();
     appendAudit(draft, { actor: session.displayName, action: "PLATFORM_TICKET", entity: id, after: status });
   }).then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
@@ -525,35 +563,53 @@ export async function platformTicketAction(id: string, status: "open" | "waiting
 export async function platformNoticeAction(input: { title: string; body: string }) {
   const session = await gate();
   return updateStore((draft) => {
-    const power = platformActor(draft, session.id);
-    if (power !== "super_admin") throw new Error("Only the super administrator posts a system notice.");
+    platformActor(draft, session.id, "platform.announcements");
     const title = input.title.trim().slice(0, 80);
     const body = input.body.trim().slice(0, 280);
     if (title.length < 3) throw new Error("Give the notice a title.");
     if (body.length < 3) throw new Error("Write what platform staff should know.");
-    const staff = draft.users.filter((user) => user.platformRole);
+    const staff = draft.users.filter((user) => user.platformRole && !user.blocked);
     if (!staff.length) throw new Error("No platform staff are on the system.");
     for (const user of staff) notice(draft, user.id, title, body, "/app/platform");
     appendAudit(draft, { actor: session.displayName, action: "PLATFORM_NOTICE", entity: "platform", after: title });
   }).then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
-export async function platformConfigAction(input: PlatformConfigUpdate) {
+export async function platformConfigAction(input: Partial<PlatformConfig>) {
   const session = await gate();
   return updateStore((draft) => {
-    const power = platformActor(draft, session.id);
-    if (power !== "super_admin") throw new Error("Only the super administrator changes platform configuration.");
+    platformActor(draft, session.id, "platform.config");
+    const current = resolvePlatformConfig(draft.platformConfig);
     draft.platformConfig = {
-      sessionMinutes: Math.min(1440, Math.max(15, Number(input.sessionMinutes) || 480)),
-      retentionYears: Math.min(25, Math.max(1, Number(input.retentionYears) || 7)),
-      exportRole: input.exportRole.trim() || draft.platformConfig.exportRole,
-      maintenanceNote: input.maintenanceNote.trim(),
+      ...current,
+      sessionMinutes: Math.min(1440, Math.max(15, Number(input.sessionMinutes ?? current.sessionMinutes) || 480)),
+      retentionYears: Math.min(25, Math.max(1, Number(input.retentionYears ?? current.retentionYears) || 7)),
+      exportRole: (input.exportRole ?? current.exportRole).trim() || current.exportRole,
+      maintenanceNote: (input.maintenanceNote ?? current.maintenanceNote).trim(),
+      maintenanceMode: input.maintenanceMode !== undefined ? Boolean(input.maintenanceMode) : current.maintenanceMode,
+      requireMfaForPlatformStaff: input.requireMfaForPlatformStaff !== undefined ? Boolean(input.requireMfaForPlatformStaff) : current.requireMfaForPlatformStaff,
+      maxFailedLoginAttempts: Math.min(20, Math.max(3, Number(input.maxFailedLoginAttempts ?? current.maxFailedLoginAttempts) || 5)),
+      lockoutMinutes: Math.min(120, Math.max(1, Number(input.lockoutMinutes ?? current.lockoutMinutes) || 10)),
+      passwordMinLength: Math.min(24, Math.max(6, Number(input.passwordMinLength ?? current.passwordMinLength) || 8)),
+      allowSelfRegistration: input.allowSelfRegistration !== undefined ? Boolean(input.allowSelfRegistration) : current.allowSelfRegistration,
+      allowSupportImpersonation: input.allowSupportImpersonation !== undefined ? Boolean(input.allowSupportImpersonation) : current.allowSupportImpersonation,
+      maxImpersonationMinutes: Math.min(180, Math.max(5, Number(input.maxImpersonationMinutes ?? current.maxImpersonationMinutes) || 60)),
+      defaultTrialDays: Math.min(365, Math.max(7, Number(input.defaultTrialDays ?? current.defaultTrialDays) || 30)),
+      defaultTrialSeats: Math.min(10000, Math.max(5, Number(input.defaultTrialSeats ?? current.defaultTrialSeats) || 25)),
+      supportEmail: (input.supportEmail ?? current.supportEmail).trim() || current.supportEmail,
+      features: {
+        ...current.features,
+        ...(input.features ?? {}),
+      },
     };
-    appendAudit(draft, { actor: session.displayName, action: "PLATFORM_CONFIG_SAVED", entity: "platform", after: String(draft.platformConfig.sessionMinutes) });
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "PLATFORM_CONFIG_SAVED",
+      entity: "platform",
+      after: `session ${draft.platformConfig.sessionMinutes}m · maintenance ${draft.platformConfig.maintenanceMode ? "on" : "off"}`,
+    });
   }).then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
-
-type PlatformConfigUpdate = { sessionMinutes: number; retentionYears: number; exportRole: string; maintenanceNote: string };
 
 const UNIT_KINDS = ["country", "region", "branch", "division", "department", "office", "team"] as const;
 
@@ -569,8 +625,7 @@ export async function platformUnitAction(input: {
 }) {
   const session = await gate();
   return updateStore((draft) => {
-    const power = platformActor(draft, session.id);
-    if (power === "platform_auditor" || power === "support") throw new Error("Support and platform audit cannot change an organisation's structure.");
+    platformActor(draft, session.id, "platform.orgs.manage");
     const org = draft.platformOrgs.find((row) => row.id === input.orgId);
     if (!org) throw new Error("That organisation is not registered.");
     org.units = org.units ?? [];
@@ -615,8 +670,7 @@ export async function platformDeleteTicketsAction(ids: string[]) {
   const uniqueIds = [...new Set(ids.filter(Boolean))];
   if (!uniqueIds.length) return { ok: false as const, error: "Select at least one support case." };
   return updateStore((draft) => {
-    const power = platformActor(draft, session.id);
-    if (power === "platform_auditor" || power === "subscription_admin") throw new Error("You cannot delete support cases.");
+    platformActor(draft, session.id, "platform.support.chat");
     draft.tickets = draft.tickets.filter((t) => !uniqueIds.includes(t.id));
     appendAudit(draft, { actor: session.displayName, action: "PLATFORM_TICKET", entity: "support", after: `Deleted ${uniqueIds.length} case(s)` });
   }).then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
@@ -627,7 +681,7 @@ export async function platformDeleteNoticesAction(ids: string[]) {
   const uniqueIds = [...new Set(ids.filter(Boolean))];
   if (!uniqueIds.length) return { ok: false as const, error: "Select at least one notice." };
   return updateStore((draft) => {
-    platformActor(draft, session.id);
+    platformActor(draft, session.id, "platform.announcements");
     draft.notices = draft.notices.filter((n) => !uniqueIds.includes(n.id));
     appendAudit(draft, { actor: session.displayName, action: "PLATFORM_NOTICE", entity: "platform", after: `Deleted ${uniqueIds.length} notice(s)` });
   }).then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
@@ -638,8 +692,7 @@ export async function platformDeleteUnitsAction(orgId: string, unitIds: string[]
   const uniqueIds = [...new Set(unitIds.filter(Boolean))];
   if (!uniqueIds.length) return { ok: false as const, error: "Select at least one unit." };
   return updateStore((draft) => {
-    const power = platformActor(draft, session.id);
-    if (power === "platform_auditor" || power === "support") throw new Error("You cannot modify organisation structure.");
+    platformActor(draft, session.id, "platform.orgs.manage");
     const org = draft.platformOrgs.find((row) => row.id === orgId);
     if (!org) throw new Error("Organisation not found.");
     const toRemove = new Set(uniqueIds);
@@ -665,8 +718,7 @@ export async function platformDeleteOrgsAction(ids: string[]) {
   const uniqueIds = [...new Set(ids.filter(Boolean))];
   if (!uniqueIds.length) return { ok: false as const, error: "Select at least one organisation." };
   return updateStore((draft) => {
-    const power = platformActor(draft, session.id);
-    if (power !== "super_admin") throw new Error("Only the super administrator can delete organisations.");
+    platformActor(draft, session.id, "platform.orgs.manage");
     const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
     const blocked = uniqueIds.find((id) => id === primaryOrgId);
     if (blocked) throw new Error("The active primary workspace organisation cannot be deleted.");
@@ -763,10 +815,7 @@ export async function replySupportTicketAction(input: { ticketId: string; body: 
     if (!ticket) throw new Error("That support conversation could not be found.");
 
     if (isPlatform) {
-      const power = platformActor(draft, session.id);
-      if (power === "platform_auditor" || power === "subscription_admin") {
-        throw new Error("Your platform role cannot reply to support cases.");
-      }
+      platformActor(draft, session.id, "platform.support.chat");
     } else {
       const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
       if (ticket.orgId !== primaryOrgId && ticket.createdByUserId !== session.id) {
@@ -887,9 +936,987 @@ export async function markSupportTicketReadAction(ticketId: string) {
 export async function syncWorkspaceSnapshotAction() {
   const session = await gate();
   const stored = await readStore();
+  if (session.impersonation) {
+    const ticket = stored.tickets.find((t) => t.id === session.impersonation?.ticketId);
+    const req = ticket?.accessRequest;
+    const expired = !req || !req.expiresAt || new Date(req.expiresAt).getTime() <= Date.now();
+    const stillValid = Boolean(req && req.id === session.impersonation.accessRequestId && req.status === "active" && !expired);
+    if (!stillValid) {
+      const admin = stored.users.find((u) => u.id === session.impersonation?.adminId && u.platformRole && !u.blocked);
+      if (admin) {
+        await setSession({
+          id: admin.id,
+          username: admin.username,
+          displayName: admin.displayName,
+          role: "super_admin",
+          ...(session.impersonation.adminLoginOrigin ? { loginOrigin: session.impersonation.adminLoginOrigin } : {}),
+        });
+      }
+      return {
+        ok: true as const,
+        snapshot: redactForPlatform(stored),
+        impersonationEnded: true as const,
+        redirectTo: `/app/platform/support?ticket=${session.impersonation.ticketId}`,
+      };
+    }
+  }
   return {
     ok: true as const,
     snapshot: session.role === "super_admin" ? redactForPlatform(stored) : stored,
+    impersonationEnded: false as const,
   };
 }
+
+// ============================================================================
+// Platform Team & Granular Access Control (RBAC)
+// ============================================================================
+
+const VALID_PLATFORM_ROLES: readonly PlatformRole[] = [
+  "super_admin",
+  "support",
+  "subscription_admin",
+  "platform_auditor",
+];
+
+function sanitizePlatformPermissions(role: PlatformRole, raw?: PlatformPermission[]): PlatformPermission[] {
+  if (role === "super_admin") return [...ALL_PLATFORM_PERMISSIONS];
+  const valid = new Set(ALL_PLATFORM_PERMISSIONS);
+  const filtered = [...new Set((raw ?? []).filter((p): p is PlatformPermission => valid.has(p)))];
+  return filtered.length > 0 ? filtered : [...DEFAULT_PLATFORM_PERMISSIONS[role]];
+}
+
+export async function platformCreateStaffAction(input: {
+  displayName: string;
+  email: string;
+  username?: string;
+  password: string;
+  platformRole: PlatformRole;
+  permissions?: PlatformPermission[];
+}) {
+  const session = await gate();
+  return updateStore((draft) => {
+    platformActor(draft, session.id, "platform.staff.manage");
+    const displayName = input.displayName.trim().slice(0, 80);
+    const email = input.email.trim().toLowerCase().slice(0, 120);
+    const username = (input.username?.trim().toLowerCase() || email).slice(0, 120);
+    const password = input.password;
+    const minLen = resolvePlatformConfig(draft.platformConfig).passwordMinLength;
+
+    if (displayName.length < 2) throw new Error("Enter the staff member's full name.");
+    if (!email.includes("@") || email.length < 5) throw new Error("Enter a valid email address.");
+    if (password.length < minLen) throw new Error(`Password must be at least ${minLen} characters.`);
+    if (!VALID_PLATFORM_ROLES.includes(input.platformRole)) throw new Error("Choose a valid platform role.");
+    if (draft.users.some((u) => u.username.toLowerCase() === username || u.email.toLowerCase() === email)) {
+      throw new Error("An account with that email or username already exists.");
+    }
+
+    const perms = sanitizePlatformPermissions(input.platformRole, input.permissions);
+    const created: User = {
+      id: `user-plat-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      username,
+      email,
+      passwordHash: hashPassword(password),
+      role: "super_admin",
+      displayName,
+      failedAttempts: 0,
+      portalCode: portalCodeFor(username),
+      platformRole: input.platformRole,
+      platformPermissions: perms,
+      mfaEnabled: false,
+      blocked: false,
+    };
+    draft.users.push(created);
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "PLATFORM_STAFF_ADDED",
+      entity: created.id,
+      after: `${displayName} (${input.platformRole} · ${perms.length} permissions)`,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function platformUpdateStaffAction(input: {
+  userId: string;
+  displayName?: string;
+  platformRole?: PlatformRole;
+  permissions?: PlatformPermission[];
+  blocked?: boolean;
+  blockedReason?: string;
+  newPassword?: string;
+  resetMfa?: boolean;
+}) {
+  const session = await gate();
+  return updateStore((draft) => {
+    platformActor(draft, session.id, "platform.staff.manage");
+    const target = draft.users.find((u) => u.id === input.userId && Boolean(u.platformRole));
+    if (!target) throw new Error("That platform staff account could not be found.");
+
+    const isPrimaryAdmin = target.id === "user-platform";
+    if (isPrimaryAdmin && (input.blocked || (input.platformRole && input.platformRole !== "super_admin"))) {
+      throw new Error("The primary platform super administrator cannot be downgraded or suspended.");
+    }
+    if (target.id === session.id && input.blocked) {
+      throw new Error("You cannot suspend your own signed-in account.");
+    }
+
+    const changes: string[] = [];
+    if (input.displayName !== undefined) {
+      const next = input.displayName.trim().slice(0, 80);
+      if (next.length < 2) throw new Error("Name must be at least 2 characters.");
+      target.displayName = next;
+      changes.push(`name=${next}`);
+    }
+    if (input.platformRole !== undefined) {
+      if (!VALID_PLATFORM_ROLES.includes(input.platformRole)) throw new Error("Invalid platform role.");
+      target.platformRole = input.platformRole;
+      target.platformPermissions = sanitizePlatformPermissions(input.platformRole, input.permissions ?? target.platformPermissions);
+      changes.push(`role=${input.platformRole}`);
+    } else if (input.permissions !== undefined && target.platformRole) {
+      target.platformPermissions = sanitizePlatformPermissions(target.platformRole, input.permissions);
+      changes.push(`${target.platformPermissions.length} perms`);
+    }
+    if (input.blocked !== undefined) {
+      target.blocked = Boolean(input.blocked);
+      target.blockedReason = target.blocked ? (input.blockedReason?.trim() || "Suspended by platform administrator") : undefined;
+      if (!target.blocked) {
+        target.failedAttempts = 0;
+        target.lockedUntil = undefined;
+      }
+      changes.push(target.blocked ? "suspended" : "active");
+    }
+    if (input.newPassword) {
+      const minLen = resolvePlatformConfig(draft.platformConfig).passwordMinLength;
+      if (input.newPassword.length < minLen) throw new Error(`Password must be at least ${minLen} characters.`);
+      target.passwordHash = hashPassword(input.newPassword);
+      target.failedAttempts = 0;
+      target.lockedUntil = undefined;
+      changes.push("password reset");
+    }
+    if (input.resetMfa) {
+      target.mfaEnabled = false;
+      target.mfaSecret = undefined;
+      target.mfaBackupCodes = undefined;
+      changes.push("2FA reset");
+    }
+
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "PLATFORM_STAFF_UPDATED",
+      entity: target.id,
+      after: `${target.displayName}${changes.length ? ` · ${changes.join(", ")}` : ""}`,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function platformRemoveStaffAction(userId: string) {
+  const session = await gate();
+  return updateStore((draft) => {
+    platformActor(draft, session.id, "platform.staff.manage");
+    const target = draft.users.find((u) => u.id === userId && Boolean(u.platformRole));
+    if (!target) throw new Error("That platform staff account could not be found.");
+    if (target.id === "user-platform") throw new Error("The primary super administrator cannot be removed.");
+    if (target.id === session.id) throw new Error("You cannot remove your own active account.");
+
+    draft.users = draft.users.filter((u) => u.id !== userId);
+    draft.notices = draft.notices.filter((n) => n.userId !== userId);
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "PLATFORM_STAFF_REMOVED",
+      entity: userId,
+      after: `${target.displayName} (${target.username})`,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+// ============================================================================
+// System-Wide Announcements
+// ============================================================================
+
+const VALID_SEVERITIES: readonly AnnouncementSeverity[] = ["info", "success", "warning", "critical"];
+const VALID_AUDIENCES: readonly AnnouncementAudience[] = ["all", "workspace_users", "admins_only"];
+
+function announcementRecipients(draft: Snapshot, audience: AnnouncementAudience): User[] {
+  return draft.users.filter((u) => {
+    if (u.blocked) return false;
+    if (audience === "workspace_users") return !u.platformRole;
+    if (audience === "admins_only") return Boolean(u.platformRole) || u.role === "institution_admin" || u.role === "hr";
+    return true;
+  });
+}
+
+function fanoutAnnouncementNotices(draft: Snapshot, ann: SystemAnnouncement) {
+  const recipients = announcementRecipients(draft, ann.audience);
+  const prefix = ann.severity === "critical" ? "[URGENT] " : ann.severity === "warning" ? "[Notice] " : "";
+  for (const recipient of recipients) {
+    notice(
+      draft,
+      recipient.id,
+      `${prefix}${ann.title}`,
+      ann.body.slice(0, 260),
+      recipient.platformRole ? "/app/platform/configuration?tab=announcements" : "/app/notifications",
+    );
+  }
+}
+
+export async function platformSaveAnnouncementAction(input: {
+  id?: string;
+  title: string;
+  body: string;
+  severity: AnnouncementSeverity;
+  audience: AnnouncementAudience;
+  status: "draft" | "published" | "archived";
+  pinned?: boolean;
+  dismissible?: boolean;
+  ctaLabel?: string;
+  ctaHref?: string;
+  expiresAt?: string;
+}) {
+  const session = await gate();
+  return updateStore((draft) => {
+    platformActor(draft, session.id, "platform.announcements");
+    const title = input.title.trim().slice(0, 120);
+    const body = input.body.trim().slice(0, 1500);
+    if (title.length < 3) throw new Error("Give the announcement a clear headline.");
+    if (body.length < 5) throw new Error("Write the announcement message.");
+
+    const severity = VALID_SEVERITIES.includes(input.severity) ? input.severity : "info";
+    const audience = VALID_AUDIENCES.includes(input.audience) ? input.audience : "all";
+    const status = (["draft", "published", "archived"] as const).includes(input.status) ? input.status : "draft";
+    const ctaLabel = input.ctaLabel?.trim().slice(0, 40) || undefined;
+    const ctaHrefRaw = input.ctaHref?.trim().slice(0, 200) || undefined;
+    const ctaHref = ctaHrefRaw && (ctaHrefRaw.startsWith("/") || ctaHrefRaw.startsWith("https://")) ? ctaHrefRaw : undefined;
+    const expiresAt = input.expiresAt?.trim() || undefined;
+    const now = new Date().toISOString();
+
+    draft.announcements = draft.announcements ?? [];
+    const existing = input.id ? draft.announcements.find((a) => a.id === input.id) : undefined;
+    const newlyPublished = status === "published" && existing?.status !== "published";
+
+    if (existing) {
+      existing.title = title;
+      existing.body = body;
+      existing.severity = severity;
+      existing.audience = audience;
+      existing.status = status;
+      existing.pinned = Boolean(input.pinned);
+      existing.dismissible = input.dismissible !== false;
+      existing.ctaLabel = ctaLabel;
+      existing.ctaHref = ctaHref;
+      existing.expiresAt = expiresAt;
+      if (newlyPublished) {
+        existing.publishedAt = now;
+        existing.acknowledgedBy = [];
+        fanoutAnnouncementNotices(draft, existing);
+      }
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: newlyPublished ? "PLATFORM_ANNOUNCEMENT_PUBLISHED" : "PLATFORM_ANNOUNCEMENT_SAVED",
+        entity: existing.id,
+        after: `${title} (${status} · ${audience})`,
+      });
+    } else {
+      const created: SystemAnnouncement = {
+        id: `ann-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        title,
+        body,
+        severity,
+        audience,
+        status,
+        pinned: Boolean(input.pinned),
+        dismissible: input.dismissible !== false,
+        ctaLabel,
+        ctaHref,
+        expiresAt,
+        publishedAt: status === "published" ? now : undefined,
+        createdAt: now,
+        createdBy: session.displayName,
+        acknowledgedBy: [],
+      };
+      draft.announcements.unshift(created);
+      if (status === "published") {
+        fanoutAnnouncementNotices(draft, created);
+      }
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: status === "published" ? "PLATFORM_ANNOUNCEMENT_PUBLISHED" : "PLATFORM_ANNOUNCEMENT_SAVED",
+        entity: created.id,
+        after: `${title} (${status} · ${audience})`,
+      });
+    }
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function platformAnnouncementStatusAction(id: string, status: "draft" | "published" | "archived") {
+  const session = await gate();
+  return updateStore((draft) => {
+    platformActor(draft, session.id, "platform.announcements");
+    const ann = (draft.announcements ?? []).find((a) => a.id === id);
+    if (!ann) throw new Error("That announcement could not be found.");
+    const prev = ann.status;
+    ann.status = status;
+    if (status === "published" && prev !== "published") {
+      ann.publishedAt = new Date().toISOString();
+      ann.acknowledgedBy = [];
+      fanoutAnnouncementNotices(draft, ann);
+    }
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: status === "published" ? "PLATFORM_ANNOUNCEMENT_PUBLISHED" : "PLATFORM_ANNOUNCEMENT_SAVED",
+      entity: ann.id,
+      before: prev,
+      after: `${ann.title} · ${status}`,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function platformDeleteAnnouncementAction(id: string) {
+  const session = await gate();
+  return updateStore((draft) => {
+    platformActor(draft, session.id, "platform.announcements");
+    const ann = (draft.announcements ?? []).find((a) => a.id === id);
+    if (!ann) throw new Error("That announcement could not be found.");
+    draft.announcements = (draft.announcements ?? []).filter((a) => a.id !== id);
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "PLATFORM_ANNOUNCEMENT_DELETED",
+      entity: id,
+      after: ann.title,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function acknowledgeAnnouncementAction(id: string) {
+  const session = await gate();
+  const isPlatform = session.role === "super_admin";
+  return updateStore((draft) => {
+    const ann = (draft.announcements ?? []).find((a) => a.id === id);
+    if (!ann) return;
+    if (!Array.isArray(ann.acknowledgedBy)) ann.acknowledgedBy = [];
+    if (!ann.acknowledgedBy.includes(session.id)) {
+      ann.acknowledgedBy.push(session.id);
+    }
+  })
+    .then((snapshot) => ({
+      ok: true as const,
+      snapshot: isPlatform ? redactForPlatform(snapshot) : snapshot,
+    }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+// ============================================================================
+// Consent-Gated Assisted Support Login & Support Tools
+// ============================================================================
+
+export async function requestSupportAccessAction(input: {
+  ticketId: string;
+  targetUserId?: string;
+  reason: string;
+  durationMinutes?: number;
+}) {
+  const session = await gate();
+  return updateStore((draft) => {
+    platformActor(draft, session.id, "platform.support.assist");
+    const cfg = resolvePlatformConfig(draft.platformConfig);
+    if (!cfg.allowSupportImpersonation || !cfg.features.supportAssistedAccess) {
+      throw new Error("Assisted support account login is currently disabled in Platform Settings.");
+    }
+
+    const ticket = draft.tickets.find((t) => t.id === input.ticketId);
+    if (!ticket) throw new Error("That support ticket could not be found.");
+    if (ticket.status === "closed") throw new Error("Re-open the ticket before requesting account access.");
+
+    const candidateUserId = input.targetUserId || ticket.createdByUserId;
+    const targetUser = candidateUserId
+      ? draft.users.find((u) => u.id === candidateUserId && !u.platformRole)
+      : draft.users.find((u) => !u.platformRole && !u.blocked && u.role === "institution_admin");
+
+    if (!targetUser) {
+      throw new Error("No workspace user account is linked to this support case.");
+    }
+    if (targetUser.blocked) {
+      throw new Error("This user account is currently blocked and cannot be accessed.");
+    }
+
+    const reason = input.reason.trim().slice(0, 300);
+    if (reason.length < 5) throw new Error("Provide a brief reason explaining what you will help fix.");
+
+    const durationMinutes = Math.min(
+      cfg.maxImpersonationMinutes,
+      Math.max(5, Math.round(Number(input.durationMinutes) || 30)),
+    );
+    const now = new Date().toISOString();
+    const requestId = `sar-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+
+    ticket.accessRequest = {
+      id: requestId,
+      ticketId: ticket.id,
+      requestedByAdminId: session.id,
+      requestedByAdminName: session.displayName,
+      targetUserId: targetUser.id,
+      targetUserName: targetUser.displayName,
+      reason,
+      durationMinutes,
+      status: "pending",
+      requestedAt: now,
+    };
+    if (!Array.isArray(ticket.messages)) ticket.messages = [];
+    ticket.messages.push({
+      id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      senderId: session.id,
+      senderName: session.displayName,
+      senderRole: "platform_admin",
+      kind: "access_request",
+      body: `Requested temporary account access (${durationMinutes} min) to assist ${targetUser.displayName}: ${reason}`,
+      at: now,
+      read: false,
+    });
+    ticket.updatedAt = now;
+    if (ticket.status === "open") ticket.status = "waiting";
+
+    notice(
+      draft,
+      targetUser.id,
+      `Support permission requested · ${ticket.subject}`,
+      `${session.displayName} (Platform Support) is asking for ${durationMinutes}-minute permission to log in to your account to help: ${reason}`,
+      `/app/support?ticket=${ticket.id}`,
+    );
+
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "PLATFORM_SUPPORT_ACCESS_REQUESTED",
+      entity: ticket.id,
+      after: `Target: ${targetUser.displayName} (${durationMinutes}m) · ${reason}`,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function respondSupportAccessAction(input: {
+  ticketId: string;
+  decision: "approved" | "declined";
+}) {
+  const session = await gate();
+  if (session.role === "super_admin") {
+    return { ok: false as const, error: "Only the workspace user can approve or decline access to their account." };
+  }
+  return updateStore((draft) => {
+    const ticket = draft.tickets.find((t) => t.id === input.ticketId);
+    const req = ticket?.accessRequest;
+    if (!ticket || !req) throw new Error("No active support access request was found on this case.");
+    if (req.status !== "pending") throw new Error("This access request has already been decided.");
+    if (req.targetUserId !== session.id && session.role !== "institution_admin") {
+      throw new Error("Only the requested account holder (or organisation admin) can respond.");
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    req.status = input.decision;
+    req.decidedAt = nowIso;
+    if (input.decision === "approved") {
+      req.expiresAt = new Date(now.getTime() + req.durationMinutes * 60 * 1000).toISOString();
+    }
+
+    if (!Array.isArray(ticket.messages)) ticket.messages = [];
+    ticket.messages.push({
+      id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      senderId: session.id,
+      senderName: session.displayName,
+      senderRole: "user",
+      kind: input.decision === "approved" ? "access_approved" : "access_declined",
+      body:
+        input.decision === "approved"
+          ? `Approved assisted account access for ${req.durationMinutes} minutes. You may now log in to help resolve this issue.`
+          : `Declined the request for assisted account access. Let's continue resolving this over chat.`,
+      at: nowIso,
+      read: false,
+    });
+    ticket.updatedAt = nowIso;
+    ticket.status = "open";
+
+    notice(
+      draft,
+      req.requestedByAdminId,
+      input.decision === "approved"
+        ? `Access approved · ${ticket.subject}`
+        : `Access declined · ${ticket.subject}`,
+      input.decision === "approved"
+        ? `${session.displayName} approved your assisted support login (${req.durationMinutes} min). Open Support to enter their workspace.`
+        : `${session.displayName} declined assisted access on "${ticket.subject}".`,
+      `/app/platform/support?ticket=${ticket.id}`,
+    );
+
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: input.decision === "approved" ? "SUPPORT_ACCESS_APPROVED" : "SUPPORT_ACCESS_DECLINED",
+      entity: ticket.id,
+      after: `${req.requestedByAdminName} (${req.durationMinutes}m)`,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function revokeSupportAccessAction(ticketId: string) {
+  const session = await gate();
+  const isPlatform = session.role === "super_admin";
+  return updateStore((draft) => {
+    const ticket = draft.tickets.find((t) => t.id === ticketId);
+    const req = ticket?.accessRequest;
+    if (!ticket || !req) throw new Error("No support access session found.");
+    if (!isPlatform && req.targetUserId !== session.id && session.role !== "institution_admin") {
+      throw new Error("You cannot revoke this support access session.");
+    }
+    if (isPlatform) {
+      platformActor(draft, session.id, "platform.support.assist");
+    }
+
+    const nowIso = new Date().toISOString();
+    req.status = "revoked";
+    req.endedAt = nowIso;
+    if (!Array.isArray(ticket.messages)) ticket.messages = [];
+    ticket.messages.push({
+      id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      senderId: session.id,
+      senderName: session.displayName,
+      senderRole: isPlatform ? "platform_admin" : "user",
+      kind: "access_revoked",
+      body: isPlatform
+        ? "Cancelled the assisted account access request."
+        : "Revoked assisted account access immediately.",
+      at: nowIso,
+      read: false,
+    });
+    ticket.updatedAt = nowIso;
+
+    const notifyTarget = isPlatform ? req.targetUserId : req.requestedByAdminId;
+    notice(
+      draft,
+      notifyTarget,
+      `Support access revoked · ${ticket.subject}`,
+      `${session.displayName} revoked the assisted support session.`,
+      isPlatform ? `/app/support?ticket=${ticket.id}` : `/app/platform/support?ticket=${ticket.id}`,
+    );
+
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "SUPPORT_ACCESS_REVOKED",
+      entity: ticket.id,
+      after: `Revoked by ${session.displayName}`,
+    });
+  })
+    .then((snapshot) => ({
+      ok: true as const,
+      snapshot: isPlatform ? redactForPlatform(snapshot) : snapshot,
+    }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function enterSupportAccessAction(ticketId: string) {
+  const session = await gate();
+  let targetSessionPayload: Parameters<typeof setSession>[0] | null = null;
+
+  const result = await updateStore((draft) => {
+    platformActor(draft, session.id, "platform.support.assist");
+    const cfg = resolvePlatformConfig(draft.platformConfig);
+    if (!cfg.allowSupportImpersonation || !cfg.features.supportAssistedAccess) {
+      throw new Error("Assisted support account login is disabled in Platform Settings.");
+    }
+
+    const ticket = draft.tickets.find((t) => t.id === ticketId);
+    const req = ticket?.accessRequest;
+    if (!ticket || !req) throw new Error("No support access request exists for this case.");
+    if (req.status !== "approved" && req.status !== "active") {
+      throw new Error("User permission must be approved before logging in to their account.");
+    }
+    const now = new Date();
+    const nowIso = now.toISOString();
+    if (!req.expiresAt || new Date(req.expiresAt).getTime() <= now.getTime()) {
+      req.status = "expired";
+      throw new Error("This approved access window has expired. Request a new window from the user.");
+    }
+
+    const targetUser = draft.users.find((u) => u.id === req.targetUserId && !u.platformRole);
+    if (!targetUser || targetUser.blocked) {
+      throw new Error("The target workspace account is unavailable or blocked.");
+    }
+
+    const isFirstEntry = req.status !== "active";
+    req.status = "active";
+    if (!req.startedAt) req.startedAt = nowIso;
+
+    if (isFirstEntry) {
+      if (!Array.isArray(ticket.messages)) ticket.messages = [];
+      ticket.messages.push({
+        id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        senderId: session.id,
+        senderName: session.displayName,
+        senderRole: "platform_admin",
+        kind: "access_started",
+        body: `${session.displayName} entered ${targetUser.displayName}'s workspace in audited Assisted Support Mode.`,
+        at: nowIso,
+        read: false,
+      });
+      ticket.updatedAt = nowIso;
+      notice(
+        draft,
+        targetUser.id,
+        `Assisted support session started`,
+        `${session.displayName} has logged in to help on "${ticket.subject}". You can revoke access anytime from Support.`,
+        `/app/support?ticket=${ticket.id}`,
+      );
+    }
+
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "PLATFORM_SUPPORT_ACCESS_STARTED",
+      entity: ticket.id,
+      after: `Entered ${targetUser.displayName} (${targetUser.role}) until ${req.expiresAt}`,
+    });
+
+    targetSessionPayload = {
+      id: targetUser.id,
+      username: targetUser.username,
+      displayName: targetUser.displayName,
+      role: targetUser.role,
+      personId: targetUser.personId,
+      impersonation: {
+        adminId: session.id,
+        adminUsername: session.username,
+        adminDisplayName: session.displayName,
+        adminLoginOrigin: session.loginOrigin,
+        ticketId: ticket.id,
+        accessRequestId: req.id,
+        expiresAt: req.expiresAt,
+        startedAt: req.startedAt,
+      },
+    };
+  })
+    .then(async () => {
+      if (!targetSessionPayload) throw new Error("Failed to establish assisted session.");
+      await setSession(targetSessionPayload);
+      return { ok: true as const, redirectTo: "/app" };
+    })
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+
+  return result;
+}
+
+export async function exitSupportAccessAction(summaryNote?: string) {
+  const session = await gate();
+  if (!session.impersonation) {
+    return { ok: false as const, error: "No assisted support session is active." };
+  }
+  const imp = session.impersonation;
+  const noteText = summaryNote?.trim().slice(0, 500);
+
+  let restoredSession: Parameters<typeof setSession>[0] | null = null;
+  const result = await updateStore((draft) => {
+    const admin = draft.users.find((u) => u.id === imp.adminId && u.platformRole && !u.blocked);
+    if (!admin) throw new Error("Could not locate your original platform administrator account.");
+
+    const ticket = draft.tickets.find((t) => t.id === imp.ticketId);
+    const nowIso = new Date().toISOString();
+    if (ticket?.accessRequest && ticket.accessRequest.id === imp.accessRequestId) {
+      if (ticket.accessRequest.status === "active" || ticket.accessRequest.status === "approved") {
+        ticket.accessRequest.status = "ended";
+      }
+      ticket.accessRequest.endedAt = nowIso;
+      if (noteText) ticket.accessRequest.summaryNote = noteText;
+
+      if (!Array.isArray(ticket.messages)) ticket.messages = [];
+      ticket.messages.push({
+        id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        senderId: admin.id,
+        senderName: admin.displayName,
+        senderRole: "platform_admin",
+        kind: "access_ended",
+        body: noteText
+          ? `Assisted support session ended. Summary: ${noteText}`
+          : `Assisted support session ended by ${admin.displayName}.`,
+        at: nowIso,
+        read: false,
+      });
+      ticket.updatedAt = nowIso;
+
+      notice(
+        draft,
+        ticket.accessRequest.targetUserId,
+        `Assisted support session ended · ${ticket.subject}`,
+        noteText
+          ? `${admin.displayName} finished assisting your account: ${noteText}`
+          : `${admin.displayName} has exited your workspace.`,
+        `/app/support?ticket=${ticket.id}`,
+      );
+    }
+
+    appendAudit(draft, {
+      actor: admin.displayName,
+      action: "PLATFORM_SUPPORT_ACCESS_ENDED",
+      entity: imp.ticketId,
+      after: noteText ? `Exited ${session.displayName} · ${noteText}` : `Exited ${session.displayName}`,
+    });
+
+    restoredSession = {
+      id: admin.id,
+      username: admin.username,
+      displayName: admin.displayName,
+      role: "super_admin",
+      ...(imp.adminLoginOrigin ? { loginOrigin: imp.adminLoginOrigin } : {}),
+    };
+  })
+    .then(async () => {
+      if (restoredSession) await setSession(restoredSession);
+      return { ok: true as const, redirectTo: `/app/platform/support?ticket=${imp.ticketId}` };
+    })
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+
+  return result;
+}
+
+export async function platformSupportAddNoteAction(ticketId: string, body: string) {
+  const session = await gate();
+  const text = body.trim().slice(0, 1000);
+  if (text.length < 2) return { ok: false as const, error: "Write an internal note." };
+  return updateStore((draft) => {
+    platformActor(draft, session.id, "platform.support.chat");
+    const ticket = draft.tickets.find((t) => t.id === ticketId);
+    if (!ticket) throw new Error("Support conversation not found.");
+    if (!Array.isArray(ticket.internalNotes)) ticket.internalNotes = [];
+    ticket.internalNotes.unshift({
+      id: `sn-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      authorId: session.id,
+      authorName: session.displayName,
+      body: text,
+      at: new Date().toISOString(),
+    });
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "PLATFORM_TICKET",
+      entity: ticket.id,
+      after: "Internal support note added",
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function platformSupportUpdateMetaAction(input: {
+  ticketId: string;
+  priority?: "low" | "normal" | "high" | "urgent";
+  category?: string;
+  status?: "open" | "waiting" | "closed";
+}) {
+  const session = await gate();
+  return updateStore((draft) => {
+    platformActor(draft, session.id, "platform.support.chat");
+    const ticket = draft.tickets.find((t) => t.id === input.ticketId);
+    if (!ticket) throw new Error("Support conversation not found.");
+    const updates: string[] = [];
+    if (input.priority && (["low", "normal", "high", "urgent"] as const).includes(input.priority)) {
+      ticket.priority = input.priority;
+      updates.push(`priority=${input.priority}`);
+    }
+    if (input.category?.trim()) {
+      ticket.category = input.category.trim().slice(0, 48);
+      updates.push(`category=${ticket.category}`);
+    }
+    if (input.status && (["open", "waiting", "closed"] as const).includes(input.status)) {
+      ticket.status = input.status;
+      updates.push(`status=${input.status}`);
+    }
+    ticket.updatedAt = new Date().toISOString();
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "PLATFORM_TICKET",
+      entity: ticket.id,
+      after: updates.join(" · ") || "Updated metadata",
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function platformSupportAccountToolAction(input: {
+  ticketId: string;
+  targetUserId: string;
+  tool: "unlock" | "reset_mfa" | "temp_password";
+}) {
+  const session = await gate();
+  let issuedPassword: string | undefined;
+
+  return updateStore((draft) => {
+    platformActor(draft, session.id, "platform.support.assist");
+    const ticket = draft.tickets.find((t) => t.id === input.ticketId);
+    if (!ticket) throw new Error("Support ticket not found.");
+    const target = draft.users.find((u) => u.id === input.targetUserId && !u.platformRole);
+    if (!target) throw new Error("Target workspace user not found.");
+
+    const nowIso = new Date().toISOString();
+    if (!Array.isArray(ticket.messages)) ticket.messages = [];
+
+    if (input.tool === "unlock") {
+      target.failedAttempts = 0;
+      target.lockedUntil = undefined;
+      target.blocked = false;
+      target.blockedReason = undefined;
+      ticket.messages.push({
+        id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        senderId: session.id,
+        senderName: session.displayName,
+        senderRole: "platform_admin",
+        kind: "system",
+        body: `Account unlocked for ${target.displayName} by Platform Support.`,
+        at: nowIso,
+        read: false,
+      });
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PLATFORM_USER_UNLOCKED",
+        entity: target.id,
+        after: `Unlocked via ticket ${ticket.id}`,
+      });
+    } else if (input.tool === "reset_mfa") {
+      target.mfaEnabled = false;
+      target.mfaSecret = undefined;
+      target.mfaBackupCodes = undefined;
+      ticket.messages.push({
+        id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        senderId: session.id,
+        senderName: session.displayName,
+        senderRole: "platform_admin",
+        kind: "system",
+        body: `Two-factor authenticator (2FA) was reset for ${target.displayName}. Please re-enable 2FA in Settings once signed in.`,
+        at: nowIso,
+        read: false,
+      });
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PLATFORM_USER_MFA_RESET",
+        entity: target.id,
+        after: `2FA reset via ticket ${ticket.id}`,
+      });
+    } else if (input.tool === "temp_password") {
+      const temp = `Aegis-${randomBytes(4).toString("hex").toUpperCase()}!`;
+      issuedPassword = temp;
+      target.passwordHash = hashPassword(temp);
+      target.failedAttempts = 0;
+      target.lockedUntil = undefined;
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PLATFORM_USER_PASSWORD_RESET",
+        entity: target.id,
+        after: `Temporary password issued via ticket ${ticket.id}`,
+      });
+    }
+    ticket.updatedAt = nowIso;
+  })
+    .then((snapshot) => ({
+      ok: true as const,
+      snapshot: redactForPlatform(snapshot),
+      ...(issuedPassword ? { tempPassword: issuedPassword } : {}),
+    }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+// ============================================================================
+// System Health, Audit Integrity & Maintenance Utilities
+// ============================================================================
+
+export async function verifyAuditChainAction() {
+  const session = await gate();
+  const stored = await readStore();
+  platformActor(stored, session.id, "platform.audit");
+  let prev = "GENESIS";
+  const brokenIds: string[] = [];
+  for (const row of stored.audit) {
+    const body = {
+      id: row.id,
+      at: row.at,
+      actor: row.actor,
+      action: row.action,
+      entity: row.entity,
+      before: row.before,
+      after: row.after,
+    };
+    const expected = createHash("sha256").update(prev + JSON.stringify(body)).digest("hex");
+    if (row.prevHash !== prev || row.hash !== expected) {
+      brokenIds.push(row.id);
+    }
+    prev = row.hash;
+  }
+  return {
+    ok: true as const,
+    total: stored.audit.length,
+    verified: stored.audit.length - brokenIds.length,
+    intact: brokenIds.length === 0,
+    brokenIds,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+export async function platformUnlockUserAction(userId: string) {
+  const session = await gate();
+  return updateStore((draft) => {
+    platformActor(draft, session.id, "platform.config");
+    const target = draft.users.find((u) => u.id === userId);
+    if (!target) throw new Error("User account not found.");
+    target.failedAttempts = 0;
+    target.lockedUntil = undefined;
+    target.blocked = false;
+    target.blockedReason = undefined;
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "PLATFORM_USER_UNLOCKED",
+      entity: target.id,
+      after: target.displayName,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function platformCleanupAction(kind: "purge_closed_tickets" | "clear_read_notices") {
+  const session = await gate();
+  let removed = 0;
+  return updateStore((draft) => {
+    platformActor(draft, session.id, "platform.config");
+    if (kind === "purge_closed_tickets") {
+      const before = draft.tickets.length;
+      draft.tickets = draft.tickets.filter((t) => t.status !== "closed");
+      removed = before - draft.tickets.length;
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PLATFORM_MAINTENANCE_CLEANUP",
+        entity: "tickets",
+        after: `Purged ${removed} resolved support case(s)`,
+      });
+    } else {
+      const before = draft.notices.length;
+      draft.notices = draft.notices.filter((n) => !n.read);
+      removed = before - draft.notices.length;
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PLATFORM_MAINTENANCE_CLEANUP",
+        entity: "notices",
+        after: `Cleared ${removed} read notification(s)`,
+      });
+    }
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot), removed }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
 

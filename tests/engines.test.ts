@@ -9,7 +9,16 @@ import { branchLines, establishment, measureMix } from "../src/lib/briefing";
 import { visiblePulses } from "../src/lib/cascade";
 import { peopleInScope } from "../src/lib/scope";
 import { assessSuccessor, commandChain, isSinglePoint, readinessHorizon, successionHealth } from "../src/lib/succession-engine";
-import { canApprovePlan, redactForPlatform, successionConflicts } from "../src/lib/suite";
+import {
+  ALL_PLATFORM_PERMISSIONS,
+  canApprovePlan,
+  hasPlatformPermission,
+  platformPermissionsFor,
+  redactForPlatform,
+  resolvePlatformConfig,
+  successionConflicts,
+  visibleAnnouncementsForUser,
+} from "../src/lib/suite";
 import { translate } from "../src/lib/i18n";
 import { translatePhrase } from "../src/lib/i18n-phrases";
 import { buildPortalProfile, portalCodeFor } from "../src/lib/portal";
@@ -496,4 +505,130 @@ test("Aegis AI answers contextually on user and platform dashboards while enforc
   assert.ok(insights.length >= 1);
   assert.ok(getContextualPrompts(superUser, "/app/platform/audit").includes("Security & failed logins"));
   assert.ok(getContextualPrompts(hrUser, "/app/succession").includes("Single points of failure"));
+});
+
+test("platform RBAC grants granular monitor permissions and enforces overrides", () => {
+  const superAdmin = { platformRole: "super_admin" as const, blocked: false };
+  assert.equal(platformPermissionsFor(superAdmin).length, ALL_PLATFORM_PERMISSIONS.length);
+  assert.equal(hasPlatformPermission(superAdmin, "platform.staff.manage"), true);
+  assert.equal(hasPlatformPermission(superAdmin, "platform.support.assist"), true);
+
+  const monitor = { platformRole: "platform_auditor" as const, blocked: false };
+  assert.equal(hasPlatformPermission(monitor, "platform.dashboard"), true);
+  assert.equal(hasPlatformPermission(monitor, "platform.audit"), true);
+  assert.equal(hasPlatformPermission(monitor, "platform.config"), false);
+  assert.equal(hasPlatformPermission(monitor, "platform.orgs.manage"), false);
+
+  const customMonitor = {
+    platformRole: "platform_auditor" as const,
+    platformPermissions: ["platform.dashboard" as const, "platform.announcements" as const],
+    blocked: false,
+  };
+  assert.equal(hasPlatformPermission(customMonitor, "platform.announcements"), true);
+  assert.equal(hasPlatformPermission(customMonitor, "platform.audit"), false);
+
+  const suspended = { platformRole: "support" as const, blocked: true };
+  assert.equal(platformPermissionsFor(suspended).length, 0);
+  assert.equal(hasPlatformPermission(suspended, "platform.support.chat"), false);
+});
+
+test("system announcements filter by status, audience, expiry, and acknowledgement", () => {
+  const snapshot = createSeed();
+  snapshot.announcements = [
+    {
+      id: "ann-1",
+      title: "Global Maintenance",
+      body: "System upgrade tonight.",
+      severity: "warning",
+      audience: "all",
+      status: "published",
+      dismissible: true,
+      createdAt: "2026-12-10T10:00:00.000Z",
+      publishedAt: "2026-12-10T10:00:00.000Z",
+      createdBy: "Aegis Platform",
+      acknowledgedBy: [],
+    },
+    {
+      id: "ann-2",
+      title: "Admin Policy",
+      body: "HR & Admin guidance.",
+      severity: "info",
+      audience: "admins_only",
+      status: "published",
+      dismissible: true,
+      createdAt: "2026-12-10T10:00:00.000Z",
+      publishedAt: "2026-12-10T10:00:00.000Z",
+      createdBy: "Aegis Platform",
+      acknowledgedBy: [],
+    },
+    {
+      id: "ann-3",
+      title: "Unpublished Draft",
+      body: "Not live yet.",
+      severity: "info",
+      audience: "all",
+      status: "draft",
+      dismissible: true,
+      createdAt: "2026-12-10T10:00:00.000Z",
+      createdBy: "Aegis Platform",
+      acknowledgedBy: [],
+    },
+    {
+      id: "ann-4",
+      title: "Expired Notice",
+      body: "Old notice.",
+      severity: "info",
+      audience: "all",
+      status: "published",
+      dismissible: true,
+      expiresAt: "2026-12-01T00:00:00.000Z",
+      createdAt: "2026-11-20T10:00:00.000Z",
+      publishedAt: "2026-11-20T10:00:00.000Z",
+      createdBy: "Aegis Platform",
+      acknowledgedBy: [],
+    },
+  ];
+
+  const emp = { id: "user-p-abena", username: "employee", displayName: "Abena", role: "employee" as const };
+  const hr = { id: "user-p-akosua", username: "hr", displayName: "Akosua", role: "hr" as const };
+  const now = "2026-12-14T12:00:00.000Z";
+
+  assert.deepEqual(visibleAnnouncementsForUser(snapshot, emp, now).map((a) => a.id), ["ann-1"]);
+  assert.deepEqual(visibleAnnouncementsForUser(snapshot, hr, now).map((a) => a.id), ["ann-1", "ann-2"]);
+
+  // Dismissing hides it for that user only
+  snapshot.announcements[0].acknowledgedBy.push(emp.id);
+  assert.deepEqual(visibleAnnouncementsForUser(snapshot, emp, now).map((a) => a.id), []);
+  assert.deepEqual(visibleAnnouncementsForUser(snapshot, hr, now).map((a) => a.id), ["ann-1", "ann-2"]);
+});
+
+test("session token preserves consent-gated assisted support impersonation context and defaults resolve cleanly", () => {
+  const token = encodeSession({
+    id: "user-p-akosua",
+    username: "hr.officer",
+    displayName: "Akosua Mensah",
+    role: "hr",
+    personId: "p-akosua",
+    impersonation: {
+      adminId: "user-platform",
+      adminUsername: PLATFORM_ADMIN_EMAIL,
+      adminDisplayName: "Aegis Platform",
+      adminLoginOrigin: "/admin",
+      ticketId: "tk-123",
+      accessRequestId: "sar-456",
+      startedAt: "2026-12-14T16:00:00.000Z",
+      expiresAt: "2026-12-14T16:30:00.000Z",
+    },
+  });
+  const decoded = decodeSession(token);
+  assert.ok(decoded);
+  assert.equal(decoded?.impersonation?.adminId, "user-platform");
+  assert.equal(decoded?.impersonation?.ticketId, "tk-123");
+  assert.equal(decoded?.impersonation?.accessRequestId, "sar-456");
+
+  const cfg = resolvePlatformConfig({ sessionMinutes: 120 });
+  assert.equal(cfg.sessionMinutes, 120);
+  assert.equal(cfg.allowSupportImpersonation, true);
+  assert.equal(cfg.features.supportAssistedAccess, true);
+  assert.equal(cfg.maxFailedLoginAttempts, 5);
 });

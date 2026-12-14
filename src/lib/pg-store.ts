@@ -8,8 +8,10 @@ import type {
   Person,
   PlatformAccount,
   PlatformMember,
+  PlatformPermission,
   PlatformUnit,
   Snapshot,
+  SystemAnnouncement,
   Tenant,
   User,
 } from "./types";
@@ -133,6 +135,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     ticketsRes,
     sessionsRes,
     configRes,
+    announcementsRes,
   ] = await Promise.all([
     pool.query(`SELECT * FROM org_units ORDER BY sort_order ASC, id ASC`),
     pool.query(`SELECT * FROM people WHERE organization_id = $1 ORDER BY id ASC`, [orgId]),
@@ -178,6 +181,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     pool.query(`SELECT * FROM support_tickets ORDER BY at DESC`),
     pool.query(`SELECT * FROM session_logs ORDER BY at DESC`),
     pool.query(`SELECT * FROM platform_config WHERE id = 'default'`),
+    pool.query(`SELECT * FROM platform_announcements ORDER BY COALESCE(published_at, created_at) DESC`),
   ]);
 
   const tenant: Tenant = {
@@ -249,8 +253,12 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     const mfaBackupCodes = Array.isArray(rawPrefs.__mfaBackupCodes)
       ? rawPrefs.__mfaBackupCodes.filter((item): item is string => typeof item === "string")
       : undefined;
+    const platformPermissions = Array.isArray(rawPrefs.__platformPermissions)
+      ? rawPrefs.__platformPermissions.filter((item): item is PlatformPermission => typeof item === "string")
+      : undefined;
     delete rawPrefs.__mfaSecret;
     delete rawPrefs.__mfaBackupCodes;
+    delete rawPrefs.__platformPermissions;
     if (Object.keys(rawPrefs).length > 0) prefs[u.id] = rawPrefs as Snapshot["prefs"][string];
     if (Array.isArray(u.hats) && u.hats.length > 0) hats.push({ userId: u.id, hats: u.hats });
     if (u.notice_prefs) noticePrefs.push({ userId: u.id, ...u.notice_prefs });
@@ -269,6 +277,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       blocked: Boolean(u.blocked),
       blockedReason: u.blocked_reason ?? undefined,
       platformRole: u.platform_role ?? undefined,
+      ...(platformPermissions?.length ? { platformPermissions } : {}),
       mfaEnabled: Boolean(u.mfa_enabled),
       ...(mfaSecret ? { mfaSecret } : {}),
       ...(mfaBackupCodes?.length ? { mfaBackupCodes } : {}),
@@ -689,6 +698,8 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       at: r.at,
       updatedAt: r.updated_at ?? undefined,
       messages: Array.isArray(r.messages) ? r.messages : [],
+      ...(r.access_request ? { accessRequest: r.access_request } : {}),
+      ...(Array.isArray(r.internal_notes) && r.internal_notes.length ? { internalNotes: r.internal_notes } : {}),
     })),
     hats,
     noticePrefs,
@@ -701,6 +712,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     })),
     platformConfig: cfg
       ? {
+          ...(cfg.extras && typeof cfg.extras === "object" ? cfg.extras : {}),
           sessionMinutes: asNum(cfg.session_minutes, 480),
           retentionYears: asNum(cfg.retention_years, 7),
           exportRole: cfg.export_role,
@@ -712,6 +724,23 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
           exportRole: "HR and auditors may export. Platform staff may not.",
           maintenanceNote: "",
         },
+    announcements: announcementsRes.rows.map((r): SystemAnnouncement => ({
+      id: r.id,
+      title: r.title,
+      body: r.body,
+      severity: r.severity,
+      audience: r.audience,
+      status: r.status,
+      pinned: Boolean(r.pinned),
+      dismissible: r.dismissible !== false,
+      ctaLabel: r.cta_label ?? undefined,
+      ctaHref: r.cta_href ?? undefined,
+      expiresAt: r.expires_at ?? undefined,
+      publishedAt: r.published_at ?? undefined,
+      createdAt: r.created_at,
+      createdBy: r.created_by,
+      acknowledgedBy: Array.isArray(r.acknowledged_by) ? r.acknowledged_by : [],
+    })),
   };
 
   return syncOrgRelationships(snapshot);
@@ -919,6 +948,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
             ...(snapshot.prefs?.[u.id] ?? {}),
             ...(u.mfaSecret ? { __mfaSecret: u.mfaSecret } : {}),
             ...(u.mfaBackupCodes?.length ? { __mfaBackupCodes: u.mfaBackupCodes } : {}),
+            ...(u.platformPermissions?.length ? { __platformPermissions: u.platformPermissions } : {}),
           }),
           JSON.stringify(hatsByUser.get(u.id) ?? []),
           noticePrefByUser.has(u.id) ? JSON.stringify(noticePrefByUser.get(u.id)) : null,
@@ -1343,8 +1373,8 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
     await deleteMissing(client, "support_tickets", snapshot.tickets.map((t) => t.id));
     for (const t of snapshot.tickets) {
       await client.query(
-        `INSERT INTO support_tickets (id, organization_id, created_by_user_id, created_by_name, category, priority, subject, status, body, at, updated_at, messages)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        `INSERT INTO support_tickets (id, organization_id, created_by_user_id, created_by_name, category, priority, subject, status, body, at, updated_at, messages, access_request, internal_notes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
          ON CONFLICT (id) DO UPDATE SET
            status=EXCLUDED.status,
            subject=EXCLUDED.subject,
@@ -1352,7 +1382,9 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
            category=EXCLUDED.category,
            priority=EXCLUDED.priority,
            updated_at=EXCLUDED.updated_at,
-           messages=EXCLUDED.messages`,
+           messages=EXCLUDED.messages,
+           access_request=EXCLUDED.access_request,
+           internal_notes=EXCLUDED.internal_notes`,
         [
           t.id,
           t.orgId,
@@ -1366,6 +1398,48 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
           t.at,
           t.updatedAt ?? t.at,
           JSON.stringify(t.messages ?? []),
+          t.accessRequest ? JSON.stringify(t.accessRequest) : null,
+          JSON.stringify(t.internalNotes ?? []),
+        ],
+      );
+    }
+
+    await deleteMissing(client, "platform_announcements", (snapshot.announcements ?? []).map((a) => a.id));
+    for (const a of snapshot.announcements ?? []) {
+      await client.query(
+        `INSERT INTO platform_announcements (
+           id, title, body, severity, audience, status, pinned, dismissible,
+           cta_label, cta_href, expires_at, published_at, created_at, created_by, acknowledged_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+         ON CONFLICT (id) DO UPDATE SET
+           title=EXCLUDED.title,
+           body=EXCLUDED.body,
+           severity=EXCLUDED.severity,
+           audience=EXCLUDED.audience,
+           status=EXCLUDED.status,
+           pinned=EXCLUDED.pinned,
+           dismissible=EXCLUDED.dismissible,
+           cta_label=EXCLUDED.cta_label,
+           cta_href=EXCLUDED.cta_href,
+           expires_at=EXCLUDED.expires_at,
+           published_at=EXCLUDED.published_at,
+           acknowledged_by=EXCLUDED.acknowledged_by`,
+        [
+          a.id,
+          a.title,
+          a.body,
+          a.severity,
+          a.audience,
+          a.status,
+          Boolean(a.pinned),
+          a.dismissible !== false,
+          a.ctaLabel ?? null,
+          a.ctaHref ?? null,
+          a.expiresAt ?? null,
+          a.publishedAt ?? null,
+          a.createdAt,
+          a.createdBy,
+          JSON.stringify(a.acknowledgedBy ?? []),
         ],
       );
     }
@@ -1388,15 +1462,28 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
       );
     }
 
+    const {
+      sessionMinutes: cfgSessionMin,
+      retentionYears: cfgRetentionYrs,
+      exportRole: cfgExportRole,
+      maintenanceNote: cfgMaintNote,
+      ...cfgExtras
+    } = snapshot.platformConfig;
     await client.query(
-      `INSERT INTO platform_config (id, session_minutes, retention_years, export_role, maintenance_note)
-       VALUES ('default',$1,$2,$3,$4)
-       ON CONFLICT (id) DO UPDATE SET session_minutes=EXCLUDED.session_minutes, retention_years=EXCLUDED.retention_years, export_role=EXCLUDED.export_role, maintenance_note=EXCLUDED.maintenance_note`,
+      `INSERT INTO platform_config (id, session_minutes, retention_years, export_role, maintenance_note, extras)
+       VALUES ('default',$1,$2,$3,$4,$5)
+       ON CONFLICT (id) DO UPDATE SET
+         session_minutes=EXCLUDED.session_minutes,
+         retention_years=EXCLUDED.retention_years,
+         export_role=EXCLUDED.export_role,
+         maintenance_note=EXCLUDED.maintenance_note,
+         extras=EXCLUDED.extras`,
       [
-        snapshot.platformConfig.sessionMinutes,
-        snapshot.platformConfig.retentionYears,
-        snapshot.platformConfig.exportRole,
-        snapshot.platformConfig.maintenanceNote,
+        cfgSessionMin,
+        cfgRetentionYrs,
+        cfgExportRole,
+        cfgMaintNote,
+        JSON.stringify(cfgExtras),
       ],
     );
 

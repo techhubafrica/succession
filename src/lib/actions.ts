@@ -21,7 +21,7 @@ import { generateAutopilotDrafts } from "./ai-engine";
 import type { CompetencyLevel, DevelopmentPlan } from "./types";
 import { portalCodeFor } from "./portal";
 import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
-import { redactForPlatform } from "./suite";
+import { redactForPlatform, resolvePlatformConfig } from "./suite";
 import { qrToSvgDataUrl } from "./qr";
 import {
   buildOtpAuthUri,
@@ -86,17 +86,24 @@ export async function loginAction(formData: FormData) {
     return { ok: false, error: "This account is locked for a few minutes after repeated attempts." };
   }
   const snapshot = await readStore();
+  const cfg = resolvePlatformConfig(snapshot.platformConfig);
   const user = snapshot.users.find(
     (u) => u.username.toLowerCase() === username || u.email.toLowerCase() === username,
   );
   const door = String(formData.get("door") ?? "workspace");
   if (!user || !verifyPassword(password, user.passwordHash)) {
     const count = (gate?.count ?? 0) + 1;
-    attempts.set(username, { count, until: count >= 5 ? Date.now() + 10 * 60 * 1000 : undefined });
+    const lockedNow = count >= cfg.maxFailedLoginAttempts;
+    attempts.set(username, { count, until: lockedNow ? Date.now() + cfg.lockoutMinutes * 60 * 1000 : undefined });
     if (user) {
       await updateStore((draft) => {
+        const target = draft.users.find((row) => row.id === user.id);
+        if (target) {
+          target.failedAttempts = count;
+          if (lockedNow) target.lockedUntil = new Date(Date.now() + cfg.lockoutMinutes * 60 * 1000).toISOString();
+        }
         draft.sessions = draft.sessions ?? [];
-        draft.sessions.unshift({ id: `ses-${Date.now()}`, userId: user.id, at: new Date().toISOString(), result: count >= 5 ? "locked" : "failed", note: "Password refused." });
+        draft.sessions.unshift({ id: `ses-${Date.now()}`, userId: user.id, at: new Date().toISOString(), result: lockedNow ? "locked" : "failed", note: "Password refused." });
         draft.sessions = draft.sessions.slice(0, 40);
       });
     }
@@ -105,18 +112,19 @@ export async function loginAction(formData: FormData) {
       error: door === "platform" ? "Invalid administrator email or password." : "Those credentials do not match a workspace account.",
     };
   }
+  if (user.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now()) {
+    return { ok: false, error: "This account is temporarily locked after repeated sign-in attempts. Contact your administrator to unlock it." };
+  }
   const linked = snapshot.people.find((row) => row.id === user.personId);
   if (user.blocked || linked?.status === "separated") {
-    return { ok: false, error: "This account is closed. The institution has removed your access." };
+    return { ok: false, error: "This account is closed. Access has been suspended by an administrator." };
   }
-  if (user.platformRole && user.platformRole !== "super_admin") {
-    return { ok: false, error: "Only the super administrator signs in to the platform." };
+  const isPlatformStaff = Boolean(user.platformRole);
+  if (door === "platform" && !isPlatformStaff) {
+    return { ok: false, error: "Restricted access. Platform administrator or monitor credentials required." };
   }
-  if (door === "platform" && user.platformRole !== "super_admin") {
-    return { ok: false, error: "Restricted access. Administrator credentials required." };
-  }
-  if (door !== "platform" && user.platformRole === "super_admin") {
-    return { ok: false, error: "Those credentials do not match a workspace account." };
+  if (door !== "platform" && isPlatformStaff) {
+    return { ok: false, error: "Those credentials do not match a workspace account. Use the Platform Admin portal." };
   }
   const otp = normalizeOtpInput(String(formData.get("otp") ?? ""));
   let usedBackupCode: string | undefined;
@@ -139,9 +147,11 @@ export async function loginAction(formData: FormData) {
   }
   attempts.delete(username);
   await updateStore((draft) => {
-    if (usedBackupCode) {
-      const target = draft.users.find((row) => row.id === user.id);
-      if (target?.mfaBackupCodes) {
+    const target = draft.users.find((row) => row.id === user.id);
+    if (target) {
+      target.failedAttempts = 0;
+      target.lockedUntil = undefined;
+      if (usedBackupCode && target.mfaBackupCodes) {
         target.mfaBackupCodes = target.mfaBackupCodes.filter((code) => code !== usedBackupCode);
       }
     }
@@ -1194,6 +1204,10 @@ export async function registerAction(input: {
   const seats = seatMap[sizeLabel] ?? 50;
   try {
     const snapshot = await updateStore((draft) => {
+      const cfg = resolvePlatformConfig(draft.platformConfig);
+      if (!cfg.allowSelfRegistration || !cfg.features.selfRegistration) {
+        throw new Error("Self-registration is currently disabled by the platform administrator.");
+      }
       const platformConflict = draft.users.some(
         (u) => (Boolean(u.platformRole) || u.role === "super_admin") && u.username.toLowerCase() === normalizedUser,
       );

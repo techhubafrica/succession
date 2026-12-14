@@ -509,6 +509,7 @@ export function createSeed(): Snapshot {
     hats: [],
     noticePrefs: [],
     sessions: [],
+    announcements: [],
     platformConfig: { sessionMinutes: 480, retentionYears: 7, exportRole: "HR and auditors may export. Platform staff may not.", maintenanceNote: "" },
   };
   attachSuite(snapshot);
@@ -618,6 +619,7 @@ export function createCleanSnapshot(): Snapshot {
     hats: [],
     noticePrefs: [],
     sessions: [],
+    announcements: [],
     platformConfig: {
       sessionMinutes: 480,
       retentionYears: 7,

@@ -17,10 +17,10 @@ import {
   CircleCheck,
   CreditCard,
   Database,
-  FileBarChart2,
   Headphones,
   Info,
   ListChecks,
+  Megaphone,
   MoreHorizontal,
   Network,
   PauseCircle,
@@ -33,6 +33,7 @@ import {
   Settings,
   ShieldCheck,
   Trash2,
+  UserPlus,
   Users,
   Zap,
 } from "lucide-react";
@@ -43,11 +44,10 @@ import { PlatformReportsView } from "@/components/workspace/reports-hub";
 import { SupportDesk } from "@/components/workspace/support-screen";
 import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
 import { ExportMenu } from "@/components/workspace/export-menu";
-import { AuthenticatorCard } from "@/components/workspace/mfa-card";
+import { PlatformSettingsHub, PlatformTeamManager } from "@/components/workspace/platform-settings";
 import { useWorkspace } from "@/components/workspace/state";
 import {
   getDbHealthAction,
-  platformConfigAction,
   platformDeleteNoticesAction,
   platformDeleteOrgsAction,
   platformDeleteUnitsAction,
@@ -56,9 +56,9 @@ import {
   platformUnitAction,
 } from "@/lib/suite-actions";
 import type { DbHealth } from "@/lib/db";
-import { PLATFORM_LABEL } from "@/lib/suite";
+import { PLATFORM_LABEL, hasPlatformPermission } from "@/lib/suite";
 import { TODAY } from "@/lib/scope";
-import type { Notice, PlatformAccount, PlatformMember, PlatformRole, PlatformUnit, Snapshot, SupportTicket } from "@/lib/types";
+import type { Notice, PlatformAccount, PlatformMember, PlatformUnit, Snapshot, SupportTicket } from "@/lib/types";
 
 const PLAN_LABEL = { trial: "Trial", growth: "Growth", enterprise: "Enterprise" } as const;
 const SECTIONS = ["organisations", "network", "subscriptions", "support", "usage", "reports", "staff", "configuration", "audit"] as const;
@@ -142,6 +142,19 @@ const ACTION_COPY: Record<string, string> = {
   PLATFORM_MFA_ENABLED: "Authenticator 2FA enabled",
   PLATFORM_MFA_DISABLED: "Authenticator 2FA disabled",
   PLATFORM_MFA_CODES_ROTATED: "Recovery codes rotated",
+  PLATFORM_STAFF_ADDED: "Platform monitor added",
+  PLATFORM_STAFF_UPDATED: "Platform access updated",
+  PLATFORM_STAFF_REMOVED: "Platform monitor removed",
+  PLATFORM_ANNOUNCEMENT_PUBLISHED: "Announcement published",
+  PLATFORM_ANNOUNCEMENT_SAVED: "Announcement saved",
+  PLATFORM_ANNOUNCEMENT_DELETED: "Announcement deleted",
+  PLATFORM_SUPPORT_ACCESS_REQUESTED: "Support login requested",
+  PLATFORM_SUPPORT_ACCESS_STARTED: "Assisted login started",
+  PLATFORM_SUPPORT_ACCESS_ENDED: "Assisted login ended",
+  PLATFORM_USER_UNLOCKED: "Account unlocked",
+  PLATFORM_USER_MFA_RESET: "User 2FA reset",
+  PLATFORM_USER_PASSWORD_RESET: "Temporary password issued",
+  PLATFORM_MAINTENANCE_CLEANUP: "Maintenance cleanup",
 };
 
 function actionCopy(action: string, after?: string) {
@@ -226,9 +239,18 @@ export function PlatformScreen() {
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
   const account = data.users.find((row) => row.id === user.id);
-  const power: PlatformRole = account?.platformRole ?? "super_admin";
-  const canWrite = power === "super_admin" || power === "subscription_admin";
-  const canSupport = power === "super_admin" || power === "support";
+  const canWriteOrgs = hasPlatformPermission(account, "platform.orgs.manage");
+  const canSubscriptions = hasPlatformPermission(account, "platform.subscriptions") || canWriteOrgs;
+  const canSupport = hasPlatformPermission(account, "platform.support.chat");
+  const canBroadcast = hasPlatformPermission(account, "platform.announcements");
+  const canViewOrgs = hasPlatformPermission(account, "platform.orgs.view");
+  const canUsage = hasPlatformPermission(account, "platform.usage");
+  const canAudit = hasPlatformPermission(account, "platform.audit");
+  const canStaff = hasPlatformPermission(account, "platform.staff.manage");
+  const canSettings =
+    hasPlatformPermission(account, "platform.config") ||
+    hasPlatformPermission(account, "platform.staff.manage") ||
+    hasPlatformPermission(account, "platform.announcements");
   const orgs = data.platformOrgs;
   const horizon = addDays(TODAY, 60);
   const lapsed = orgs.filter((org) => org.renewsOn < TODAY);
@@ -272,9 +294,9 @@ export function PlatformScreen() {
           pending={pending}
           tickets={openTickets}
           note={data.platformConfig.maintenanceNote}
-          canWrite={canWrite}
+          canWrite={canWriteOrgs}
           canSupport={canSupport}
-          canBroadcast={power === "super_admin"}
+          canBroadcast={canBroadcast}
           audit={data.audit}
           sessions={data.sessions}
           users={data.users}
@@ -283,16 +305,44 @@ export function PlatformScreen() {
           onRun={run}
         />
       )}
-      {section === "organisations" && <Organisations orgs={orgs} primaryOrgId={primaryOrgId} canWrite={canWrite} onRun={run} />}
-      {section === "network" && <Structure orgs={orgs} canWrite={canWrite} onRun={run} />}
-      {section === "subscriptions" && <Subscriptions orgs={orgs} lapsed={lapsed} due={due} canWrite={canWrite} onRun={run} />}
-      {section === "support" && <SupportDesk mode="platform" />}
-      {section === "usage" && <Usage orgs={orgs} used={used} purchased={purchased} />}
-      {section === "reports" && <PlatformReportsView />}
-      {section === "staff" && <Staff data={data} />}
-      {section === "configuration" && <Configuration power={power} config={data.platformConfig} onRun={run} />}
-      {section === "audit" && <AuditScreen scope="platform" />}
+      {section === "organisations" && (
+        canViewOrgs ? <Organisations orgs={orgs} primaryOrgId={primaryOrgId} canWrite={canWriteOrgs} onRun={run} /> : <AccessRestricted section="Organisations" />
+      )}
+      {section === "network" && (
+        canViewOrgs ? <Structure orgs={orgs} canWrite={canWriteOrgs} onRun={run} /> : <AccessRestricted section="Structure" />
+      )}
+      {section === "subscriptions" && (
+        canSubscriptions ? <Subscriptions orgs={orgs} lapsed={lapsed} due={due} canWrite={canSubscriptions} onRun={run} /> : <AccessRestricted section="Subscriptions" />
+      )}
+      {section === "support" && (
+        canSupport ? <SupportDesk mode="platform" /> : <AccessRestricted section="Support Center" />
+      )}
+      {section === "usage" && (
+        canUsage ? <Usage orgs={orgs} used={used} purchased={purchased} /> : <AccessRestricted section="Usage" />
+      )}
+      {section === "reports" && (
+        canUsage ? <PlatformReportsView /> : <AccessRestricted section="Reports" />
+      )}
+      {section === "staff" && (
+        canStaff ? <Staff data={data} onRun={run} /> : <AccessRestricted section="Platform Staff" />
+      )}
+      {section === "configuration" && (
+        canSettings ? <PlatformSettingsHub onRun={run} /> : <AccessRestricted section="Platform Settings" />
+      )}
+      {section === "audit" && (
+        canAudit ? <AuditScreen scope="platform" /> : <AccessRestricted section="Audit Logs" />
+      )}
     </div>
+  );
+}
+
+function AccessRestricted({ section }: { section: string }) {
+  return (
+    <PageHead
+      icon={<ShieldCheck size={22} />}
+      title={`${section} · Access Restricted`}
+      subtitle="Your platform monitor role does not include permission for this section. Ask the Super Administrator to update your Access Control settings if you need access."
+    />
   );
 }
 
@@ -959,35 +1009,35 @@ function Operations({
 
         <Panel title="Quick Actions" icon={<Rocket size={15} />}>
           <div className="plat-qa-grid">
+            <Link href="/app/platform/configuration?tab=announcements" className="plat-qa-tile">
+              <Megaphone size={18} />
+              <span>Publish Announcement</span>
+            </Link>
+            <Link href="/app/platform/configuration?tab=team" className="plat-qa-tile">
+              <UserPlus size={18} />
+              <span>Team &amp; Access Control</span>
+            </Link>
+            <Link href="/app/platform/support" className="plat-qa-tile">
+              <Headphones size={18} />
+              <span>Support &amp; Assisted Login</span>
+            </Link>
             <Link href="/app/platform/organisations#register" className="plat-qa-tile">
               <Building2 size={18} />
               <span>Register Organisation</span>
-            </Link>
-            <Link href="/app/platform/configuration" className="plat-qa-tile">
-              <Settings size={18} />
-              <span>Update Configuration</span>
-            </Link>
-            <Link href="/app/platform/audit" className="plat-qa-tile">
-              <ListChecks size={18} />
-              <span>View Audit Logs</span>
             </Link>
             <Link href="/app/platform/subscriptions" className="plat-qa-tile">
               <CreditCard size={18} />
               <span>Manage Subscriptions</span>
             </Link>
-            <Link href="/app/platform/support" className="plat-qa-tile">
-              <Headphones size={18} />
-              <span>Respond to Support</span>
-            </Link>
-            <Link href="/app/platform/reports" className="plat-qa-tile">
-              <FileBarChart2 size={18} />
-              <span>Generate Report</span>
+            <Link href="/app/platform/configuration" className="plat-qa-tile">
+              <Settings size={18} />
+              <span>Platform Settings</span>
             </Link>
           </div>
           <div className="mt-3 flex items-center justify-between border-t border-[var(--line)] pt-2.5 text-xs text-[var(--muted)]">
             <span>{openNotice ? "Viewing notice" : `${orgs.length} orgs · ${tickets.length} open cases`}</span>
-            <Link href="/app/platform/network" className="inline-flex items-center gap-0.5 font-semibold text-[var(--primary)] hover:underline">
-              Structure <ArrowUpRight size={12} />
+            <Link href="/app/platform/audit" className="inline-flex items-center gap-0.5 font-semibold text-[var(--primary)] hover:underline">
+              Audit Logs <ArrowUpRight size={12} />
             </Link>
           </div>
         </Panel>
@@ -1620,50 +1670,36 @@ function Usage({ orgs, used, purchased }: { orgs: PlatformAccount[]; used: numbe
   );
 }
 
-function Staff({ data }: { data: Snapshot }) {
-  const staff = data.users.filter((row) => row.platformRole === "super_admin");
+function Staff({ data, onRun }: { data: Snapshot; onRun: Runner }) {
+  const staff = data.users.filter((row) => Boolean(row.platformRole));
   const ids = new Set(staff.map((row) => row.id));
-  const sessions = data.sessions.filter((row) => ids.has(row.userId)).slice(0, 8);
+  const sessions = data.sessions.filter((row) => ids.has(row.userId)).slice(0, 10);
   return (
     <>
       <PageHead
         icon={<Users size={22} />}
-        title="Platform Staff"
-        subtitle="Administrator and console sessions. Only the super administrator signs in here. Organisation employees are not listed."
+        title="Platform Staff & Monitors"
+        subtitle="Manage platform administrators, support officers, and system monitors with granular access control. Organisation employees are never listed here."
         actions={(
           <ExportMenu
             getData={() => ({
               filename: "platform-staff",
               sheetName: "Platform Staff",
-              headers: ["Name", "Username", "Platform Role", "MFA", "Sign-in URL"],
-              rows: staff.map((r) => [r.displayName, r.username, PLATFORM_LABEL[r.platformRole!], r.mfaEnabled ? "Required" : "Off", r.portalCode ? `/portal/${r.portalCode}` : "/admin"]),
+              headers: ["Name", "Email", "Platform Role", "Status", "MFA", "Sign-in URL"],
+              rows: staff.map((r) => [
+                r.displayName,
+                r.email,
+                PLATFORM_LABEL[r.platformRole!],
+                r.blocked ? "Suspended" : "Active",
+                r.mfaEnabled ? "Enabled" : "Off",
+                r.portalCode ? `/portal/${r.portalCode}` : "/admin",
+              ]),
             })}
           />
         )}
       />
-      <div className="suite-card overflow-auto">
-        <table className="data-table">
-          <thead><tr><th>Name</th><th>Username</th><th>Platform role</th><th>MFA</th></tr></thead>
-          <tbody>
-            {staff.map((row) => (
-              <tr key={row.id}>
-                <td><span className="inline-flex items-center gap-2.5"><Face name={row.displayName} size={30} /><span className="font-semibold">{row.displayName}</span></span></td>
-                <td className="font-mono text-xs">{row.username}</td>
-                <td><span className="pill ok">{PLATFORM_LABEL[row.platformRole!]}</span></td>
-                <td>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`pill ${row.mfaEnabled ? "ok" : "wait"}`}>{row.mfaEnabled ? "Enabled" : "Off"}</span>
-                    <Link href="/app/platform/configuration#authenticator" className="text-xs font-semibold text-[var(--primary)] hover:underline">
-                      Manage 2FA
-                    </Link>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <Panel title="Recent console sessions">
+      <PlatformTeamManager onRun={onRun} />
+      <Panel title="Recent Platform Console Sessions" icon={<ListChecks size={15} />}>
         {sessions.length === 0 && <p className="text-sm text-[var(--muted)]">No platform sessions are on record.</p>}
         {sessions.map((row) => {
           const who = staff.find((user) => user.id === row.userId)?.displayName ?? "Platform staff";
@@ -1678,32 +1714,6 @@ function Staff({ data }: { data: Snapshot }) {
           );
         })}
       </Panel>
-    </>
-  );
-}
-
-function Configuration({ power, config, onRun }: { power: PlatformRole; config: Snapshot["platformConfig"]; onRun: Runner }) {
-  const locked = power !== "super_admin";
-  return (
-    <>
-      <PageHead icon={<Settings size={22} />} title="Configuration" subtitle={locked ? "Global platform settings. The super administrator is the only role that changes these rules." : "Global platform settings and administrator security. Session length, retention, authenticator verification, and maintenance notices apply here."} />
-      {!locked && <AuthenticatorCard id="authenticator" />}
-      <form className="suite-card grid gap-3 md:grid-cols-2" onSubmit={async (event) => {
-        event.preventDefault();
-        const form = new FormData(event.currentTarget);
-        await onRun(platformConfigAction({
-          sessionMinutes: Number(form.get("sessionMinutes")),
-          retentionYears: Number(form.get("retentionYears")),
-          exportRole: String(form.get("exportRole")),
-          maintenanceNote: String(form.get("maintenanceNote")),
-        }));
-      }}>
-        <label className="field-label">Session length, minutes<input className="field" name="sessionMinutes" type="number" min={15} max={1440} defaultValue={config.sessionMinutes} disabled={locked} /></label>
-        <label className="field-label">Default retention, years<input className="field" name="retentionYears" type="number" min={1} max={25} defaultValue={config.retentionYears} disabled={locked} /></label>
-        <label className="field-label md:col-span-2">Export rule<textarea className="field" name="exportRole" defaultValue={config.exportRole} disabled={locked} /></label>
-        <label className="field-label md:col-span-2">Maintenance note<textarea className="field" name="maintenanceNote" defaultValue={config.maintenanceNote} disabled={locked} /></label>
-        {!locked && <button className="btn w-fit">Save configuration</button>}
-      </form>
     </>
   );
 }
