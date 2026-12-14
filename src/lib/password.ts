@@ -18,3 +18,6 @@ export function verifyPassword(password: string, stored: string) {
 
 export const DEMO_PASSWORD = "Admin123!";
 export const DEMO_PASSWORD_HASH = hashPassword(DEMO_PASSWORD);
+
+export const PLATFORM_ADMIN_EMAIL = "events@techhubafrica.org";
+export const PLATFORM_ADMIN_PASSWORD_HASH = hashPassword(PLATFORM_ADMIN_EMAIL);

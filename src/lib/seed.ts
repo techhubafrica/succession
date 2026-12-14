@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
-import { DEMO_PASSWORD_HASH } from "./password";
+import { DEMO_PASSWORD_HASH, PLATFORM_ADMIN_EMAIL, PLATFORM_ADMIN_PASSWORD_HASH } from "./password";
 import { withPortalCodes } from "./portal";
-import { attachSuite } from "./suite";
+import { attachSuite } from "./suite-seed";
 import type { AuditEntry, Person, Snapshot, User } from "./types";
 
 function hashChain(entries: Omit<AuditEntry, "hash" | "prevHash">[]): AuditEntry[] {
@@ -41,7 +41,7 @@ export function createSeed(): Snapshot {
   ];
 
   const users: User[] = [
-    { id: "user-platform", username: "platform", email: "platform@aegis.local", passwordHash: DEMO_PASSWORD_HASH, role: "super_admin", displayName: "Aegis Platform", failedAttempts: 0 },
+    { id: "user-platform", username: PLATFORM_ADMIN_EMAIL, email: PLATFORM_ADMIN_EMAIL, passwordHash: PLATFORM_ADMIN_PASSWORD_HASH, role: "super_admin", displayName: "Aegis Platform", failedAttempts: 0 },
     { id: "user-executive", username: "executive", email: "board@meridian.bank", passwordHash: DEMO_PASSWORD_HASH, role: "institution_admin", displayName: "Board Executive", failedAttempts: 0 },
     { id: "user-auditor", username: "auditor", email: "audit@meridian.bank", passwordHash: DEMO_PASSWORD_HASH, role: "auditor", displayName: "Internal Audit", failedAttempts: 0 },
     user(people[0], "admin"),

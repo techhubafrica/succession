@@ -6,7 +6,7 @@ import { syncOrgRelationships } from "./org-sync";
 import { hasAnyOrgInPg, readSnapshotFromPg, writeSnapshotToPg } from "./pg-store";
 import { withPortalCodes } from "./portal";
 import { createSeed } from "./seed";
-import { attachSuite } from "./suite";
+import { attachSuite } from "./suite-seed";
 import type { AuditEntry, Snapshot } from "./types";
 
 const bundledFile = path.join(process.cwd(), "data", "aegis.json");

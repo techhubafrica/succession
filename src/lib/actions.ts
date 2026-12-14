@@ -84,7 +84,9 @@ export async function loginAction(formData: FormData) {
     return { ok: false, error: "This account is locked for a few minutes after repeated attempts." };
   }
   const snapshot = await readStore();
-  const user = snapshot.users.find((u) => u.username.toLowerCase() === username);
+  const user = snapshot.users.find(
+    (u) => u.username.toLowerCase() === username || u.email.toLowerCase() === username,
+  );
   const door = String(formData.get("door") ?? "workspace");
   if (!user || !verifyPassword(password, user.passwordHash)) {
     const count = (gate?.count ?? 0) + 1;
@@ -98,7 +100,7 @@ export async function loginAction(formData: FormData) {
     }
     return {
       ok: false,
-      error: door === "platform" ? "Invalid administrator ID or password." : "Those credentials do not match a workspace account.",
+      error: door === "platform" ? "Invalid administrator email or password." : "Those credentials do not match a workspace account.",
     };
   }
   const linked = snapshot.people.find((row) => row.id === user.personId);

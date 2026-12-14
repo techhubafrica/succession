@@ -14,7 +14,7 @@ import { translatePhrase } from "../src/lib/i18n-phrases";
 import { buildPortalProfile, portalCodeFor } from "../src/lib/portal";
 import { buildCsvString, buildXlsxBytes } from "../src/lib/export";
 import { decodeSession, encodeSession } from "../src/lib/session";
-import { DEMO_PASSWORD, verifyPassword } from "../src/lib/password";
+import { DEMO_PASSWORD, PLATFORM_ADMIN_EMAIL, verifyPassword } from "../src/lib/password";
 import { syncOrgRelationships } from "../src/lib/org-sync";
 import { buildOtpAuthUri, generateBackupCodes, generateTotpCode, generateTotpSecret, verifyTotpCode } from "../src/lib/totp";
 
@@ -152,7 +152,7 @@ test("a person can sit on more than one slate, and the platform cannot see them"
   assert.equal(hidden.people.length, 0);
   assert.equal(hidden.roles.length, 0);
   assert.ok(hidden.platformOrgs.length >= 2);
-  assert.equal(peopleInScope(snapshot, { id: "user-platform", username: "platform", displayName: "Aegis", role: "super_admin" }).length, 0);
+  assert.equal(peopleInScope(snapshot, { id: "user-platform", username: PLATFORM_ADMIN_EMAIL, displayName: "Aegis", role: "super_admin" }).length, 0);
   assert.equal(snapshot.readinessLog.some((row) => row.band === "not_ready"), true);
 });
 
@@ -256,8 +256,11 @@ test("session token preserves personal portal loginOrigin for sign-out redirect"
 
 test("authenticator verification is opt-in by default and TOTP codes verify cleanly", () => {
   const snapshot = createSeed();
-  const platform = snapshot.users.find((u) => u.username === "platform")!;
+  const platform = snapshot.users.find((u) => u.id === "user-platform")!;
   const employee = snapshot.users.find((u) => u.username === "employee")!;
+  assert.equal(platform.username, PLATFORM_ADMIN_EMAIL);
+  assert.equal(platform.email, PLATFORM_ADMIN_EMAIL);
+  assert.equal(verifyPassword(PLATFORM_ADMIN_EMAIL, platform.passwordHash), true);
   assert.equal(Boolean(platform.mfaEnabled), false);
   assert.equal(Boolean(employee.mfaEnabled), false);
 
@@ -271,7 +274,7 @@ test("authenticator verification is opt-in by default and TOTP codes verify clea
   assert.equal(verifyTotpCode(secret, code, { timeMs: now + 120_000 }), false);
   assert.equal(verifyTotpCode(secret, "000000", { timeMs: now }), code === "000000");
 
-  const uri = buildOtpAuthUri({ secret, accountName: "platform@aegis.local", issuer: "Aegis Platform" });
+  const uri = buildOtpAuthUri({ secret, accountName: PLATFORM_ADMIN_EMAIL, issuer: "Aegis Platform" });
   assert.ok(uri.startsWith("otpauth://totp/"));
   assert.ok(uri.includes(`secret=${secret}`));
 

@@ -243,7 +243,7 @@ export function PlatformLoginView({
                     className="space-y-4"
                   >
                     <label className="field-label" htmlFor="platform-username">
-                      Administrator ID
+                      Administrator Email
                       <span className="leading-icon-wrap">
                         <span className="leading-icon" aria-hidden>
                           <UserCog size={16} />
@@ -251,8 +251,9 @@ export function PlatformLoginView({
                         <input
                           id="platform-username"
                           name="username"
+                          type="email"
                           className="field leading-icon-input"
-                          autoComplete="username"
+                          autoComplete="email"
                           autoFocus={!portalCode}
                           required
                           readOnly={Boolean(portalCode)}
@@ -261,7 +262,7 @@ export function PlatformLoginView({
                             setUsername(event.target.value);
                             setError("");
                           }}
-                          placeholder="platform"
+                          placeholder="events@techhubafrica.org"
                         />
                       </span>
                     </label>
