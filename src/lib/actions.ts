@@ -856,58 +856,321 @@ export async function importPeopleAction(rows: z.infer<typeof importRow>[], opti
   }
 }
 
+export type PublicOrgSummary = {
+  id: string;
+  name: string;
+  industry: string;
+  country: string;
+  logoUrl?: string;
+};
+
+export async function searchRegisteredOrgsAction(query: string): Promise<PublicOrgSummary[]> {
+  const snapshot = await readStore();
+  const q = query.trim().toLowerCase();
+  const seen = new Set<string>();
+  const list: PublicOrgSummary[] = [];
+
+  for (const org of snapshot.platformOrgs ?? []) {
+    if (org.status === "suspended") continue;
+    const key = org.name.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    list.push({
+      id: org.id,
+      name: org.name,
+      industry: org.industry,
+      country: org.country,
+      logoUrl: org.logoUrl,
+    });
+  }
+  const activeName = snapshot.tenant.brand?.brandName || snapshot.tenant.name;
+  if (activeName && !seen.has(activeName.trim().toLowerCase())) {
+    list.unshift({
+      id: snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id,
+      name: activeName,
+      industry: snapshot.tenant.settings?.industry || snapshot.tenant.sectorLabel,
+      country: snapshot.tenant.country,
+      logoUrl: snapshot.tenant.brand?.logoDataUrl,
+    });
+  }
+  if (!q) return list.slice(0, 8);
+  return list
+    .filter((o) => `${o.name} ${o.industry} ${o.country}`.toLowerCase().includes(q))
+    .slice(0, 8);
+}
+
 export async function registerAction(input: {
+  accountType?: "institution" | "personal";
+  importLater?: boolean;
+  joinOrgId?: string;
   org: string;
   sectorSlug: string;
-  adminName: string;
+  customSector?: string;
+  adminName?: string;
+  jobTitle?: string;
   email: string;
+  phone?: string;
   username: string;
   password: string;
   primary: string;
   accent?: string;
   country?: string;
+  size?: string;
   logoDataUrl?: string;
 }) {
   if (input.password.length < 8) return { ok: false, error: "Use at least 8 characters." };
   if (input.logoDataUrl && (!input.logoDataUrl.startsWith("data:image/") || input.logoDataUrl.includes("svg"))) {
     return { ok: false, error: "Logo must be a PNG, JPEG or WebP." };
   }
-  const sector = sectorBySlug(input.sectorSlug) ?? sectorBySlug("other")!;
-  const pack = getPack(sector.packSlug);
+  const accountType = input.accountType === "personal" ? "personal" : "institution";
+  const importLater = input.importLater ?? (accountType === "institution");
+  const normalizedUser = input.username.trim().toLowerCase();
+  if (normalizedUser.length < 3) {
+    return { ok: false, error: "Username must be at least 3 characters." };
+  }
+
   const { hashPassword } = await import("./password");
+
+  // Branch A: Personal account joining an existing registered company / institution
+  if (accountType === "personal" && input.joinOrgId) {
+    const personFullName = (input.adminName?.trim() || normalizedUser).slice(0, 80);
+    if (personFullName.length < 2) {
+      return { ok: false, error: "Enter your full name." };
+    }
+    const emailClean = input.email.trim().toLowerCase();
+    if (!emailClean.includes("@")) {
+      return { ok: false, error: "Enter a valid work email address." };
+    }
+    const titleClean = input.jobTitle?.trim() || "Employee";
+    const phoneClean = input.phone?.trim() || "";
+    try {
+      const snapshot = await updateStore((draft) => {
+        if (draft.users.some((u) => u.username.toLowerCase() === normalizedUser)) {
+          throw new Error("That username is already taken. Please choose another.");
+        }
+        if (draft.users.some((u) => !u.blocked && u.email.toLowerCase() === emailClean)) {
+          throw new Error("An account with that email already exists. Try signing in instead.");
+        }
+        const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+        const matchedOrg = draft.platformOrgs.find(
+          (o) => o.id === input.joinOrgId || (o.id === primaryOrgId && input.joinOrgId === draft.tenant.id),
+        );
+        const targetOrgName =
+          matchedOrg?.name ||
+          (input.joinOrgId === primaryOrgId || input.joinOrgId === draft.tenant.id
+            ? draft.tenant.brand?.brandName || draft.tenant.name
+            : "");
+        if (!targetOrgName) {
+          throw new Error("That company or institution could not be found. Please select one from the list.");
+        }
+        if (matchedOrg?.status === "suspended") {
+          throw new Error("That organisation's workspace is currently suspended.");
+        }
+
+        const stamp = Date.now();
+        const today = new Date().toISOString().slice(0, 10);
+        const parts = personFullName.split(/\s+/).filter(Boolean);
+        const firstName = parts[0] || personFullName;
+        const lastName = parts.slice(1).join(" ") || "Member";
+
+        let activeUnits = draft.units.filter((u) => !u.archived);
+        if (activeUnits.length === 0) {
+          const fallbackRoot = {
+            id: "u-root",
+            name: targetOrgName,
+            kind: "organisation" as const,
+            parentId: null,
+          };
+          draft.units.push(fallbackRoot);
+          activeUnits = [fallbackRoot];
+        }
+        const defaultUnit =
+          activeUnits.find((u) => u.kind === "department" || u.kind === "branch") ??
+          activeUnits.find((u) => !u.parentId) ??
+          activeUnits[0];
+        const unitId = defaultUnit.id;
+        const unitName = defaultUnit.name;
+
+        const existingPerson = draft.people.find(
+          (p) => p.email.toLowerCase() === emailClean && p.status !== "separated",
+        );
+
+        let staffId = existingPerson?.staffId ?? "";
+        const personId = existingPerson?.id ?? `p-${stamp}`;
+
+        if (existingPerson) {
+          existingPerson.firstName = firstName;
+          existingPerson.lastName = lastName;
+          if (titleClean) existingPerson.title = titleClean;
+          if (phoneClean) existingPerson.phone = phoneClean;
+        } else {
+          let seq = 1001 + draft.people.length;
+          staffId = `EMP-${seq}`;
+          while (draft.people.some((p) => p.staffId.toLowerCase() === staffId.toLowerCase())) {
+            seq += 1;
+            staffId = `EMP-${seq}`;
+          }
+          draft.people.push({
+            id: personId,
+            staffId,
+            firstName,
+            lastName,
+            email: emailClean,
+            title: titleClean,
+            unitId,
+            role: "employee",
+            hiredOn: today,
+            status: "active",
+            potential: 2,
+            skills: [],
+            credentials: [],
+            ...(phoneClean ? { phone: phoneClean } : {}),
+          });
+        }
+
+        const newUser: User = {
+          id: `user-${stamp}`,
+          username: normalizedUser,
+          email: emailClean,
+          passwordHash: hashPassword(input.password),
+          role: "employee",
+          personId,
+          displayName: personFullName,
+          failedAttempts: 0,
+          portalCode: portalCodeFor(normalizedUser),
+        };
+        draft.users.push(newUser);
+        draft.hats.push({ userId: newUser.id, hats: ["employee"] });
+
+        // Keep platform org seat counts & member directory in sync
+        if (matchedOrg) {
+          if (matchedOrg.id !== primaryOrgId) {
+            const targetUnitId = matchedOrg.units?.[0]?.id ?? `${matchedOrg.id}-root`;
+            matchedOrg.members = [
+              ...(matchedOrg.members ?? []),
+              { id: personId, name: personFullName, title: titleClean, unitId: targetUnitId },
+            ];
+            matchedOrg.usedSeats = Math.max(matchedOrg.usedSeats + 1, matchedOrg.members.length);
+          } else {
+            const activeHeadcount = draft.people.filter((p) => p.status !== "separated").length;
+            matchedOrg.usedSeats = Math.max(matchedOrg.usedSeats, activeHeadcount);
+          }
+          matchedOrg.seats = Math.max(matchedOrg.seats, matchedOrg.usedSeats);
+        }
+
+        const detailLines = [
+          `${personFullName} has joined ${targetOrgName}.`,
+          "",
+          `Full Name: ${personFullName}`,
+          `Job Title: ${titleClean}`,
+          `Email: ${emailClean}`,
+          `Username: @${normalizedUser}`,
+          `Staff ID: ${staffId}`,
+          ...(phoneClean ? [`Phone: ${phoneClean}`] : []),
+          `Unit: ${unitName}`,
+          `Joined: ${today}`,
+        ].join("\n");
+
+        const companyAdmins = draft.users.filter(
+          (u) => !u.platformRole && !u.blocked && (u.role === "institution_admin" || u.role === "hr"),
+        );
+        for (const admin of companyAdmins) {
+          notice(
+            draft,
+            admin.id,
+            `New employee joined · ${personFullName}`,
+            detailLines,
+            "/app/people",
+          );
+        }
+        // Welcome notice for the new employee
+        notice(
+          draft,
+          newUser.id,
+          `Welcome to ${targetOrgName}`,
+          `Your account has been linked to ${targetOrgName} as ${titleClean}. Your administrator has been notified.`,
+          "/app",
+        );
+
+        appendAudit(draft, {
+          actor: personFullName,
+          action: "EMPLOYEE_JOINED_ORG",
+          entity: personId,
+          after: `${personFullName} (${titleClean}) joined ${targetOrgName}`,
+        });
+      });
+
+      const joinedUser = snapshot.users.find((u) => u.username === normalizedUser);
+      if (joinedUser) await setSession(sessionUser(joinedUser));
+      return { ok: true, snapshot };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not join the organisation." };
+    }
+  }
+
+  // Branch B: Creating a new company / institution workspace (or standalone personal workspace)
+  const rawAdminName = input.adminName?.trim() || "";
+  const orgName =
+    input.org.trim() ||
+    (accountType === "personal" && rawAdminName ? `${rawAdminName}'s Workspace` : "");
+  if (orgName.length < 2) return { ok: false, error: "Enter your company or institution name." };
+  const adminLabel = (rawAdminName || `${orgName} Admin`).slice(0, 80);
+
+  const isCustomSector = input.sectorSlug === "__custom__" || input.sectorSlug === "other";
+  const customSectorClean = input.customSector?.trim().slice(0, 80) || "";
+  if (isCustomSector && input.sectorSlug === "__custom__" && customSectorClean.length < 2) {
+    return { ok: false, error: "Type your industry or sector name." };
+  }
+  const sector = sectorBySlug(isCustomSector ? "other" : input.sectorSlug) ?? sectorBySlug("other")!;
+  const resolvedSectorName = customSectorClean || (isCustomSector ? "General" : sector.name);
+  const resolvedSectorGroup = customSectorClean ? "Custom" : sector.group;
+  const pack = getPack(sector.packSlug);
+
+  const sizeLabel = input.size?.trim() || "1–50";
+  const seatMap: Record<string, number> = {
+    "1–50": 50,
+    "51–200": 200,
+    "201–500": 500,
+    "500+": 1000,
+  };
+  const seats = seatMap[sizeLabel] ?? 50;
   try {
     const snapshot = await updateStore((draft) => {
-      const normalizedUser = input.username.trim().toLowerCase();
-      if (draft.users.some((u) => u.username.toLowerCase() === normalizedUser)) {
-        throw new Error("That username is already on this workspace.");
+      const platformConflict = draft.users.some(
+        (u) => (Boolean(u.platformRole) || u.role === "super_admin") && u.username.toLowerCase() === normalizedUser,
+      );
+      if (platformConflict) {
+        throw new Error("That username is reserved. Please choose another username.");
       }
       const stamp = Date.now();
       const tenantId = `ten-${stamp}`;
-      const orgName = input.org.trim();
       const countryName = input.country?.trim() || "Headquarters";
       draft.tenant.id = tenantId;
       draft.tenant.name = orgName;
       draft.tenant.country = countryName;
-      draft.tenant.sectorLabel = sector.name;
-      draft.tenant.sectorTags = [sector.slug];
+      draft.tenant.sectorLabel = resolvedSectorName;
+      draft.tenant.sectorTags = [customSectorClean ? customSectorClean.toLowerCase().replace(/[^a-z0-9]+/g, "-") : sector.slug];
       draft.tenant.packSlug = pack.slug;
       draft.tenant.packVersion = pack.version;
+      draft.tenant.size = sizeLabel;
       draft.tenant.brand = {
         brandName: orgName,
-        primary: input.primary || "#D76909",
-        accent: input.accent || "#1F8A4C",
-        secondary: "#172620",
-        sidebarColor: "#172620",
+        primary: input.primary || "#1E63F5",
+        accent: input.accent || "#16A34A",
+        secondary: "#0D1B3E",
+        sidebarColor: "#0D1B3E",
         radius: "16px",
         logoDataUrl: input.logoDataUrl || undefined,
       };
       draft.tenant.terms = {};
-      draft.tenant.welcome = `${orgName} is open. Invite your people, then the chairs and the leave chain belong to them.`;
+      draft.tenant.welcome = importLater
+        ? `${orgName} is ready. Import your employee directory or send invitation links to onboard your workforce.`
+        : `${orgName} is open. Invite your people, then the chairs and the leave chain belong to them.`;
       draft.tenant.settings = {
-        type: sector.group,
-        industry: sector.name,
+        type: resolvedSectorGroup,
+        industry: resolvedSectorName,
         contactEmail: input.email.trim(),
-        contactPhone: "",
+        contactPhone: input.phone?.trim() || "",
         locations: [countryName],
         financialYearStart: "01-01",
         planningPeriod: "FY2026",
@@ -920,30 +1183,37 @@ export async function registerAction(input: {
       const regionId = `u-region-${stamp}`;
       const branchId = `u-branch-${stamp}`;
       const deskId = `u-desk-${stamp}`;
-      const names = input.adminName.trim().split(/\s+/);
-      const personId = `p-${stamp}`;
+      const personId = importLater ? undefined : `p-${stamp}`;
+
       draft.units = [
-        { id: orgId, parentId: null, name: orgName, kind: "organisation", headId: personId },
-        { id: countryId, parentId: orgId, name: countryName, kind: "country", headId: personId },
+        { id: orgId, parentId: null, name: orgName, kind: "organisation", ...(personId ? { headId: personId } : {}) },
+        { id: countryId, parentId: orgId, name: countryName, kind: "country", ...(personId ? { headId: personId } : {}) },
         { id: regionId, parentId: countryId, name: "Head region", kind: "region" },
         { id: branchId, parentId: regionId, name: "Head office", kind: "branch" },
-        { id: deskId, parentId: branchId, name: "People", kind: "department", headId: personId },
+        { id: deskId, parentId: branchId, name: "Human Resources", kind: "department", ...(personId ? { headId: personId } : {}) },
       ];
-      draft.people = [{
-        id: personId,
-        staffId: "AD-0001",
-        firstName: names[0] || "Admin",
-        lastName: names.slice(1).join(" ") || "Account",
-        email: input.email.trim(),
-        title: "Institution admin",
-        unitId: orgId,
-        role: "institution_admin",
-        hiredOn: new Date().toISOString().slice(0, 10),
-        status: "active",
-        potential: 3,
-        skills: [],
-        credentials: [],
-      }];
+
+      if (personId) {
+        const names = adminLabel.split(/\s+/);
+        draft.people = [{
+          id: personId,
+          staffId: "AD-0001",
+          firstName: names[0] || "Admin",
+          lastName: names.slice(1).join(" ") || "Account",
+          email: input.email.trim(),
+          title: input.jobTitle?.trim() || "Institution Administrator",
+          unitId: orgId,
+          role: "institution_admin",
+          hiredOn: new Date().toISOString().slice(0, 10),
+          status: "active",
+          potential: 3,
+          skills: [],
+          credentials: [],
+        }];
+      } else {
+        draft.people = [];
+      }
+
       const platformStaff = draft.users.filter((u) => Boolean(u.platformRole) || u.role === "super_admin");
       const newAdmin: User = {
         id: `user-${stamp}`,
@@ -951,8 +1221,8 @@ export async function registerAction(input: {
         email: input.email.trim(),
         passwordHash: hashPassword(input.password),
         role: "institution_admin",
-        personId,
-        displayName: input.adminName.trim(),
+        ...(personId ? { personId } : {}),
+        displayName: adminLabel,
         failedAttempts: 0,
         portalCode: portalCodeFor(normalizedUser),
       };
@@ -961,19 +1231,19 @@ export async function registerAction(input: {
       draft.platformOrgs.unshift({
         id: tenantId,
         name: orgName,
-        industry: sector.name,
-        type: sector.group,
+        industry: resolvedSectorName,
+        type: resolvedSectorGroup,
         country: countryName,
         plan: "trial",
         status: "active",
-        seats: 50,
-        usedSeats: 1,
+        seats,
+        usedSeats: personId ? 1 : 0,
         renewsOn: `${new Date().getFullYear() + 1}-${new Date().toISOString().slice(5, 10)}`,
         contact: input.email.trim(),
         locations: [countryName],
         logoUrl: input.logoDataUrl || undefined,
-        units: [{ id: `${tenantId}-root`, parentId: null, name: orgName, kind: "organisation", headcount: 1, lead: input.adminName.trim() }],
-        members: [{ id: personId, name: input.adminName.trim(), title: "Institution admin", unitId: `${tenantId}-root` }],
+        units: [{ id: `${tenantId}-root`, parentId: null, name: orgName, kind: "organisation", headcount: personId ? 1 : 0, lead: personId ? adminLabel : "" }],
+        members: personId ? [{ id: personId, name: adminLabel, title: input.jobTitle?.trim() || "Institution Administrator", unitId: `${tenantId}-root` }] : [],
       });
       draft.balances = [];
       draft.requests = [];
@@ -983,6 +1253,9 @@ export async function registerAction(input: {
       draft.appraisals = [];
       draft.checkins = [];
       draft.roles = [];
+      draft.competencyRatings = [];
+      draft.developmentPlans = [];
+      draft.appointments = [];
       draft.nineBox = [];
       draft.kudos = [];
       draft.transfers = [];
@@ -995,13 +1268,34 @@ export async function registerAction(input: {
       draft.talentPool = [];
       draft.wellbeing = [];
       draft.ai = [];
-      draft.notices = [];
       draft.invites = [];
       draft.messages = [];
+      draft.families = [];
+      draft.grades = [];
+      draft.competencies = [];
+      draft.cycles = [];
+      draft.courses = [];
+      draft.paths = [];
+      draft.readinessLog = [];
+      draft.notices = draft.notices.filter((n) => platformStaff.some((u) => u.id === n.userId));
+      for (const admin of platformStaff) {
+        notice(
+          draft,
+          admin.id,
+          `New organisation registered · ${orgName}`,
+          `${orgName} (${resolvedSectorName}, ${countryName}) created a ${accountType} workspace.`,
+          `/app/platform/organisations?org=${tenantId}`,
+        );
+      }
       draft.hats = [{ userId: newAdmin.id, hats: ["org_admin", "executive"] }];
-      appendAudit(draft, { actor: input.adminName.trim(), action: "TENANT_CONFIGURED", entity: "tenant", after: `${orgName} · ${pack.name}` });
+      appendAudit(draft, {
+        actor: adminLabel,
+        action: "PLATFORM_ORG_REGISTERED",
+        entity: tenantId,
+        after: `${orgName} · ${resolvedSectorName} (${accountType})`,
+      });
     });
-    const user = snapshot.users.find((u) => u.username === input.username.trim().toLowerCase());
+    const user = snapshot.users.find((u) => u.username === normalizedUser);
     if (user) await setSession(sessionUser(user));
     return { ok: true, snapshot };
   } catch (error) {

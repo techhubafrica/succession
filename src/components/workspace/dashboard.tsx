@@ -31,6 +31,7 @@ import { closingBalance } from "@/lib/leave-engine";
 import { formatScore, gradeFromScore, weightedScore, rag } from "@/lib/performance-engine";
 import { Bars, Donut, Face, HqArt, KpiCardGrid, PageHead, Panel, ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { useProfile } from "@/components/workspace/person-sheet";
 import { can } from "@/lib/permissions";
 import { fullName, monitoredPeople, peopleInScope, TODAY } from "@/lib/scope";
 import { successionHealth } from "@/lib/succession-engine";
@@ -194,13 +195,13 @@ export function Dashboard() {
       place: true as const,
     })),
     ...[...people]
-      .sort((a, b) => b.hiredOn.localeCompare(a.hiredOn))
-      .slice(0, 2)
+      .sort((a, b) => b.hiredOn.localeCompare(a.hiredOn) || b.id.localeCompare(a.id))
+      .slice(0, 4)
       .map((person) => ({
         id: `hire-${person.id}`,
         who: fullName(person),
-        title: "Employee on record",
-        detail: person.title,
+        title: `${fullName(person)} joined`,
+        detail: `${person.title} · ${person.email}`,
         at: person.hiredOn,
         href: "/app/people",
       })),
@@ -635,8 +636,11 @@ export function Dashboard() {
 
 function MonitorStrip() {
   const { data, user, copy } = useWorkspace();
+  const openProfile = useProfile();
   if (user.role === "employee" || user.role === "auditor") return null;
-  const area = monitoredPeople(data, user);
+  const area = [...monitoredPeople(data, user)].sort(
+    (a, b) => b.hiredOn.localeCompare(a.hiredOn) || b.id.localeCompare(a.id),
+  );
   if (area.length === 0) return null;
   const people = area.slice(0, 8);
   const invites = data.invites ?? [];
@@ -645,19 +649,41 @@ function MonitorStrip() {
   return (
     <Panel
       title={copy("ui.monitorBoard")}
-      extra={can(user.role, "invites.manage") ? <span className="text-xs text-[var(--muted)]">{copy("ui.registration")}: {registered} {copy("ui.registered")} · {waiting} {copy("ui.waiting")}</span> : undefined}
+      icon={<Users size={15} />}
+      extra={
+        <div className="flex items-center gap-3">
+          {can(user.role, "invites.manage") && (
+            <span className="text-xs text-[var(--muted)]">
+              {copy("ui.registration")}: {registered} {copy("ui.registered")} · {waiting} {copy("ui.waiting")}
+            </span>
+          )}
+          <Link href="/app/people" className="text-xs font-semibold text-[var(--primary)]">
+            View all →
+          </Link>
+        </div>
+      }
     >
-      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
         {people.map((person) => {
           const account = data.users.find((row) => row.personId === person.id || row.email.toLowerCase() === person.email.toLowerCase());
           const invite = invites.find((row) => row.email.toLowerCase() === person.email.toLowerCase());
-          const label = account && !account.blocked ? copy("ui.registered") : invite ? copy("ui.waiting") : copy("ui.notInvited");
+          const isRegistered = Boolean(account && !account.blocked);
+          const label = isRegistered ? copy("ui.registered") : invite ? copy("ui.waiting") : copy("ui.notInvited");
           return (
-            <article key={person.id} className="seat p-3 text-sm">
-              <p className="font-semibold">{fullName(person)}</p>
-              <p className="text-[var(--muted)]">{person.title}</p>
-              <p className="mt-1 text-xs text-[var(--primary)]">{label}</p>
-            </article>
+            <button
+              key={person.id}
+              type="button"
+              onClick={() => openProfile(person.id)}
+              className="seat flex items-start gap-3 p-3 text-left text-sm transition-all hover:border-[var(--primary)] hover:shadow-sm"
+            >
+              <Face name={fullName(person)} size={36} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold text-[var(--ink)]">{fullName(person)}</p>
+                <p className="truncate text-xs text-[var(--muted)]">{person.title}</p>
+                <p className="truncate text-[0.72rem] text-[var(--muted)]">{person.email}</p>
+                <span className={`pill mt-1.5 ${isRegistered ? "ok" : invite ? "wait" : "muted"}`}>{label}</span>
+              </div>
+            </button>
           );
         })}
       </div>

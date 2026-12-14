@@ -3,7 +3,20 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ArrowLeft, ArrowRight, CheckCircle2, KeyRound, Moon, ShieldCheck, Sun } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  ArrowLeft,
+  ArrowRight,
+  CalendarCheck,
+  CheckCircle2,
+  GitBranch,
+  KeyRound,
+  Lock,
+  Moon,
+  ShieldCheck,
+  Sun,
+  UserRound,
+} from "lucide-react";
 import { ThemeScope } from "@/components/theme";
 import { ShieldMark, useColorMode, useLocale } from "@/components/marketing/chrome";
 import { LanguageSwitch } from "@/components/language-switch";
@@ -11,6 +24,30 @@ import { PasswordField } from "@/components/auth/password-field";
 import { loginAction } from "@/lib/actions";
 import { translate } from "@/lib/i18n";
 import type { PortalProfile } from "@/lib/portal";
+
+const DEFAULT_AUTH_BRAND = {
+  primary: "#D76909",
+  accent: "#1F8A4C",
+  secondary: "#172620",
+};
+
+const WORKSPACE_PILLARS = [
+  {
+    icon: GitBranch,
+    title: "Succession & Readiness",
+    body: "Track critical positions, bench strength, and readiness plans across every department.",
+  },
+  {
+    icon: CalendarCheck,
+    title: "Performance & Leave Workflows",
+    body: "Run KPIs, structured appraisals, and policy-backed leave approvals in one workspace.",
+  },
+  {
+    icon: ShieldCheck,
+    title: "Role-Scoped Access & 2FA",
+    body: "Permissions match your exact role with opt-in authenticator verification and audit logs.",
+  },
+];
 
 function orgInitials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -41,11 +78,11 @@ export function LoginView({
 
   const brand = portal
     ? {
-        primary: portal.orgPrimary || "#1E63F5",
-        accent: portal.orgAccent || "#16A34A",
-        secondary: portal.orgSecondary || "#0D1B3E",
+        primary: portal.orgPrimary || DEFAULT_AUTH_BRAND.primary,
+        accent: portal.orgAccent || DEFAULT_AUTH_BRAND.accent,
+        secondary: portal.orgSecondary || DEFAULT_AUTH_BRAND.secondary,
       }
-    : { primary: "#1E63F5", accent: "#16A34A", secondary: "#0D1B3E" };
+    : DEFAULT_AUTH_BRAND;
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -78,214 +115,341 @@ export function LoginView({
 
   return (
     <ThemeScope slug="generic" mode={mode} brand={brand} className="auth-stage">
-      <div className="auth-card hero-in">
-        <aside className="auth-aside">
-          {portal ? (
-            <>
-              <div className="mb-auto flex items-center gap-3">
+      <motion.div
+        initial={{ opacity: 0, y: 18, scale: 0.985 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+        className="auth-card platform-auth-card"
+      >
+        <aside className="platform-auth-aside">
+          <div className="platform-auth-grid" aria-hidden />
+
+          <div className="relative z-10 flex items-center justify-between gap-3">
+            {portal ? (
+              <div className="inline-flex items-center gap-3 text-white">
                 {portal.orgLogoUrl ? (
                   /* eslint-disable-next-line @next/next/no-img-element */
                   <img
                     src={portal.orgLogoUrl}
                     alt={portal.orgName}
-                    className="h-14 w-14 rounded-2xl border border-white/25 bg-white/10 object-cover shadow-lg"
+                    className="h-11 w-11 shrink-0 rounded-2xl border border-white/20 bg-white/10 object-cover shadow-lg"
                   />
                 ) : (
-                  <span className="grid h-14 w-14 place-items-center rounded-2xl border border-white/25 bg-white/15 text-lg font-bold tracking-wide text-white shadow-lg">
+                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white/15 text-sm font-bold text-white ring-1 ring-white/20 shadow-lg">
                     {orgInitials(portal.orgName)}
                   </span>
                 )}
-                <div>
-                  <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/10 px-2.5 py-0.5 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-white/90">
-                    <ShieldCheck size={12} /> Verified Personal Portal
+                <div className="leading-none">
+                  <span className="display block text-2xl text-white">{portal.orgName}</span>
+                  <span className="mt-1 block text-[0.62rem] font-bold uppercase tracking-[0.2em] text-[#C4F2DE]">
+                    Verified Portal
                   </span>
-                  <p className="mt-1 text-lg font-semibold text-white">{portal.orgName}</p>
                 </div>
               </div>
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/80">
-                {portal.orgName}&apos;s {portal.roleLabel}
-                {portal.title && portal.title.toLowerCase() !== portal.roleLabel.toLowerCase() ? ` · ${portal.title}` : ""}
-              </p>
-              <p className="display mt-3 text-4xl leading-tight sm:text-5xl">
-                Welcome, {portal.displayName}.
-              </p>
-              <p className="mt-4 max-w-sm text-sm leading-relaxed text-white/85">
-                This private sign-in link belongs exclusively to {portal.displayName} at {portal.orgName}. Sign in to open your {portal.roleLabel.toLowerCase()} dashboard directly.
-              </p>
-            </>
-          ) : (
-            <>
-              <ShieldMark className="mb-auto h-12 w-12" />
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/80">{copy.t("auth.asideKicker")}</p>
-              <p className="display mt-3 text-5xl">{copy.t("auth.asideTitle")}</p>
-              <p className="mt-4 max-w-sm text-sm leading-relaxed text-white/85">{copy.t("auth.asideBody")}</p>
-            </>
-          )}
-        </aside>
-        <form onSubmit={onSubmit} className="auth-form flex flex-col justify-center">
-          <div className="auth-tools mb-6 flex items-center justify-between gap-2">
-            {portal ? (
-              <div className="flex items-center gap-2.5 min-w-0">
-                {portal.orgLogoUrl ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img src={portal.orgLogoUrl} alt={portal.orgName} className="h-9 w-9 shrink-0 rounded-xl object-cover ring-1 ring-black/10" />
-                ) : (
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-xs font-bold text-white" style={{ background: brand.primary }}>
-                    {orgInitials(portal.orgName)}
-                  </span>
-                )}
-                <span className="display truncate text-xl">{portal.orgName}</span>
-              </div>
             ) : (
-              <Link href="/" className="flex items-center gap-2">
-                <ShieldMark className="h-8 w-8" />
-                <span className="display text-2xl">Aegis</span>
+              <Link href="/" className="inline-flex items-center gap-3 text-white">
+                <div className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-2xl bg-white/10 ring-1 ring-white/20 shadow-lg">
+                  <ShieldMark className="h-11 w-11 rounded-2xl" />
+                </div>
+                <div className="leading-none">
+                  <span className="display block text-2xl text-white">Aegis</span>
+                  <span className="mt-1 block text-[0.62rem] font-bold uppercase tracking-[0.2em] text-[#C4F2DE]">
+                    Workspace Portal
+                  </span>
+                </div>
               </Link>
             )}
-            <div className="flex items-center gap-1.5">
-              <LanguageSwitch locale={copy.locale} label={copy.t("lang.label")} onChange={copy.setLocale} />
-              <button type="button" className="icon-btn grid" aria-label="Colour mode" onClick={toggle}>{mode === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
-            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-white/90">
+              <Lock size={11} /> {portal ? "Personal" : "Secure"}
+            </span>
           </div>
 
-          {portal ? (
-            <>
-              <div className="mb-5 flex items-center gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_8%,var(--surface))] p-3.5">
+          <div className="relative z-10 my-auto py-8">
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#F4A657]">
+              {portal
+                ? `${portal.orgName} · ${portal.roleLabel}`
+                : "Organisation Workspace"}
+            </p>
+            <h2 className="display mt-3 text-4xl leading-[1.02] text-white sm:text-[2.65rem]">
+              {portal
+                ? `Welcome back, ${portal.displayName}.`
+                : "Lead every team with clarity."}
+            </h2>
+            <p className="mt-3.5 max-w-sm text-sm leading-relaxed text-white/80">
+              {portal
+                ? `This private sign-in link belongs exclusively to ${portal.displayName} at ${portal.orgName}. Authenticate to open your ${portal.roleLabel.toLowerCase()} workspace.`
+                : "Sign in to your institution workspace to manage employees, succession pipelines, performance reviews, and leave workflows."}
+            </p>
+
+            <ul className="mt-7 space-y-3.5">
+              {WORKSPACE_PILLARS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <li
+                    key={item.title}
+                    className="flex items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.06] p-3 backdrop-blur-sm"
+                  >
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#D76909]/25 text-[#F7B977] ring-1 ring-[#D76909]/35">
+                      <Icon size={15} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white">{item.title}</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-white/70">{item.body}</p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-white/12 pt-4 text-xs text-white/65">
+            <Link href="/" className="transition hover:text-white">
+              ← Return to Aegis
+            </Link>
+            <Link href="/register" className="font-semibold text-[#C4F2DE] transition hover:text-white">
+              Create institution account →
+            </Link>
+          </div>
+        </aside>
+
+        <div className="auth-form flex flex-col justify-between">
+          <div>
+            <div className="mb-7 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Link href="/" className="flex items-center gap-2 lg:hidden">
+                  <ShieldMark className="h-8 w-8" />
+                  <span className="display text-xl">Aegis</span>
+                </Link>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_10%,var(--surface))] px-3 py-1 text-[0.7rem] font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
+                  {needsOtp ? (
+                    <>
+                      <KeyRound size={12} /> Step 2 · Verification
+                    </>
+                  ) : portal ? (
+                    <>
+                      <ShieldCheck size={12} /> Verified Personal Portal
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck size={12} /> Workspace Sign-in
+                    </>
+                  )}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <LanguageSwitch locale={copy.locale} label={copy.t("lang.label")} onChange={copy.setLocale} />
+                <button
+                  type="button"
+                  className="icon-btn grid"
+                  aria-label="Toggle colour mode"
+                  onClick={toggle}
+                >
+                  {mode === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+                </button>
+              </div>
+            </div>
+
+            {portal && (
+              <div className="mb-5 flex items-center gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_8%,var(--surface))] px-4 py-3">
                 {portal.avatarDataUrl ? (
                   /* eslint-disable-next-line @next/next/no-img-element */
-                  <img src={portal.avatarDataUrl} alt={portal.displayName} className="h-12 w-12 shrink-0 rounded-full object-cover ring-2 ring-[var(--primary)]" />
+                  <img
+                    src={portal.avatarDataUrl}
+                    alt={portal.displayName}
+                    className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-[var(--primary)]"
+                  />
                 ) : (
-                  <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full text-sm font-bold text-white" style={{ background: brand.primary }}>
+                  <span
+                    className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-xs font-bold text-white"
+                    style={{ background: "linear-gradient(135deg, var(--primary), var(--accent))" }}
+                  >
                     {orgInitials(portal.displayName)}
                   </span>
                 )}
                 <div className="min-w-0">
-                  <p className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--primary)]">
+                  <p className="text-[0.68rem] font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
                     {portal.orgName}&apos;s {portal.roleLabel}
                   </p>
-                  <p className="truncate text-lg font-semibold leading-tight">{portal.displayName}</p>
+                  <p className="truncate text-sm font-semibold">{portal.displayName}</p>
                   {portal.title && <p className="truncate text-xs text-[var(--muted)]">{portal.title}</p>}
                 </div>
               </div>
-              <h1 className="display text-3xl sm:text-4xl">Welcome back, {portal.displayName.split(" ")[0]}</h1>
-              <p className="mt-1.5 text-sm text-[var(--muted)]">
-                Enter your password to access your {portal.orgName} {portal.roleLabel.toLowerCase()} dashboard.
-              </p>
-            </>
-          ) : (
-            <>
-              <h1 className="display text-4xl">{copy.t("auth.loginTitle")}</h1>
-              <p className="mt-2 text-sm text-[var(--muted)]">
-                {initialUsername
-                  ? `Sign in to continue as ${initialUsername}.`
-                  : "Enter your workspace username or email and password to sign in."}
-              </p>
-            </>
-          )}
+            )}
 
-          {!needsOtp ? (
-            <>
-              <label className="field-label mt-6" htmlFor="username">{copy.t("auth.username")}
-                <input
-                  id="username"
-                  name="username"
-                  className="field"
-                  autoComplete="username"
-                  required
-                  readOnly={Boolean(portal)}
-                  value={username}
-                  onChange={(event) => {
-                    setUsername(event.target.value);
-                    setError("");
-                  }}
-                />
-              </label>
-              <div className="mt-4">
-                <PasswordField
-                  id="password"
-                  name="password"
-                  label={copy.t("auth.password")}
-                  autoComplete="current-password"
-                  required
-                  value={password}
-                  onChange={(value) => {
-                    setPassword(value);
-                    setError("");
-                  }}
-                />
-              </div>
-            </>
-          ) : (
-            <div className="mt-6 space-y-4">
-              <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--accent)]/30 bg-[color-mix(in_oklab,var(--accent)_10%,var(--surface))] px-3.5 py-2.5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <CheckCircle2 size={17} className="shrink-0 text-[var(--accent)]" />
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-[var(--accent)]">Password verified</p>
-                    <p className="truncate text-xs text-[var(--muted)]">
-                      Authenticator check for <strong className="text-[var(--ink)]">{username}</strong>
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[var(--primary)] hover:underline"
-                  onClick={() => {
-                    setNeedsOtp(false);
-                    setOtp("");
-                    setError("");
-                  }}
-                >
-                  <ArrowLeft size={13} /> Back
-                </button>
-              </div>
-              <label className="field-label" htmlFor="otp">
-                <span className="inline-flex items-center gap-1.5">
-                  <KeyRound size={14} className="text-[var(--primary)]" />
-                  Authenticator code
-                </span>
-                <input
-                  id="otp"
-                  name="otp"
-                  className="field font-mono text-base tracking-[0.26em]"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  autoFocus
-                  maxLength={8}
-                  required
-                  value={otp}
-                  onChange={(event) => {
-                    setOtp(event.target.value);
-                    setError("");
-                  }}
-                  placeholder="000 000"
-                />
-                <span className="text-xs font-normal text-[var(--muted)]">
-                  Enter the 6-digit code from your authenticator app or a recovery code.
-                </span>
-              </label>
-            </div>
-          )}
-          {(closed || error) && <p className="mt-3 text-sm text-[var(--danger)]" role="alert">{error || translate(copy.locale, "ui.closedBanner")}</p>}
-          <button className="btn mt-6" disabled={pending || closed}>
-            {pending
-              ? copy.t("auth.checking")
-              : needsOtp
-                ? "Verify & Sign in"
+            <h1 className="display text-3xl sm:text-4xl">
+              {needsOtp
+                ? "Authenticator verification"
                 : portal
-                  ? `Sign in to ${portal.orgName}`
-                  : copy.t("auth.enter")} <ArrowRight size={16} />
-          </button>
-
-          {portal ? (
-            <p className="mt-6 text-sm text-[var(--muted)]">
-              Not {portal.displayName}? <Link href="/login" className="font-semibold text-[var(--primary)]">Use standard sign-in</Link>
+                  ? `Welcome back, ${portal.displayName.split(" ")[0]}`
+                  : copy.t("auth.loginTitle")}
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
+              {needsOtp
+                ? "Two-factor verification is enabled on this account. Enter the 6-digit code from your authenticator app or a recovery code."
+                : portal
+                  ? `Enter your password to open your ${portal.orgName} ${portal.roleLabel.toLowerCase()} dashboard.`
+                  : initialUsername
+                    ? `Sign in to continue as ${initialUsername}.`
+                    : "Enter your workspace username or work email and password to sign in."}
             </p>
-          ) : (
-            <p className="mt-6 text-sm text-[var(--muted)]">{copy.t("auth.new")} <Link href="/register" className="font-semibold text-[var(--primary)]">{copy.t("auth.start")}</Link></p>
-          )}
-        </form>
-      </div>
+
+            <form onSubmit={onSubmit} className="mt-6 space-y-4">
+              <AnimatePresence mode="wait" initial={false}>
+                {!needsOtp ? (
+                  <motion.div
+                    key="credentials"
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    transition={{ duration: 0.2 }}
+                    className="space-y-4"
+                  >
+                    <label className="field-label" htmlFor="username">
+                      {copy.t("auth.username")}
+                      <span className="leading-icon-wrap">
+                        <span className="leading-icon" aria-hidden>
+                          <UserRound size={16} />
+                        </span>
+                        <input
+                          id="username"
+                          name="username"
+                          className="field leading-icon-input"
+                          autoComplete="username"
+                          autoFocus={!portal}
+                          required
+                          readOnly={Boolean(portal)}
+                          value={username}
+                          onChange={(event) => {
+                            setUsername(event.target.value);
+                            setError("");
+                          }}
+                          placeholder="username or email@company.com"
+                        />
+                      </span>
+                    </label>
+
+                    <PasswordField
+                      id="password"
+                      name="password"
+                      label={copy.t("auth.password")}
+                      autoComplete="current-password"
+                      required
+                      value={password}
+                      onChange={(value) => {
+                        setPassword(value);
+                        setError("");
+                      }}
+                    />
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="mfa"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 10 }}
+                    transition={{ duration: 0.2 }}
+                    className="space-y-4"
+                  >
+                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--accent)]/30 bg-[color-mix(in_oklab,var(--accent)_10%,var(--surface))] px-3.5 py-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <CheckCircle2 size={17} className="shrink-0 text-[var(--accent)]" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[var(--accent)]">Password verified</p>
+                          <p className="truncate text-xs text-[var(--muted)]">
+                            Authenticator check for <strong className="text-[var(--ink)]">{username}</strong>
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[var(--primary)] hover:underline"
+                        onClick={() => {
+                          setNeedsOtp(false);
+                          setOtp("");
+                          setError("");
+                        }}
+                      >
+                        <ArrowLeft size={13} /> Back
+                      </button>
+                    </div>
+
+                    <label className="field-label" htmlFor="otp">
+                      <span className="inline-flex items-center gap-1.5">
+                        <KeyRound size={14} className="text-[var(--primary)]" />
+                        Authenticator Code
+                      </span>
+                      <input
+                        id="otp"
+                        name="otp"
+                        className="field font-mono text-base tracking-[0.28em]"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        autoFocus
+                        maxLength={8}
+                        required
+                        value={otp}
+                        onChange={(event) => {
+                          setOtp(event.target.value);
+                          setError("");
+                        }}
+                        placeholder="000 000"
+                      />
+                      <span className="text-xs font-normal text-[var(--muted)]">
+                        Accepts your live 6-digit TOTP authenticator code or a one-time recovery code.
+                      </span>
+                    </label>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {(closed || error) && (
+                <p
+                  className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3.5 py-2.5 text-sm text-[var(--danger)]"
+                  role="alert"
+                >
+                  {error || translate(copy.locale, "ui.closedBanner")}
+                </p>
+              )}
+
+              <button type="submit" disabled={pending || closed} className="btn mt-2 w-full">
+                <Lock size={15} />
+                {pending
+                  ? needsOtp
+                    ? "Verifying code…"
+                    : copy.t("auth.checking")
+                  : needsOtp
+                    ? "Verify & Sign in"
+                    : portal
+                      ? `Sign in to ${portal.orgName}`
+                      : copy.t("auth.enter")}
+                <ArrowRight size={15} />
+              </button>
+            </form>
+          </div>
+
+          <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-4 text-xs text-[var(--muted)]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="live-dot" />
+              Workspace Portal Active
+            </span>
+            {portal ? (
+              <span>
+                Not {portal.displayName}?{" "}
+                <Link href="/login" className="font-semibold text-[var(--primary)] hover:underline">
+                  Standard sign-in
+                </Link>
+              </span>
+            ) : (
+              <span>
+                {copy.t("auth.new")}{" "}
+                <Link href="/register" className="font-semibold text-[var(--primary)] hover:underline">
+                  Create account
+                </Link>
+              </span>
+            )}
+          </div>
+        </div>
+      </motion.div>
     </ThemeScope>
   );
 }
