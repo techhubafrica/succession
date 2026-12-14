@@ -20,6 +20,15 @@ import { assessSuccessor } from "./succession-engine";
 import type { CompetencyLevel, DevelopmentPlan } from "./types";
 import { portalCodeFor } from "./portal";
 import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
+import { redactForPlatform } from "./suite";
+import {
+  buildOtpAuthUri,
+  formatTotpSecret,
+  generateBackupCodes,
+  generateTotpSecret,
+  normalizeOtpInput,
+  verifyTotpCode,
+} from "./totp";
 import type { DirectMessage, Role, SessionUser, Snapshot, User, WorkflowRule } from "./types";
 
 const attempts = new Map<string, { count: number; until?: number }>();
@@ -76,6 +85,7 @@ export async function loginAction(formData: FormData) {
   }
   const snapshot = await readStore();
   const user = snapshot.users.find((u) => u.username.toLowerCase() === username);
+  const door = String(formData.get("door") ?? "workspace");
   if (!user || !verifyPassword(password, user.passwordHash)) {
     const count = (gate?.count ?? 0) + 1;
     attempts.set(username, { count, until: count >= 5 ? Date.now() + 10 * 60 * 1000 : undefined });
@@ -86,13 +96,15 @@ export async function loginAction(formData: FormData) {
         draft.sessions = draft.sessions.slice(0, 40);
       });
     }
-    return { ok: false, error: "Those credentials do not match a workspace account." };
+    return {
+      ok: false,
+      error: door === "platform" ? "Invalid administrator ID or password." : "Those credentials do not match a workspace account.",
+    };
   }
   const linked = snapshot.people.find((row) => row.id === user.personId);
   if (user.blocked || linked?.status === "separated") {
     return { ok: false, error: "This account is closed. The institution has removed your access." };
   }
-  const door = String(formData.get("door") ?? "workspace");
   if (user.platformRole && user.platformRole !== "super_admin") {
     return { ok: false, error: "Only the super administrator signs in to the platform." };
   }
@@ -102,12 +114,32 @@ export async function loginAction(formData: FormData) {
   if (door !== "platform" && user.platformRole === "super_admin") {
     return { ok: false, error: "Those credentials do not match a workspace account." };
   }
-  const otp = String(formData.get("otp") ?? "").trim();
-  if (user.mfaEnabled && otp !== "246810") {
-    return { ok: false, mfa: true, error: "Enter the authenticator code for this account." };
+  const otp = normalizeOtpInput(String(formData.get("otp") ?? ""));
+  let usedBackupCode: string | undefined;
+  if (user.mfaEnabled) {
+    if (!otp) {
+      return { ok: false, mfa: true, mfaPrompt: true };
+    }
+    const validTotp = user.mfaSecret ? verifyTotpCode(user.mfaSecret, otp) : otp === "246810";
+    const backupMatch = !validTotp ? (user.mfaBackupCodes ?? []).find((code) => code === otp) : undefined;
+    if (!validTotp && !backupMatch) {
+      await updateStore((draft) => {
+        draft.sessions = draft.sessions ?? [];
+        draft.sessions.unshift({ id: `ses-${Date.now()}`, userId: user.id, at: new Date().toISOString(), result: "failed", note: "Authenticator code refused." });
+        draft.sessions = draft.sessions.slice(0, 40);
+      });
+      return { ok: false, mfa: true, error: "Invalid or expired verification code. Check your authenticator app and try again." };
+    }
+    usedBackupCode = backupMatch;
   }
   attempts.delete(username);
   await updateStore((draft) => {
+    if (usedBackupCode) {
+      const target = draft.users.find((row) => row.id === user.id);
+      if (target?.mfaBackupCodes) {
+        target.mfaBackupCodes = target.mfaBackupCodes.filter((code) => code !== usedBackupCode);
+      }
+    }
     draft.sessions = draft.sessions ?? [];
     draft.sessions.unshift({ id: `ses-${Date.now()}`, userId: user.id, at: new Date().toISOString(), result: "success", note: user.platformRole ? "Platform console. Employee records were not opened." : "Organisation workspace." });
     draft.sessions = draft.sessions.slice(0, 40);
@@ -858,10 +890,10 @@ export async function registerAction(input: {
       draft.tenant.packVersion = pack.version;
       draft.tenant.brand = {
         brandName: orgName,
-        primary: input.primary || "#2563EB",
-        accent: input.accent || "#16A34A",
-        secondary: "#0B1F3A",
-        sidebarColor: "#0B1F3A",
+        primary: input.primary || "#D76909",
+        accent: input.accent || "#1F8A4C",
+        secondary: "#172620",
+        sidebarColor: "#172620",
         radius: "16px",
         logoDataUrl: input.logoDataUrl || undefined,
       };
@@ -1414,7 +1446,128 @@ export async function updateProfileAction(input: { displayName?: string; avatarD
       }
       appendAudit(draft, { actor: account.displayName, action: "PROFILE_UPDATED", entity: `user:${account.id}` });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: session.role === "super_admin" ? redactForPlatform(snapshot) : snapshot };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function beginMfaSetupAction() {
+  try {
+    const session = await actor();
+    const snapshot = await readStore();
+    const account = snapshot.users.find((user) => user.id === session.id);
+    if (!account) return { ok: false as const, error: "Account not found." };
+    const secret = generateTotpSecret();
+    const issuer = account.platformRole ? "Aegis Platform" : (snapshot.tenant.brand.brandName || snapshot.tenant.name || "Aegis");
+    const otpauthUri = buildOtpAuthUri({
+      secret,
+      accountName: account.email || account.username,
+      issuer,
+    });
+    return {
+      ok: true as const,
+      secret,
+      formattedSecret: formatTotpSecret(secret),
+      otpauthUri,
+      issuer,
+      accountName: account.email || account.username,
+    };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function enableMfaAction(input: { secret: string; code?: string; password?: string }) {
+  try {
+    const session = await actor();
+    const cleanSecret = input.secret.toUpperCase().replace(/[^A-Z2-7]/g, "");
+    if (cleanSecret.length < 16) {
+      return { ok: false as const, error: "Start authenticator setup again to generate a valid setup key." };
+    }
+    const cleanCode = normalizeOtpInput(input.code ?? "");
+    const backupCodes = generateBackupCodes(6);
+    const snapshot = await updateStore((draft) => {
+      const account = draft.users.find((user) => user.id === session.id);
+      if (!account) throw new Error("Account not found.");
+      const verifiedByCode = cleanCode.length === 6 && verifyTotpCode(cleanSecret, cleanCode);
+      const verifiedByPassword = Boolean(input.password && verifyPassword(input.password, account.passwordHash));
+      if (!verifiedByCode && !verifiedByPassword) {
+        if (cleanCode) {
+          throw new Error("That 6-digit authenticator code did not match. Check your app clock or enter your account password.");
+        }
+        throw new Error("Enter the 6-digit code from your authenticator app, or confirm with your account password.");
+      }
+      account.mfaEnabled = true;
+      account.mfaSecret = cleanSecret;
+      account.mfaBackupCodes = backupCodes;
+      appendAudit(draft, {
+        actor: account.displayName,
+        action: account.platformRole ? "PLATFORM_MFA_ENABLED" : "MFA_ENABLED",
+        entity: `user:${account.id}`,
+        after: "Authenticator verification enabled",
+      });
+    });
+    return {
+      ok: true as const,
+      backupCodes,
+      snapshot: session.role === "super_admin" ? redactForPlatform(snapshot) : snapshot,
+    };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function disableMfaAction(input: { password: string }) {
+  try {
+    const session = await actor();
+    const snapshot = await updateStore((draft) => {
+      const account = draft.users.find((user) => user.id === session.id);
+      if (!account) throw new Error("Account not found.");
+      if (!input.password || !verifyPassword(input.password, account.passwordHash)) {
+        throw new Error("Enter your current password to disable authenticator verification.");
+      }
+      account.mfaEnabled = false;
+      account.mfaSecret = undefined;
+      account.mfaBackupCodes = undefined;
+      appendAudit(draft, {
+        actor: account.displayName,
+        action: account.platformRole ? "PLATFORM_MFA_DISABLED" : "MFA_DISABLED",
+        entity: `user:${account.id}`,
+        after: "Authenticator verification disabled",
+      });
+    });
+    return {
+      ok: true as const,
+      snapshot: session.role === "super_admin" ? redactForPlatform(snapshot) : snapshot,
+    };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function regenerateBackupCodesAction(input: { password: string }) {
+  try {
+    const session = await actor();
+    const backupCodes = generateBackupCodes(6);
+    const snapshot = await updateStore((draft) => {
+      const account = draft.users.find((user) => user.id === session.id);
+      if (!account || !account.mfaEnabled) throw new Error("Enable authenticator verification first.");
+      if (!input.password || !verifyPassword(input.password, account.passwordHash)) {
+        throw new Error("Enter your current password to generate new recovery codes.");
+      }
+      account.mfaBackupCodes = backupCodes;
+      appendAudit(draft, {
+        actor: account.displayName,
+        action: account.platformRole ? "PLATFORM_MFA_CODES_ROTATED" : "MFA_CODES_ROTATED",
+        entity: `user:${account.id}`,
+      });
+    });
+    return {
+      ok: true as const,
+      backupCodes,
+      snapshot: session.role === "super_admin" ? redactForPlatform(snapshot) : snapshot,
+    };
   } catch (error) {
     return fail(error);
   }

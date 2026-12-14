@@ -16,6 +16,7 @@ import { buildCsvString, buildXlsxBytes } from "../src/lib/export";
 import { decodeSession, encodeSession } from "../src/lib/session";
 import { DEMO_PASSWORD, verifyPassword } from "../src/lib/password";
 import { syncOrgRelationships } from "../src/lib/org-sync";
+import { buildOtpAuthUri, generateBackupCodes, generateTotpCode, generateTotpSecret, verifyTotpCode } from "../src/lib/totp";
 
 test("weekends and holidays drop out of annual leave", () => {
   const days = businessDays("2026-12-24", "2026-12-28", ["2026-12-25", "2026-12-26"], true);
@@ -251,4 +252,30 @@ test("session token preserves personal portal loginOrigin for sign-out redirect"
   const decoded = decodeSession(token);
   assert.ok(decoded);
   assert.equal(decoded?.loginOrigin, "/portal/auditor-a1b2c3");
+});
+
+test("authenticator verification is opt-in by default and TOTP codes verify cleanly", () => {
+  const snapshot = createSeed();
+  const platform = snapshot.users.find((u) => u.username === "platform")!;
+  const employee = snapshot.users.find((u) => u.username === "employee")!;
+  assert.equal(Boolean(platform.mfaEnabled), false);
+  assert.equal(Boolean(employee.mfaEnabled), false);
+
+  const secret = generateTotpSecret();
+  assert.ok(secret.length >= 32);
+  const now = 1_765_700_000_000;
+  const code = generateTotpCode(secret, now);
+  assert.match(code, /^\d{6}$/);
+  assert.equal(verifyTotpCode(secret, code, { timeMs: now }), true);
+  assert.equal(verifyTotpCode(secret, code, { timeMs: now + 30_000 }), true);
+  assert.equal(verifyTotpCode(secret, code, { timeMs: now + 120_000 }), false);
+  assert.equal(verifyTotpCode(secret, "000000", { timeMs: now }), code === "000000");
+
+  const uri = buildOtpAuthUri({ secret, accountName: "platform@aegis.local", issuer: "Aegis Platform" });
+  assert.ok(uri.startsWith("otpauth://totp/"));
+  assert.ok(uri.includes(`secret=${secret}`));
+
+  const backupCodes = generateBackupCodes(6);
+  assert.equal(backupCodes.length, 6);
+  for (const item of backupCodes) assert.match(item, /^\d{6}$/);
 });

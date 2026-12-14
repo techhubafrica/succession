@@ -23,6 +23,7 @@ import {
   Users,
 } from "lucide-react";
 import { deleteEntriesAction, deleteEntryAction } from "@/lib/actions";
+import { AuthenticatorCard } from "@/components/workspace/mfa-card";
 import {
   addCompetencyAction,
   addDevelopmentFeedbackAction,
@@ -1665,7 +1666,7 @@ export function SecurityScreen() {
         <h2 className="font-semibold">Organisation roles</h2>
         <p className="mt-1 text-sm text-[var(--muted)]">An organisation administrator assigns hats. The underlying permission still blocks an auditor from editing, and an employee from opening other people&apos;s slates.</p>
         <table className="data-table mt-3">
-          <thead><tr><th>Account</th><th>System role</th><th>Hats</th></tr></thead>
+          <thead><tr><th>Account</th><th>System role</th><th>2FA</th><th>Hats</th></tr></thead>
           <tbody>
             {orgUsers.map((account) => {
               const mine = hatsFor(data, account.id);
@@ -1673,6 +1674,7 @@ export function SecurityScreen() {
                 <tr key={account.id}>
                   <td>{account.displayName}</td>
                   <td>{account.role.replaceAll("_", " ")}</td>
+                  <td><span className={`pill ${account.mfaEnabled ? "ok" : "wait"}`}>{account.mfaEnabled ? "Enabled" : "Off"}</span></td>
                   <td>
                     {user.role === "institution_admin" ? (
                       <span className="flex flex-wrap gap-2">
@@ -1699,11 +1701,14 @@ export function SecurityScreen() {
       </section>
       )}
       {securityTab === "access" && (
-      <section className="suite-card">
-        <h2 className="font-semibold">What your account can do</h2>
-        <p className="mt-2 text-sm">{permissionsFor(user.role).join(" · ")}</p>
-        <p className="mt-3 text-sm text-[var(--muted)]">{data.platformConfig.exportRole} Documents on an employee profile are visible only inside that person&apos;s scope.</p>
-      </section>
+      <div className="space-y-4">
+        <AuthenticatorCard id="security-authenticator" />
+        <section className="suite-card">
+          <h2 className="font-semibold">What your account can do</h2>
+          <p className="mt-2 text-sm">{permissionsFor(user.role).join(" · ")}</p>
+          <p className="mt-3 text-sm text-[var(--muted)]">{data.platformConfig.exportRole} Documents on an employee profile are visible only inside that person&apos;s scope.</p>
+        </section>
+      </div>
       )}
       {securityTab === "history" && (
       <Panel title="Sign-in history" extra={<span className="text-xs text-[var(--muted)]">Latest {Math.min(12, data.sessions.length)} sessions</span>}>

@@ -192,6 +192,8 @@ export type User = {
   /** Set only on platform accounts. These accounts do not receive employee records. */
   platformRole?: PlatformRole;
   mfaEnabled?: boolean;
+  mfaSecret?: string;
+  mfaBackupCodes?: string[];
 };
 
 export type LeaveType = {

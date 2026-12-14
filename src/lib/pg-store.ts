@@ -244,7 +244,14 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
   const noticePrefs: Snapshot["noticePrefs"] = [];
 
   const users: User[] = usersRes.rows.map((u) => {
-    if (u.prefs && Object.keys(u.prefs).length > 0) prefs[u.id] = u.prefs;
+    const rawPrefs = (u.prefs && typeof u.prefs === "object" ? { ...u.prefs } : {}) as Record<string, unknown>;
+    const mfaSecret = typeof rawPrefs.__mfaSecret === "string" ? rawPrefs.__mfaSecret : undefined;
+    const mfaBackupCodes = Array.isArray(rawPrefs.__mfaBackupCodes)
+      ? rawPrefs.__mfaBackupCodes.filter((item): item is string => typeof item === "string")
+      : undefined;
+    delete rawPrefs.__mfaSecret;
+    delete rawPrefs.__mfaBackupCodes;
+    if (Object.keys(rawPrefs).length > 0) prefs[u.id] = rawPrefs as Snapshot["prefs"][string];
     if (Array.isArray(u.hats) && u.hats.length > 0) hats.push({ userId: u.id, hats: u.hats });
     if (u.notice_prefs) noticePrefs.push({ userId: u.id, ...u.notice_prefs });
     return {
@@ -263,6 +270,8 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       blockedReason: u.blocked_reason ?? undefined,
       platformRole: u.platform_role ?? undefined,
       mfaEnabled: Boolean(u.mfa_enabled),
+      ...(mfaSecret ? { mfaSecret } : {}),
+      ...(mfaBackupCodes?.length ? { mfaBackupCodes } : {}),
     };
   });
 
@@ -899,7 +908,11 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
           u.blockedReason ?? null,
           u.platformRole ?? null,
           Boolean(u.mfaEnabled),
-          JSON.stringify(snapshot.prefs?.[u.id] ?? {}),
+          JSON.stringify({
+            ...(snapshot.prefs?.[u.id] ?? {}),
+            ...(u.mfaSecret ? { __mfaSecret: u.mfaSecret } : {}),
+            ...(u.mfaBackupCodes?.length ? { __mfaBackupCodes: u.mfaBackupCodes } : {}),
+          }),
           JSON.stringify(hatsByUser.get(u.id) ?? []),
           noticePrefByUser.has(u.id) ? JSON.stringify(noticePrefByUser.get(u.id)) : null,
         ],

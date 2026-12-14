@@ -299,7 +299,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <div className="brand-row">
           <Link href={homeHref} className="brand-lockup min-w-0">
             {user.role === "super_admin" ? (
-              <ShieldMark className="h-9 w-9 shrink-0 drop-shadow-[0_4px_12px_rgba(37,99,235,0.45)]" />
+              <ShieldMark className="h-9 w-9 shrink-0 drop-shadow-[0_4px_12px_rgba(215,105,9,0.45)]" />
             ) : orgLogo ? (
               /* eslint-disable-next-line @next/next/no-img-element */
               <img src={orgLogo} alt={orgName} className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-white/20" />
@@ -312,7 +312,7 @@ export function Shell({ children }: { children: ReactNode }) {
               </span>
             )}
             <span className="min-w-0">
-              <span className="display block truncate text-[1.22rem] leading-tight tracking-tight text-white">
+              <span className="display block truncate text-[1.22rem] leading-tight tracking-tight" style={{ color: "var(--rail-ink)" }}>
                 {user.role === "super_admin" ? "Aegis" : orgName}
               </span>
               <small className="brand-sub block truncate">
@@ -512,7 +512,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <button type="button" className={user.role === "super_admin" ? "who-btn" : "avatar-btn"} aria-label="Account" aria-expanded={accountOpen} onClick={() => setAccountOpen((value) => !value)}>
                 {user.role === "super_admin" ? (
                   <>
-                    <span className="who-mark" style={{ background: "#0B1F3A" }}>SA</span>
+                    <span className="who-mark" style={{ background: "linear-gradient(135deg, var(--primary), var(--accent))" }}>SA</span>
                     <span className="who-copy">
                       <b>{platformDuty || tx("Super Administrator")}</b>
                       <small>{user.displayName}</small>
@@ -550,6 +550,19 @@ export function Shell({ children }: { children: ReactNode }) {
                       </button>
                     </div>
                   )}
+                  <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-2.5 py-1.5 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[var(--muted)]">
+                      <Shield size={12} className={account?.mfaEnabled ? "text-[var(--accent)]" : "text-[var(--muted)]"} />
+                      2FA {account?.mfaEnabled ? "On" : "Off"}
+                    </span>
+                    <Link
+                      href={user.role === "super_admin" ? "/app/platform/configuration#authenticator" : "/app/settings?tab=security"}
+                      className="font-semibold text-[var(--primary)] hover:underline"
+                      onClick={() => setAccountOpen(false)}
+                    >
+                      {account?.mfaEnabled ? "Manage" : "Enable"}
+                    </Link>
+                  </div>
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <LanguageSwitch
                       locale={locale}

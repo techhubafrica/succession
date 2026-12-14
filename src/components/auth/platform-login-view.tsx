@@ -1,12 +1,49 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { motion } from "framer-motion";
-import { ArrowRight, KeyRound, Lock, ShieldCheck } from "lucide-react";
-import { ShieldMark } from "@/components/marketing/chrome";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  CheckCircle2,
+  KeyRound,
+  Lock,
+  Moon,
+  ShieldCheck,
+  Sun,
+  UserCog,
+} from "lucide-react";
+import { ThemeScope } from "@/components/theme";
+import { ShieldMark, useColorMode } from "@/components/marketing/chrome";
 import { PasswordField } from "@/components/auth/password-field";
 import { loginAction } from "@/lib/actions";
+
+const SYSTEM_BRAND = {
+  primary: "#D76909",
+  accent: "#1F8A4C",
+  secondary: "#172620",
+};
+
+const CONTROL_PLANE_PILLARS = [
+  {
+    icon: Building2,
+    title: "Isolated Tenant Governance",
+    body: "Manage organisations, seat plans, and renewals without accessing employee records.",
+  },
+  {
+    icon: ShieldCheck,
+    title: "Tamper-Evident Audit Chain",
+    body: "Every console sign-in and platform configuration change is cryptographically logged.",
+  },
+  {
+    icon: KeyRound,
+    title: "Opt-in Authenticator Verification",
+    body: "Enable two-factor verification from your Configuration dashboard whenever ready.",
+  },
+];
 
 export function PlatformLoginView({
   nextPath = "/app/platform",
@@ -22,144 +59,324 @@ export function PlatformLoginView({
   portalCode?: string;
 }) {
   const router = useRouter();
+  const { mode, toggle } = useColorMode();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [username, setUsername] = useState(initialUsername);
   const [password, setPassword] = useState("");
   const [otp, setOtp] = useState("");
+  const [needsOtp, setNeedsOtp] = useState(false);
   const destination = nextPath.startsWith("/app/platform") ? nextPath : "/app/platform";
 
-  async function onSubmit(formData: FormData) {
+  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     setPending(true);
     setError("");
+
+    const formData = new FormData();
+    formData.set("door", "platform");
+    formData.set("loginOrigin", portalCode ? `/portal/${portalCode}` : "/admin");
+    formData.set("username", username);
+    formData.set("password", password);
+    if (needsOtp) {
+      formData.set("otp", otp);
+    }
+
     const result = await loginAction(formData);
     setPending(false);
+
     if (!result.ok) {
+      if ("mfa" in result && result.mfa) {
+        setNeedsOtp(true);
+        if ("mfaPrompt" in result && result.mfaPrompt) {
+          setError("");
+          return;
+        }
+      }
       setError(result.error ?? "Authentication failed.");
       return;
     }
+
     router.push(destination);
     router.refresh();
   }
 
   return (
-    <div
-      className="relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-12 text-slate-100"
-      style={{
-        background: "radial-gradient(circle at 20% 20%, rgba(37, 99, 235, 0.22), transparent 45%), radial-gradient(circle at 80% 80%, rgba(15, 118, 110, 0.20), transparent 45%), #090e1a",
-      }}
-    >
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 opacity-20"
-        style={{
-          backgroundImage: "linear-gradient(to right, rgba(148,163,184,0.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.14) 1px, transparent 1px)",
-          backgroundSize: "48px 48px",
-        }}
-      />
-
-      <motion.main
-        initial={{ opacity: 0, y: 18, scale: 0.98 }}
+    <ThemeScope slug="generic" mode={mode} brand={SYSTEM_BRAND} className="auth-stage">
+      <motion.div
+        initial={{ opacity: 0, y: 18, scale: 0.985 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.35, ease: "easeOut" }}
-        className="relative z-10 w-full max-w-md overflow-hidden rounded-3xl border border-slate-700/70 bg-slate-900/90 p-8 shadow-2xl backdrop-blur-xl"
+        transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+        className="auth-card platform-auth-card"
       >
-        <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-6">
-          <div className="flex items-center gap-3">
-            <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-2xl bg-white/10 ring-1 ring-blue-500/40">
-              <ShieldMark className="h-12 w-12 rounded-2xl" />
-            </div>
-            <div>
-              <p className="text-[0.68rem] font-bold uppercase tracking-[0.2em] text-blue-400">System Administration</p>
-              <h1 className="text-xl font-semibold tracking-tight text-white">Control Plane Sign-in</h1>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[0.7rem] font-semibold text-emerald-300">
-            <ShieldCheck size={13} /> MFA
-          </span>
-        </div>
+        <aside className="platform-auth-aside">
+          <div className="platform-auth-grid" aria-hidden />
 
-        {welcomeName ? (
-          <div className="mt-5 rounded-2xl border border-blue-500/30 bg-blue-500/10 px-4 py-3">
-            <p className="text-[0.7rem] font-bold uppercase tracking-[0.14em] text-blue-300">
-              {welcomeRole ?? "System Administrator"}
+          <div className="relative z-10 flex items-center justify-between gap-3">
+            <Link href="/" className="inline-flex items-center gap-3 text-white">
+              <div className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-2xl bg-white/10 ring-1 ring-white/20 shadow-lg">
+                <ShieldMark className="h-11 w-11 rounded-2xl" />
+              </div>
+              <div className="leading-none">
+                <span className="display block text-2xl text-white">Aegis</span>
+                <span className="mt-1 block text-[0.62rem] font-bold uppercase tracking-[0.2em] text-[#C4F2DE]">
+                  Control Plane
+                </span>
+              </div>
+            </Link>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-white/90">
+              <Lock size={11} /> Restricted
+            </span>
+          </div>
+
+          <div className="relative z-10 my-auto py-8">
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#F4A657]">
+              {welcomeRole ?? "System Administration"}
             </p>
-            <p className="mt-0.5 text-base font-semibold text-white">Welcome back, {welcomeName}</p>
-            <p className="mt-1 text-xs text-slate-300">Authenticate below to manage all organisations and system controls.</p>
-          </div>
-        ) : (
-          <p className="mt-5 text-sm leading-relaxed text-slate-400">
-            Dedicated authentication portal for the system super administrator. Sessions are logged and protected by two-factor verification.
-          </p>
-        )}
-
-        <form action={onSubmit} className="mt-6 space-y-4">
-          <input type="hidden" name="door" value="platform" />
-          <input type="hidden" name="loginOrigin" value={portalCode ? `/portal/${portalCode}` : "/admin"} />
-
-          <label className="block text-xs font-semibold uppercase tracking-[0.12em] text-slate-300" htmlFor="platform-username">
-            Administrator ID
-            <input
-              id="platform-username"
-              name="username"
-              autoComplete="username"
-              required
-              value={username}
-              onChange={(event) => setUsername(event.target.value)}
-              placeholder="platform"
-              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3.5 py-2.5 text-sm font-normal text-white placeholder-slate-500 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30"
-            />
-          </label>
-
-          <div className="[&_label]:text-xs [&_label]:font-semibold [&_label]:uppercase [&_label]:tracking-[0.12em] [&_label]:text-slate-300 [&_input]:mt-1.5 [&_input]:rounded-xl [&_input]:border-slate-700 [&_input]:bg-slate-950/80 [&_input]:text-white [&_input]:placeholder-slate-500">
-            <PasswordField
-              id="platform-password"
-              name="password"
-              label="Password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={setPassword}
-            />
-          </div>
-
-          <label className="block text-xs font-semibold uppercase tracking-[0.12em] text-slate-300" htmlFor="platform-otp">
-            <span className="inline-flex items-center gap-1.5"><KeyRound size={13} className="text-blue-400" /> Authenticator Code</span>
-            <input
-              id="platform-otp"
-              name="otp"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              required
-              value={otp}
-              onChange={(event) => setOtp(event.target.value)}
-              placeholder="6-digit verification code"
-              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3.5 py-2.5 text-sm font-normal tracking-[0.2em] text-white placeholder-slate-500 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30"
-            />
-          </label>
-
-          {error && (
-            <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-300" role="alert">
-              {error}
+            <h2 className="display mt-3 text-4xl leading-[1.02] text-white sm:text-[2.65rem]">
+              {welcomeName
+                ? `Welcome back, ${welcomeName}.`
+                : "Govern every tenant with clarity."}
+            </h2>
+            <p className="mt-3.5 max-w-sm text-sm leading-relaxed text-white/80">
+              {welcomeName
+                ? "Your dedicated super administrator portal. Authenticate to manage organisations, subscriptions, and global platform controls."
+                : "Dedicated sign-in portal for the Aegis platform super administrator. Built for multi-organisation oversight and strict boundary control."}
             </p>
-          )}
 
-          <button
-            type="submit"
-            disabled={pending}
-            className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-500 disabled:opacity-60"
-          >
-            <Lock size={15} />
-            {pending ? "Verifying credentials…" : "Authenticate to Console"}
-            <ArrowRight size={15} />
-          </button>
-        </form>
+            <ul className="mt-7 space-y-3.5">
+              {CONTROL_PLANE_PILLARS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <li
+                    key={item.title}
+                    className="flex items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.06] p-3 backdrop-blur-sm"
+                  >
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#D76909]/25 text-[#F7B977] ring-1 ring-[#D76909]/35">
+                      <Icon size={15} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white">{item.title}</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-white/70">{item.body}</p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
 
-        <div className="mt-6 flex items-center justify-between border-t border-slate-800 pt-4 text-xs text-slate-500">
-          <span>Platform Security</span>
-          <span>Isolated Tenant Governance</span>
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-white/12 pt-4 text-xs text-white/65">
+            <Link href="/" className="transition hover:text-white">
+              ← Return to Aegis
+            </Link>
+            <Link href="/login" className="font-semibold text-[#C4F2DE] transition hover:text-white">
+              Organisation sign-in →
+            </Link>
+          </div>
+        </aside>
+
+        <div className="auth-form flex flex-col justify-between">
+          <div>
+            <div className="mb-7 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Link href="/" className="flex items-center gap-2 lg:hidden">
+                  <ShieldMark className="h-8 w-8" />
+                  <span className="display text-xl">Aegis</span>
+                </Link>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_10%,var(--surface))] px-3 py-1 text-[0.7rem] font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
+                  {needsOtp ? (
+                    <>
+                      <KeyRound size={12} /> Step 2 · Verification
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck size={12} /> Super Admin Portal
+                    </>
+                  )}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="icon-btn grid"
+                aria-label="Toggle colour mode"
+                onClick={toggle}
+              >
+                {mode === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+              </button>
+            </div>
+
+            {welcomeName && (
+              <div className="mb-5 flex items-center gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_8%,var(--surface))] px-4 py-3">
+                <span
+                  className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-xs font-bold text-white"
+                  style={{ background: "linear-gradient(135deg, var(--primary), var(--accent))" }}
+                >
+                  SA
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[0.68rem] font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
+                    {welcomeRole ?? "System Administrator"}
+                  </p>
+                  <p className="truncate text-sm font-semibold">{welcomeName}</p>
+                </div>
+              </div>
+            )}
+
+            <h1 className="display text-3xl sm:text-4xl">
+              {needsOtp ? "Authenticator verification" : "Control Plane Sign-in"}
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
+              {needsOtp
+                ? "Two-factor verification is enabled on this administrator account. Enter the 6-digit code from your authenticator app or a recovery code."
+                : "Enter your super administrator credentials to open the Aegis platform console."}
+            </p>
+
+            <form onSubmit={onSubmit} className="mt-6 space-y-4">
+              <AnimatePresence mode="wait" initial={false}>
+                {!needsOtp ? (
+                  <motion.div
+                    key="credentials"
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    transition={{ duration: 0.2 }}
+                    className="space-y-4"
+                  >
+                    <label className="field-label" htmlFor="platform-username">
+                      Administrator ID
+                      <span className="leading-icon-wrap">
+                        <span className="leading-icon" aria-hidden>
+                          <UserCog size={16} />
+                        </span>
+                        <input
+                          id="platform-username"
+                          name="username"
+                          className="field leading-icon-input"
+                          autoComplete="username"
+                          autoFocus={!portalCode}
+                          required
+                          readOnly={Boolean(portalCode)}
+                          value={username}
+                          onChange={(event) => {
+                            setUsername(event.target.value);
+                            setError("");
+                          }}
+                          placeholder="platform"
+                        />
+                      </span>
+                    </label>
+
+                    <PasswordField
+                      id="platform-password"
+                      name="password"
+                      label="Password"
+                      autoComplete="current-password"
+                      required
+                      value={password}
+                      onChange={(value) => {
+                        setPassword(value);
+                        setError("");
+                      }}
+                    />
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="mfa"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 10 }}
+                    transition={{ duration: 0.2 }}
+                    className="space-y-4"
+                  >
+                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--accent)]/30 bg-[color-mix(in_oklab,var(--accent)_10%,var(--surface))] px-3.5 py-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <CheckCircle2 size={17} className="shrink-0 text-[var(--accent)]" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[var(--accent)]">Password verified</p>
+                          <p className="truncate text-xs text-[var(--muted)]">
+                            Signed in as <strong className="text-[var(--ink)]">{username}</strong>
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[var(--primary)] hover:underline"
+                        onClick={() => {
+                          setNeedsOtp(false);
+                          setOtp("");
+                          setError("");
+                        }}
+                      >
+                        <ArrowLeft size={13} /> Back
+                      </button>
+                    </div>
+
+                    <label className="field-label" htmlFor="platform-otp">
+                      <span className="inline-flex items-center gap-1.5">
+                        <KeyRound size={14} className="text-[var(--primary)]" />
+                        Authenticator Code
+                      </span>
+                      <input
+                        id="platform-otp"
+                        name="otp"
+                        className="field font-mono text-base tracking-[0.28em]"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        autoFocus
+                        maxLength={8}
+                        required
+                        value={otp}
+                        onChange={(event) => {
+                          setOtp(event.target.value);
+                          setError("");
+                        }}
+                        placeholder="000 000"
+                      />
+                      <span className="text-xs font-normal text-[var(--muted)]">
+                        Accepts your live 6-digit TOTP authenticator code or a one-time recovery code.
+                      </span>
+                    </label>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {error && (
+                <p
+                  className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3.5 py-2.5 text-sm text-[var(--danger)]"
+                  role="alert"
+                >
+                  {error}
+                </p>
+              )}
+
+              <button type="submit" disabled={pending} className="btn mt-2 w-full">
+                <Lock size={15} />
+                {pending
+                  ? needsOtp
+                    ? "Verifying code…"
+                    : "Authenticating…"
+                  : needsOtp
+                    ? "Verify & Open Console"
+                    : "Sign in to Control Plane"}
+                <ArrowRight size={15} />
+              </button>
+            </form>
+          </div>
+
+          <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-4 text-xs text-[var(--muted)]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="live-dot" />
+              Control Plane Active
+            </span>
+            <span>
+              Looking for an organisation?{" "}
+              <Link href="/login" className="font-semibold text-[var(--primary)] hover:underline">
+                Workspace sign-in
+              </Link>
+            </span>
+          </div>
         </div>
-      </motion.main>
-    </div>
+      </motion.div>
+    </ThemeScope>
   );
 }

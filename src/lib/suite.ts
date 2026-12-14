@@ -537,7 +537,7 @@ function platformUsers(snapshot: Snapshot) {
   const platform = snapshot.users.find((user) => user.username === "platform");
   if (platform) {
     platform.platformRole = platform.platformRole ?? "super_admin";
-    platform.mfaEnabled = platform.mfaEnabled ?? true;
+    platform.mfaEnabled = platform.mfaEnabled ?? false;
   }
   const extras = [
     { id: "user-support", username: "support", email: "support@aegis.local", displayName: "Platform Support", platformRole: "support" as const },

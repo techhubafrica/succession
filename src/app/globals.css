@@ -868,11 +868,38 @@ input[type="color"] {
     radial-gradient(420px 220px at 100% 0%, rgba(196, 242, 222, 0.35), transparent 60%),
     linear-gradient(165deg, #e8882a, #d76909 46%, #1f8a4c);
 }
-.auth-card form, .auth-card .auth-form { padding: 2rem 1.6rem; }
+.auth-card > form, .auth-card > .auth-form { padding: 2rem 1.6rem; }
+.platform-auth-card {
+  width: min(1040px, 100%);
+}
+.platform-auth-aside {
+  position: relative;
+  display: none;
+  overflow: hidden;
+  padding: 2.5rem 2.3rem;
+  color: #f7fbf8;
+  background:
+    radial-gradient(460px 260px at 14% 4%, rgba(215, 105, 9, 0.34), transparent 64%),
+    radial-gradient(420px 260px at 92% 96%, rgba(31, 138, 76, 0.32), transparent 64%),
+    linear-gradient(162deg, #172620 0%, #0f1b16 56%, #13281f 100%);
+}
+.platform-auth-grid {
+  position: absolute;
+  inset: 0;
+  opacity: 0.16;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(196, 242, 222, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(196, 242, 222, 0.22) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(circle at 40% 45%, #000 35%, transparent 88%);
+}
 @media (min-width: 900px) {
   .auth-card { grid-template-columns: 0.9fr 1.1fr; }
+  .platform-auth-card { grid-template-columns: 1.02fr 0.98fr; }
   .auth-aside { display: flex; flex-direction: column; justify-content: flex-end; }
-  .auth-card form, .auth-card .auth-form { padding: 2.6rem; }
+  .platform-auth-aside { display: flex; flex-direction: column; justify-content: space-between; }
+  .auth-card > form, .auth-card > .auth-form { padding: 2.6rem; }
 }
 .stat-icon {
   display: grid;
@@ -890,8 +917,20 @@ input[type="color"] {
   border: 1px solid var(--line);
   box-shadow: 0 24px 60px rgba(23, 38, 32, 0.08);
 }
-.password-wrap { position: relative; display: block; }
+.password-wrap,
+.leading-icon-wrap { position: relative; display: block; }
 .password-input { padding-right: 2.8rem; }
+.leading-icon-input { padding-left: 2.75rem; }
+.leading-icon {
+  position: absolute;
+  top: 50%;
+  left: 0.9rem;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
 .password-toggle {
   position: absolute;
   top: 50%;
@@ -1530,8 +1569,8 @@ input[type="color"] {
 }
 .studio .nav-link:hover { background: rgba(255, 255, 255, 0.06); color: #fff; }
 .studio .nav-link.on { background: #2563EB; color: #fff; box-shadow: none; }
-.studio .rail nav p { color: #7E8DA6; letter-spacing: 0.12em; }
-.studio .rail-user { border-top-color: rgba(255, 255, 255, 0.08) !important; color: #fff; }
+.studio .rail nav p { color: color-mix(in oklab, var(--rail-ink, #F2F7F4) 55%, transparent); letter-spacing: 0.12em; }
+.studio .rail-user { border-top-color: color-mix(in oklab, var(--rail-ink, #F2F7F4) 12%, transparent) !important; color: var(--rail-ink, #F2F7F4); }
 .studio .workspace-bar {
   background: transparent;
   border-bottom: 0;
@@ -1547,7 +1586,7 @@ input[type="color"] {
 .studio .nav-progress { display: none; }
 .studio .page-enter { animation: none; }
 .brand-row { display: flex; align-items: center; gap: 0.35rem; margin-bottom: 0.85rem; }
-.brand-lockup { display: flex; align-items: center; gap: 0.65rem; flex: 1; min-width: 0; padding: 0.15rem 0.35rem; color: #fff; }
+.brand-lockup { display: flex; align-items: center; gap: 0.65rem; flex: 1; min-width: 0; padding: 0.15rem 0.35rem; color: var(--rail-ink, #F2F7F4); }
 .rail-collapse {
   display: grid;
   place-items: center;
@@ -1556,11 +1595,11 @@ input[type="color"] {
   flex: 0 0 auto;
   border: 0;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.1);
-  color: #E8EEF6;
+  background: color-mix(in oklab, var(--rail-ink, #F2F7F4) 11%, transparent);
+  color: var(--rail-ink, #F2F7F4);
   cursor: pointer;
 }
-.rail-collapse:hover { background: rgba(255, 255, 255, 0.18); }
+.rail-collapse:hover { background: color-mix(in oklab, var(--rail-ink, #F2F7F4) 20%, transparent); }
 .brand-mark {
   display: grid;
   place-items: center;
@@ -2127,7 +2166,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 .studio[data-mode="dark"] .studio-page .layout-switch button,
 .studio[data-mode="dark"] .studio-page .process button { color: #cbd5e1; }
 
-.brand-sub { display: block; margin-top: 0.28rem; color: #93A4BE; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.01em; }
+.brand-sub { display: block; margin-top: 0.28rem; color: color-mix(in oklab, var(--rail-ink, #F2F7F4) 64%, transparent); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.01em; }
 .app-frame.is-collapsed .brand-sub { display: none; }
 .rail-foot { display: grid; gap: 0.1rem; }
 .rail-foot .nav-link { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
@@ -2571,26 +2610,33 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
    AEGIS ELEVATED VISUAL SYSTEM — PLATFORM ADMIN & WORKSPACE DASHBOARDS
    ============================================================================ */
 
-/* Crisp ice-slate workspace canvas & glassmorphic top header */
+/* Warm Aegis system canvas & glassmorphic top header */
 .studio {
   background:
-    radial-gradient(960px 440px at 82% -12%, rgba(37, 99, 235, 0.065), transparent 62%),
-    radial-gradient(640px 340px at 8% 100%, rgba(14, 165, 233, 0.045), transparent 60%),
-    #F4F7FC !important;
+    radial-gradient(960px 440px at 82% -12%, color-mix(in oklab, var(--primary, #D76909) 9%, transparent), transparent 62%),
+    radial-gradient(640px 340px at 8% 100%, color-mix(in oklab, var(--accent, #1F8A4C) 8%, transparent), transparent 60%),
+    var(--bg, #FAF7F4) !important;
 }
 .studio[data-mode="dark"] {
   background:
-    radial-gradient(960px 440px at 82% -12%, rgba(59, 130, 246, 0.14), transparent 60%),
-    radial-gradient(640px 340px at 8% 100%, rgba(16, 185, 129, 0.07), transparent 58%),
-    #0A1120 !important;
+    radial-gradient(960px 440px at 82% -12%, color-mix(in oklab, var(--primary, #E8882A) 14%, transparent), transparent 60%),
+    radial-gradient(640px 340px at 8% 100%, color-mix(in oklab, var(--accent, #3DDC97) 10%, transparent), transparent 58%),
+    var(--bg, #0D1512) !important;
 }
 
-/* Deep royal navy Aegis sidebar with luminous bottom wave */
+/* System-coloured Aegis sidebar (deep forest + warm amber & emerald illumination) */
 .studio .rail {
   position: sticky;
-  background: linear-gradient(180deg, #07193B 0%, #051431 64%, #061D4A 100%) !important;
-  color: #E8EEF8;
-  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  background:
+    radial-gradient(380px 200px at 0% 0%, color-mix(in oklab, var(--primary, #D76909) 22%, transparent), transparent 64%),
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--rail, #172620) 94%, var(--accent, #1F8A4C)) 0%,
+      var(--rail, #172620) 58%,
+      color-mix(in oklab, var(--rail, #172620) 84%, #08120d) 100%
+    ) !important;
+  color: var(--rail-ink, #F2F7F4);
+  border-right: 1px solid color-mix(in oklab, var(--rail-ink, #F2F7F4) 10%, transparent);
   overflow: hidden;
   padding: 1.15rem 0.8rem 0.95rem;
 }
@@ -2602,8 +2648,8 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   bottom: -4.5rem;
   height: 11.5rem;
   background:
-    radial-gradient(65% 70% at 35% 65%, rgba(37, 99, 235, 0.34), transparent 72%),
-    radial-gradient(55% 65% at 75% 45%, rgba(56, 189, 248, 0.22), transparent 70%);
+    radial-gradient(65% 70% at 32% 65%, color-mix(in oklab, var(--primary, #D76909) 34%, transparent), transparent 72%),
+    radial-gradient(55% 65% at 75% 45%, color-mix(in oklab, var(--accent, #1F8A4C) 28%, transparent), transparent 70%);
   border-radius: 50%;
   filter: blur(12px);
   pointer-events: none;
@@ -2618,7 +2664,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 }
 .studio .nav-link {
   position: relative;
-  color: #B4C3DB;
+  color: color-mix(in oklab, var(--rail-ink, #F2F7F4) 76%, transparent);
   border-radius: 11px;
   font-weight: 500;
   font-size: 0.87rem;
@@ -2628,13 +2674,13 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   transition: color 0.18s ease, background 0.18s ease, transform 0.18s ease;
 }
 .studio .nav-link:hover {
-  background: rgba(255, 255, 255, 0.075);
-  color: #FFFFFF;
+  background: color-mix(in oklab, var(--rail-ink, #F2F7F4) 9%, transparent);
+  color: var(--rail-ink, #FFFFFF);
   transform: translateX(2px);
 }
 .studio .nav-link.on {
   background: transparent;
-  color: #FFFFFF;
+  color: var(--on-primary, #FFFFFF);
   font-weight: 600;
   box-shadow: none;
 }
@@ -2643,8 +2689,12 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   inset: 0;
   z-index: -1;
   border-radius: 11px;
-  background: linear-gradient(90deg, #1E64F0 0%, #2563EB 60%, #3B82F6 100%);
-  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  background: linear-gradient(
+    100deg,
+    var(--primary, #D76909) 0%,
+    color-mix(in oklab, var(--primary, #D76909) 82%, var(--accent, #1F8A4C)) 100%
+  );
+  box-shadow: 0 8px 20px color-mix(in oklab, var(--primary, #D76909) 38%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 .studio .rail-section-label {
   padding: 0 0.75rem;
@@ -2653,7 +2703,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: #6B82A8;
+  color: color-mix(in oklab, var(--rail-ink, #F2F7F4) 50%, var(--accent, #1F8A4C));
 }
 .studio .rail-version {
   margin-top: 0.65rem;
@@ -2662,7 +2712,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   align-items: center;
   gap: 0.45rem;
   font-size: 0.72rem;
-  color: rgba(180, 195, 219, 0.65);
+  color: color-mix(in oklab, var(--rail-ink, #F2F7F4) 62%, transparent);
 }
 .app-frame.is-collapsed .rail-section-label,
 .app-frame.is-collapsed .rail-version span {
@@ -2738,9 +2788,9 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   width: 2.85rem;
   height: 2.85rem;
   border-radius: 14px;
-  background: linear-gradient(145deg, #2563EB, #1D4ED8);
-  color: #FFFFFF;
-  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.32);
+  background: linear-gradient(145deg, var(--primary, #D76909), color-mix(in oklab, var(--primary, #D76909) 75%, var(--accent, #1F8A4C)));
+  color: var(--on-primary, #FFFFFF);
+  box-shadow: 0 10px 24px color-mix(in oklab, var(--primary, #D76909) 30%, transparent);
 }
 
 /* Top-accent-bar KPI cards (Image 2 style) */
@@ -2831,7 +2881,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   bottom: -1px;
   height: 2.5px;
   border-radius: 999px;
-  background: linear-gradient(90deg, #1D4ED8, #3B82F6);
+  background: linear-gradient(90deg, var(--primary, #D76909), var(--accent, #1F8A4C));
 }
 
 /* Panel head leading icon */
@@ -2841,12 +2891,12 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   width: 1.65rem;
   height: 1.65rem;
   border-radius: 8px;
-  background: rgba(37, 99, 235, 0.1);
-  color: #2563EB;
+  background: color-mix(in oklab, var(--primary, #D76909) 12%, transparent);
+  color: var(--primary, #D76909);
 }
 .studio[data-mode="dark"] .panel-head-ico {
-  background: rgba(59, 130, 246, 0.18);
-  color: #60A5FA;
+  background: color-mix(in oklab, var(--primary, #E8882A) 18%, transparent);
+  color: var(--primary, #E8882A);
 }
 
 /* Horizontal Bar Chart (Image 1 Seat Usage by Organisation) */
@@ -2970,9 +3020,9 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   width: 2.95rem;
   height: 2.95rem;
   border-radius: 15px;
-  background: linear-gradient(145deg, #2563EB, #1D4ED8);
+  background: linear-gradient(145deg, var(--primary, #D76909), var(--accent, #1F8A4C));
   color: #FFFFFF;
-  box-shadow: 0 12px 26px rgba(37, 99, 235, 0.34);
+  box-shadow: 0 12px 26px color-mix(in oklab, var(--primary, #D76909) 32%, transparent);
 }
 .plat-hero h1 {
   margin: 0;

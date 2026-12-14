@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { Check, Copy, Moon, SlidersHorizontal, Sun } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Copy, Moon, ShieldCheck, SlidersHorizontal, Sun } from "lucide-react";
 import { Face, LineTabs, PageHead } from "@/components/workspace/console";
+import { AuthenticatorCard } from "@/components/workspace/mfa-card";
 import { LanguageSwitch } from "@/components/language-switch";
 import { resetDemoAction, saveBrandAction, savePrefsAction, updateProfileAction } from "@/lib/actions";
 import { can, permissionsFor } from "@/lib/permissions";
@@ -34,6 +35,13 @@ export function SettingsScreen() {
   const [desk, setDesk] = useState("look");
   const photo = account?.avatarDataUrl || person?.avatarDataUrl;
 
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (tab && ["look", "profile", "security", "access"].includes(tab)) {
+      setDesk(tab);
+    }
+  }, []);
+
   async function prefsUpdate(next: Parameters<typeof savePrefsAction>[0], label: string) {
     const result = await savePrefsAction(next);
     if (result.snapshot) {
@@ -63,7 +71,16 @@ export function SettingsScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead icon={<SlidersHorizontal size={22} />} title={copy("ui.settingsTitle")} subtitle={copy("ui.settingsLead")} />
-      <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "look", label: copy("ui.appearance") }, { id: "profile", label: copy("ui.profile") }, { id: "access", label: copy("ui.rolePanel") }]} />
+      <LineTabs
+        value={desk}
+        onChange={setDesk}
+        tabs={[
+          { id: "look", label: copy("ui.appearance") },
+          { id: "profile", label: copy("ui.profile") },
+          { id: "security", label: "Security & 2FA" },
+          { id: "access", label: copy("ui.rolePanel") },
+        ]}
+      />
       {desk === "look" && (
         <section className="panel space-y-4">
           <h2 className="font-semibold">{copy("ui.appearance")}</h2>
@@ -136,6 +153,16 @@ export function SettingsScreen() {
           </form>
           <p className="text-sm text-[var(--muted)]">{pack.roleTitles[user.role] ?? user.role} · {account?.email}</p>
           <p className="text-sm text-[var(--muted)]">{copy("ui.username")} {account?.username}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-3.5 py-2.5 text-sm">
+            <span className="inline-flex items-center gap-2 font-medium">
+              <ShieldCheck size={16} className={account?.mfaEnabled ? "text-[var(--accent)]" : "text-[var(--muted)]"} />
+              Authenticator verification (2FA):
+              <span className={`pill ${account?.mfaEnabled ? "ok" : "wait"}`}>{account?.mfaEnabled ? "Enabled" : "Disabled"}</span>
+            </span>
+            <button type="button" className="btn ghost slim" onClick={() => setDesk("security")}>
+              {account?.mfaEnabled ? "Manage 2FA" : "Set up 2FA"}
+            </button>
+          </div>
           {account?.portalCode && (
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span>{copy("ui.personalLink")}:</span>
@@ -155,6 +182,9 @@ export function SettingsScreen() {
             </div>
           )}
         </section>
+      )}
+      {desk === "security" && (
+        <AuthenticatorCard id="authenticator" />
       )}
       {desk === "access" && (<>
       <section className="panel">

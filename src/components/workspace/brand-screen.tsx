@@ -13,9 +13,9 @@ import type { ColorMode, Density } from "@/lib/types";
 const KEYS = ["employee", "manager", "unit", "kpi", "leave", "workspace", "goal"];
 
 const PRESETS = [
-  { name: "Executive Blue", primary: "#2563EB", accent: "#16A34A", secondary: "#0B1F3A", sidebar: "#0B1F3A" },
-  { name: "Hub Amber", primary: "#D76909", accent: "#1F8A4C", secondary: "#172620", sidebar: "#172620" },
+  { name: "Aegis System", primary: "#D76909", accent: "#1F8A4C", secondary: "#172620", sidebar: "#172620" },
   { name: "Forest Grove", primary: "#14804A", accent: "#D76909", secondary: "#0F291E", sidebar: "#0F291E" },
+  { name: "Executive Blue", primary: "#2563EB", accent: "#16A34A", secondary: "#0B1F3A", sidebar: "#0B1F3A" },
   { name: "Royal Indigo", primary: "#4F46E5", accent: "#0EA5E9", secondary: "#1E1B4B", sidebar: "#1E1B4B" },
   { name: "Crimson Vault", primary: "#B91C1C", accent: "#D97706", secondary: "#271418", sidebar: "#1F1215" },
   { name: "Slate Teal", primary: "#0F766E", accent: "#2563EB", secondary: "#0F172A", sidebar: "#0F172A" },
@@ -32,10 +32,10 @@ const FONTS = [
 
 export function BrandScreen() {
   const { data, setData, user, orgName, orgLogo, orgCover, tx } = useWorkspace();
-  const [primary, setPrimary] = useState(data.tenant.brand.primary ?? "#2563EB");
-  const [accent, setAccent] = useState(data.tenant.brand.accent ?? "#16A34A");
-  const [secondary, setSecondary] = useState(data.tenant.brand.secondary ?? "#0B1F3A");
-  const [sidebarColor, setSidebarColor] = useState(data.tenant.brand.sidebarColor ?? "#0B1F3A");
+  const [primary, setPrimary] = useState(data.tenant.brand.primary ?? "#D76909");
+  const [accent, setAccent] = useState(data.tenant.brand.accent ?? "#1F8A4C");
+  const [secondary, setSecondary] = useState(data.tenant.brand.secondary ?? "#172620");
+  const [sidebarColor, setSidebarColor] = useState(data.tenant.brand.sidebarColor ?? "#172620");
   const [name, setName] = useState(data.tenant.brand.brandName || data.tenant.name);
   const [welcome, setWelcome] = useState(data.tenant.welcome);
   const [radius, setRadius] = useState(data.tenant.brand.radius ?? "16px");
@@ -267,10 +267,10 @@ export function BrandScreen() {
                         setData(result.snapshot);
                         setName(result.snapshot.tenant.brand.brandName || result.snapshot.tenant.name);
                         setWelcome(result.snapshot.tenant.welcome);
-                        setPrimary(result.snapshot.tenant.brand.primary ?? "#2563EB");
-                        setAccent(result.snapshot.tenant.brand.accent ?? "#16A34A");
-                        setSecondary(result.snapshot.tenant.brand.secondary ?? "#0B1F3A");
-                        setSidebarColor(result.snapshot.tenant.brand.sidebarColor ?? "#0B1F3A");
+                        setPrimary(result.snapshot.tenant.brand.primary ?? "#D76909");
+                        setAccent(result.snapshot.tenant.brand.accent ?? "#1F8A4C");
+                        setSecondary(result.snapshot.tenant.brand.secondary ?? "#172620");
+                        setSidebarColor(result.snapshot.tenant.brand.sidebarColor ?? "#172620");
                         setRadius(result.snapshot.tenant.brand.radius ?? "16px");
                         setLogoPreview(result.snapshot.tenant.brand.logoDataUrl ?? "");
                         setCoverPreview(result.snapshot.tenant.brand.coverDataUrl ?? "");

@@ -39,6 +39,7 @@ import {
 import { CountUp, Donut, Face, HorizontalBarChart, Modal, PageHead, Panel, ProgressBar, Sparkline, StatTiles, ago } from "@/components/workspace/console";
 import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { AuthenticatorCard } from "@/components/workspace/mfa-card";
 import { useWorkspace } from "@/components/workspace/state";
 import {
   getDbHealthAction,
@@ -136,6 +137,9 @@ const ACTION_COPY: Record<string, string> = {
   PLATFORM_UNIT_REMOVED: "Structure updated",
   PLATFORM_UNIT_UPDATED: "Structure updated",
   PLATFORM_UNIT_ADDED: "Structure updated",
+  PLATFORM_MFA_ENABLED: "Authenticator 2FA enabled",
+  PLATFORM_MFA_DISABLED: "Authenticator 2FA disabled",
+  PLATFORM_MFA_CODES_ROTATED: "Recovery codes rotated",
 };
 
 function actionCopy(action: string, after?: string) {
@@ -1756,7 +1760,14 @@ function Staff({ data }: { data: Snapshot }) {
                 <td><span className="inline-flex items-center gap-2.5"><Face name={row.displayName} size={30} /><span className="font-semibold">{row.displayName}</span></span></td>
                 <td className="font-mono text-xs">{row.username}</td>
                 <td><span className="pill ok">{PLATFORM_LABEL[row.platformRole!]}</span></td>
-                <td><span className={`pill ${row.mfaEnabled ? "ok" : "wait"}`}>{row.mfaEnabled ? "Required" : "Off"}</span></td>
+                <td>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`pill ${row.mfaEnabled ? "ok" : "wait"}`}>{row.mfaEnabled ? "Enabled" : "Off"}</span>
+                    <Link href="/app/platform/configuration#authenticator" className="text-xs font-semibold text-[var(--primary)] hover:underline">
+                      Manage 2FA
+                    </Link>
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -1785,7 +1796,8 @@ function Configuration({ power, config, onRun }: { power: PlatformRole; config: 
   const locked = power !== "super_admin";
   return (
     <>
-      <PageHead icon={<Settings size={22} />} title="Configuration" subtitle={locked ? "Global platform settings. The super administrator is the only role that changes these rules." : "Global platform settings. Session length, retention, the export rule, and the maintenance note apply across the system."} />
+      <PageHead icon={<Settings size={22} />} title="Configuration" subtitle={locked ? "Global platform settings. The super administrator is the only role that changes these rules." : "Global platform settings and administrator security. Session length, retention, authenticator verification, and maintenance notices apply here."} />
+      {!locked && <AuthenticatorCard id="authenticator" />}
       <form className="suite-card grid gap-3 md:grid-cols-2" onSubmit={async (event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);

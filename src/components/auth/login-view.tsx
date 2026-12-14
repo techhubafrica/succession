@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ArrowRight, Moon, ShieldCheck, Sun } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, KeyRound, Moon, ShieldCheck, Sun } from "lucide-react";
 import { ThemeScope } from "@/components/theme";
 import { ShieldMark, useColorMode, useLocale } from "@/components/marketing/chrome";
 import { LanguageSwitch } from "@/components/language-switch";
@@ -58,13 +58,28 @@ export function LoginView({
       }
     : { primary: "#D76909", accent: "#1F8A4C" };
 
-  async function onSubmit(formData: FormData) {
+  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     setPending(true);
     setError("");
+    const formData = new FormData();
+    formData.set("door", "workspace");
+    formData.set("loginOrigin", portal ? `/portal/${portal.code}` : "/login");
+    formData.set("username", username);
+    formData.set("password", password);
+    if (needsOtp) {
+      formData.set("otp", otp);
+    }
     const result = await loginAction(formData);
     setPending(false);
     if (!result.ok) {
-      if ("mfa" in result && result.mfa) setNeedsOtp(true);
+      if ("mfa" in result && result.mfa) {
+        setNeedsOtp(true);
+        if ("mfaPrompt" in result && result.mfaPrompt) {
+          setError("");
+          return;
+        }
+      }
       setError(result.error ?? "Try again.");
       return;
     }
@@ -118,9 +133,7 @@ export function LoginView({
             </>
           )}
         </aside>
-        <form action={onSubmit} className="auth-form flex flex-col justify-center">
-          <input type="hidden" name="door" value="workspace" />
-          <input type="hidden" name="loginOrigin" value={portal ? `/portal/${portal.code}` : "/login"} />
+        <form onSubmit={onSubmit} className="auth-form flex flex-col justify-center">
           <div className="auth-tools mb-6 flex items-center justify-between gap-2">
             {portal ? (
               <div className="flex items-center gap-2.5 min-w-0">
@@ -180,30 +193,101 @@ export function LoginView({
             </>
           )}
 
-          <label className="field-label mt-6" htmlFor="username">{copy.t("auth.username")}
-            <input
-              id="username"
-              name="username"
-              className="field"
-              autoComplete="username"
-              required
-              readOnly={Boolean(portal)}
-              value={username}
-              onChange={(event) => setUsername(event.target.value)}
-            />
-          </label>
-          <PasswordField id="password" name="password" label={copy.t("auth.password")} autoComplete="current-password" required value={password} onChange={setPassword} />
-          {needsOtp && (
-            <label className="field-label mt-4" htmlFor="otp">Authenticator code
-              <input id="otp" name="otp" className="field" inputMode="numeric" autoComplete="one-time-code" value={otp} onChange={(event) => setOtp(event.target.value)} placeholder="Enter 6-digit code" />
-            </label>
+          {!needsOtp ? (
+            <>
+              <label className="field-label mt-6" htmlFor="username">{copy.t("auth.username")}
+                <input
+                  id="username"
+                  name="username"
+                  className="field"
+                  autoComplete="username"
+                  required
+                  readOnly={Boolean(portal)}
+                  value={username}
+                  onChange={(event) => {
+                    setUsername(event.target.value);
+                    setError("");
+                  }}
+                />
+              </label>
+              <div className="mt-4">
+                <PasswordField
+                  id="password"
+                  name="password"
+                  label={copy.t("auth.password")}
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(value) => {
+                    setPassword(value);
+                    setError("");
+                  }}
+                />
+              </div>
+            </>
+          ) : (
+            <div className="mt-6 space-y-4">
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--accent)]/30 bg-[color-mix(in_oklab,var(--accent)_10%,var(--surface))] px-3.5 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CheckCircle2 size={17} className="shrink-0 text-[var(--accent)]" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[var(--accent)]">Password verified</p>
+                    <p className="truncate text-xs text-[var(--muted)]">
+                      Authenticator check for <strong className="text-[var(--ink)]">{username}</strong>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[var(--primary)] hover:underline"
+                  onClick={() => {
+                    setNeedsOtp(false);
+                    setOtp("");
+                    setError("");
+                  }}
+                >
+                  <ArrowLeft size={13} /> Back
+                </button>
+              </div>
+              <label className="field-label" htmlFor="otp">
+                <span className="inline-flex items-center gap-1.5">
+                  <KeyRound size={14} className="text-[var(--primary)]" />
+                  Authenticator code
+                </span>
+                <input
+                  id="otp"
+                  name="otp"
+                  className="field font-mono text-base tracking-[0.26em]"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  maxLength={8}
+                  required
+                  value={otp}
+                  onChange={(event) => {
+                    setOtp(event.target.value);
+                    setError("");
+                  }}
+                  placeholder="000 000"
+                />
+                <span className="text-xs font-normal text-[var(--muted)]">
+                  Enter the 6-digit code from your authenticator app or a recovery code.
+                </span>
+              </label>
+            </div>
           )}
           {(closed || error) && <p className="mt-3 text-sm text-[var(--danger)]" role="alert">{error || translate(copy.locale, "ui.closedBanner")}</p>}
           <button className="btn mt-6" disabled={pending || closed}>
-            {pending ? copy.t("auth.checking") : portal ? `Sign in to ${portal.orgName}` : copy.t("auth.enter")} <ArrowRight size={16} />
+            {pending
+              ? copy.t("auth.checking")
+              : needsOtp
+                ? "Verify & Sign in"
+                : portal
+                  ? `Sign in to ${portal.orgName}`
+                  : copy.t("auth.enter")} <ArrowRight size={16} />
           </button>
 
-          {!portal && (
+          {!portal && !needsOtp && (
             <div className="mt-6 flex flex-wrap gap-2">
               {WORKSPACE_DEMOS.map(([value, label]) => (
                 <button
@@ -214,6 +298,8 @@ export function LoginView({
                     setUsername(value);
                     setPassword(DEMO_PASSWORD);
                     setOtp("");
+                    setNeedsOtp(false);
+                    setError("");
                   }}
                 >{label}</button>
               ))}
