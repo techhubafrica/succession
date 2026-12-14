@@ -633,7 +633,30 @@ export type PlatformAccount = {
   units: PlatformUnit[];
   members?: PlatformMember[];
 };
-export type SupportTicket = { id: string; orgId: string; subject: string; status: "open" | "waiting" | "closed"; body: string; at: string };
+export type SupportMessage = {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRole: "user" | "platform_admin";
+  body: string;
+  at: string;
+  read?: boolean;
+};
+
+export type SupportTicket = {
+  id: string;
+  orgId: string;
+  createdByUserId?: string;
+  createdByName?: string;
+  category?: string;
+  priority?: "low" | "normal" | "high" | "urgent";
+  subject: string;
+  status: "open" | "waiting" | "closed";
+  body: string;
+  at: string;
+  updatedAt?: string;
+  messages?: SupportMessage[];
+};
 export type NoticePref = {
   userId: string;
   inApp: boolean;

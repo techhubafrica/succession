@@ -414,9 +414,9 @@ export function PositionsScreen() {
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
       <StatTiles items={[
-        { label: "Total Positions", value: String(roles.length), tone: "blue", spark: [3, 4, 5, 5, roles.length] },
-        { label: "Critical Positions", value: String(strategic), tone: "red", spark: [2, 3, 3, 4, strategic] },
-        { label: "Coverage", value: roles.length ? `${Math.round((covered / roles.length) * 100)}%` : "—", tone: "green", spark: [30, 45, 55, 65, roles.length ? Math.round((covered / roles.length) * 100) : 0] },
+        { label: "Total Positions", value: String(roles.length), tone: "blue" },
+        { label: "Critical Positions", value: String(strategic), tone: "red" },
+        { label: "Coverage", value: roles.length ? `${Math.round((covered / roles.length) * 100)}%` : "—", tone: "green" },
         { label: "At Risk", value: String(atRisk), tone: "amber" },
       ]} />
       <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "all", label: "All positions" }, { id: "strategic", label: "Critical" }, { id: "risk", label: "At risk" }]} />
@@ -665,9 +665,9 @@ export function CompetencyScreen() {
         { id: "requirements", label: "Requirements" },
       ]} />
       <StatTiles items={[
-        { label: "Total Competencies", value: String(data.competencies.length), tone: "blue", spark: [5, 6, 7, 8, data.competencies.length] },
+        { label: "Total Competencies", value: String(data.competencies.length), tone: "blue" },
         { label: "Categories", value: String(categories.length), tone: "teal" },
-        { label: "Linked to Positions", value: String(linked), tone: "green", spark: [3, 4, 6, 7, linked] },
+        { label: "Linked to Positions", value: String(linked), tone: "green" },
         { label: "Open gaps", value: String(competencyGaps(data).length), tone: "amber" },
       ]} />
       {tab === "categories" && (
@@ -1124,7 +1124,7 @@ export function DevelopmentScreen() {
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <LineTabs value={tab} onChange={setTab} tabs={[{ id: "mine", label: "My Plans" }, { id: "team", label: "Team" }, { id: "progress", label: "Progress" }]} />
       <StatTiles items={[
-        { label: "Plans in view", value: String(visiblePlans.length), tone: "blue", spark: [2, 3, 4, 4, visiblePlans.length] },
+        { label: "Plans in view", value: String(visiblePlans.length), tone: "blue" },
         { label: "In progress", value: String(visiblePlans.filter((plan) => plan.status === "in_progress").length), tone: "amber" },
         { label: "Completed", value: String(visiblePlans.filter((plan) => plan.status === "completed").length), tone: "green" },
         { label: "Waiting", value: String(visiblePlans.filter((plan) => plan.status === "planned").length), tone: "teal" },
@@ -1293,7 +1293,7 @@ export function TrainingScreen() {
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <LineTabs value={tab} onChange={setTab} tabs={[{ id: "upcoming", label: "Upcoming" }, { id: "completed", label: "Completed" }, { id: "all", label: "All" }]} />
       <StatTiles items={[
-        { label: "Programmes", value: String(data.courses.length), tone: "blue", spark: [2, 3, 3, 4, data.courses.length] },
+        { label: "Programmes", value: String(data.courses.length), tone: "blue" },
         { label: "Budget", value: spend.toLocaleString(), tone: "teal" },
         { label: "Completions", value: String(done), tone: "green" },
         { label: "Categories", value: String(categories.length), tone: "amber" },
@@ -1961,7 +1961,7 @@ export function SuccessionReports() {
         )}
       />
       <StatTiles items={[
-        { label: "Coverage", value: `${health.coverage}%`, tone: "green", spark: [35, 48, 56, 65, health.coverage] },
+        { label: "Coverage", value: `${health.coverage}%`, tone: "green" },
         { label: "Critical without ready now", value: String(uncovered.length), tone: "red" },
         { label: "Competency gaps", value: String(gaps.length), tone: "amber" },
         { label: "Conflicts", value: String(conflicts.length), tone: "blue" },

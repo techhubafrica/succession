@@ -45,9 +45,9 @@ export function WorkspaceProvider({ snapshot, user, children }: { snapshot: Snap
   const effectiveMode = prefs?.mode ?? (!isPlatform ? rawBrand.defaultMode : undefined) ?? "light";
   const brand = {
     ...rawBrand,
-    primary: rawBrand.primary || (effectiveMode === "dark" ? "#E8882A" : "#D76909"),
-    accent: rawBrand.accent || (effectiveMode === "dark" ? "#3DDC97" : "#1F8A4C"),
-    secondary: rawBrand.secondary || (effectiveMode === "dark" ? "#C4F2DE" : "#172620"),
+    primary: rawBrand.primary || (effectiveMode === "dark" ? "#3B82F6" : "#1E63F5"),
+    accent: rawBrand.accent || (effectiveMode === "dark" ? "#22C55E" : "#16A34A"),
+    secondary: rawBrand.secondary || (effectiveMode === "dark" ? "#CBD5E1" : "#0D1B3E"),
     density: prefs?.density ?? rawBrand.density,
   };
   const theme = resolveTheme(data.tenant.packSlug, effectiveMode, brand);
@@ -104,49 +104,49 @@ export function WorkspaceProvider({ snapshot, user, children }: { snapshot: Snap
   const customDisplayFont = !isPlatform ? rawBrand.fontDisplay : undefined;
   const customBodyFont = !isPlatform ? rawBrand.fontBody : undefined;
 
-  const activePrimary = customPrimary || (theme.mode === "dark" ? "#E8882A" : "#D76909");
-  const activeSecondary = customSecondary || (theme.mode === "dark" ? "#C4F2DE" : "#172620");
-  const activeAccent = customAccent || (theme.mode === "dark" ? "#3DDC97" : "#1F8A4C");
-  const activeRail = customSidebar || (theme.mode === "dark" ? "#0F1B16" : "#172620");
-  const onPrimary = contrastRatio(activePrimary, "#FFFFFF") >= 3 ? "#ffffff" : "#172620";
-  const railInk = contrastRatio(activeRail, "#FFFFFF") >= 3.5 ? "#F2F7F4" : "#172620";
+  const activePrimary = customPrimary || (theme.mode === "dark" ? "#3B82F6" : "#1E63F5");
+  const activeSecondary = customSecondary || (theme.mode === "dark" ? "#CBD5E1" : "#0D1B3E");
+  const activeAccent = customAccent || (theme.mode === "dark" ? "#22C55E" : "#16A34A");
+  const activeRail = customSidebar || (theme.mode === "dark" ? "#070E20" : "#0D1B3E");
+  const onPrimary = contrastRatio(activePrimary, "#FFFFFF") >= 3 ? "#ffffff" : "#0F172A";
+  const railInk = contrastRatio(activeRail, "#FFFFFF") >= 3.5 ? "#F1F5F9" : "#0F172A";
 
   const consolePalette = theme.mode === "dark"
     ? {
-        "--bg": "#0D1512",
-        "--bg2": "#131F1A",
-        "--ink": "#F7FBF8",
-        "--muted": "#A3B8AC",
-        "--surface": "#131E19",
-        "--line": "rgba(196,242,222,0.12)",
+        "--bg": "#091020",
+        "--bg2": "#0E172B",
+        "--ink": "#F8FAFC",
+        "--muted": "#94A3B8",
+        "--surface": "#111B30",
+        "--line": "rgba(148,163,184,0.14)",
         "--primary": activePrimary,
         "--secondary": activeSecondary,
         "--accent": activeAccent,
-        "--success": "#3DDC97",
+        "--success": "#22C55E",
         "--warning": "#F59E0B",
         "--danger": "#F87171",
         "--rail": activeRail,
         "--rail-ink": railInk,
         "--on-primary": onPrimary,
-        "--mint": "#14352c",
+        "--mint": "#0F2922",
       }
     : {
-        "--bg": "#FAF7F4",
-        "--bg2": "#F3EFEA",
-        "--ink": "#172620",
-        "--muted": "#5C6B64",
+        "--bg": "#F5F7FB",
+        "--bg2": "#EEF2F8",
+        "--ink": "#0F172A",
+        "--muted": "#64748B",
         "--surface": "#FFFFFF",
-        "--line": "#E7E2DC",
+        "--line": "#E6ECF5",
         "--primary": activePrimary,
         "--secondary": activeSecondary,
         "--accent": activeAccent,
-        "--success": "#14804A",
-        "--warning": "#D76909",
+        "--success": "#16A34A",
+        "--warning": "#D97706",
         "--danger": "#DC2626",
         "--rail": activeRail,
         "--rail-ink": railInk,
         "--on-primary": onPrimary,
-        "--mint": "#E7F8EF",
+        "--mint": "#ECFDF3",
       };
 
   const style = {

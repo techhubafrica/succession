@@ -1,6 +1,6 @@
 "use server";
 
-import { appendAudit, updateStore } from "./store";
+import { appendAudit, readStore, updateStore } from "./store";
 import { checkDbHealth, type DbHealth } from "./db";
 import { getSession } from "./session";
 import { can } from "./permissions";
@@ -679,5 +679,217 @@ export async function platformDeleteOrgsAction(ids: string[]) {
 export async function getDbHealthAction(): Promise<DbHealth> {
   await gate();
   return checkDbHealth();
+}
+
+export async function createSupportTicketAction(input: {
+  subject: string;
+  category?: string;
+  priority?: "low" | "normal" | "high" | "urgent";
+  body: string;
+}) {
+  const session = await gate();
+  if (session.role === "super_admin") {
+    return { ok: false as const, error: "Platform administrators reply to support cases from the Platform Support inbox." };
+  }
+  const subject = input.subject.trim().slice(0, 120);
+  const body = input.body.trim().slice(0, 2000);
+  const category = (input.category?.trim() || "General").slice(0, 48);
+  const priority = (["low", "normal", "high", "urgent"] as const).includes(input.priority ?? "normal")
+    ? (input.priority ?? "normal")
+    : "normal";
+  if (subject.length < 3) return { ok: false as const, error: "Give your support request a short subject." };
+  if (body.length < 3) return { ok: false as const, error: "Describe the support you need." };
+
+  let createdId = "";
+  return updateStore((draft) => {
+    const now = new Date().toISOString();
+    createdId = `tk-${Date.now()}`;
+    const orgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+    const orgName = draft.tenant.brand?.brandName || draft.tenant.name || "Workspace";
+    draft.tickets.unshift({
+      id: createdId,
+      orgId,
+      createdByUserId: session.id,
+      createdByName: session.displayName,
+      category,
+      priority,
+      subject,
+      status: "open",
+      body,
+      at: now,
+      updatedAt: now,
+      messages: [
+        {
+          id: `sm-${Date.now()}`,
+          senderId: session.id,
+          senderName: session.displayName,
+          senderRole: "user",
+          body,
+          at: now,
+          read: false,
+        },
+      ],
+    });
+    const admins = draft.users.filter((u) => u.platformRole === "super_admin" || u.platformRole === "support");
+    const preview = body.length > 110 ? `${body.slice(0, 110)}…` : body;
+    for (const admin of admins) {
+      notice(
+        draft,
+        admin.id,
+        `New support request · ${subject}`,
+        `${session.displayName} (${orgName}): ${preview}`,
+        `/app/platform/support?ticket=${createdId}`,
+      );
+    }
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "SUPPORT_TICKET_OPENED",
+      entity: createdId,
+      after: `${subject} (${priority})`,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot, ticketId: createdId }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function replySupportTicketAction(input: { ticketId: string; body: string }) {
+  const session = await gate();
+  const body = input.body.trim().slice(0, 2000);
+  if (body.length < 1) return { ok: false as const, error: "Type a message to send." };
+
+  const isPlatform = session.role === "super_admin";
+  return updateStore((draft) => {
+    const ticket = draft.tickets.find((t) => t.id === input.ticketId);
+    if (!ticket) throw new Error("That support conversation could not be found.");
+
+    if (isPlatform) {
+      const power = platformActor(draft, session.id);
+      if (power === "platform_auditor" || power === "subscription_admin") {
+        throw new Error("Your platform role cannot reply to support cases.");
+      }
+    } else {
+      const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+      if (ticket.orgId !== primaryOrgId && ticket.createdByUserId !== session.id) {
+        throw new Error("You can only reply to your organisation's support conversations.");
+      }
+    }
+
+    const now = new Date().toISOString();
+    const senderRole: "user" | "platform_admin" = isPlatform ? "platform_admin" : "user";
+    if (!Array.isArray(ticket.messages)) {
+      ticket.messages = ticket.body
+        ? [
+            {
+              id: `sm-init-${ticket.id}`,
+              senderId: ticket.createdByUserId ?? "org",
+              senderName: ticket.createdByName ?? "Organisation",
+              senderRole: "user",
+              body: ticket.body,
+              at: ticket.at,
+              read: true,
+            },
+          ]
+        : [];
+    }
+    for (const msg of ticket.messages) {
+      if (msg.senderRole !== senderRole) msg.read = true;
+    }
+    ticket.messages.push({
+      id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      senderId: session.id,
+      senderName: session.displayName,
+      senderRole,
+      body,
+      at: now,
+      read: false,
+    });
+    ticket.updatedAt = now;
+    const preview = body.length > 110 ? `${body.slice(0, 110)}…` : body;
+
+    if (isPlatform) {
+      if (ticket.status === "open") ticket.status = "waiting";
+      const recipients = new Set<string>();
+      if (ticket.createdByUserId) recipients.add(ticket.createdByUserId);
+      if (recipients.size === 0) {
+        for (const u of draft.users) {
+          if (!u.platformRole && (u.role === "institution_admin" || u.role === "hr")) {
+            recipients.add(u.id);
+          }
+        }
+      }
+      for (const uid of recipients) {
+        notice(
+          draft,
+          uid,
+          `Support reply · ${ticket.subject}`,
+          `${session.displayName}: ${preview}`,
+          `/app/support?ticket=${ticket.id}`,
+        );
+      }
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PLATFORM_TICKET",
+        entity: ticket.id,
+        after: `Replied · ${ticket.subject}`,
+      });
+    } else {
+      ticket.status = "open";
+      const orgName = draft.tenant.brand?.brandName || draft.tenant.name || "Workspace";
+      const admins = draft.users.filter((u) => u.platformRole === "super_admin" || u.platformRole === "support");
+      for (const admin of admins) {
+        notice(
+          draft,
+          admin.id,
+          `Support message · ${ticket.subject}`,
+          `${session.displayName} (${orgName}): ${preview}`,
+          `/app/platform/support?ticket=${ticket.id}`,
+        );
+      }
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "SUPPORT_REPLY_SENT",
+        entity: ticket.id,
+        after: ticket.subject,
+      });
+    }
+  })
+    .then((snapshot) => ({
+      ok: true as const,
+      snapshot: isPlatform ? redactForPlatform(snapshot) : snapshot,
+    }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function markSupportTicketReadAction(ticketId: string) {
+  const session = await gate();
+  const isPlatform = session.role === "super_admin";
+  const myRole: "user" | "platform_admin" = isPlatform ? "platform_admin" : "user";
+  return updateStore((draft) => {
+    const ticket = draft.tickets.find((t) => t.id === ticketId);
+    if (ticket && Array.isArray(ticket.messages)) {
+      for (const msg of ticket.messages) {
+        if (msg.senderRole !== myRole) msg.read = true;
+      }
+    }
+    for (const item of draft.notices) {
+      if (item.userId === session.id && !item.read && item.href?.includes(ticketId)) {
+        item.read = true;
+      }
+    }
+  })
+    .then((snapshot) => ({
+      ok: true as const,
+      snapshot: isPlatform ? redactForPlatform(snapshot) : snapshot,
+    }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function syncWorkspaceSnapshotAction() {
+  const session = await gate();
+  const stored = await readStore();
+  return {
+    ok: true as const,
+    snapshot: session.role === "super_admin" ? redactForPlatform(stored) : stored,
+  };
 }
 

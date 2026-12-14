@@ -4,9 +4,9 @@ import { createHash } from "crypto";
 import { isDatabaseConfigured } from "./db";
 import { syncOrgRelationships } from "./org-sync";
 import { hasAnyOrgInPg, readSnapshotFromPg, writeSnapshotToPg } from "./pg-store";
-import { withPortalCodes } from "./portal";
-import { createSeed } from "./seed";
-import { attachSuite } from "./suite-seed";
+import { PLATFORM_ADMIN_EMAIL, PLATFORM_ADMIN_PASSWORD_HASH } from "./password";
+import { portalCodeFor, withPortalCodes } from "./portal";
+import { createCleanSnapshot } from "./seed";
 import type { AuditEntry, Snapshot } from "./types";
 
 const bundledFile = path.join(process.cwd(), "data", "aegis.json");
@@ -39,48 +39,60 @@ function normalizeSnapshot(parsed: Snapshot): { snapshot: Snapshot; dirty: boole
     parsed.users = withPortalCodes(parsed.users);
     dirty = true;
   }
-  if (!Array.isArray(parsed.messages)) {
-    parsed.messages = [];
-    dirty = true;
-  }
-  if (!Array.isArray(parsed.competencyRatings) || !parsed.roles?.some((role) => role.id === "cr-finance")) {
-    const seed = createSeed();
-    if (!Array.isArray(parsed.competencyRatings)) parsed.competencyRatings = seed.competencyRatings;
-    if (!Array.isArray(parsed.developmentPlans)) parsed.developmentPlans = seed.developmentPlans;
-    if (!Array.isArray(parsed.appointments)) parsed.appointments = seed.appointments;
-    for (const role of seed.roles) {
-      const current = parsed.roles.find((item) => item.id === role.id);
-      if (!current) parsed.roles.push(role);
-      else if (!current.requirements?.length && role.requirements) current.requirements = role.requirements;
+  const arrayFields = [
+    "units", "people", "users", "leaveTypes", "holidays", "blackouts", "balances",
+    "requests", "objectives", "goals", "kpis", "appraisals", "checkins", "roles",
+    "competencyRatings", "developmentPlans", "appointments", "nineBox", "kudos",
+    "transfers", "delegations", "pips", "assessments", "feedback360", "surveys",
+    "promotions", "talentPool", "wellbeing", "ai", "notices", "audit", "leads",
+    "invites", "messages", "families", "grades", "competencies", "cycles",
+    "courses", "paths", "readinessLog", "platformOrgs", "tickets", "hats",
+    "noticePrefs", "sessions",
+  ] as const;
+  for (const field of arrayFields) {
+    if (!Array.isArray(parsed[field])) {
+      (parsed as Record<string, unknown>)[field] = [];
+      dirty = true;
     }
-    for (const person of seed.people) {
-      const current = parsed.people.find((item) => item.id === person.id);
-      if (!current) continue;
-      if (!current.history?.length && person.history) current.history = person.history;
-      if (person.phone && !current.phone) current.phone = person.phone;
-      for (const credential of person.credentials) {
-        if (!current.credentials.some((item) => item.key === credential.key)) current.credentials.push(credential);
-      }
+  }
+  if (!parsed.prefs || typeof parsed.prefs !== "object") {
+    parsed.prefs = {};
+    dirty = true;
+  }
+  if (!parsed.platformConfig) {
+    parsed.platformConfig = {
+      sessionMinutes: 480,
+      retentionYears: 7,
+      exportRole: "HR and auditors may export. Platform staff may not.",
+      maintenanceNote: "",
+    };
+    dirty = true;
+  }
+  const platform = parsed.users.find(
+    (user) =>
+      user.id === "user-platform" ||
+      user.username === "platform" ||
+      user.username.toLowerCase() === PLATFORM_ADMIN_EMAIL,
+  );
+  if (platform) {
+    if (!platform.platformRole) {
+      platform.platformRole = "super_admin";
+      dirty = true;
     }
-    dirty = true;
+    if (platform.username === "platform" || platform.email === "platform@aegis.local") {
+      platform.username = PLATFORM_ADMIN_EMAIL;
+      platform.email = PLATFORM_ADMIN_EMAIL;
+      platform.passwordHash = PLATFORM_ADMIN_PASSWORD_HASH;
+      platform.portalCode = portalCodeFor(PLATFORM_ADMIN_EMAIL);
+      dirty = true;
+    }
   }
-  if (!parsed.invites) {
-    parsed.invites = [
-      {
-        id: "inv-yaa",
-        token: "meridian-yaa-boateng",
-        email: "yaa.boateng@meridian.bank",
-        role: "employee",
-        unitId: "u-tellers",
-        supervisorId: "p-efua",
-        title: "Teller",
-        status: "pending",
-        createdAt: "2026-12-07T08:00:00.000Z",
-      },
-    ];
-    dirty = true;
+  for (const user of parsed.users) {
+    if (user.mfaEnabled && !user.mfaSecret) {
+      user.mfaEnabled = false;
+      dirty = true;
+    }
   }
-  if (attachSuite(parsed)) dirty = true;
   syncOrgRelationships(parsed);
   return { snapshot: parsed, dirty };
 }
@@ -120,7 +132,7 @@ async function ensureJson(): Promise<Snapshot> {
       /* first run or missing file */
     }
   }
-  const seed = syncOrgRelationships(createSeed());
+  const seed = syncOrgRelationships(createCleanSnapshot());
   await persistJson(seed);
   return seed;
 }
@@ -129,7 +141,7 @@ async function ensurePg(): Promise<Snapshot> {
   const populated = await hasAnyOrgInPg();
   if (!populated) {
     const existingJson = await readJsonFileIfPresent();
-    const initial = existingJson ?? syncOrgRelationships(createSeed());
+    const initial = existingJson ?? syncOrgRelationships(createCleanSnapshot());
     await writeSnapshotToPg(initial);
     return initial;
   }
@@ -139,7 +151,7 @@ async function ensurePg(): Promise<Snapshot> {
     if (dirty) await writeSnapshotToPg(snapshot);
     return snapshot;
   }
-  const seed = syncOrgRelationships(createSeed());
+  const seed = syncOrgRelationships(createCleanSnapshot());
   await writeSnapshotToPg(seed);
   return seed;
 }
@@ -193,7 +205,7 @@ export function appendAudit(snapshot: Snapshot, entry: Omit<AuditEntry, "hash" |
 }
 
 export async function resetStore() {
-  const seed = syncOrgRelationships(createSeed());
+  const seed = syncOrgRelationships(createCleanSnapshot());
   if (isDatabaseConfigured()) {
     await writeSnapshotToPg(seed);
   } else {

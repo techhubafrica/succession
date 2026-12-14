@@ -115,8 +115,8 @@ export function TalentScreen() {
         )}
       />
       <StatTiles items={[
-        { label: "High Potential", value: String(high || people.filter((person) => person.potential === 3).length), tone: "blue", spark: [2, 3, 3, 4, high || 4] },
-        { label: "Leadership Ready", value: String(ready || people.filter((person) => person.potential === 3).length), tone: "green", spark: [1, 2, 2, 3, ready || 3] },
+        { label: "High Potential", value: String(high || people.filter((person) => person.potential === 3).length), tone: "blue" },
+        { label: "Leadership Ready", value: String(ready || people.filter((person) => person.potential === 3).length), tone: "green" },
         { label: "In Development", value: String(developing), tone: "amber" },
         { label: "Total Kudos", value: String(data.kudos.length), tone: "teal" },
       ]} />
@@ -275,8 +275,8 @@ export function OkrScreen() {
         )}
       />
       <StatTiles items={[
-        { label: "Strategic Objectives", value: String(data.objectives.length), tone: "blue", spark: [2, 2, 3, 3, data.objectives.length] },
-        { label: "Average Progress", value: `${avgProgress}%`, tone: avgProgress >= 70 ? "green" : "amber", spark: [38, 46, 55, 63, avgProgress] },
+        { label: "Strategic Objectives", value: String(data.objectives.length), tone: "blue" },
+        { label: "Average Progress", value: `${avgProgress}%`, tone: avgProgress >= 70 ? "green" : "amber" },
         { label: "Aligned Goals", value: String(visibleGoals.length), tone: "teal" },
         { label: "Readiness Goals", value: String(visibleGoals.filter((g) => g.readiness).length), tone: "green" },
       ]} />
@@ -440,7 +440,7 @@ export function CalibrationScreen() {
         )}
       />
       <StatTiles items={[
-        { label: "Reviews", value: String(data.appraisals.length), tone: "blue", spark: [3, 4, 5, 6, data.appraisals.length] },
+        { label: "Reviews", value: String(data.appraisals.length), tone: "blue" },
         { label: "Still open", value: String(open), tone: "amber" },
         { label: "Grade A", value: String(buckets[0]), tone: "green" },
         { label: "Grade E", value: String(buckets[4]), tone: "red" },
@@ -857,7 +857,7 @@ export function AdminScreen() {
         )}
       />
       <StatTiles items={[
-        { label: "Accounts", value: String(orgUsers.length), tone: "blue", spark: [5, 7, 8, 10, orgUsers.length] },
+        { label: "Accounts", value: String(orgUsers.length), tone: "blue" },
         { label: "Sign-in links", value: String(linked), tone: "green" },
         { label: copy("ui.blocked"), value: String(blocked), tone: blocked ? "red" : "green" },
         { label: "Roles", value: String(roles.length), tone: "amber" },

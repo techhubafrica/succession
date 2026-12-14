@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion, useScroll, useSpring } from "framer-motion";
 import {
-  Award, BarChart3, Bell, BookOpen, Briefcase, Building2, CalendarDays, Check, ClipboardCheck, Copy, FileText, Flag, Gauge, GitBranch, GraduationCap, HeartPulse,
+  Award, BarChart3, Bell, BookOpen, Briefcase, Building2, CalendarDays, Check, ClipboardCheck, Copy, FileBarChart2, FileText, Flag, Gauge, GitBranch, GraduationCap, HeartPulse,
   ChevronDown, CreditCard, Inbox, LayoutDashboard, Library, LifeBuoy, LogOut, Mail, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, SlidersHorizontal, Sparkles, Sun, Users, Workflow,
 } from "lucide-react";
 import { AssistantPanel } from "@/components/assistant/panel";
@@ -17,6 +17,7 @@ import { closingBalance } from "@/lib/leave-engine";
 import { weightedScore } from "@/lib/performance-engine";
 import { TODAY } from "@/lib/scope";
 import { deleteEntryAction, logoutAction, markNoticeReadAction, markNoticesReadAction, savePrefsAction } from "@/lib/actions";
+import { syncWorkspaceSnapshotAction } from "@/lib/suite-actions";
 import { NoticeModal } from "@/components/workspace/bulk-bar";
 import type { Notice } from "@/lib/types";
 import { can, type Permission } from "@/lib/permissions";
@@ -46,6 +47,7 @@ const ICONS: Record<string, typeof LayoutDashboard> = {
   "mod.reports": BarChart3,
   "mod.notices": Bell,
   "mod.security": Shield,
+  "mod.support": LifeBuoy,
   "mod.settings": SlidersHorizontal,
   "plat.home": LayoutDashboard,
   "plat.orgs": Building2,
@@ -53,6 +55,7 @@ const ICONS: Record<string, typeof LayoutDashboard> = {
   "plat.plans": CreditCard,
   "plat.support": LifeBuoy,
   "plat.usage": Gauge,
+  "plat.reports": FileBarChart2,
   "plat.staff": Users,
   "plat.config": SlidersHorizontal,
   "plat.audit": ScrollText,
@@ -88,6 +91,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
     { href: "/app/reports", key: "mod.reports" },
     { href: "/app/notifications", key: "mod.notices" },
     { href: "/app/security", key: "mod.security", perm: "audit.view" },
+    { href: "/app/support", key: "mod.support" },
     { href: "/app/settings", key: "mod.settings" },
   ]},
   { label: "nav.tools", items: [
@@ -115,9 +119,10 @@ const PLATFORM: { label: string; items: Item[] }[] = [
   ]},
   { label: "plat.system", items: [
     { href: "/app/platform/usage", key: "plat.usage" },
+    { href: "/app/platform/reports", key: "plat.reports" },
+    { href: "/app/platform/audit", key: "plat.audit" },
     { href: "/app/platform/staff", key: "plat.staff" },
     { href: "/app/platform/configuration", key: "plat.config" },
-    { href: "/app/platform/audit", key: "plat.audit" },
   ]},
 ];
 
@@ -142,6 +147,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [assist, setAssist] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [copiedPortal, setCopiedPortal] = useState(false);
+  const [railClock, setRailClock] = useState("");
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, { stiffness: 120, damping: 30, restDelta: 0.001 });
   const [query, setQuery] = useState("");
@@ -150,6 +156,14 @@ export function Shell({ children }: { children: ReactNode }) {
   const activeNotice: Notice | undefined = activeNoticeId ? mine.find((n) => n.id === activeNoticeId) : undefined;
   const unread = mine.filter((notice) => !notice.read).length;
   const unreadMail = (data.messages ?? []).filter((message) => message.toUserId === user.id && !message.read).length;
+  const primaryOrgId = data.tenant.id === "ten-meridian" ? "org-meridian" : data.tenant.id;
+  const myTickets = user.role === "super_admin"
+    ? data.tickets
+    : data.tickets.filter((ticket) => ticket.orgId === primaryOrgId || ticket.createdByUserId === user.id);
+  const unreadSupportReplies = myTickets.reduce((count, ticket) => {
+    const incomingRole = user.role === "super_admin" ? "user" : "platform_admin";
+    return count + (ticket.messages ?? []).filter((m) => m.senderRole === incomingRole && !m.read).length;
+  }, 0);
   const people = peopleInScope(data, user);
   const source = user.role === "super_admin" ? PLATFORM : GROUPS;
   const nav = source.map((group) => ({ ...group, items: group.items.filter((item) => allowed(user.role, item)) })).filter((group) => group.items.length);
@@ -275,6 +289,44 @@ export function Shell({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const updateClock = () => {
+      const now = new Date();
+      const dayPart = new Intl.DateTimeFormat("en-US", {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      }).format(now);
+      const timePart = new Intl.DateTimeFormat("en-US", {
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+      }).format(now);
+      setRailClock(`${dayPart} • ${timePart}`);
+    };
+    updateClock();
+    const id = window.setInterval(updateClock, 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const sync = () => {
+      if (document.visibilityState !== "visible") return;
+      void syncWorkspaceSnapshotAction()
+        .then((res) => {
+          if (res.ok && res.snapshot) setData(res.snapshot);
+        })
+        .catch(() => undefined);
+    };
+    const interval = window.setInterval(sync, 7000);
+    window.addEventListener("focus", sync);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", sync);
+    };
+  }, [setData]);
+
+  useEffect(() => {
     function onPointer(event: PointerEvent) {
       const target = event.target as HTMLElement | null;
       if (target?.closest?.('[data-lang-menu="true"]')) return;
@@ -316,7 +368,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 {user.role === "super_admin" ? "Aegis" : orgName}
               </span>
               <small className="brand-sub block truncate">
-                {user.role === "super_admin" ? tx("Govern. Enable. Thrive.") : data.tenant.sectorLabel}
+                {user.role === "super_admin" ? tx("Succession. Performance. Leave.") : data.tenant.sectorLabel}
               </small>
             </span>
           </Link>
@@ -361,39 +413,51 @@ export function Shell({ children }: { children: ReactNode }) {
                     <Icon size={16} className="shrink-0" />
                     <span className="truncate">{copy(item.key)}</span>
                     {item.key === "app.messages" && unreadMail > 0 && <span className="badge ml-auto">{unreadMail}</span>}
-                    {item.key === "plat.support" && openTickets > 0 && <span className="badge ml-auto">{openTickets}</span>}
+                    {item.key === "mod.support" && unreadSupportReplies > 0 && <span className="badge ml-auto">{unreadSupportReplies}</span>}
+                    {item.key === "plat.support" && (unreadSupportReplies > 0 || openTickets > 0) && (
+                      <span className="badge ml-auto">{unreadSupportReplies || openTickets}</span>
+                    )}
                   </Link>
                 );
               })}
             </div>
           ))}
         </nav>
-        {user.role === "super_admin" ? (
-          <div className="rail-foot mt-4 border-t border-white/10 px-1 pt-3">
-            <Link href="/app/platform/support" className="nav-link" onClick={() => setMenu(false)}>
-              <LifeBuoy size={16} />
-              <span>{copy("plat.help")}</span>
-            </Link>
-            <button type="button" className="nav-link" onClick={async () => { const res = await logoutAction(); router.push(res?.redirectTo || "/admin"); router.refresh(); }}>
-              <LogOut size={16} />
-              <span>{copy("app.signout")}</span>
-            </button>
-            <div className="rail-version">
-              <ShieldMark className="h-3.5 w-3.5 shrink-0 opacity-80" />
-              <span>Aegis v1.0.0</span>
+        <div className="rail-foot mt-3 border-t border-white/10 px-1 pt-2.5">
+          <div className="rail-status-card">
+            <div className="rail-status-row">
+              <span className="live-dot" />
+              <span>System Online</span>
             </div>
+            {railClock && <p className="rail-status-time" suppressHydrationWarning>{railClock}</p>}
           </div>
-        ) : (
-          <div className="rail-user mt-4 border-t px-2 pt-3">
-            <div className="account-chip">
-              <Face name={user.displayName} src={account?.avatarDataUrl || data.people.find((person) => person.id === user.personId)?.avatarDataUrl} size={34} />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold">{user.displayName}</p>
-                <p className="role truncate">{platformDuty || pack.roleTitles[user.role] || user.role.replaceAll("_", " ")} · {orgName}</p>
+          {user.role === "super_admin" ? (
+            <>
+              <button type="button" className="nav-link mt-2 w-full" onClick={async () => { const res = await logoutAction(); router.push(res?.redirectTo || "/admin"); router.refresh(); }}>
+                <LogOut size={16} />
+                <span>{copy("app.signout")}</span>
+              </button>
+              <div className="rail-version">
+                <span>Aegis</span>
+                <span>v1.0.0</span>
               </div>
-            </div>
-          </div>
-        )}
+            </>
+          ) : (
+            <>
+              <div className="account-chip mt-2.5 px-1">
+                <Face name={user.displayName} src={account?.avatarDataUrl || data.people.find((person) => person.id === user.personId)?.avatarDataUrl} size={32} />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold">{user.displayName}</p>
+                  <p className="role truncate">{platformDuty || pack.roleTitles[user.role] || user.role.replaceAll("_", " ")} · {orgName}</p>
+                </div>
+              </div>
+              <div className="rail-version">
+                <span>Aegis</span>
+                <span>v1.0.0</span>
+              </div>
+            </>
+          )}
+        </div>
       </aside>
       <div className="min-w-0">
         <header className="workspace-bar flex items-center gap-2 px-3 py-3 md:gap-3 md:px-5">
@@ -470,11 +534,15 @@ export function Shell({ children }: { children: ReactNode }) {
                       className="row-link mb-1 w-full text-left text-sm"
                       onClick={async () => {
                         setNotes(false);
-                        setActiveNoticeId(notice.id);
                         if (!notice.read) {
                           const result = await markNoticeReadAction(notice.id, true);
                           if (result.snapshot) setData(result.snapshot);
                         }
+                        if (notice.href && (notice.href.startsWith("/app/platform/support") || notice.href.startsWith("/app/support"))) {
+                          router.push(notice.href);
+                          return;
+                        }
+                        setActiveNoticeId(notice.id);
                       }}
                     >
                       <span className="min-w-0 flex-1">

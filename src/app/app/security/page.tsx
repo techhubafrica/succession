@@ -7,12 +7,19 @@ import { Stage } from "@/components/workspace/stage";
 import { SecurityScreen } from "@/components/workspace/suite-screens";
 
 export default function Page() {
-  const [tab, setTab] = useState("access");
+  const [tab, setTab] = useState("audit");
   return (
     <div className="console-page">
-      <LineTabs value={tab} onChange={setTab} tabs={[{ id: "access", label: "Access" }, { id: "audit", label: "Audit chain" }]} />
+      <LineTabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { id: "audit", label: "Audit Logs" },
+          { id: "access", label: "Access & Security" },
+        ]}
+      />
       <Stage tab={tab}>
-        {tab === "access" ? <SecurityScreen /> : <AuditScreen />}
+        {tab === "audit" ? <AuditScreen scope="workspace" /> : <SecurityScreen />}
       </Stage>
     </div>
   );

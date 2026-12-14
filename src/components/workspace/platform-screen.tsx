@@ -37,6 +37,9 @@ import {
   Zap,
 } from "lucide-react";
 import { CountUp, Donut, Face, HorizontalBarChart, Modal, PageHead, Panel, ProgressBar, Sparkline, StatTiles, ago } from "@/components/workspace/console";
+import { AuditScreen } from "@/components/workspace/audit-screen";
+import { PlatformReportsView } from "@/components/workspace/reports-hub";
+import { SupportDesk } from "@/components/workspace/support-screen";
 import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { AuthenticatorCard } from "@/components/workspace/mfa-card";
@@ -46,11 +49,9 @@ import {
   platformConfigAction,
   platformDeleteNoticesAction,
   platformDeleteOrgsAction,
-  platformDeleteTicketsAction,
   platformDeleteUnitsAction,
   platformNoticeAction,
   platformOrgAction,
-  platformTicketAction,
   platformUnitAction,
 } from "@/lib/suite-actions";
 import type { DbHealth } from "@/lib/db";
@@ -59,7 +60,7 @@ import { TODAY } from "@/lib/scope";
 import type { Notice, PlatformAccount, PlatformMember, PlatformRole, PlatformUnit, Snapshot, SupportTicket } from "@/lib/types";
 
 const PLAN_LABEL = { trial: "Trial", growth: "Growth", enterprise: "Enterprise" } as const;
-const SECTIONS = ["organisations", "network", "subscriptions", "support", "usage", "staff", "configuration", "audit"] as const;
+const SECTIONS = ["organisations", "network", "subscriptions", "support", "usage", "reports", "staff", "configuration", "audit"] as const;
 type Section = "operations" | (typeof SECTIONS)[number];
 type Runner = (pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }>) => Promise<boolean>;
 
@@ -257,7 +258,7 @@ export function PlatformScreen() {
       {error && <p className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2 text-sm text-[var(--danger)]" role="alert">{error}</p>}
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]" role="status">{savedMsg}</p>}
       {section === "missing" && (
-        <PageHead title="That section is not on the console" subtitle="Overview, organisations, structure, subscriptions, support, usage, staff, configuration, and audit are the platform rooms." />
+        <PageHead title="That section is not on the console" subtitle="Dashboard, organisations, structure, subscriptions, support, usage, reports, staff, settings, and audit logs are the platform rooms." />
       )}
       {section === "operations" && (
         <Operations
@@ -284,11 +285,12 @@ export function PlatformScreen() {
       {section === "organisations" && <Organisations orgs={orgs} primaryOrgId={primaryOrgId} canWrite={canWrite} onRun={run} />}
       {section === "network" && <Structure orgs={orgs} canWrite={canWrite} onRun={run} />}
       {section === "subscriptions" && <Subscriptions orgs={orgs} lapsed={lapsed} due={due} canWrite={canWrite} onRun={run} />}
-      {section === "support" && <Support tickets={data.tickets} orgs={orgs} canSupport={canSupport} onRun={run} />}
+      {section === "support" && <SupportDesk mode="platform" />}
       {section === "usage" && <Usage orgs={orgs} used={used} purchased={purchased} />}
+      {section === "reports" && <PlatformReportsView />}
       {section === "staff" && <Staff data={data} />}
       {section === "configuration" && <Configuration power={power} config={data.platformConfig} onRun={run} />}
-      {section === "audit" && <Audit data={data} />}
+      {section === "audit" && <AuditScreen scope="platform" />}
     </div>
   );
 }
@@ -522,13 +524,13 @@ function Operations({
                 <p className="plat-kpi-num"><CountUp value={active} /></p>
               </div>
             </div>
-            <span className="plat-trend up">
-              {pending.length ? `+${pending.length} pending` : `↑ +${Math.max(1, active > 0 ? 1 : 0)}`}
+            <span className={`plat-trend ${active > 0 ? "up" : "flat"}`}>
+              {pending.length ? `${pending.length} pending` : `${orgs.length ? Math.round((active / orgs.length) * 100) : 0}%`}
             </span>
           </div>
           <div className="plat-kpi-foot">
             <span className="plat-kpi-sub">of {orgs.length} total</span>
-            <Sparkline points={[4, 6, 5, 8, 7, 11, Math.max(8, active)]} color="#2563EB" width={104} height={30} />
+            <Sparkline points={orgs.length >= 2 ? orgs.map((_, i) => i + 1) : [0, active]} color="#2563EB" width={104} height={30} />
           </div>
         </motion.article>
 
@@ -546,11 +548,11 @@ function Operations({
                 <p className="plat-kpi-num"><CountUp value={suspended} /></p>
               </div>
             </div>
-            <span className="plat-trend flat">— {suspended === 0 ? "0" : "paused"}</span>
+            <span className="plat-trend flat">{suspended === 0 ? "0 paused" : `${suspended} paused`}</span>
           </div>
           <div className="plat-kpi-foot">
             <span className="plat-kpi-sub">of {orgs.length} total</span>
-            <Sparkline points={[2, 2, 1, 3, 2, 2, Math.max(1, suspended)]} color="#94A3B8" width={104} height={30} />
+            <Sparkline points={[0, suspended]} color="#94A3B8" width={104} height={30} />
           </div>
         </motion.article>
 
@@ -568,7 +570,7 @@ function Operations({
                 <p className="plat-kpi-num"><CountUp value={used.toLocaleString()} /></p>
               </div>
             </div>
-            <span className="plat-trend up">{pct}%</span>
+            <span className={`plat-trend ${pct > 0 ? "up" : "flat"}`}>{pct}%</span>
           </div>
           <div className="plat-kpi-foot items-center">
             <span className="plat-kpi-sub whitespace-nowrap">of {purchased.toLocaleString()} ({pct}%)</span>
@@ -600,7 +602,7 @@ function Operations({
             <span className="plat-kpi-sub">
               {lapsed.length ? `${lapsed.length} overdue · within 60 days` : "within 60 days"}
             </span>
-            <Sparkline points={[1, 2, 1, 3, 2, 4, Math.max(2, due.length + lapsed.length)]} color="#F59E0B" width={104} height={30} />
+            <Sparkline points={[0, due.length, due.length + lapsed.length]} color="#F59E0B" width={104} height={30} />
           </div>
         </motion.article>
       </section>
@@ -807,15 +809,19 @@ function Operations({
                   </tr>
                 </thead>
                 <tbody>
-                  {tickets.slice(0, 4).map((ticket, i) => {
+                  {tickets.slice(0, 4).map((ticket) => {
                     const org = orgs.find((o) => o.id === ticket.orgId);
-                    const caseCode = `SUP-${1045 - i}`;
+                    const caseCode = ticket.id.slice(0, 10).toUpperCase();
                     const pillTone = ticket.status === "closed" ? "ok" : ticket.status === "waiting" ? "wait" : "blue";
                     return (
                       <tr key={ticket.id}>
                         <td className="whitespace-nowrap font-mono text-xs font-semibold text-[var(--muted)]">{caseCode}</td>
-                        <td className="font-semibold">{org?.name ?? "Platform"}</td>
-                        <td className="max-w-[9rem] truncate text-[var(--muted)]" title={ticket.subject}>{ticket.subject}</td>
+                        <td className="font-semibold">{org?.name ?? "Workspace"}</td>
+                        <td className="max-w-[9rem] truncate text-[var(--muted)]" title={ticket.subject}>
+                          <Link href={`/app/platform/support?ticket=${ticket.id}`} className="font-medium text-[var(--ink)] hover:text-[var(--primary)]">
+                            {ticket.subject}
+                          </Link>
+                        </td>
                         <td>
                           <span
                             className={`pill ${pillTone === "blue" ? "" : pillTone}`}
@@ -824,7 +830,7 @@ function Operations({
                             {ticket.status[0].toUpperCase() + ticket.status.slice(1)}
                           </span>
                         </td>
-                        <td className="whitespace-nowrap text-xs text-[var(--muted)]" suppressHydrationWarning>{ago(ticket.at)}</td>
+                        <td className="whitespace-nowrap text-xs text-[var(--muted)]" suppressHydrationWarning>{ago(ticket.updatedAt ?? ticket.at)}</td>
                       </tr>
                     );
                   })}
@@ -970,7 +976,7 @@ function Operations({
               <Headphones size={18} />
               <span>Respond to Support</span>
             </Link>
-            <Link href="/app/platform/usage" className="plat-qa-tile">
+            <Link href="/app/platform/reports" className="plat-qa-tile">
               <FileBarChart2 size={18} />
               <span>Generate Report</span>
             </Link>
@@ -1008,33 +1014,6 @@ function Status({ org }: { org: PlatformAccount }) {
   const tone = org.status === "active" ? "ok" : org.status === "suspended" ? "wait" : "muted";
   const label = org.status === "active" ? "Active" : org.status === "suspended" ? "Suspended" : "Pending";
   return <span className={`status-dot ${tone}`}><i />{label}</span>;
-}
-
-function TicketStatus({ status }: { status: SupportTicket["status"] }) {
-  const tone = status === "closed" ? "ok" : status === "waiting" ? "muted" : "wait";
-  const label = status === "closed" ? "Closed" : status === "waiting" ? "Waiting" : "Open";
-  return <span className={`status-dot ${tone}`}><i />{label}</span>;
-}
-
-function ActivityTable({ rows }: { rows: FeedRow[] }) {
-  if (rows.length === 0) return <p className="text-sm text-[var(--muted)]">No platform activity yet.</p>;
-  return (
-    <div className="overflow-auto">
-      <table className="data-table desk-table">
-        <thead><tr><th>Date & Time</th><th>Action</th><th>Organisation</th><th>Performed By</th></tr></thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.id}>
-              <td className="whitespace-nowrap">{formatStamp(row.at)}</td>
-              <td>{row.action}</td>
-              <td>{row.organisation}</td>
-              <td>{row.who}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
 }
 
 function OrgTable({ orgs, onOpen }: { orgs: PlatformAccount[]; onOpen?: (id: string) => void }) {
@@ -1125,8 +1104,8 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
         )}
       />
       <StatTiles items={[
-        { label: "Total Organisations", value: String(orgs.length), tone: "blue", spark: [4, 6, 7, 9, 11, orgs.length] },
-        { label: "Active", value: String(orgs.filter((o) => o.status === "active").length), tone: "green", spark: [3, 4, 5, 7, 8, orgs.filter((o) => o.status === "active").length] },
+        { label: "Total Organisations", value: String(orgs.length), tone: "blue" },
+        { label: "Active", value: String(orgs.filter((o) => o.status === "active").length), tone: "green" },
         { label: "Pending", value: String(orgs.filter((o) => o.status === "pending").length), tone: "amber" },
         { label: "Suspended", value: String(orgs.filter((o) => o.status === "suspended").length), tone: "red" },
       ]} />
@@ -1521,8 +1500,8 @@ function Subscriptions({ orgs, lapsed, due, canWrite, onRun }: { orgs: PlatformA
         )}
       />
       <StatTiles items={[
-        { label: "Total Subscriptions", value: String(orgs.length), tone: "blue", spark: [5, 7, 8, 10, orgs.length] },
-        { label: "Active Plans", value: String(activeCount), tone: "green", spark: [4, 5, 6, 8, activeCount] },
+        { label: "Total Subscriptions", value: String(orgs.length), tone: "blue" },
+        { label: "Active Plans", value: String(activeCount), tone: "green" },
         { label: "Due in 60 Days", value: String(due.length), tone: due.length ? "amber" : "green" },
         { label: "Lapsed Renewals", value: String(lapsed.length), tone: lapsed.length ? "red" : "green" },
       ]} />
@@ -1574,98 +1553,6 @@ function Subscriptions({ orgs, lapsed, due, canWrite, onRun }: { orgs: PlatformA
   );
 }
 
-function Support({ tickets, orgs, canSupport, onRun }: { tickets: SupportTicket[]; orgs: PlatformAccount[]; canSupport: boolean; onRun: Runner }) {
-  const [selected, setSelected] = useState<string[]>([]);
-  const [deleting, setDeleting] = useState(false);
-  const valid = selected.filter((id) => tickets.some((t) => t.id === id));
-  return (
-    <>
-      <PageHead
-        icon={<Headphones size={22} />}
-        title="Support"
-        subtitle="Support case management. Closing or deleting a case records the decision. It does not change employee files."
-        actions={(
-          <ExportMenu
-            getData={() => ({
-              filename: "platform-support-cases",
-              sheetName: "Support Cases",
-              headers: ["Subject", "Organisation", "Status", "Opened At", "Details"],
-              rows: tickets.map((t) => [t.subject, orgs.find((o) => o.id === t.orgId)?.name ?? t.orgId, t.status, t.at, t.body]),
-            })}
-          />
-        )}
-      />
-      <StatTiles items={[
-        { label: "Total Cases", value: String(tickets.length), tone: "blue" },
-        { label: "Open", value: String(tickets.filter((t) => t.status === "open").length), tone: "amber" },
-        { label: "Waiting", value: String(tickets.filter((t) => t.status === "waiting").length), tone: "teal" },
-        { label: "Resolved", value: String(tickets.filter((t) => t.status === "closed").length), tone: "green" },
-      ]} />
-      {canSupport && tickets.length > 0 && (
-        <BulkActionBar
-          selectedCount={valid.length}
-          totalCount={tickets.length}
-          allSelected={valid.length === tickets.length}
-          onToggleAll={() => setSelected(valid.length === tickets.length ? [] : tickets.map((t) => t.id))}
-          onClear={() => setSelected([])}
-          deleting={deleting}
-          onDelete={async () => {
-            if (!window.confirm(`Delete ${valid.length} support case(s)?`)) return;
-            setDeleting(true);
-            const saved = await onRun(platformDeleteTicketsAction(valid));
-            setDeleting(false);
-            if (saved) setSelected([]);
-          }}
-        />
-      )}
-      <div className="space-y-3">
-        {tickets.length === 0 && <p className="suite-card text-sm text-[var(--muted)]">No support cases.</p>}
-        {tickets.map((ticket) => {
-          const org = orgs.find((item) => item.id === ticket.orgId);
-          return (
-            <article key={ticket.id} className="suite-card text-sm">
-              <div className="flex items-start gap-3">
-                {canSupport && (
-                  <input
-                    type="checkbox"
-                    className="mt-1 h-4 w-4 rounded accent-[var(--primary)]"
-                    checked={valid.includes(ticket.id)}
-                    onChange={() => setSelected((prev) => prev.includes(ticket.id) ? prev.filter((id) => id !== ticket.id) : [...prev, ticket.id])}
-                    aria-label={`Select support case ${ticket.subject}`}
-                  />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="font-semibold">{ticket.subject}</p>
-                  <p className="mt-1 flex flex-wrap items-center gap-2 text-[var(--muted)]"><TicketStatus status={ticket.status} /> {org?.name ?? "Unknown organisation"} · {ago(ticket.at)}</p>
-                  <p className="mt-2">{ticket.body}</p>
-                  {canSupport && (
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {ticket.status === "open" && <button type="button" className="btn ghost slim" onClick={() => onRun(platformTicketAction(ticket.id, "waiting"))}>Mark waiting</button>}
-                      {ticket.status !== "closed" && <button type="button" className="btn slim" onClick={() => onRun(platformTicketAction(ticket.id, "closed"))}>Close case</button>}
-                      <button
-                        type="button"
-                        className="btn ghost slim"
-                        style={{ color: "var(--danger, #dc2626)" }}
-                        onClick={() => {
-                          if (window.confirm(`Delete support case "${ticket.subject}"?`)) {
-                            void onRun(platformDeleteTicketsAction([ticket.id]));
-                          }
-                        }}
-                      >
-                        <Trash2 size={13} /> Delete
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </article>
-          );
-        })}
-      </div>
-    </>
-  );
-}
-
 function Usage({ orgs, used, purchased }: { orgs: PlatformAccount[]; used: number; purchased: number }) {
   return (
     <>
@@ -1685,8 +1572,8 @@ function Usage({ orgs, used, purchased }: { orgs: PlatformAccount[]; used: numbe
         )}
       />
       <StatTiles items={[
-        { label: "Seats in use", value: used.toLocaleString(), tone: "blue", spark: [300, 420, 510, 590, used] },
-        { label: "Seats purchased", value: purchased.toLocaleString(), tone: "green", spark: [600, 750, 900, 1000, purchased] },
+        { label: "Seats in use", value: used.toLocaleString(), tone: "blue" },
+        { label: "Seats purchased", value: purchased.toLocaleString(), tone: "green" },
         { label: "Utilisation", value: purchased ? `${Math.round((used / purchased) * 100)}%` : "—", tone: "amber" },
         { label: "Organisations", value: String(orgs.length), tone: "teal" },
       ]} />
@@ -1814,47 +1701,6 @@ function Configuration({ power, config, onRun }: { power: PlatformRole; config: 
         <label className="field-label md:col-span-2">Maintenance note<textarea className="field" name="maintenanceNote" defaultValue={config.maintenanceNote} disabled={locked} /></label>
         {!locked && <button className="btn w-fit">Save configuration</button>}
       </form>
-    </>
-  );
-}
-
-function Audit({ data }: { data: Snapshot }) {
-  const [query, setQuery] = useState("");
-  const rows = platformFeed({ orgs: data.platformOrgs, audit: data.audit, tickets: data.tickets, sessions: data.sessions, users: data.users });
-  const q = query.trim().toLowerCase();
-  const filtered = rows.filter((row) => !q || [row.action, row.organisation, row.who, row.at].join(" ").toLowerCase().includes(q));
-  return (
-    <>
-      <PageHead
-        icon={<ListChecks size={22} />}
-        title="Audit"
-        subtitle="Platform action history. Organisation audit rows stay inside the organisation."
-        actions={(
-          <ExportMenu
-            getData={() => ({
-              filename: "platform-audit",
-              sheetName: "Platform Audit",
-              headers: ["Timestamp", "Action", "Organisation", "Performed By"],
-              rows: filtered.map((r) => [r.at, r.action, r.organisation, r.who]),
-            })}
-          />
-        )}
-      />
-      <StatTiles items={[
-        { label: "Platform Events", value: String(rows.length), tone: "blue" },
-        { label: "Organisations", value: String(data.platformOrgs.length), tone: "green" },
-        { label: "Console Sign-ins", value: String(rows.filter((r) => r.action === "Console sign-in").length), tone: "amber" },
-        { label: "Latest Activity", value: rows[0] ? ago(rows[0].at) : "—", tone: "blue" },
-      ]} />
-      <div className="filter-row">
-        <label className="icon-field max-w-md flex-1">
-          <Search size={15} />
-          <input className="field" placeholder="Search platform events, organisations, or actors…" value={query} onChange={(e) => setQuery(e.target.value)} />
-        </label>
-      </div>
-      <div className="suite-card">
-        <ActivityTable rows={filtered.slice(0, 60)} />
-      </div>
     </>
   );
 }

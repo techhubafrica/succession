@@ -29,7 +29,7 @@ import { Trend } from "@/components/workspace/command";
 import { decideAiAction, decideLeaveAction } from "@/lib/actions";
 import { closingBalance } from "@/lib/leave-engine";
 import { formatScore, gradeFromScore, weightedScore, rag } from "@/lib/performance-engine";
-import { Bars, Donut, Face, HqArt, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
+import { Bars, Donut, Face, HqArt, KpiCardGrid, PageHead, Panel, ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { can } from "@/lib/permissions";
 import { fullName, monitoredPeople, peopleInScope, TODAY } from "@/lib/scope";
@@ -304,36 +304,40 @@ export function Dashboard() {
         </motion.div>
       )}
 
-      <StatTiles
-        variant="accent-bar"
+      <KpiCardGrid
+        variant="audit"
         items={[
           {
             label: "Total Employees",
             value: headcount.toLocaleString(),
-            note: unitFilter === "all" ? (focus ? `${focus.name}` : "In your view") : (activeUnits.find((u) => u.id === unitFilter)?.name ?? "Filtered"),
+            icon: <Users size={20} />,
             tone: "blue",
-            spark: [5, 7, 6, 8, 8, Math.max(6, headcount)],
+            trend: unitFilter === "all" ? (focus ? focus.name : "In scope") : (activeUnits.find((u) => u.id === unitFilter)?.name ?? "Filtered"),
+            trendTone: "flat",
           },
           {
             label: "Succession Coverage",
-            value: can(user.role, "succession.view") ? `${health.coverage}%` : "—",
-            note: `${health.critical} critical chairs`,
-            tone: "teal",
-            spark: [40, 48, 55, 62, 70, Math.max(20, health.coverage)],
+            value: can(user.role, "succession.view") ? (scopedRoles.length ? `${health.coverage}%` : "0%") : "—",
+            icon: <ShieldCheck size={20} />,
+            tone: "green",
+            trend: `${health.critical} critical`,
+            trendTone: health.coverage >= 75 ? "up" : "flat",
           },
           {
             label: "Single Points of Failure",
             value: can(user.role, "succession.view") ? String(gaps.length) : "—",
-            note: gaps.length ? "Needs a ready-now name" : "Zero unbacked chairs",
-            tone: gaps.length ? "amber" : "green",
-            spark: [4, 3, 3, 2, Math.max(1, gaps.length + 1), Math.max(0, gaps.length)],
+            icon: <ShieldAlert size={20} />,
+            tone: gaps.length ? "amber" : "purple",
+            trend: gaps.length ? "Needs successor" : "Clear",
+            trendTone: gaps.length ? "down" : "up",
           },
           {
-            label: "Performance",
+            label: "Performance Score",
             value: score ? formatScore(score) : "—",
-            note: score >= 4 ? "Exceeds target" : "Weighted KPI average",
+            icon: <Activity size={20} />,
             tone: score >= 4 ? "green" : "amber",
-            spark: [3.4, 3.6, 3.7, 3.9, 4.0, score || 3.8],
+            trend: kpis.length ? `${kpis.length} KPIs` : "No KPIs yet",
+            trendTone: score >= 4 ? "up" : "flat",
           },
         ]}
       />
@@ -445,15 +449,21 @@ export function Dashboard() {
           ]} />
         </Panel>
         <Panel title="Recent Activities" icon={<Zap size={15} />} extra={<Link href="/app/notifications">View all →</Link>}>
-          {events.map((event) => (
-            <Link key={event.id} href={event.href} className="activity">
-              <Face name={event.who} mark={"place" in event ? "place" : "person"} size={34} />
-              <div>
-                <p>{event.title}</p>
-                <span>{event.detail} · {ago(event.at)}</span>
-              </div>
-            </Link>
-          ))}
+          {events.length === 0 ? (
+            <div className="flex min-h-[10rem] items-center justify-center rounded-2xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">
+              No recent activity yet. Leave requests, hires, and succession updates will appear here.
+            </div>
+          ) : (
+            events.map((event) => (
+              <Link key={event.id} href={event.href} className="activity">
+                <Face name={event.who} mark={"place" in event ? "place" : "person"} size={34} />
+                <div>
+                  <p>{event.title}</p>
+                  <span>{event.detail} · {ago(event.at)}</span>
+                </div>
+              </Link>
+            ))
+          )}
         </Panel>
       </div>
 
@@ -614,6 +624,7 @@ export function Dashboard() {
                   <span className={`rag-${rag(kpi)}`}>{rag(kpi)}</span>
                 </li>
               ))}
+              {kpis.length === 0 && <li className="text-[var(--muted)]">No KPIs recorded yet.</li>}
             </ul>
           </Panel>
         )}
@@ -625,9 +636,10 @@ export function Dashboard() {
 function MonitorStrip() {
   const { data, user, copy } = useWorkspace();
   if (user.role === "employee" || user.role === "auditor") return null;
-  const people = monitoredPeople(data, user).slice(0, 8);
-  const invites = data.invites ?? [];
   const area = monitoredPeople(data, user);
+  if (area.length === 0) return null;
+  const people = area.slice(0, 8);
+  const invites = data.invites ?? [];
   const registered = area.filter((person) => data.users.some((account) => !account.blocked && (account.personId === person.id || account.email.toLowerCase() === person.email.toLowerCase()))).length;
   const waiting = area.length - registered;
   return (

@@ -158,23 +158,26 @@ export function Sparkline({
   color = "#2563EB",
   width = 104,
   height = 34,
+  fullWidth = false,
 }: {
   points: number[];
   color?: string;
   width?: number;
   height?: number;
+  fullWidth?: boolean;
 }) {
   const uid = useId().replace(/:/g, "");
   const { linePath, areaPath, last } = useMemo(() => {
-    const safe = points.length >= 2 ? points : [0, 1];
+    const safe = points.length >= 2 ? points : [0, points[0] ?? 0];
     const min = Math.min(...safe);
     const max = Math.max(...safe);
+    const allZero = min === 0 && max === 0;
     const span = max - min || 1;
-    const padX = 3;
+    const padX = 2;
     const padY = 5;
     const coords = safe.map((v, i) => ({
       x: padX + (i / (safe.length - 1)) * (width - padX * 2),
-      y: height - padY - ((v - min) / span) * (height - padY * 2),
+      y: allZero ? height - 4 : height - padY - ((v - min) / span) * (height - padY * 2),
     }));
     let d = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
     for (let i = 0; i < coords.length - 1; i += 1) {
@@ -190,15 +193,16 @@ export function Sparkline({
 
   return (
     <svg
-      width={width}
+      width={fullWidth ? "100%" : width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}
-      className="aegis-sparkline shrink-0 overflow-visible"
+      preserveAspectRatio={fullWidth ? "none" : "xMidYMid meet"}
+      className={`aegis-sparkline shrink-0 overflow-visible${fullWidth ? " w-full" : ""}`}
       aria-hidden
     >
       <defs>
         <linearGradient id={`spark-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.28" />
+          <stop offset="0%" stopColor={color} stopOpacity="0.26" />
           <stop offset="100%" stopColor={color} stopOpacity="0.0" />
         </linearGradient>
       </defs>
@@ -219,15 +223,17 @@ export function Sparkline({
         animate={{ pathLength: 1, opacity: 1 }}
         transition={{ duration: 0.95, ease: [0.22, 1, 0.36, 1] }}
       />
-      <motion.circle
-        cx={last.x}
-        cy={last.y}
-        r="2.8"
-        fill={color}
-        initial={{ scale: 0, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        transition={{ delay: 0.75, duration: 0.25 }}
-      />
+      {!fullWidth && (
+        <motion.circle
+          cx={last.x}
+          cy={last.y}
+          r="2.8"
+          fill={color}
+          initial={{ scale: 0, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ delay: 0.75, duration: 0.25 }}
+        />
+      )}
     </svg>
   );
 }
@@ -838,5 +844,395 @@ export function HqArt({ label = "Headquarters" }: { label?: string }) {
       <ellipse cx="560" cy="208" rx="26" ry="32" fill="#3E7A45" />
       <rect x="250" y="206" width="86" height="8" rx="2" fill="#E2E8F0" opacity="0.7" />
     </svg>
+  );
+}
+
+export type KpiCardItem = {
+  label: string;
+  value: string | number;
+  icon: ReactNode;
+  tone: "blue" | "green" | "purple" | "amber" | "red";
+  trend?: string;
+  trendTone?: "up" | "down" | "flat";
+  spark?: number[];
+};
+
+const KPI_SPARK_COLOR: Record<KpiCardItem["tone"], string> = {
+  blue: "#2563EB",
+  green: "#16A34A",
+  purple: "#7C3AED",
+  amber: "#F59E0B",
+  red: "#EF4444",
+};
+
+/** Reference-matched animated KPI cards (Audit Logs circle-icon style & Reports full-sparkline style). */
+export function KpiCardGrid({
+  items,
+  variant = "audit",
+}: {
+  items: KpiCardItem[];
+  variant?: "audit" | "spark";
+}) {
+  const tx = useOptionalTx();
+  return (
+    <section className="aegis-kpi-grid" aria-label="Key metrics">
+      {items.map((item, idx) => (
+        <motion.article
+          key={item.label}
+          initial={{ opacity: 0, y: 14, scale: 0.985 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.36, delay: idx * 0.055, ease: [0.22, 1, 0.36, 1] }}
+          whileHover={{ y: -3, transition: { duration: 0.18 } }}
+          className={`aegis-kpi-card${variant === "spark" ? " is-spark" : ""}`}
+        >
+          <div className="aegis-kpi-row">
+            <span className={`aegis-kpi-circle tone-${item.tone}`} aria-hidden>
+              {item.icon}
+            </span>
+            <div className="min-w-0 flex-1">
+              {variant === "spark" ? (
+                <>
+                  <p className="aegis-kpi-label">{tx(item.label)}</p>
+                  <div className="mt-1 flex items-baseline justify-between gap-2">
+                    <strong className="aegis-kpi-val"><CountUp value={item.value} /></strong>
+                    {item.trend && (
+                      <span className={`aegis-kpi-trend ${item.trendTone ?? "flat"}`}>{item.trend}</span>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <strong className="aegis-kpi-val"><CountUp value={item.value} /></strong>
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <p className="aegis-kpi-label">{tx(item.label)}</p>
+                    {item.trend && (
+                      <span className={`aegis-kpi-trend ${item.trendTone ?? "flat"}`}>{item.trend}</span>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+          {variant === "spark" && (
+            <div className="aegis-kpi-sparkwrap">
+              <Sparkline
+                points={item.spark && item.spark.length >= 2 ? item.spark : [0, 0]}
+                color={KPI_SPARK_COLOR[item.tone]}
+                width={220}
+                height={34}
+                fullWidth
+              />
+            </div>
+          )}
+        </motion.article>
+      ))}
+    </section>
+  );
+}
+
+/** Interactive animated area + line chart with optional dashed target line (Reports Image 2). */
+export function AreaTrendChart({
+  data,
+  seriesLabel = "Overall Performance",
+  targetLabel = "Target",
+  max = 100,
+  unit = "%",
+  emptyText = "No trend records available yet.",
+}: {
+  data: { label: string; value: number; target?: number }[];
+  seriesLabel?: string;
+  targetLabel?: string;
+  max?: number;
+  unit?: string;
+  emptyText?: string;
+}) {
+  const uid = useId().replace(/:/g, "");
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const hasValues = data.some((d) => d.value > 0);
+
+  if (data.length === 0 || !hasValues) {
+    return (
+      <div className="flex min-h-[14rem] flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--line)] px-4 py-8 text-center">
+        <p className="text-sm font-medium text-[var(--muted)]">{emptyText}</p>
+      </div>
+    );
+  }
+
+  const w = 520;
+  const h = 210;
+  const padL = 36;
+  const padR = 16;
+  const padT = 18;
+  const padB = 30;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const ceiling = Math.max(max, ...data.map((d) => Math.max(d.value, d.target ?? 0)), 1);
+
+  const coords = data.map((d, i) => ({
+    x: padL + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW),
+    y: padT + plotH - (Math.max(0, d.value) / ceiling) * plotH,
+    targetY: d.target != null ? padT + plotH - (Math.max(0, d.target) / ceiling) * plotH : null,
+    ...d,
+  }));
+
+  const linePath = coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ");
+  const areaPath = `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
+  const hasTarget = coords.some((c) => c.targetY !== null);
+  const targetPath = hasTarget
+    ? coords
+        .filter((c) => c.targetY !== null)
+        .map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.targetY!.toFixed(1)}`)
+        .join(" ")
+    : "";
+
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
+    val: Math.round(ceiling * ratio),
+    y: padT + plotH - ratio * plotH,
+  }));
+
+  return (
+    <div className="aegis-trend-wrap">
+      <div className="mb-2 flex flex-wrap items-center justify-end gap-4 text-xs font-semibold text-[var(--muted)]">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full border-2 border-[#2563EB] bg-white" />
+          {seriesLabel}
+        </span>
+        {hasTarget && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm border-2 border-[#A855F7] bg-white" />
+            {targetLabel}
+          </span>
+        )}
+      </div>
+      <div className="relative">
+        <svg viewBox={`0 0 ${w} ${h}`} className="w-full overflow-visible" role="img" aria-label={seriesLabel}>
+          <defs>
+            <linearGradient id={`trend-area-${uid}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#2563EB" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#2563EB" stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
+          {ticks.map((tick) => (
+            <g key={tick.val}>
+              <line
+                x1={padL}
+                x2={w - padR}
+                y1={tick.y}
+                y2={tick.y}
+                stroke="color-mix(in oklab, var(--line) 95%, transparent)"
+                strokeDasharray={tick.val === 0 ? undefined : "3 3"}
+              />
+              <text x={padL - 8} y={tick.y + 3.5} textAnchor="end" fontSize="10.5" fontWeight="600" fill="var(--muted)">
+                {tick.val}
+              </text>
+            </g>
+          ))}
+          <motion.path
+            d={areaPath}
+            fill={`url(#trend-area-${uid})`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.75 }}
+          />
+          {hasTarget && (
+            <motion.path
+              d={targetPath}
+              fill="none"
+              stroke="#A855F7"
+              strokeWidth="2"
+              strokeDasharray="6 4"
+              initial={{ pathLength: 0, opacity: 0.5 }}
+              animate={{ pathLength: 1, opacity: 0.9 }}
+              transition={{ duration: 0.9, ease: "easeOut" }}
+            />
+          )}
+          <motion.path
+            d={linePath}
+            fill="none"
+            stroke="#2563EB"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            initial={{ pathLength: 0 }}
+            animate={{ pathLength: 1 }}
+            transition={{ duration: 1, ease: [0.22, 1, 0.36, 1] }}
+          />
+          {coords.map((pt, i) => {
+            const active = hoverIdx === i;
+            return (
+              <g
+                key={pt.label}
+                onMouseEnter={() => setHoverIdx(i)}
+                onMouseLeave={() => setHoverIdx(null)}
+                style={{ cursor: "pointer" }}
+              >
+                {active && (
+                  <line
+                    x1={pt.x}
+                    x2={pt.x}
+                    y1={padT}
+                    y2={padT + plotH}
+                    stroke="#2563EB"
+                    strokeOpacity="0.25"
+                    strokeDasharray="3 3"
+                  />
+                )}
+                {pt.targetY !== null && (
+                  <circle cx={pt.x} cy={pt.targetY} r={active ? 4 : 3} fill="#FFFFFF" stroke="#A855F7" strokeWidth="1.8" />
+                )}
+                <motion.circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={active ? 6 : 4}
+                  fill="#2563EB"
+                  stroke="#FFFFFF"
+                  strokeWidth="2"
+                  initial={{ scale: 0 }}
+                  animate={{ scale: 1 }}
+                  transition={{ delay: 0.25 + i * 0.06, duration: 0.25 }}
+                />
+                <text x={pt.x} y={h - 8} textAnchor="middle" fontSize="10.5" fontWeight={active ? "700" : "600"} fill={active ? "var(--ink)" : "var(--muted)"}>
+                  {pt.label}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+        <AnimatePresence>
+          {hoverIdx !== null && coords[hoverIdx] && (
+            <motion.div
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 4 }}
+              className="pointer-events-none absolute right-2 top-1 rounded-xl bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white shadow-lg"
+            >
+              <span className="text-slate-300">{coords[hoverIdx].label}: </span>
+              <span>{coords[hoverIdx].value}{unit}</span>
+              {coords[hoverIdx].target != null && (
+                <span className="ml-2 text-purple-300">Target {coords[hoverIdx].target}{unit}</span>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+}
+
+/** Interactive animated SVG filled Pie Chart (Reports Image 2 Department Breakdown). */
+export function PieChart({
+  parts,
+  emptyText = "No breakdown data yet.",
+}: {
+  parts: { name: string; value: number; color: string }[];
+  emptyText?: string;
+}) {
+  const [hovered, setHovered] = useState<string | null>(null);
+  const nonZero = parts.filter((p) => p.value > 0);
+  const total = nonZero.reduce((sum, p) => sum + p.value, 0);
+
+  if (total === 0) {
+    return (
+      <div className="flex min-h-[11rem] items-center justify-center rounded-2xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">
+        {emptyText}
+      </div>
+    );
+  }
+
+  const cx = 75;
+  const cy = 75;
+  const r = 62;
+  let angle = -Math.PI / 2;
+
+  const slices = nonZero.map((part) => {
+    const share = part.value / total;
+    const sweep = share * Math.PI * 2;
+    const start = angle;
+    const end = angle + sweep;
+    angle = end;
+    const mid = (start + end) / 2;
+    const x1 = cx + r * Math.cos(start);
+    const y1 = cy + r * Math.sin(start);
+    const x2 = cx + r * Math.cos(end);
+    const y2 = cy + r * Math.sin(end);
+    const largeArc = sweep > Math.PI ? 1 : 0;
+    const d =
+      nonZero.length === 1
+        ? `M ${cx} ${cy - r} A ${r} ${r} 0 1 1 ${cx - 0.01} ${cy - r} Z`
+        : `M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`;
+    return {
+      ...part,
+      pct: Math.round(share * 1000) / 10,
+      d,
+      dx: Math.cos(mid) * 5,
+      dy: Math.sin(mid) * 5,
+    };
+  });
+
+  return (
+    <div className="aegis-pie-grid">
+      <svg viewBox="0 0 150 150" className="h-[138px] w-[138px] shrink-0 overflow-visible" role="img" aria-label="Distribution pie chart">
+        {slices.map((slice, idx) => {
+          const isHot = hovered === slice.name;
+          return (
+            <motion.path
+              key={slice.name}
+              d={slice.d}
+              fill={slice.color}
+              stroke="var(--surface, #FFFFFF)"
+              strokeWidth="2"
+              initial={{ scale: 0.75, opacity: 0 }}
+              animate={{
+                scale: 1,
+                opacity: hovered && !isHot ? 0.55 : 1,
+                x: isHot ? slice.dx : 0,
+                y: isHot ? slice.dy : 0,
+              }}
+              transition={{ duration: 0.45, delay: idx * 0.06, ease: [0.22, 1, 0.36, 1] }}
+              style={{ transformOrigin: `${cx}px ${cy}px`, cursor: "pointer" }}
+              onMouseEnter={() => setHovered(slice.name)}
+              onMouseLeave={() => setHovered(null)}
+            />
+          );
+        })}
+      </svg>
+      <ul className="min-w-0 flex-1 space-y-2.5 text-sm">
+        {slices.map((slice) => {
+          const isHot = hovered === slice.name;
+          return (
+            <li
+              key={slice.name}
+              onMouseEnter={() => setHovered(slice.name)}
+              onMouseLeave={() => setHovered(null)}
+              className="flex cursor-pointer items-center justify-between gap-2 transition"
+              style={{ opacity: hovered && !isHot ? 0.5 : 1, transform: isHot ? "translateX(3px)" : undefined }}
+            >
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: slice.color }} />
+                <span className="truncate font-medium text-[var(--ink)]">{slice.name}</span>
+              </span>
+              <b className="shrink-0 font-bold tabular-nums text-[var(--ink)]">{slice.pct.toFixed(1)}%</b>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** Gold / Silver / Bronze circular rank medal (Reports Image 2 Top Performers). */
+export function RankBadge({ rank }: { rank: number }) {
+  const tone =
+    rank === 1
+      ? "bg-amber-400 text-white shadow-sm shadow-amber-400/40"
+      : rank === 2
+        ? "bg-slate-300 text-slate-800 shadow-sm"
+        : rank === 3
+          ? "bg-amber-600/80 text-white shadow-sm"
+          : "bg-transparent text-[var(--muted)] font-bold";
+  return (
+    <span className={`inline-grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-extrabold ${tone}`}>
+      {rank}
+    </span>
   );
 }

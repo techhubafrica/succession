@@ -679,10 +679,16 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     tickets: ticketsRes.rows.map((r) => ({
       id: r.id,
       orgId: r.organization_id,
+      createdByUserId: r.created_by_user_id ?? undefined,
+      createdByName: r.created_by_name ?? undefined,
+      category: r.category ?? undefined,
+      priority: r.priority ?? undefined,
       subject: r.subject,
       status: r.status,
       body: r.body,
       at: r.at,
+      updatedAt: r.updated_at ?? undefined,
+      messages: Array.isArray(r.messages) ? r.messages : [],
     })),
     hats,
     noticePrefs,
@@ -869,10 +875,11 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
       );
     }
 
-    // 4. Users
+    // 4. Users (remove obsolete users first so unique username / portal_code never collides)
     const hatsByUser = new Map((snapshot.hats ?? []).map((h) => [h.userId, h.hats]));
     const noticePrefByUser = new Map((snapshot.noticePrefs ?? []).map((n) => [n.userId, n]));
     const userIds = snapshot.users.map((u) => u.id);
+    await deleteMissing(client, "users", userIds);
     for (const u of snapshot.users) {
       await client.query(
         `INSERT INTO users (
@@ -1336,9 +1343,30 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
     await deleteMissing(client, "support_tickets", snapshot.tickets.map((t) => t.id));
     for (const t of snapshot.tickets) {
       await client.query(
-        `INSERT INTO support_tickets (id, organization_id, subject, status, body, at) VALUES ($1,$2,$3,$4,$5,$6)
-         ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status, subject=EXCLUDED.subject, body=EXCLUDED.body`,
-        [t.id, t.orgId, t.subject, t.status, t.body, t.at],
+        `INSERT INTO support_tickets (id, organization_id, created_by_user_id, created_by_name, category, priority, subject, status, body, at, updated_at, messages)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         ON CONFLICT (id) DO UPDATE SET
+           status=EXCLUDED.status,
+           subject=EXCLUDED.subject,
+           body=EXCLUDED.body,
+           category=EXCLUDED.category,
+           priority=EXCLUDED.priority,
+           updated_at=EXCLUDED.updated_at,
+           messages=EXCLUDED.messages`,
+        [
+          t.id,
+          t.orgId,
+          t.createdByUserId ?? null,
+          t.createdByName ?? null,
+          t.category ?? "General",
+          t.priority ?? "normal",
+          t.subject,
+          t.status,
+          t.body,
+          t.at,
+          t.updatedAt ?? t.at,
+          JSON.stringify(t.messages ?? []),
+        ],
       );
     }
 

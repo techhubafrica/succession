@@ -12,17 +12,6 @@ import { loginAction } from "@/lib/actions";
 import { translate } from "@/lib/i18n";
 import type { PortalProfile } from "@/lib/portal";
 
-const DEMO_PASSWORD = "Admin123!";
-
-const WORKSPACE_DEMOS = [
-  ["admin", "Executive"],
-  ["hr.officer", "HR officer"],
-  ["branch.manager", "Branch manager"],
-  ["supervisor", "Supervisor"],
-  ["employee", "Teller"],
-  ["auditor", "Auditor"],
-];
-
 function orgInitials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? parts[0]?.[1] ?? "")).toUpperCase() || "OR";
@@ -52,11 +41,11 @@ export function LoginView({
 
   const brand = portal
     ? {
-        primary: portal.orgPrimary || "#D76909",
-        accent: portal.orgAccent || "#1F8A4C",
-        secondary: portal.orgSecondary || "#172620",
+        primary: portal.orgPrimary || "#1E63F5",
+        accent: portal.orgAccent || "#16A34A",
+        secondary: portal.orgSecondary || "#0D1B3E",
       }
-    : { primary: "#D76909", accent: "#1F8A4C" };
+    : { primary: "#1E63F5", accent: "#16A34A", secondary: "#0D1B3E" };
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -187,8 +176,9 @@ export function LoginView({
             <>
               <h1 className="display text-4xl">{copy.t("auth.loginTitle")}</h1>
               <p className="mt-2 text-sm text-[var(--muted)]">
-                {initialUsername ? `This link is for ${initialUsername}. ` : ""}
-                {`${copy.t("auth.loginLead")}: ${DEMO_PASSWORD}`}
+                {initialUsername
+                  ? `Sign in to continue as ${initialUsername}.`
+                  : "Enter your workspace username or email and password to sign in."}
               </p>
             </>
           )}
@@ -286,25 +276,6 @@ export function LoginView({
                   ? `Sign in to ${portal.orgName}`
                   : copy.t("auth.enter")} <ArrowRight size={16} />
           </button>
-
-          {!portal && !needsOtp && (
-            <div className="mt-6 flex flex-wrap gap-2">
-              {WORKSPACE_DEMOS.map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  className="chip cursor-pointer text-xs"
-                  onClick={() => {
-                    setUsername(value);
-                    setPassword(DEMO_PASSWORD);
-                    setOtp("");
-                    setNeedsOtp(false);
-                    setError("");
-                  }}
-                >{label}</button>
-              ))}
-            </div>
-          )}
 
           {portal ? (
             <p className="mt-6 text-sm text-[var(--muted)]">
