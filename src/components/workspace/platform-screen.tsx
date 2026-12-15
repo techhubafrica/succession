@@ -45,6 +45,7 @@ import { SupportDesk } from "@/components/workspace/support-screen";
 import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { PlatformSettingsHub, PlatformTeamManager } from "@/components/workspace/platform-settings";
+import { PlatformStructureView } from "@/components/workspace/platform-structure";
 import { useWorkspace } from "@/components/workspace/state";
 import {
   getDbHealthAction,
@@ -310,7 +311,7 @@ export function PlatformScreen() {
         canViewOrgs ? <Organisations orgs={orgs} primaryOrgId={primaryOrgId} canWrite={canWriteOrgs} onRun={run} /> : <AccessRestricted section="Organisations" />
       )}
       {section === "network" && (
-        canViewOrgs ? <Structure orgs={orgs} canWrite={canWriteOrgs} onRun={run} /> : <AccessRestricted section="Structure" />
+        canViewOrgs ? <PlatformStructureView orgs={orgs} canWrite={canWriteOrgs} onRun={run} /> : <AccessRestricted section="Structure" />
       )}
       {section === "subscriptions" && (
         canSubscriptions ? <Subscriptions orgs={orgs} lapsed={lapsed} due={due} canWrite={canSubscriptions} onRun={run} /> : <AccessRestricted section="Subscriptions" />

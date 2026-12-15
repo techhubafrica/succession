@@ -63,5 +63,13 @@ export async function setSession(user: SessionUser) {
 
 export async function clearSession() {
   const jar = await cookies();
+  jar.set(COOKIE, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 0,
+    expires: new Date(0),
+  });
   jar.delete(COOKIE);
 }

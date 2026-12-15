@@ -369,6 +369,48 @@ export function buildInviteEmail(params: {
   return { subject, html, text };
 }
 
+export function buildPasswordResetEmail(params: {
+  orgName: string;
+  recipientName: string;
+  resetUrl: string;
+  ttlMinutes?: number;
+}): { subject: string; html: string; text: string } {
+  const ttl = params.ttlMinutes ?? 30;
+  const subject = `Reset your ${params.orgName} password`;
+  const text = [
+    `Hello ${params.recipientName},`,
+    "",
+    `We received a request to reset your password for ${params.orgName}.`,
+    `Open the link below within ${ttl} minutes to choose a new password:`,
+    params.resetUrl,
+    "",
+    "If you did not request a password reset, you can safely ignore this email and your current password will remain unchanged.",
+  ].join("\n");
+
+  const html = `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#172620;">
+    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:16px;overflow:hidden;">
+      <div style="padding:20px 24px;background:#172620;color:#ffffff;">
+        <div style="font-size:11px;letter-spacing:0.14em;text-transform:uppercase;opacity:0.75;font-weight:700;">Password Reset</div>
+        <div style="margin-top:6px;font-size:19px;font-weight:700;">${escapeHtml(params.orgName)}</div>
+      </div>
+      <div style="padding:24px;font-size:14px;line-height:1.6;">
+        <p style="margin:0 0 12px;">Hello <strong>${escapeHtml(params.recipientName)}</strong>,</p>
+        <p style="margin:0 0 14px;">We received a request to reset your password. Click the button below to set a new password. This link expires in <strong>${ttl} minutes</strong> and can only be used once.</p>
+        <p style="margin:20px 0;">
+          <a href="${escapeHtml(params.resetUrl)}" style="display:inline-block;padding:12px 22px;border-radius:999px;background:#D76909;color:#ffffff;font-weight:700;text-decoration:none;">Reset My Password</a>
+        </p>
+        <p style="margin:0 0 12px;font-size:12px;color:#6b7280;word-break:break-all;">If the button doesn&apos;t work, copy and paste this link into your browser:<br/>${escapeHtml(params.resetUrl)}</p>
+        <p style="margin:14px 0 0;font-size:12px;color:#6b7280;">If you didn&apos;t request this, you can safely ignore this email.</p>
+      </div>
+    </div>
+  </body>
+</html>`;
+
+  return { subject, html, text };
+}
+
 function spfIncludeForProvider(provider?: MailProviderId): string {
   switch (provider) {
     case "google":

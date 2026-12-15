@@ -35,8 +35,6 @@ import {
   composeAndSendEmailAction,
   deleteMailMessageAction,
   disconnectSmtpAction,
-  getMailConfigAction,
-  listMailMessagesAction,
   markMailReadAction,
   quickConnectGmailAction,
   saveAndVerifySmtpAction,
@@ -235,35 +233,70 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
   const loadConfig = useCallback(async () => {
     setLoading(true);
     setLoadError("");
-    const res = await getMailConfigAction(scope);
-    setLoading(false);
-    if (!res.ok) {
-      setLoadError(res.error);
-      return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 15_000);
+    try {
+      const response = await fetch(`/api/mail/config?scope=${encodeURIComponent(scope)}`, {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const res = await response.json().catch(() => null);
+      if (!res || !res.ok) {
+        setLoadError(res?.error || `Could not load email configuration (HTTP ${response.status}).`);
+        return;
+      }
+      setCanEdit(Boolean(res.canEdit));
+      setOrgName(res.orgName || (isPlatform ? "Aegis Platform" : "Your Organization"));
+      setOrgLogo(res.orgLogo);
+      setBrandColor(res.brandColor);
+      if (res.counts) setCounts(res.counts);
+      hydrateFromConfig(res.config, res.userEmail);
+    } catch (err) {
+      setLoadError(
+        err instanceof Error && err.name === "AbortError"
+          ? "Loading email configuration timed out. Click Retry to try again."
+          : err instanceof Error
+            ? err.message
+            : "Could not load email configuration. Please refresh and try again.",
+      );
+    } finally {
+      window.clearTimeout(timer);
+      setLoading(false);
     }
-    setCanEdit(res.canEdit);
-    setOrgName(res.orgName);
-    setOrgLogo(res.orgLogo);
-    setBrandColor(res.brandColor);
-    setCounts(res.counts);
-    hydrateFromConfig(res.config, res.userEmail);
-  }, [hydrateFromConfig, scope]);
+  }, [hydrateFromConfig, isPlatform, scope]);
 
   const loadMessages = useCallback(
     async (dir: "sent" | "received", query = "") => {
       setLoadingMessages(true);
-      const res = await listMailMessagesAction(scope, dir, query);
-      setLoadingMessages(false);
-      if (!res.ok) {
-        setMailboxNotice({ tone: "err", text: res.error });
-        return;
+      try {
+        const params = new URLSearchParams({ scope, direction: dir });
+        if (query.trim()) params.set("search", query.trim());
+        const response = await fetch(`/api/mail/messages?${params.toString()}`, {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        const res = await response.json().catch(() => null);
+        if (!res || !res.ok) {
+          setMailboxNotice({ tone: "err", text: res?.error || "Could not load emails." });
+          return;
+        }
+        setMessages(res.messages ?? []);
+        if (res.counts) setCounts(res.counts);
+        setSelectedMsgId((prev) => {
+          if (prev && (res.messages ?? []).some((m: MailMessageRecord) => m.id === prev)) return prev;
+          return res.messages?.[0]?.id ?? null;
+        });
+      } catch (err) {
+        setMailboxNotice({
+          tone: "err",
+          text: err instanceof Error ? err.message : "Could not load emails.",
+        });
+      } finally {
+        setLoadingMessages(false);
       }
-      setMessages(res.messages);
-      setCounts(res.counts);
-      setSelectedMsgId((prev) => {
-        if (prev && res.messages.some((m) => m.id === prev)) return prev;
-        return res.messages[0]?.id ?? null;
-      });
     },
     [scope],
   );

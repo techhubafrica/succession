@@ -5,13 +5,12 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { AnimatePresence, motion, useScroll, useSpring } from "framer-motion";
 import { ArrowRight, ChevronDown, Mail, MapPin, Menu, MessageCircle, Moon, Phone, Search, ShieldCheck, Sparkles, Sun, X } from "lucide-react";
 import { AssistantPanel } from "@/components/assistant/panel";
-import { SocialIcon, socialBrandColor } from "@/components/marketing/social-icons";
+import { SocialLinkBadge } from "@/components/marketing/social-icons";
 import { translate, type Locale } from "@/lib/i18n";
 import { SECTOR_GROUPS, searchSectors } from "@/lib/sectors";
 import {
   DEFAULT_PUBLIC_CONTACT,
   DEFAULT_SOCIAL_LINKS,
-  detectSocialPlatform,
   telHrefFor,
   type PublicContactInfo,
   type SocialLink,
@@ -310,26 +309,16 @@ export function PublicShell({ children }: { children: ReactNode }) {
                 {siteInfo.socialLinks.length > 0 && (
                   <div className="mt-6">
                     <p className="text-[0.68rem] font-bold uppercase tracking-[0.16em] text-[var(--muted)]">Connect with us</p>
-                    <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
-                      {siteInfo.socialLinks.map((item) => {
-                        const meta = detectSocialPlatform(item.url);
-                        const color = socialBrandColor(item.platform ?? meta.id, item.url);
-                        const label = item.label || meta.name;
-                        return (
-                          <a
-                            key={item.id}
-                            href={item.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label={label}
-                            title={label}
-                            className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md"
-                            style={{ background: color }}
-                          >
-                            <SocialIcon platform={item.platform ?? meta.id} url={item.url} size={18} />
-                          </a>
-                        );
-                      })}
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      {siteInfo.socialLinks.map((item) => (
+                        <SocialLinkBadge
+                          key={item.id}
+                          url={item.url}
+                          label={item.label}
+                          platform={item.platform}
+                          variant="icon"
+                        />
+                      ))}
                     </div>
                   </div>
                 )}

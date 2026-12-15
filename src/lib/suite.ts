@@ -126,7 +126,7 @@ export function resolvePlatformConfig(config?: Partial<PlatformConfig>): Require
     maintenanceMode: Boolean(config?.maintenanceMode),
     requireMfaForPlatformStaff: Boolean(config?.requireMfaForPlatformStaff),
     maxFailedLoginAttempts: config?.maxFailedLoginAttempts ?? 5,
-    lockoutMinutes: config?.lockoutMinutes ?? 10,
+    lockoutMinutes: config?.lockoutMinutes ?? 15,
     passwordMinLength: config?.passwordMinLength ?? 8,
     allowSelfRegistration: config?.allowSelfRegistration ?? true,
     allowSupportImpersonation: config?.allowSupportImpersonation ?? true,

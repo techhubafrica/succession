@@ -49,6 +49,7 @@ import {
   normalizeSocialUrl,
   sanitizeSocialLinks,
 } from "../src/lib/social";
+import { hashResetToken } from "../src/lib/password-reset-store";
 
 test("weekends and holidays drop out of annual leave", () => {
   const days = businessDays("2026-12-24", "2026-12-28", ["2026-12-25", "2026-12-26"], true);
@@ -834,4 +835,13 @@ test("social media platform auto-detection and public contact defaults work clea
   assert.equal(sanitized.length, 1);
   assert.equal(sanitized[0].platform, "instagram");
   assert.equal(sanitized[0].url, "https://instagram.com/techhub");
+
+  // Password lockout defaults to 5 attempts / 15 minutes and reset tokens hash deterministically
+  assert.equal(cfg.maxFailedLoginAttempts, 5);
+  assert.equal(cfg.lockoutMinutes, 15);
+  const h1 = hashResetToken("sample-reset-token-1234567890");
+  const h2 = hashResetToken("sample-reset-token-1234567890");
+  assert.equal(h1.length, 64);
+  assert.equal(h1, h2);
+  assert.notEqual(h1, hashResetToken("different-token-1234567890"));
 });

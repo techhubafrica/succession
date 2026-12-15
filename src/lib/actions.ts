@@ -23,7 +23,13 @@ import { portalCodeFor } from "./portal";
 import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
 import { redactForPlatform, resolvePlatformConfig } from "./suite";
 import { getPublicMailConfig } from "./mail-store";
-import { buildInviteEmail, sendMailForScope } from "./mailer";
+import { buildInviteEmail, buildPasswordResetEmail, sendMailForScope } from "./mailer";
+import { isValidEmail } from "./mail-types";
+import {
+  consumePasswordReset,
+  createPasswordResetToken,
+  findValidPasswordReset,
+} from "./password-reset-store";
 import { qrToSvgDataUrl } from "./qr";
 import {
   buildOtpAuthUri,
@@ -83,39 +89,69 @@ function notice(snapshot: Snapshot, userId: string, title: string, body: string,
 export async function loginAction(formData: FormData) {
   const username = String(formData.get("username") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
-  const gate = attempts.get(username);
-  if (gate?.until && gate.until > Date.now()) {
-    return { ok: false, error: "This account is locked for a few minutes after repeated attempts." };
-  }
   const snapshot = await readStore();
   const cfg = resolvePlatformConfig(snapshot.platformConfig);
+  const maxAttempts = Math.max(3, cfg.maxFailedLoginAttempts || 5);
+  const lockMinutes = Math.max(15, cfg.lockoutMinutes || 15);
   const user = snapshot.users.find(
     (u) => u.username.toLowerCase() === username || u.email.toLowerCase() === username,
   );
   const door = String(formData.get("door") ?? "workspace");
+
+  // Enforce lockout from both persistent DB record and in-memory attempt tracker
+  const gate = attempts.get(username);
+  const dbUntil = user?.lockedUntil ? new Date(user.lockedUntil).getTime() : 0;
+  const memUntil = gate?.until ?? 0;
+  const activeLockUntil = Math.max(dbUntil, memUntil);
+  if (activeLockUntil > Date.now()) {
+    const minsLeft = Math.max(1, Math.ceil((activeLockUntil - Date.now()) / 60_000));
+    return {
+      ok: false,
+      error: `Too many wrong password attempts. Please wait ${minsLeft} minute${minsLeft === 1 ? "" : "s"} before trying again, or reset your password.`,
+    };
+  }
+  // If a previous lockout has expired, reset the attempt counter cleanly
+  if (activeLockUntil > 0 && activeLockUntil <= Date.now()) {
+    attempts.delete(username);
+  }
+
   if (!user || !verifyPassword(password, user.passwordHash)) {
-    const count = (gate?.count ?? 0) + 1;
-    const lockedNow = count >= cfg.maxFailedLoginAttempts;
-    attempts.set(username, { count, until: lockedNow ? Date.now() + cfg.lockoutMinutes * 60 * 1000 : undefined });
+    const priorDbAttempts = dbUntil && dbUntil <= Date.now() ? 0 : user?.failedAttempts ?? 0;
+    const priorMemAttempts = memUntil && memUntil <= Date.now() ? 0 : gate?.count ?? 0;
+    const count = Math.max(priorDbAttempts, priorMemAttempts) + 1;
+    const lockedNow = count >= maxAttempts;
+    const lockUntilMs = lockedNow ? Date.now() + lockMinutes * 60_000 : undefined;
+    attempts.set(username, { count, until: lockUntilMs });
     if (user) {
       await updateStore((draft) => {
         const target = draft.users.find((row) => row.id === user.id);
         if (target) {
           target.failedAttempts = count;
-          if (lockedNow) target.lockedUntil = new Date(Date.now() + cfg.lockoutMinutes * 60 * 1000).toISOString();
+          target.lockedUntil = lockUntilMs ? new Date(lockUntilMs).toISOString() : undefined;
         }
         draft.sessions = draft.sessions ?? [];
-        draft.sessions.unshift({ id: `ses-${Date.now()}`, userId: user.id, at: new Date().toISOString(), result: lockedNow ? "locked" : "failed", note: "Password refused." });
+        draft.sessions.unshift({
+          id: `ses-${Date.now()}`,
+          userId: user.id,
+          at: new Date().toISOString(),
+          result: lockedNow ? "locked" : "failed",
+          note: lockedNow ? `Locked for ${lockMinutes} minutes after ${count} wrong passwords.` : "Password refused.",
+        });
         draft.sessions = draft.sessions.slice(0, 40);
       });
     }
+    if (lockedNow) {
+      return {
+        ok: false,
+        error: `You entered a wrong password ${maxAttempts} times. Your sign-in is locked for ${lockMinutes} minutes before you can try again.`,
+      };
+    }
+    const remaining = Math.max(1, maxAttempts - count);
+    const baseMsg = door === "platform" ? "Invalid administrator email or password." : "Incorrect email/username or password.";
     return {
       ok: false,
-      error: door === "platform" ? "Invalid administrator email or password." : "Those credentials do not match a workspace account.",
+      error: `${baseMsg} (${remaining} attempt${remaining === 1 ? "" : "s"} left before a ${lockMinutes}-minute lockout.)`,
     };
-  }
-  if (user.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now()) {
-    return { ok: false, error: "This account is temporarily locked after repeated sign-in attempts. Contact your administrator to unlock it." };
   }
   const linked = snapshot.people.find((row) => row.id === user.personId);
   if (user.blocked || linked?.status === "separated") {
@@ -148,6 +184,8 @@ export async function loginAction(formData: FormData) {
     usedBackupCode = backupMatch;
   }
   attempts.delete(username);
+  attempts.delete(user.email.toLowerCase());
+  attempts.delete(user.username.toLowerCase());
   await updateStore((draft) => {
     const target = draft.users.find((row) => row.id === user.id);
     if (target) {
@@ -173,6 +211,191 @@ export async function logoutAction() {
     (session?.role === "super_admin" ? "/admin" : "/login");
   await clearSession();
   return { redirectTo };
+}
+
+export async function requestPasswordResetAction(input: {
+  email: string;
+  origin?: string;
+  returnTo?: string;
+}): Promise<{ ok: true; email: string } | { ok: false; notFound?: boolean; error: string }> {
+  const email = String(input.email ?? "").trim().toLowerCase();
+  if (!isValidEmail(email)) {
+    return { ok: false, error: "Enter a valid email address." };
+  }
+  const snapshot = await readStore();
+  const user = snapshot.users.find(
+    (u) => u.email.toLowerCase() === email || u.username.toLowerCase() === email,
+  );
+  if (!user) {
+    return {
+      ok: false,
+      notFound: true,
+      error: "You don't have an account with this email address. Please check the email and try again.",
+    };
+  }
+  const linked = snapshot.people.find((row) => row.id === user.personId);
+  if (user.blocked || linked?.status === "separated") {
+    return {
+      ok: false,
+      error: "This account has been suspended or closed. Contact your administrator for assistance.",
+    };
+  }
+
+  const returnTo =
+    sanitizeLoginOrigin(input.returnTo) ?? (user.platformRole ? "/admin" : "/login");
+  const { rawToken } = await createPasswordResetToken({
+    userId: user.id,
+    email: user.email,
+    returnTo,
+    ttlMinutes: 30,
+  });
+
+  const baseOrigin =
+    String(input.origin ?? "").trim().replace(/\/+$/, "") ||
+    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") ||
+    "https://succession.techhubafrica.org";
+  const resetUrl = `${baseOrigin}/reset-password/${rawToken}`;
+
+  const isPlatformStaff = Boolean(user.platformRole);
+  const orgName = isPlatformStaff
+    ? "Aegis Platform"
+    : snapshot.tenant.brand.brandName || snapshot.tenant.name;
+  const emailBody = buildPasswordResetEmail({
+    orgName,
+    recipientName: user.displayName,
+    resetUrl,
+    ttlMinutes: 30,
+  });
+
+  const pCfg = resolvePlatformConfig(snapshot.platformConfig);
+  const platformDefaults = { senderName: "Aegis Platform", contactEmail: pCfg.supportEmail };
+  const instDefaults = {
+    senderName: snapshot.tenant.brand.brandName || snapshot.tenant.name,
+    contactEmail: snapshot.tenant.settings?.contactEmail || "",
+  };
+
+  let sentResult: { ok: boolean; error?: string } = { ok: false, error: "Email delivery is not configured yet." };
+  if (isPlatformStaff) {
+    sentResult = await sendMailForScope({
+      scopeKey: "platform",
+      scope: "platform",
+      to: user.email,
+      subject: emailBody.subject,
+      html: emailBody.html,
+      text: emailBody.text,
+      sentBy: "Password Reset",
+      defaults: platformDefaults,
+    });
+  } else {
+    const instCfg = await getPublicMailConfig(snapshot.tenant.id, "institution", instDefaults);
+    if (instCfg.ready) {
+      sentResult = await sendMailForScope({
+        scopeKey: snapshot.tenant.id,
+        scope: "institution",
+        to: user.email,
+        subject: emailBody.subject,
+        html: emailBody.html,
+        text: emailBody.text,
+        sentBy: "Password Reset",
+        defaults: instDefaults,
+      });
+    } else {
+      sentResult = await sendMailForScope({
+        scopeKey: "platform",
+        scope: "platform",
+        to: user.email,
+        subject: emailBody.subject,
+        html: emailBody.html,
+        text: emailBody.text,
+        sentBy: "Password Reset",
+        defaults: platformDefaults,
+      });
+    }
+  }
+
+  if (!sentResult.ok) {
+    return {
+      ok: false,
+      error: `We found your account, but could not send the reset email: ${sentResult.error || "Outgoing email (SMTP/Gmail) is not configured yet. Ask your administrator to connect Email & SMTP in Settings."}`,
+    };
+  }
+
+  await updateStore((draft) => {
+    appendAudit(draft, {
+      actor: user.displayName,
+      action: "PASSWORD_RESET_REQUESTED",
+      entity: user.id,
+      after: `Reset link emailed to ${user.email}`,
+    });
+  });
+
+  return { ok: true, email: user.email };
+}
+
+export async function verifyResetTokenAction(token: string): Promise<
+  | { ok: true; email: string; returnTo: string }
+  | { ok: false; error: string }
+> {
+  const res = await findValidPasswordReset(token);
+  if (!res.valid) return { ok: false, error: res.reason };
+  return { ok: true, email: res.record.email, returnTo: res.record.returnTo };
+}
+
+export async function completePasswordResetAction(input: {
+  token: string;
+  newPassword: string;
+  confirmPassword: string;
+}): Promise<{ ok: true; returnTo: string } | { ok: false; error: string }> {
+  const checked = await findValidPasswordReset(input.token);
+  if (!checked.valid) {
+    return { ok: false, error: checked.reason };
+  }
+
+  const snapshot = await readStore();
+  const cfg = resolvePlatformConfig(snapshot.platformConfig);
+  const minLen = Math.max(6, cfg.passwordMinLength || 8);
+  const nextPass = String(input.newPassword ?? "");
+  const confirmPass = String(input.confirmPassword ?? "");
+
+  if (nextPass.length < minLen) {
+    return { ok: false, error: `Your new password must be at least ${minLen} characters long.` };
+  }
+  if (nextPass !== confirmPass) {
+    return { ok: false, error: "Passwords do not match. Please enter the same password in both fields." };
+  }
+
+  let updatedEmail = "";
+  let updatedUsername = "";
+  await updateStore((draft) => {
+    const target = draft.users.find((u) => u.id === checked.record.userId);
+    if (!target) throw new Error("Account could not be found.");
+    target.passwordHash = hashPassword(nextPass);
+    target.failedAttempts = 0;
+    target.lockedUntil = undefined;
+    updatedEmail = target.email.toLowerCase();
+    updatedUsername = target.username.toLowerCase();
+    draft.sessions = draft.sessions ?? [];
+    draft.sessions.unshift({
+      id: `ses-${Date.now()}`,
+      userId: target.id,
+      at: new Date().toISOString(),
+      result: "success",
+      note: "Password reset via email link.",
+    });
+    draft.sessions = draft.sessions.slice(0, 40);
+    appendAudit(draft, {
+      actor: target.displayName,
+      action: "PASSWORD_RESET_COMPLETED",
+      entity: target.id,
+      after: `Password reset for ${target.email}`,
+    });
+  });
+
+  if (updatedEmail) attempts.delete(updatedEmail);
+  if (updatedUsername) attempts.delete(updatedUsername);
+  await consumePasswordReset(input.token, checked.record.userId);
+
+  return { ok: true, returnTo: checked.record.returnTo };
 }
 
 export async function resetDemoAction() {

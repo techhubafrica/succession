@@ -13,7 +13,7 @@ import { ProfileHost } from "@/components/workspace/person-sheet";
 import { ShieldMark } from "@/components/marketing/chrome";
 import { initials } from "@/components/workspace/console";
 import { answerAssistantQuery, getAssistantContextLabel, getContextualPrompts } from "@/lib/ai-engine";
-import { deleteEntryAction, logoutAction, markNoticeReadAction, markNoticesReadAction, savePrefsAction } from "@/lib/actions";
+import { deleteEntryAction, markNoticeReadAction, markNoticesReadAction, savePrefsAction } from "@/lib/actions";
 import {
   acknowledgeAnnouncementAction,
   exitSupportAccessAction,
@@ -157,6 +157,27 @@ export function Shell({ children }: { children: ReactNode }) {
   const [exitingAssist, setExitingAssist] = useState(false);
   const [accessBusyId, setAccessBusyId] = useState<string | null>(null);
   const [openAnnouncement, setOpenAnnouncement] = useState<SystemAnnouncement | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+
+  async function handleSignOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    setAccountOpen(false);
+    setMenu(false);
+    const fallback = user.loginOrigin || (user.role === "super_admin" ? "/admin" : "/login");
+    try {
+      const res = await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const data = res.ok ? await res.json().catch(() => null) : null;
+      const target = typeof data?.redirectTo === "string" && data.redirectTo ? data.redirectTo : fallback;
+      window.location.assign(target);
+    } catch {
+      window.location.assign(`/api/auth/logout`);
+    }
+  }
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, { stiffness: 120, damping: 30, restDelta: 0.001 });
   const [query, setQuery] = useState("");
@@ -463,9 +484,14 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
           {user.role === "super_admin" ? (
             <>
-              <button type="button" className="nav-link mt-2 w-full" onClick={async () => { const res = await logoutAction(); router.push(res?.redirectTo || "/admin"); router.refresh(); }}>
+              <button
+                type="button"
+                className="nav-link mt-2 w-full"
+                disabled={signingOut}
+                onClick={() => void handleSignOut()}
+              >
                 <LogOut size={16} />
-                <span>{copy("app.signout")}</span>
+                <span>{signingOut ? "Signing out..." : copy("app.signout")}</span>
               </button>
               <div className="rail-version">
                 <span>Aegis</span>
@@ -481,6 +507,15 @@ export function Shell({ children }: { children: ReactNode }) {
                   <p className="role truncate">{platformDuty || pack.roleTitles[user.role] || user.role.replaceAll("_", " ")} · {orgName}</p>
                 </div>
               </div>
+              <button
+                type="button"
+                className="nav-link mt-2 w-full"
+                disabled={signingOut}
+                onClick={() => void handleSignOut()}
+              >
+                <LogOut size={16} />
+                <span>{signingOut ? "Signing out..." : copy("app.signout")}</span>
+              </button>
               <div className="rail-version">
                 <span>Aegis</span>
                 <span>v1.0.0</span>
@@ -704,7 +739,14 @@ export function Shell({ children }: { children: ReactNode }) {
                     </button>
                     <Link href={user.role === "super_admin" ? "/app/platform/configuration" : "/app/settings"} className="btn ghost slim" onClick={() => setAccountOpen(false)}><Settings size={14} /> {tx("Settings")}</Link>
                   </div>
-                  <button className="btn ghost slim mt-2 w-full" onClick={async () => { const res = await logoutAction(); router.push(res?.redirectTo || (user.role === "super_admin" ? "/admin" : "/login")); router.refresh(); }}><LogOut size={14} /> {copy("app.signout")}</button>
+                  <button
+                    type="button"
+                    className="btn ghost slim mt-2 w-full"
+                    disabled={signingOut}
+                    onClick={() => void handleSignOut()}
+                  >
+                    <LogOut size={14} /> {signingOut ? "Signing out..." : copy("app.signout")}
+                  </button>
                 </div>
               )}
             </div>

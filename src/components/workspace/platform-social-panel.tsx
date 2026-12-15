@@ -15,7 +15,7 @@ import {
   Share2,
   Trash2,
 } from "lucide-react";
-import { SocialIcon, socialBrandColor } from "@/components/marketing/social-icons";
+import { SocialIcon, SocialLinkBadge, socialBrandStyle } from "@/components/marketing/social-icons";
 import { platformConfigAction } from "@/lib/suite-actions";
 import { resolvePlatformConfig } from "@/lib/suite";
 import {
@@ -328,7 +328,7 @@ export function PlatformSocialPanel({ canConfig, onRun }: { canConfig: boolean; 
           <div className="space-y-2.5">
             {links.map((item, index) => {
               const meta = detectSocialPlatform(item.url);
-              const color = socialBrandColor(item.platform ?? meta.id, item.url);
+              const style = socialBrandStyle(item.platform ?? meta.id, item.url);
               const enabled = item.enabled !== false;
               return (
                 <div
@@ -339,10 +339,13 @@ export function PlatformSocialPanel({ canConfig, onRun }: { canConfig: boolean; 
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <span
-                      className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-white shadow-sm"
-                      style={{ background: color }}
+                      className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl text-white"
+                      style={{
+                        background: style.bg,
+                        boxShadow: `0 6px 14px -4px ${style.glow}, inset 0 1px 0 rgba(255,255,255,0.35)`,
+                      }}
                     >
-                      <SocialIcon platform={item.platform ?? meta.id} url={item.url} size={17} />
+                      <SocialIcon platform={item.platform ?? meta.id} url={item.url} size={18} />
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-bold text-[var(--ink)]">
@@ -408,24 +411,16 @@ export function PlatformSocialPanel({ canConfig, onRun }: { canConfig: boolean; 
           <p className="mb-2.5 text-[0.68rem] font-bold uppercase tracking-[0.14em] text-[var(--muted)]">
             Live Public Footer Icon Preview
           </p>
-          <div className="flex flex-wrap items-center gap-2.5">
-            {activePreviewLinks.map((item) => {
-              const meta = detectSocialPlatform(item.url);
-              const color = socialBrandColor(item.platform ?? meta.id, item.url);
-              return (
-                <a
-                  key={item.id}
-                  href={item.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={item.label || meta.name}
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-white shadow-sm transition hover:scale-105"
-                  style={{ background: color }}
-                >
-                  <SocialIcon platform={item.platform ?? meta.id} url={item.url} size={18} />
-                </a>
-              );
-            })}
+          <div className="flex flex-wrap items-center gap-3">
+            {activePreviewLinks.map((item) => (
+              <SocialLinkBadge
+                key={item.id}
+                url={item.url}
+                label={item.label}
+                platform={item.platform}
+                variant="icon"
+              />
+            ))}
           </div>
         </div>
       </section>

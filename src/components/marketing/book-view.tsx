@@ -5,8 +5,8 @@ import { useState } from "react";
 import { ArrowRight, Check, Clock, Mail, MapPin, Phone, ShieldCheck, Sparkles } from "lucide-react";
 import { bookDemoAction } from "@/lib/actions";
 import { PublicShell, useCopy, usePublicSiteInfo } from "@/components/marketing/chrome";
-import { SocialIcon, socialBrandColor } from "@/components/marketing/social-icons";
-import { detectSocialPlatform, telHrefFor } from "@/lib/social";
+import { SocialLinkBadge } from "@/components/marketing/social-icons";
+import { telHrefFor } from "@/lib/social";
 
 export function BookView({ mode = "demo" }: { mode?: "demo" | "contact" }) {
   return (
@@ -123,26 +123,16 @@ function BookBody({ mode }: { mode: "demo" | "contact" }) {
                       <p className="text-[0.68rem] font-bold uppercase tracking-[0.16em] text-[var(--muted)]">
                         Social Media
                       </p>
-                      <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
-                        {socialLinks.map((item) => {
-                          const meta = detectSocialPlatform(item.url);
-                          const color = socialBrandColor(item.platform ?? meta.id, item.url);
-                          const label = item.label || meta.name;
-                          return (
-                            <a
-                              key={item.id}
-                              href={item.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              aria-label={label}
-                              title={label}
-                              className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md"
-                              style={{ background: color }}
-                            >
-                              <SocialIcon platform={item.platform ?? meta.id} url={item.url} size={18} />
-                            </a>
-                          );
-                        })}
+                      <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                        {socialLinks.map((item) => (
+                          <SocialLinkBadge
+                            key={item.id}
+                            url={item.url}
+                            label={item.label}
+                            platform={item.platform}
+                            variant="pill"
+                          />
+                        ))}
                       </div>
                     </div>
                   )}

@@ -98,3 +98,126 @@ export function socialBrandColor(platform?: SocialPlatformId, url?: string): str
   if (platform && SOCIAL_PLATFORM_META[platform]) return SOCIAL_PLATFORM_META[platform].color;
   return url ? detectSocialPlatform(url).color : SOCIAL_PLATFORM_META.website.color;
 }
+
+const SOCIAL_GRADIENTS: Record<SocialPlatformId, { bg: string; glow: string }> = {
+  whatsapp: {
+    bg: "linear-gradient(135deg, #34E87A 0%, #16A34A 52%, #0F766E 100%)",
+    glow: "rgba(37, 211, 102, 0.38)",
+  },
+  facebook: {
+    bg: "linear-gradient(135deg, #3B9BFF 0%, #1877F2 55%, #1252B8 100%)",
+    glow: "rgba(24, 119, 242, 0.36)",
+  },
+  linkedin: {
+    bg: "linear-gradient(135deg, #1690F5 0%, #0A66C2 55%, #004182 100%)",
+    glow: "rgba(10, 102, 194, 0.36)",
+  },
+  youtube: {
+    bg: "linear-gradient(135deg, #FF4438 0%, #E60000 58%, #B00000 100%)",
+    glow: "rgba(255, 0, 0, 0.35)",
+  },
+  instagram: {
+    bg: "linear-gradient(135deg, #FEDA75 0%, #FA7E1E 28%, #D62976 62%, #962FBF 84%, #4F5BD5 100%)",
+    glow: "rgba(214, 41, 118, 0.38)",
+  },
+  x: {
+    bg: "linear-gradient(135deg, #3A3F47 0%, #14171A 60%, #000000 100%)",
+    glow: "rgba(20, 23, 26, 0.35)",
+  },
+  tiktok: {
+    bg: "linear-gradient(135deg, #1E1E24 0%, #111115 55%, #FE2C55 100%)",
+    glow: "rgba(254, 44, 85, 0.34)",
+  },
+  threads: {
+    bg: "linear-gradient(135deg, #3A3A40 0%, #111114 100%)",
+    glow: "rgba(17, 17, 20, 0.32)",
+  },
+  telegram: {
+    bg: "linear-gradient(135deg, #39B6EC 0%, #229ED9 55%, #167EB0 100%)",
+    glow: "rgba(34, 158, 217, 0.36)",
+  },
+  github: {
+    bg: "linear-gradient(135deg, #434C5E 0%, #24292F 60%, #0D1117 100%)",
+    glow: "rgba(36, 41, 47, 0.36)",
+  },
+  pinterest: {
+    bg: "linear-gradient(135deg, #FF2A4B 0%, #E60023 55%, #AD081B 100%)",
+    glow: "rgba(230, 0, 35, 0.35)",
+  },
+  discord: {
+    bg: "linear-gradient(135deg, #7987F6 0%, #5865F2 55%, #404EED 100%)",
+    glow: "rgba(88, 101, 242, 0.38)",
+  },
+  website: {
+    bg: "linear-gradient(135deg, #F28B24 0%, #D76909 55%, #A64D04 100%)",
+    glow: "rgba(215, 105, 9, 0.36)",
+  },
+};
+
+export function socialBrandStyle(platform?: SocialPlatformId, url?: string) {
+  const id: SocialPlatformId = platform ?? (url ? detectSocialPlatform(url).id : "website");
+  return SOCIAL_GRADIENTS[id] ?? SOCIAL_GRADIENTS.website;
+}
+
+export function SocialLinkBadge({
+  url,
+  label,
+  platform,
+  variant = "icon",
+}: {
+  url: string;
+  label?: string;
+  platform?: SocialPlatformId;
+  variant?: "icon" | "pill";
+}) {
+  const meta = detectSocialPlatform(url);
+  const id = platform ?? meta.id;
+  const text = label || meta.name;
+  const theme = socialBrandStyle(id, url);
+
+  if (variant === "pill") {
+    return (
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={text}
+        title={`Visit our ${text}`}
+        className="group inline-flex items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)] py-1.5 pl-1.5 pr-3.5 text-xs font-semibold text-[var(--ink)] shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-transparent hover:shadow-md"
+      >
+        <span
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-white transition-transform duration-200 group-hover:scale-110"
+          style={{
+            background: theme.bg,
+            boxShadow: `0 4px 12px -2px ${theme.glow}, inset 0 1px 0 rgba(255,255,255,0.35)`,
+          }}
+        >
+          <SocialIcon platform={id} url={url} size={14} />
+        </span>
+        <span>{text}</span>
+      </a>
+    );
+  }
+
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={text}
+      title={text}
+      className="group relative inline-flex h-11 w-11 items-center justify-center rounded-2xl text-white ring-1 ring-white/20 transition-all duration-200 hover:-translate-y-1 hover:scale-105 active:scale-95"
+      style={{
+        background: theme.bg,
+        boxShadow: `0 8px 18px -6px ${theme.glow}, inset 0 1px 1px rgba(255,255,255,0.4)`,
+      }}
+    >
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+        style={{ background: "radial-gradient(circle at 30% 20%, rgba(255,255,255,0.32), transparent 65%)" }}
+      />
+      <SocialIcon platform={id} url={url} size={19} className="relative z-10 drop-shadow-sm" />
+    </a>
+  );
+}

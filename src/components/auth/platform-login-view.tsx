@@ -275,6 +275,15 @@ export function PlatformLoginView({
                         setError("");
                       }}
                     />
+
+                    <div className="flex justify-end">
+                      <Link
+                        href="/forgot-password?from=%2Fadmin"
+                        className="text-xs font-semibold text-[var(--primary)] hover:underline"
+                      >
+                        Forgot password?
+                      </Link>
+                    </div>
                   </motion.div>
                 ) : (
                   <motion.div

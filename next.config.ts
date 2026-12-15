@@ -12,7 +12,14 @@ const nextConfig: NextConfig = {
   experimental: {
     serverActions: {
       bodySizeLimit: "6mb",
-      allowedOrigins: ["succession.techhubafrica.org", "localhost:3000", "127.0.0.1:3000"],
+      allowedOrigins: [
+        "succession.techhubafrica.org",
+        "www.succession.techhubafrica.org",
+        "localhost:3000",
+        "127.0.0.1:3000",
+        "localhost:3313",
+        "127.0.0.1:3313",
+      ],
     },
   },
 };

@@ -344,6 +344,15 @@ export function LoginView({
                         setError("");
                       }}
                     />
+
+                    <div className="flex justify-end">
+                      <Link
+                        href={`/forgot-password?from=${encodeURIComponent(portal ? `/portal/${portal.code}` : "/login")}`}
+                        className="text-xs font-semibold text-[var(--primary)] hover:underline"
+                      >
+                        Forgot password?
+                      </Link>
+                    </div>
                   </motion.div>
                 ) : (
                   <motion.div
