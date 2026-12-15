@@ -1,0 +1,995 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  AlertTriangle,
+  Award,
+  Briefcase,
+  Check,
+  CheckCircle2,
+  Dices,
+  Loader2,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Target,
+  Trophy,
+  UserCheck,
+  Users,
+} from "lucide-react";
+import { Face, Modal } from "@/components/workspace/console";
+import { useProfile } from "@/components/workspace/person-sheet";
+import { useWorkspace } from "@/components/workspace/state";
+import { fullName, peopleInScope } from "@/lib/scope";
+import {
+  evaluateSuccessionCandidates,
+  runRandomSuccessionSelector,
+  type RandomSelectorResult,
+  type SelectorMode,
+  type SuccessionCandidateEvaluation,
+} from "@/lib/succession-engine";
+import type { CriticalRole, Snapshot } from "@/lib/types";
+
+const READINESS_LABEL: Record<string, string> = {
+  ready_now: "Ready now",
+  ready_1_2: "1–2 years",
+  ready_3_5: "3–5 years",
+  not_assessed: "Not assessed",
+  not_ready: "In development",
+};
+
+/* ============================================================================
+ * 1. Position Selector & "Choose Position for Succession" Modal
+ * ========================================================================== */
+
+export function PositionSuccessionPicker({
+  roles,
+  activeRole,
+  onSelectRole,
+  onPositionCreated,
+  onOpenSelector,
+  canEdit,
+}: {
+  roles: CriticalRole[];
+  activeRole: CriticalRole | undefined;
+  onSelectRole: (roleId: string) => void;
+  onPositionCreated: (roleId: string, snapshot: Snapshot, message: string) => void;
+  onOpenSelector: () => void;
+  canEdit: boolean;
+}) {
+  const { data } = useWorkspace();
+  const [modalOpen, setModalOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [unitId, setUnitId] = useState("");
+  const [holderId, setHolderId] = useState("");
+  const [criticality, setCriticality] = useState<"strategic" | "operational" | "specialist">("strategic");
+  const [impact, setImpact] = useState(4);
+  const [vacancy, setVacancy] = useState(3);
+  const [description, setDescription] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState("");
+
+  const activeUnits = useMemo(() => data.units.filter((u) => !u.archived), [data.units]);
+  const activePeople = useMemo(() => data.people.filter((p) => p.status !== "separated"), [data.people]);
+
+  // Discover existing job titles across active employees that aren't designated for succession yet
+  const suggestedPositions = useMemo(() => {
+    const existingKeys = new Set(roles.map((r) => `${r.title.trim().toLowerCase()}::${r.unitId}`));
+    const seen = new Set<string>();
+    const out: { title: string; unitId: string; unitName: string; holderId: string; holderName: string }[] = [];
+    for (const p of activePeople) {
+      const cleanTitle = p.title?.trim();
+      if (!cleanTitle) continue;
+      const key = `${cleanTitle.toLowerCase()}::${p.unitId}`;
+      if (existingKeys.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        title: cleanTitle,
+        unitId: p.unitId,
+        unitName: activeUnits.find((u) => u.id === p.unitId)?.name ?? "Organisation",
+        holderId: p.id,
+        holderName: fullName(p),
+      });
+    }
+    return out.slice(0, 8);
+  }, [activePeople, activeUnits, roles]);
+
+  function openModal() {
+    setErr("");
+    setTitle("");
+    setUnitId(activeUnits[0]?.id ?? "");
+    setHolderId("");
+    setCriticality("strategic");
+    setImpact(4);
+    setVacancy(3);
+    setDescription("");
+    setModalOpen(true);
+  }
+
+  async function handleCreatePosition(event: React.FormEvent) {
+    event.preventDefault();
+    if (!title.trim() || saving) return;
+    setSaving(true);
+    setErr("");
+    try {
+      const res = await fetch("/api/succession/actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({
+          action: "createPosition",
+          title: title.trim(),
+          unitId: unitId || activeUnits[0]?.id,
+          holderId: holderId || undefined,
+          criticality,
+          impact,
+          vacancy,
+          description: description.trim() || undefined,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok || !json?.snapshot || !json?.roleId) {
+        setErr(json?.error || "Could not add this position for succession.");
+        setSaving(false);
+        return;
+      }
+      setSaving(false);
+      setModalOpen(false);
+      onPositionCreated(json.roleId, json.snapshot, json.message || "Position added for AI succession planning.");
+    } catch {
+      setErr("Could not reach the succession service. Please try again.");
+      setSaving(false);
+    }
+  }
+
+  const activeHolder = activeRole?.holderId ? data.people.find((p) => p.id === activeRole.holderId) : undefined;
+  const activeUnit = activeRole ? data.units.find((u) => u.id === activeRole.unitId) : undefined;
+
+  return (
+    <>
+      <section className="glass rounded-2xl border border-[var(--line)] p-4 sm:p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] px-2.5 py-0.5 text-[0.68rem] font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
+                <Target size={12} /> Position for Succession
+              </span>
+              {activeRole && (
+                <span className="text-xs text-[var(--muted)]">
+                  {activeUnit?.name ?? "Organisation"} ·{" "}
+                  {activeHolder ? `Current holder: ${fullName(activeHolder)}` : "Currently Vacant"} ·{" "}
+                  <strong className="text-[var(--ink)]">{activeRole.successors.length}</strong> on slate
+                </span>
+              )}
+            </div>
+
+            {roles.length > 0 ? (
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <select
+                  className="field max-w-md font-semibold"
+                  aria-label="Position in focus for succession"
+                  value={activeRole?.id ?? ""}
+                  onChange={(e) => onSelectRole(e.target.value)}
+                >
+                  {roles.map((item) => {
+                    const unit = data.units.find((u) => u.id === item.unitId)?.name;
+                    return (
+                      <option key={item.id} value={item.id}>
+                        {item.title}
+                        {unit ? ` — ${unit}` : ""} ({item.successors.length} on slate)
+                      </option>
+                    );
+                  })}
+                </select>
+                <span className="text-xs text-[var(--muted)]">
+                  Switch any position above and Aegis AI will immediately analyze candidates for it.
+                </span>
+              </div>
+            ) : (
+              <p className="text-sm text-[var(--muted)]">
+                No positions have been designated for succession yet. Choose a position below so Aegis AI can analyze your workforce and recommend the best successors.
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {canEdit && (
+              <button
+                type="button"
+                onClick={openModal}
+                className="btn ghost slim !min-h-[40px] !rounded-xl"
+              >
+                <Plus size={15} /> Choose / Add Position
+              </button>
+            )}
+            {activeRole && (
+              <button
+                type="button"
+                onClick={onOpenSelector}
+                className="btn slim !min-h-[40px] !rounded-xl"
+              >
+                <Dices size={15} /> AI Random Selector
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {modalOpen && (
+        <Modal
+          onClose={() => {
+            if (!saving) setModalOpen(false);
+          }}
+          title="Choose a Position for Succession"
+        >
+        <div className="space-y-4">
+          <p className="text-sm text-[var(--muted)]">
+            Pick an existing job role from your organisation or enter any position below. Aegis AI will automatically create its competency profile and evaluate the best candidates.
+          </p>
+
+          {suggestedPositions.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                Quick-Pick From Existing Workforce Positions
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {suggestedPositions.map((pos) => (
+                  <button
+                    key={`${pos.title}-${pos.unitId}`}
+                    type="button"
+                    onClick={() => {
+                      setTitle(pos.title);
+                      setUnitId(pos.unitId);
+                      setHolderId(pos.holderId);
+                      setErr("");
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      title === pos.title && unitId === pos.unitId
+                        ? "border-[var(--primary)] bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] text-[var(--primary)]"
+                        : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--primary)]/50"
+                    }`}
+                  >
+                    <Briefcase size={12} />
+                    <span>{pos.title}</span>
+                    <span className="text-[var(--muted)]">· {pos.unitName}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <form onSubmit={handleCreatePosition} className="space-y-3">
+            <label className="field-label">
+              Position Title
+              <input
+                className="field"
+                required
+                value={title}
+                placeholder="e.g., Head of Operations, Branch Manager, Chief Finance Officer"
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  setErr("");
+                }}
+              />
+            </label>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="field-label">
+                Department / Unit
+                <select
+                  className="field"
+                  value={unitId}
+                  onChange={(e) => setUnitId(e.target.value)}
+                >
+                  {activeUnits.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({u.kind})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field-label">
+                Current Position Holder (optional)
+                <select
+                  className="field"
+                  value={holderId}
+                  onChange={(e) => setHolderId(e.target.value)}
+                >
+                  <option value="">Vacant / Unassigned</option>
+                  {activePeople.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {fullName(p)} — {p.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="field-label">
+                Criticality
+                <select
+                  className="field"
+                  value={criticality}
+                  onChange={(e) => setCriticality(e.target.value as "strategic" | "operational" | "specialist")}
+                >
+                  <option value="strategic">Strategic (Critical)</option>
+                  <option value="operational">Operational (High)</option>
+                  <option value="specialist">Specialist</option>
+                </select>
+              </label>
+
+              <label className="field-label">
+                Business Impact (1–5)
+                <input
+                  type="number"
+                  min={1}
+                  max={5}
+                  className="field"
+                  value={impact}
+                  onChange={(e) => setImpact(Number(e.target.value))}
+                />
+              </label>
+
+              <label className="field-label">
+                Vacancy Risk (1–5)
+                <input
+                  type="number"
+                  min={1}
+                  max={5}
+                  className="field"
+                  value={vacancy}
+                  onChange={(e) => setVacancy(Number(e.target.value))}
+                />
+              </label>
+            </div>
+
+            <label className="field-label">
+              Key Responsibilities / Context (optional)
+              <textarea
+                className="field min-h-[72px]"
+                value={description}
+                placeholder="Describe what makes this role critical or any key requirements..."
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </label>
+
+            {err && (
+              <p className="rounded-xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-3 py-2 text-xs text-[var(--danger)]">
+                {err}
+              </p>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setModalOpen(false)}
+                className="btn ghost slim"
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={saving || title.trim().length < 2} className="btn slim">
+                {saving ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" /> Setting up AI profile…
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={14} /> Designate Position &amp; Run AI
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+/* ============================================================================
+ * 2. AI-Weighted Random Selector Engine Panel
+ * ========================================================================== */
+
+export function SuccessionRandomSelector({
+  role,
+  edit,
+  onCommitted,
+  onNavigateStep,
+}: {
+  role: CriticalRole;
+  edit: boolean;
+  onCommitted: (snapshot: Snapshot, message: string) => void;
+  onNavigateStep?: (step: "assess" | "readiness" | "appoint") => void;
+}) {
+  const { data, user } = useWorkspace();
+  const openProfile = useProfile();
+
+  const [mode, setMode] = useState<SelectorMode>("ai_weighted");
+  const [verifiedIds, setVerifiedIds] = useState<string[]>([]);
+  const [excludedIds, setExcludedIds] = useState<string[]>([]);
+  const [personalNote, setPersonalNote] = useState("");
+  const [spinning, setSpinning] = useState(false);
+  const [spotlightId, setSpotlightId] = useState<string | null>(null);
+  const [result, setResult] = useState<RandomSelectorResult | null>(null);
+  const [committing, setCommitting] = useState(false);
+  const [commitError, setCommitError] = useState("");
+  const [committedId, setCommittedId] = useState<string | null>(null);
+
+  const timersRef = useRef<number[]>([]);
+
+  // Reset selector state cleanly whenever the user switches to a different position
+  useEffect(() => {
+    for (const id of timersRef.current) window.clearTimeout(id);
+    timersRef.current = [];
+    setSpinning(false);
+    setSpotlightId(null);
+    setResult(null);
+    setCommitError("");
+    setCommittedId(null);
+    setVerifiedIds([]);
+    setExcludedIds([]);
+  }, [role.id]);
+
+  useEffect(() => {
+    return () => {
+      for (const id of timersRef.current) window.clearTimeout(id);
+    };
+  }, []);
+
+  const scopedIds = useMemo(() => peopleInScope(data, user).map((p) => p.id), [data, user]);
+
+  const candidates = useMemo(
+    () =>
+      evaluateSuccessionCandidates(data, role, {
+        verifiedIds,
+        excludedIds,
+        scopedPeopleIds: scopedIds,
+        maxCandidates: 10,
+      }),
+    [data, excludedIds, role, scopedIds, verifiedIds],
+  );
+
+  const eligiblePool = useMemo(
+    () => candidates.filter((c) => !excludedIds.includes(c.person.id)),
+    [candidates, excludedIds],
+  );
+
+  const topCandidate = eligiblePool[0];
+  const spotlightCandidate = useMemo(
+    () => eligiblePool.find((c) => c.person.id === spotlightId) ?? null,
+    [eligiblePool, spotlightId],
+  );
+
+  function toggleExcluded(personId: string) {
+    setExcludedIds((prev) => (prev.includes(personId) ? prev.filter((id) => id !== personId) : [...prev, personId]));
+    setResult(null);
+    setCommittedId(null);
+  }
+
+  function toggleVerified(personId: string) {
+    setVerifiedIds((prev) => (prev.includes(personId) ? prev.filter((id) => id !== personId) : [...prev, personId]));
+    setResult(null);
+    setCommittedId(null);
+  }
+
+  function handleRunSelector() {
+    if (spinning || eligiblePool.length === 0) return;
+    for (const id of timersRef.current) window.clearTimeout(id);
+    timersRef.current = [];
+
+    const outcome = runRandomSuccessionSelector(eligiblePool, {
+      mode,
+      personalNote,
+    });
+    if (!outcome) return;
+
+    setCommitError("");
+    setCommittedId(null);
+    setResult(null);
+    setSpinning(true);
+
+    // Animated spotlight cycle that slows down gracefully before landing on the winner
+    const poolIds = eligiblePool.map((c) => c.person.id);
+    const totalTicks = poolIds.length === 1 ? 4 : 16;
+    let elapsed = 0;
+
+    for (let i = 0; i < totalTicks; i++) {
+      const delay = 65 + Math.round((i * i) * 4.5);
+      elapsed += delay;
+      const tickTarget = i === totalTicks - 1 ? outcome.winner.person.id : poolIds[i % poolIds.length];
+      const timer = window.setTimeout(() => {
+        setSpotlightId(tickTarget);
+        if (i === totalTicks - 1) {
+          setSpinning(false);
+          setResult(outcome);
+        }
+      }, elapsed);
+      timersRef.current.push(timer);
+    }
+  }
+
+  async function handleCommitWinner() {
+    if (!result || committing) return;
+    setCommitting(true);
+    setCommitError("");
+    try {
+      const res = await fetch("/api/succession/actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({
+          action: "commitSelectorPick",
+          roleId: role.id,
+          personId: result.winner.person.id,
+          mode: result.mode,
+          compositeScore: result.winner.compositeScore,
+          rationale: result.rationale,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok || !json?.snapshot) {
+        setCommitError(json?.error || "Could not save the selected successor to the slate.");
+        setCommitting(false);
+        return;
+      }
+      setCommitting(false);
+      setCommittedId(result.winner.person.id);
+      onCommitted(json.snapshot, json.message || "Selected successor saved as #1 on the slate.");
+    } catch {
+      setCommitError("Could not reach the succession service. Please try again.");
+      setCommitting(false);
+    }
+  }
+
+  const holder = role.holderId ? data.people.find((p) => p.id === role.holderId) : undefined;
+
+  return (
+    <div className="space-y-5">
+      {/* AI Brief & Engine Controls */}
+      <section className="relative overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-sm sm:p-6">
+        <div
+          className="pointer-events-none absolute -right-16 -top-16 h-52 w-52 rounded-full opacity-20 blur-3xl"
+          style={{ background: "radial-gradient(circle, var(--primary), transparent 70%)" }}
+          aria-hidden
+        />
+        <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-1.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--primary)]/30 bg-[color-mix(in_oklab,var(--primary)_12%,var(--surface))] px-3 py-0.5 text-[0.7rem] font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
+              <Sparkles size={12} /> AI Succession Selector Engine
+            </span>
+            <h2 className="display text-2xl sm:text-3xl">{role.title}</h2>
+            <p className="max-w-2xl text-sm text-[var(--muted)]">
+              {holder ? `Current holder: ${fullName(holder)}. ` : "This position is currently vacant. "}
+              Review the AI assistant&apos;s multi-factor analysis below, apply your personal check on each suggested employee, and launch the <strong className="text-[var(--ink)]">Random Selector Engine</strong> so Aegis chooses the best successor based on AI scoring, readiness, credentials, performance, and your verification.
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row lg:flex-col lg:items-end">
+            <div className="inline-flex rounded-xl border border-[var(--line)] bg-[var(--bg)] p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("ai_weighted");
+                  setResult(null);
+                }}
+                className={`rounded-lg px-3 py-1.5 font-bold transition ${
+                  mode === "ai_weighted"
+                    ? "bg-[var(--primary)] text-white shadow-sm"
+                    : "text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                AI-Weighted Draw
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("top_consensus");
+                  setResult(null);
+                }}
+                className={`rounded-lg px-3 py-1.5 font-bold transition ${
+                  mode === "top_consensus"
+                    ? "bg-[var(--primary)] text-white shadow-sm"
+                    : "text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                Top Consensus
+              </button>
+            </div>
+            <p className="text-[0.72rem] text-[var(--muted)]">
+              {eligiblePool.length} vetted candidate{eligiblePool.length === 1 ? "" : "s"} in pool ·{" "}
+              {verifiedIds.length} personally verified
+            </p>
+          </div>
+        </div>
+
+        {/* AI Assistant Quick Insight Strip */}
+        {topCandidate && (
+          <div className="relative mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_65%,var(--surface))] px-4 py-3 text-xs">
+            <div className="flex items-start gap-2.5">
+              <Sparkles size={15} className="mt-0.5 shrink-0 text-[var(--primary)]" />
+              <p className="leading-relaxed text-[var(--muted)]">
+                <strong className="text-[var(--ink)]">AI Assistant Hint:</strong>{" "}
+                <strong className="text-[var(--ink)]">{fullName(topCandidate.person)}</strong> currently leads for{" "}
+                <strong className="text-[var(--ink)]">{role.title}</strong> with a{" "}
+                <strong className="text-[var(--primary)]">{topCandidate.compositeScore}/100</strong> composite score
+                {topCandidate.selectionProbability > 0 ? ` (${topCandidate.selectionProbability.toFixed(1)}% weighted draw share)` : ""}.
+                {topCandidate.summary ? ` ${topCandidate.summary}.` : ""}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Personal Check Note + Launch Button */}
+        <div className="relative mt-4 grid gap-3 lg:grid-cols-[1fr_auto] lg:items-end">
+          <label className="field-label">
+            Personal Check &amp; Reviewer Note (optional — saved with selection rationale)
+            <input
+              className="field"
+              value={personalNote}
+              placeholder="e.g., Confirmed availability, handover readiness, and supervisor endorsement..."
+              onChange={(e) => setPersonalNote(e.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            disabled={spinning || eligiblePool.length === 0}
+            onClick={handleRunSelector}
+            className="btn !min-h-[46px] !rounded-xl !px-6 font-semibold shadow-md"
+          >
+            {spinning ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                <span>Evaluating &amp; Selecting…</span>
+              </>
+            ) : (
+              <>
+                <Dices size={16} />
+                <span>{result ? "Re-run Random Selector Engine" : "Run AI Random Selector Engine"}</span>
+              </>
+            )}
+          </button>
+        </div>
+      </section>
+
+      {/* Live Animated Spotlight / Selection Verdict */}
+      <AnimatePresence mode="wait">
+        {spinning && spotlightCandidate && (
+          <motion.section
+            key="spinning"
+            initial={{ opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.98 }}
+            className="rounded-3xl border-2 border-[var(--primary)] bg-[color-mix(in_oklab,var(--primary)_8%,var(--surface))] p-6 text-center shadow-lg"
+          >
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--primary)]">
+              AI Random Selector Engine Running · Blending Scores &amp; Personal Checks
+            </p>
+            <div className="mt-4 flex flex-col items-center justify-center gap-3 sm:flex-row">
+              <Face name={fullName(spotlightCandidate.person)} src={spotlightCandidate.person.avatarDataUrl} size={56} />
+              <div className="text-center sm:text-left">
+                <p className="display text-2xl font-bold">{fullName(spotlightCandidate.person)}</p>
+                <p className="text-xs text-[var(--muted)]">
+                  {spotlightCandidate.person.title} · {spotlightCandidate.unitName} · Composite {spotlightCandidate.compositeScore}/100
+                </p>
+              </div>
+            </div>
+          </motion.section>
+        )}
+
+        {!spinning && result && (
+          <motion.section
+            key={`winner-${result.winner.person.id}-${result.decidedAt}`}
+            initial={{ opacity: 0, y: 14, scale: 0.985 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.32 }}
+            className="overflow-hidden rounded-3xl border-2 border-emerald-500/50 bg-[var(--surface)] shadow-xl"
+          >
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-white sm:px-6"
+              style={{ background: "linear-gradient(135deg, #0F6A4A 0%, #1F8A4C 55%, #D76909 100%)" }}
+            >
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em]">
+                <Trophy size={15} />
+                <span>Selected Best Successor for {role.title}</span>
+              </div>
+              <span className="rounded-full bg-white/20 px-3 py-0.5 text-xs font-bold">
+                Composite Score {result.winner.compositeScore}/100 · {result.winner.selectionProbability.toFixed(1)}% weight
+              </span>
+            </div>
+
+            <div className="space-y-5 p-5 sm:p-6">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-4">
+                  <Face name={fullName(result.winner.person)} src={result.winner.person.avatarDataUrl} size={64} />
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openProfile(result.winner.person.id)}
+                        className="display text-2xl font-bold hover:text-[var(--primary)] hover:underline"
+                      >
+                        {fullName(result.winner.person)}
+                      </button>
+                      <span className={`pill ${result.winner.readiness === "ready_now" ? "ok" : "wait"}`}>
+                        {READINESS_LABEL[result.winner.readiness] ?? result.winner.readiness}
+                      </span>
+                      {result.winner.personalVerified && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                          <UserCheck size={12} /> Personally Verified
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-sm text-[var(--muted)]">
+                      {result.winner.person.title} · {result.winner.unitName}
+                    </p>
+                  </div>
+                </div>
+
+                {edit && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {committedId === result.winner.person.id ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-4 py-2.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                        <CheckCircle2 size={15} /> Recorded as #1 Successor on Slate
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={committing}
+                        onClick={() => void handleCommitWinner()}
+                        className="btn !min-h-[44px] !rounded-xl"
+                      >
+                        {committing ? (
+                          <>
+                            <Loader2 size={15} className="animate-spin" /> Saving to Slate…
+                          </>
+                        ) : (
+                          <>
+                            <ShieldCheck size={15} /> Save as #1 Successor on Slate
+                          </>
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleRunSelector}
+                      className="btn ghost slim !min-h-[44px] !rounded-xl"
+                    >
+                      <RefreshCw size={14} /> Re-draw
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {commitError && (
+                <p className="rounded-xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-3.5 py-2 text-xs text-[var(--danger)]">
+                  {commitError}
+                </p>
+              )}
+
+              <p className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_65%,var(--surface))] p-3.5 text-sm leading-relaxed text-[var(--ink)]">
+                {result.rationale}
+              </p>
+
+              {/* Factor breakdown */}
+              <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+                {result.winner.factors.map((factor) => (
+                  <div
+                    key={factor.label}
+                    className="rounded-2xl border border-[var(--line)] bg-[var(--bg)]/50 p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                      <span>{factor.label}</span>
+                      <span
+                        className={
+                          factor.tone === "strong"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : factor.tone === "risk"
+                              ? "text-[var(--danger)]"
+                              : "text-[var(--primary)]"
+                        }
+                      >
+                        {factor.score}/100
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">{factor.detail}</p>
+                  </div>
+                ))}
+              </div>
+
+              {/* Runners-up comparison + next steps */}
+              <div className="flex flex-col gap-3 border-t border-[var(--line)] pt-4 sm:flex-row sm:items-center sm:justify-between">
+                {result.runnersUp.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                    <span className="font-bold text-[var(--ink)]">Close contenders:</span>
+                    {result.runnersUp.map((r) => (
+                      <span key={r.person.id} className="rounded-full border border-[var(--line)] bg-[var(--bg)] px-2.5 py-1">
+                        {fullName(r.person)} ({r.compositeScore}/100 · {r.selectionProbability.toFixed(1)}%)
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {onNavigateStep && (
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className="btn ghost slim" onClick={() => onNavigateStep("assess")}>
+                      Open Assessment
+                    </button>
+                    <button type="button" className="btn ghost slim" onClick={() => onNavigateStep("appoint")}>
+                      Go to Appoint
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </motion.section>
+        )}
+      </AnimatePresence>
+
+      {/* Candidate Pool for AI Review & Personal Check */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-base font-bold">
+              <Users size={16} className="text-[var(--primary)]" />
+              AI-Suggested &amp; Nominated Candidate Pool ({candidates.length})
+            </h3>
+            <p className="text-xs text-[var(--muted)]">
+              Verify candidates you have personally checked (+8 confidence boost) or uncheck anyone you want excluded from the random draw.
+            </p>
+          </div>
+          {excludedIds.length > 0 && (
+            <button
+              type="button"
+              className="text-xs font-semibold text-[var(--primary)] hover:underline"
+              onClick={() => setExcludedIds([])}
+            >
+              Restore all {excludedIds.length} excluded
+            </button>
+          )}
+        </div>
+
+        {candidates.length === 0 ? (
+          <div className="glass rounded-2xl p-6 text-center text-sm text-[var(--muted)]">
+            No active employees are available in scope to evaluate for <strong className="text-[var(--ink)]">{role.title}</strong>. Add or import employees first under <strong className="text-[var(--ink)]">Employees</strong>.
+          </div>
+        ) : (
+          <div className="grid gap-3 md:grid-cols-2">
+            {candidates.map((cand: SuccessionCandidateEvaluation, index: number) => {
+              const excluded = excludedIds.includes(cand.person.id);
+              const isSpotlight = spotlightId === cand.person.id;
+              const isWinner = !spinning && result?.winner.person.id === cand.person.id;
+
+              return (
+                <article
+                  key={cand.person.id}
+                  className={`rounded-2xl border p-4 transition ${
+                    isWinner
+                      ? "border-emerald-500 bg-emerald-500/[0.06] shadow-md"
+                      : isSpotlight
+                        ? "border-[var(--primary)] bg-[color-mix(in_oklab,var(--primary)_10%,var(--surface))] shadow-md"
+                        : excluded
+                          ? "border-[var(--line)] bg-[var(--surface)]/50 opacity-55"
+                          : "border-[var(--line)] bg-[var(--surface)]"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Face name={fullName(cand.person)} src={cand.person.avatarDataUrl} size={42} />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-bold text-[var(--muted)]">#{index + 1}</span>
+                          <button
+                            type="button"
+                            onClick={() => openProfile(cand.person.id)}
+                            className="truncate text-sm font-bold hover:text-[var(--primary)] hover:underline"
+                          >
+                            {fullName(cand.person)}
+                          </button>
+                          {cand.onSlate && (
+                            <span className="rounded-full bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] px-2 py-0.5 text-[0.65rem] font-bold text-[var(--primary)]">
+                              On Slate
+                            </span>
+                          )}
+                          {isWinner && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[0.65rem] font-bold text-emerald-700 dark:text-emerald-300">
+                              <Award size={10} /> Selected
+                            </span>
+                          )}
+                        </div>
+                        <p className="truncate text-xs text-[var(--muted)]">
+                          {cand.person.title} · {cand.unitName}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0 text-right">
+                      <p className="text-lg font-extrabold leading-none text-[var(--ink)]">{cand.compositeScore}</p>
+                      <p className="mt-0.5 text-[0.65rem] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                        {excluded ? "Excluded" : `${cand.selectionProbability.toFixed(1)}% chance`}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Score bar */}
+                  <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[var(--line)]">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${cand.compositeScore}%`,
+                        background:
+                          cand.credentialBlocker
+                            ? "var(--danger)"
+                            : cand.compositeScore >= 80
+                              ? "var(--accent)"
+                              : "var(--primary)",
+                      }}
+                    />
+                  </div>
+
+                  {/* Factor pills */}
+                  <div className="mt-3 flex flex-wrap gap-1.5 text-[0.7rem]">
+                    <span className="rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2 py-0.5">
+                      AI Match <strong>{cand.aiMatchScore}</strong>
+                    </span>
+                    <span className="rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2 py-0.5">
+                      {READINESS_LABEL[cand.readiness] ?? cand.readiness}
+                      {cand.assessmentFit !== null ? ` (${cand.assessmentFit}%)` : ""}
+                    </span>
+                    {cand.appraisalScore !== null && (
+                      <span className="rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2 py-0.5">
+                        Appraisal <strong>{cand.appraisalScore}%</strong>
+                      </span>
+                    )}
+                    {cand.credentialBlocker && (
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-2 py-0.5 font-semibold text-[var(--danger)]">
+                        <AlertTriangle size={11} /> Credential gap
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">{cand.summary}</p>
+
+                  {/* Personal Check & Draw Inclusion Controls */}
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[var(--ink)]">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded accent-[var(--primary)]"
+                        checked={!excluded}
+                        onChange={() => toggleExcluded(cand.person.id)}
+                      />
+                      Include in Draw
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={excluded}
+                      onClick={() => toggleVerified(cand.person.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                        cand.personalVerified
+                          ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                          : "border-[var(--line)] bg-[var(--bg)] text-[var(--muted)] hover:border-[var(--primary)]/40 hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      {cand.personalVerified ? <Check size={13} /> : <UserCheck size={13} />}
+                      {cand.personalVerified ? "Personal Check Verified (+8)" : "Mark Personal Check ✓"}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

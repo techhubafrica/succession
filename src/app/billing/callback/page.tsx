@@ -81,8 +81,8 @@ function BillingCallbackContent() {
               <div className="flex justify-between gap-2"><dt className="text-[var(--muted)]">Email</dt><dd>{tx.customerEmail}</dd></div>
             </dl>
             <div className="flex flex-wrap justify-center gap-2.5 pt-2">
-              <Link href="/login" className="btn">Open Workspace <ArrowRight size={15} /></Link>
-              <Link href="/register" className="btn ghost">Register Organisation</Link>
+              <Link href="/app" className="btn">Enter Your Dashboard <ArrowRight size={15} /></Link>
+              <Link href="/login" className="btn ghost">Sign In</Link>
             </div>
           </div>
         ) : (

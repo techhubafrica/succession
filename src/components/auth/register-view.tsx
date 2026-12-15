@@ -30,7 +30,7 @@ import { ThemeScope } from "@/components/theme";
 import { PasswordField } from "@/components/auth/password-field";
 import { ShieldMark, useColorMode, useLocale } from "@/components/marketing/chrome";
 import { LanguageSwitch } from "@/components/language-switch";
-import { registerAction, searchRegisteredOrgsAction, type PublicOrgSummary } from "@/lib/actions";
+import { searchRegisteredOrgsAction, type PublicOrgSummary } from "@/lib/actions";
 import { SECTORS, SECTOR_GROUPS, sectorBySlug } from "@/lib/sectors";
 
 const SYSTEM_AUTH_BRAND = {
@@ -230,8 +230,8 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
             },
             {
               icon: FileSpreadsheet,
-              title: "Launch & Import Employees",
-              body: "Review your setup, open the workspace, and bulk-import or invite staff anytime.",
+              title: "Review & Choose Plan",
+              body: "Verify your institution details, then pick a subscription plan before opening your dashboard.",
             },
           ]
         : [
@@ -247,10 +247,10 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
             },
             {
               icon: ShieldCheck,
-              title: "Review & Create Account",
+              title: "Review & Continue to Plan",
               body: selectedExistingOrg
                 ? `Confirm your details to join ${selectedExistingOrg.name} and notify their administrator.`
-                : "Confirm your workspace profile and launch Aegis.",
+                : "Confirm your account details, then choose your subscription plan to enter your dashboard.",
             },
           ],
     [accountType, selectedExistingOrg],
@@ -295,32 +295,49 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
     }
     setPending(true);
     setError("");
-    const result = await registerAction({
-      accountType,
-      importLater: accountType === "institution" ? importLater : false,
-      joinOrgId: accountType === "personal" && selectedExistingOrg ? selectedExistingOrg.id : undefined,
-      org: selectedExistingOrg ? selectedExistingOrg.name : org,
-      country: selectedExistingOrg ? selectedExistingOrg.country : country,
-      size,
-      phone,
-      sectorSlug,
-      customSector: sectorSlug === CUSTOM_SECTOR_VALUE ? customSector.trim() : undefined,
-      adminName: name.trim() || `${org.trim()} Admin`,
-      jobTitle: jobTitle.trim() || undefined,
-      email,
-      username,
-      password,
-      primary,
-      accent,
-      logoDataUrl: logoDataUrl || undefined,
-    });
-    setPending(false);
-    if (!result.ok) {
-      setError(result.error ?? "Could not create the account.");
-      return;
+    try {
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({
+          accountType,
+          importLater: accountType === "institution" ? importLater : false,
+          joinOrgId: accountType === "personal" && selectedExistingOrg ? selectedExistingOrg.id : undefined,
+          org: selectedExistingOrg ? selectedExistingOrg.name : org,
+          country: selectedExistingOrg ? selectedExistingOrg.country : country,
+          size,
+          phone,
+          sectorSlug,
+          customSector: sectorSlug === CUSTOM_SECTOR_VALUE ? customSector.trim() : undefined,
+          adminName: name.trim() || `${org.trim()} Admin`,
+          jobTitle: jobTitle.trim() || undefined,
+          email,
+          username,
+          password,
+          primary,
+          accent,
+          logoDataUrl: logoDataUrl || undefined,
+        }),
+      });
+      const result = await res.json().catch(() => null);
+      if (!res.ok || !result?.ok) {
+        setError(result?.error ?? "Could not create the account.");
+        setPending(false);
+        return;
+      }
+      if (result.requiresSubscription) {
+        const nextUrl = destination === "/app/people" ? "/subscribe?next=/app/people" : "/subscribe";
+        window.location.assign(nextUrl);
+        return;
+      }
+      router.push(destination);
+      router.refresh();
+    } catch {
+      setError("Could not reach the registration service. Please try again.");
+      setPending(false);
     }
-    router.push(destination);
-    router.refresh();
   }
 
   return (
@@ -766,10 +783,11 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
                     </dl>
 
                     <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--accent)_8%,var(--surface))] p-3.5 text-xs leading-relaxed text-[var(--muted)]">
-                      <FileSpreadsheet size={16} className="mt-0.5 shrink-0 text-[var(--accent)]" />
+                      <ShieldCheck size={16} className="mt-0.5 shrink-0 text-[var(--accent)]" />
                       <span>
-                        Once created, you can immediately upload your employee spreadsheet (CSV, Excel, or Word table) in{" "}
-                        <strong className="text-[var(--ink)]">Employees → Import Workforce</strong> and send private sign-in links to every employee.
+                        Next step: you&apos;ll choose your{" "}
+                        <strong className="text-[var(--ink)]">Subscription Plan</strong> (Free Trial, Growth, or Enterprise) before entering your dashboard
+                        {importLater ? " and importing your workforce." : "."}
                       </span>
                     </div>
 
@@ -779,34 +797,44 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
                       </p>
                     )}
 
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      <button className="btn ghost" type="button" onClick={() => setStep(1)}>
-                        <ArrowLeft size={14} /> Back
-                      </button>
+                    <div className="space-y-2.5 pt-2">
                       <button
-                        className="btn flex-1"
+                        className="btn w-full justify-center !min-h-[48px] !rounded-xl !px-5 !text-sm font-semibold shadow-md transition hover:brightness-105"
                         type="button"
                         disabled={pending}
                         onClick={() => void finish(importLater ? "/app/people" : "/app")}
                       >
-                        {pending
-                          ? "Creating institution workspace…"
-                          : importLater
-                            ? "Create & Import Employees"
-                            : "Create Institution Account"}
-                        <ArrowRight size={15} />
+                        <ShieldCheck size={16} />
+                        <span>
+                          {pending
+                            ? "Creating institution account…"
+                            : "Create Account & Choose Subscription Plan"}
+                        </span>
+                        <ArrowRight size={16} />
                       </button>
+
+                      <div className={`grid gap-2 ${importLater ? "sm:grid-cols-2" : "grid-cols-1"}`}>
+                        <button
+                          className="btn ghost w-full justify-center !min-h-[44px] !rounded-xl !text-xs font-semibold"
+                          type="button"
+                          disabled={pending}
+                          onClick={() => setStep(1)}
+                        >
+                          <ArrowLeft size={14} /> Back to Credentials
+                        </button>
+                        {importLater && (
+                          <button
+                            type="button"
+                            disabled={pending}
+                            className="btn ghost w-full justify-center !min-h-[44px] !rounded-xl !text-xs font-semibold"
+                            onClick={() => void finish("/app")}
+                          >
+                            Skip Import · Choose Plan
+                            <ArrowRight size={14} />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    {importLater && (
-                      <button
-                        type="button"
-                        disabled={pending}
-                        className="w-full text-center text-xs font-semibold text-[var(--muted)] transition hover:text-[var(--primary)]"
-                        onClick={() => void finish("/app")}
-                      >
-                        Or create and go straight to Dashboard →
-                      </button>
-                    )}
                   </>
                 )}
 
@@ -1144,26 +1172,48 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
                       </div>
                     )}
 
+                    {!selectedExistingOrg && (
+                      <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--accent)_8%,var(--surface))] p-3.5 text-xs leading-relaxed text-[var(--muted)]">
+                        <ShieldCheck size={16} className="mt-0.5 shrink-0 text-[var(--accent)]" />
+                        <span>
+                          Next step: you&apos;ll choose your{" "}
+                          <strong className="text-[var(--ink)]">Subscription Plan</strong> before entering your workspace dashboard.
+                        </span>
+                      </div>
+                    )}
+
                     {error && (
                       <p className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3.5 py-2.5 text-sm text-[var(--danger)]" role="alert">
                         {error}
                       </p>
                     )}
 
-                    <div className="flex gap-2 pt-1">
-                      <button className="btn ghost" type="button" onClick={() => setStep(1)}>
-                        <ArrowLeft size={14} /> Back
-                      </button>
-                      <button className="btn flex-1" type="button" disabled={pending} onClick={() => void finish("/app")}>
+                    <div className="space-y-2.5 pt-2">
+                      <button
+                        className="btn w-full justify-center !min-h-[48px] !rounded-xl !px-5 !text-sm font-semibold shadow-md transition hover:brightness-105"
+                        type="button"
+                        disabled={pending}
+                        onClick={() => void finish("/app")}
+                      >
                         <Lock size={15} />
-                        {pending
-                          ? selectedExistingOrg
-                            ? `Joining ${selectedExistingOrg.name}…`
-                            : "Creating account…"
-                          : selectedExistingOrg
-                            ? `Create Account & Join ${selectedExistingOrg.name}`
-                            : "Create Account & Open Workspace"}
-                        <ArrowRight size={15} />
+                        <span>
+                          {pending
+                            ? selectedExistingOrg
+                              ? `Joining ${selectedExistingOrg.name}…`
+                              : "Creating your account…"
+                            : selectedExistingOrg
+                              ? `Create Account & Join ${selectedExistingOrg.name}`
+                              : "Create Account & Choose Subscription Plan"}
+                        </span>
+                        <ArrowRight size={16} />
+                      </button>
+                      <button
+                        className="btn ghost w-full justify-center !min-h-[44px] !rounded-xl !text-xs font-semibold"
+                        type="button"
+                        disabled={pending}
+                        onClick={() => setStep(1)}
+                      >
+                        <ArrowLeft size={14} /> Back to Edit Details
                       </button>
                     </div>
                   </>

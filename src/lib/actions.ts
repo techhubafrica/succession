@@ -1393,7 +1393,10 @@ export async function registerAction(input: {
 
       const joinedUser = snapshot.users.find((u) => u.username === normalizedUser);
       if (joinedUser) await setSession(sessionUser(joinedUser));
-      return { ok: true, snapshot };
+      const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
+      const joinedOrg = snapshot.platformOrgs?.find((o) => o.id === input.joinOrgId || o.id === primaryOrgId);
+      const requiresSubscription = joinedOrg?.status === "pending";
+      return { ok: true, snapshot, requiresSubscription };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : "Could not join the organisation." };
     }
@@ -1530,7 +1533,7 @@ export async function registerAction(input: {
         type: resolvedSectorGroup,
         country: countryName,
         plan: "trial",
-        status: "active",
+        status: "pending",
         seats,
         usedSeats: personId ? 1 : 0,
         renewsOn: `${new Date().getFullYear() + 1}-${new Date().toISOString().slice(5, 10)}`,
@@ -1592,7 +1595,7 @@ export async function registerAction(input: {
     });
     const user = snapshot.users.find((u) => u.username === normalizedUser);
     if (user) await setSession(sessionUser(user));
-    return { ok: true, snapshot };
+    return { ok: true, snapshot, requiresSubscription: true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not open the workspace." };
   }

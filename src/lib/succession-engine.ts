@@ -296,3 +296,420 @@ export function assessSuccessor(
         : `Needs a longer path: ${gaps.map((gap) => `${gap.label} is ${gap.actual}, the position asks for ${gap.required}`).join("; ")}.`;
   return { readiness, fit, rows, gaps, reason, complete };
 }
+
+export type CandidateFactor = {
+  label: string;
+  score: number;
+  detail: string;
+  tone: "strong" | "good" | "watch" | "risk";
+};
+
+export type SuccessionCandidateEvaluation = {
+  person: Person;
+  unitName: string;
+  onSlate: boolean;
+  provisional: boolean;
+  aiMatchScore: number;
+  assessmentFit: number | null;
+  readiness: ReadinessClass;
+  appraisalScore: number | null;
+  kpiAttainment: number | null;
+  kudosPoints: number;
+  feedbackScore: number | null;
+  credentialBlocker: boolean;
+  personalVerified: boolean;
+  compositeScore: number;
+  selectionProbability: number;
+  factors: CandidateFactor[];
+  summary: string;
+};
+
+export type SelectorMode = "ai_weighted" | "top_consensus";
+
+export type RandomSelectorResult = {
+  winner: SuccessionCandidateEvaluation;
+  runnersUp: SuccessionCandidateEvaluation[];
+  mode: SelectorMode;
+  poolSize: number;
+  rationale: string;
+  decidedAt: string;
+};
+
+function computeWeightedProbabilities(items: { compositeScore: number; credentialBlocker: boolean }[]): number[] {
+  if (items.length === 0) return [];
+  if (items.length === 1) return [100];
+  // Temperature-calibrated softmax: strongly favors top AI + personal-check candidates
+  // while giving closely matched contenders a fair weighted draw.
+  const temperature = 5.5;
+  const maxScore = Math.max(...items.map((item) => item.compositeScore));
+  const weights = items.map((item) => {
+    const base = Math.exp((item.compositeScore - maxScore) / temperature);
+    return item.credentialBlocker ? base * 0.2 : base;
+  });
+  const total = weights.reduce((sum, w) => sum + w, 0) || 1;
+  return weights.map((w) => Math.round((w / total) * 1000) / 10);
+}
+
+/**
+ * Evaluates eligible candidates for a given position using AI assistant heuristics,
+ * approved competency assessments, appraisals, KPIs, credentials, recognition,
+ * 360 feedback, and the reviewer's personal check verification.
+ */
+export function evaluateSuccessionCandidates(
+  snapshot: Snapshot,
+  role: CriticalRole,
+  options?: {
+    verifiedIds?: string[];
+    excludedIds?: string[];
+    scopedPeopleIds?: string[];
+    maxCandidates?: number;
+  },
+): SuccessionCandidateEvaluation[] {
+  const verifiedSet = new Set(options?.verifiedIds ?? []);
+  const excludedSet = new Set(options?.excludedIds ?? []);
+  const scopedSet = options?.scopedPeopleIds ? new Set(options.scopedPeopleIds) : null;
+  const maxCandidates = options?.maxCandidates ?? 10;
+
+  const eligiblePeople = snapshot.people.filter((person) => {
+    if (person.id === role.holderId) return false;
+    if (person.status !== "active") return false;
+    if (scopedSet && !scopedSet.has(person.id)) return false;
+    return true;
+  });
+
+  const roleUnitName = snapshot.units.find((u) => u.id === role.unitId)?.name ?? "";
+  const roleRegion = placeOf(snapshot, role.unitId, "region");
+
+  const scored: SuccessionCandidateEvaluation[] = eligiblePeople.map((person) => {
+    const unitName = snapshot.units.find((u) => u.id === person.unitId)?.name ?? "Organisation";
+    const slateEntry = role.successors.find((s) => s.personId === person.id);
+    const onSlate = Boolean(slateEntry);
+    const provisional = Boolean(slateEntry?.provisional);
+    const personalVerified = verifiedSet.has(person.id);
+    const factors: CandidateFactor[] = [];
+
+    // 1. Organisational & AI match signals
+    const box = snapshot.nineBox.find((row) => row.personId === person.id);
+    let aiMatch = 22;
+    const matchNotes: string[] = [];
+    if (box?.performance === "high") {
+      aiMatch += 22;
+      matchNotes.push("High 9-box performance");
+    } else if (box?.performance === "medium") {
+      aiMatch += 11;
+      matchNotes.push("Solid 9-box performance");
+    }
+    if (box?.potential === "high") {
+      aiMatch += 15;
+      matchNotes.push("High leadership potential");
+    } else if (box?.potential === "medium") {
+      aiMatch += 7;
+    } else if (person.potential >= 4) {
+      aiMatch += 12;
+      matchNotes.push(`Potential rated ${person.potential}/5`);
+    }
+
+    const line = ancestorsOf(snapshot, person.unitId);
+    if (person.unitId === role.unitId) {
+      aiMatch += 18;
+      matchNotes.push(`Same unit (${unitName})`);
+    } else if (line.includes(role.unitId)) {
+      aiMatch += 12;
+      matchNotes.push("Inside the position's reporting tree");
+    } else {
+      const personRegion = placeOf(snapshot, person.unitId, "region");
+      if (personRegion && roleRegion && personRegion.id === roleRegion.id) {
+        aiMatch += 8;
+        matchNotes.push("Same region for seamless handover");
+      }
+    }
+    if (person.supervisorId && person.supervisorId === role.holderId) {
+      aiMatch += 9;
+      matchNotes.push("Reports directly to current holder");
+    }
+    const mobility = person.mobility?.toLowerCase() ?? "";
+    if (mobility && roleUnitName && mobility.split(/[^a-z]+/).some((w) => w.length > 3 && roleUnitName.toLowerCase().includes(w))) {
+      aiMatch += 6;
+      matchNotes.push(`Mobility aligned with ${roleUnitName}`);
+    }
+    const aiMatchScore = Math.max(10, Math.min(98, aiMatch));
+    factors.push({
+      label: "AI Role & Place Match",
+      score: aiMatchScore,
+      detail: matchNotes.length ? matchNotes.join(" · ") : "Active employee in scope",
+      tone: aiMatchScore >= 75 ? "strong" : aiMatchScore >= 52 ? "good" : "watch",
+    });
+
+    // 2. Competency assessment & readiness
+    const assessment = assessSuccessor(role, person, snapshot.competencyRatings ?? []);
+    const hasProfile = (role.requirements ?? []).length > 0;
+    const assessmentFit = hasProfile && assessment.complete ? assessment.fit : null;
+    const readiness: ReadinessClass =
+      assessment.complete
+        ? assessment.readiness
+        : slateEntry && !slateEntry.provisional
+          ? slateEntry.readiness
+          : "not_assessed";
+
+    if (assessmentFit !== null) {
+      factors.push({
+        label: "Competency Fit & Readiness",
+        score: assessmentFit,
+        detail: `${assessmentFit}% fit · ${readiness.replaceAll("_", " ")} (${assessment.reason})`,
+        tone: readiness === "ready_now" ? "strong" : readiness === "ready_1_2" ? "good" : "watch",
+      });
+    } else if (onSlate) {
+      factors.push({
+        label: "Succession Slate Status",
+        score: provisional ? 60 : 76,
+        detail: provisional ? "Already nominated — awaiting formal competency approval" : `Confirmed on slate (${readiness.replaceAll("_", " ")})`,
+        tone: provisional ? "watch" : "good",
+      });
+    }
+
+    // 3. Credentials & qualifications check
+    const gaps = credentialGaps(person);
+    const credentialBlocker = gaps.some((g) => g.status === "expired" || g.status === "missing");
+    if (credentialBlocker) {
+      factors.push({
+        label: "Credentials Compliance",
+        score: 20,
+        detail: `Attention needed: ${gaps.map((g) => `${g.label} (${g.status})`).join(", ")}`,
+        tone: "risk",
+      });
+    } else if (person.credentials.length > 0) {
+      factors.push({
+        label: "Credentials Compliance",
+        score: 94,
+        detail: `All ${person.credentials.length} qualification(s) current`,
+        tone: "strong",
+      });
+    }
+
+    // 4. Performance appraisals & KPI attainment
+    const appraisalNumeric = (a: Snapshot["appraisals"][number]) =>
+      a.finalScore ?? a.reviewerScore ?? a.managerScore ?? a.selfScore;
+    const personAppraisals = (snapshot.appraisals ?? []).filter(
+      (a) => a.personId === person.id && typeof appraisalNumeric(a) === "number",
+    );
+    const latestAppraisal = personAppraisals[0];
+    const latestScoreVal = latestAppraisal ? appraisalNumeric(latestAppraisal) : undefined;
+    const appraisalScore =
+      typeof latestScoreVal === "number"
+        ? Math.round(latestScoreVal <= 5 ? (latestScoreVal / 5) * 100 : latestScoreVal)
+        : null;
+
+    const personKpis = (snapshot.kpis ?? []).filter((k) => k.personId === person.id && k.target > 0);
+    const kpiAttainment = personKpis.length
+      ? Math.round(
+          personKpis.reduce((sum, k) => {
+            const ratio = k.direction === "LOWER_IS_BETTER"
+              ? k.actual <= 0 ? 1 : Math.min(1.15, k.target / k.actual)
+              : Math.min(1.15, k.actual / k.target);
+            return sum + ratio * 100;
+          }, 0) / personKpis.length,
+        )
+      : null;
+
+    if (appraisalScore !== null || kpiAttainment !== null) {
+      const perfBlend =
+        appraisalScore !== null && kpiAttainment !== null
+          ? Math.round(appraisalScore * 0.55 + kpiAttainment * 0.45)
+          : (appraisalScore ?? kpiAttainment ?? 70);
+      factors.push({
+        label: "Performance & KPIs",
+        score: Math.min(100, perfBlend),
+        detail: [
+          appraisalScore !== null ? `Appraisal ${appraisalScore}%` : null,
+          kpiAttainment !== null ? `KPIs ${kpiAttainment}%` : null,
+        ].filter(Boolean).join(" · "),
+        tone: perfBlend >= 82 ? "strong" : perfBlend >= 65 ? "good" : "watch",
+      });
+    }
+
+    // 5. Recognition & 360 feedback
+    const kudosPoints = (snapshot.kudos ?? []).filter((k) => k.toId === person.id).reduce((sum, k) => sum + k.points, 0);
+    const fbRows = (snapshot.feedback360 ?? []).filter((f) => f.subjectId === person.id);
+    const feedbackScore = fbRows.length
+      ? Math.round((fbRows.reduce((sum, f) => sum + f.score, 0) / fbRows.length / 5) * 100)
+      : null;
+    if (kudosPoints >= 50 || feedbackScore !== null) {
+      const socialScore = Math.min(100, Math.round((feedbackScore ?? 72) * 0.6 + Math.min(100, 45 + kudosPoints * 0.35) * 0.4));
+      factors.push({
+        label: "Peer & 360 Endorsement",
+        score: socialScore,
+        detail: [
+          kudosPoints > 0 ? `${kudosPoints} recognition pts` : null,
+          feedbackScore !== null ? `360° score ${feedbackScore}%` : null,
+        ].filter(Boolean).join(" · "),
+        tone: socialScore >= 80 ? "strong" : "good",
+      });
+    }
+
+    // 6. Personal manager check
+    if (personalVerified) {
+      factors.push({
+        label: "Personal Check Verified",
+        score: 100,
+        detail: "Confirmed by the responsible reviewer after personal verification",
+        tone: "strong",
+      });
+    }
+
+    // Composite weighted score (0-100)
+    let weightedSum = aiMatchScore * 0.42;
+    let totalWeight = 0.42;
+
+    if (assessmentFit !== null) {
+      weightedSum += assessmentFit * 0.30;
+      totalWeight += 0.30;
+    } else {
+      const readinessBaseline = readiness === "ready_now" ? 90 : readiness === "ready_1_2" ? 74 : readiness === "ready_3_5" ? 56 : 58;
+      weightedSum += readinessBaseline * 0.14;
+      totalWeight += 0.14;
+    }
+
+    if (appraisalScore !== null) {
+      weightedSum += Math.min(100, appraisalScore) * 0.14;
+      totalWeight += 0.14;
+    }
+    if (kpiAttainment !== null) {
+      weightedSum += Math.min(100, kpiAttainment) * 0.10;
+      totalWeight += 0.10;
+    }
+    if (feedbackScore !== null) {
+      weightedSum += Math.min(100, feedbackScore) * 0.08;
+      totalWeight += 0.08;
+    }
+
+    let composite = totalWeight > 0 ? weightedSum / totalWeight : aiMatchScore;
+    if (readiness === "ready_now") composite += 9;
+    else if (readiness === "ready_1_2") composite += 4;
+    if (onSlate && !provisional) composite += 4;
+    else if (onSlate) composite += 2;
+    if (kudosPoints >= 100) composite += 3;
+    if (person.credentials.length > 0 && !credentialBlocker) composite += 4;
+    if (credentialBlocker) composite -= 22;
+    if (personalVerified) composite += 8;
+
+    const compositeScore = Math.max(5, Math.min(99, Math.round(composite)));
+    const topHighlights = factors
+      .filter((f) => f.tone === "strong" || f.tone === "good")
+      .slice(0, 2)
+      .map((f) => f.detail);
+
+    return {
+      person,
+      unitName,
+      onSlate,
+      provisional,
+      aiMatchScore,
+      assessmentFit,
+      readiness,
+      appraisalScore,
+      kpiAttainment,
+      kudosPoints,
+      feedbackScore,
+      credentialBlocker,
+      personalVerified,
+      compositeScore,
+      selectionProbability: 0,
+      factors,
+      summary: topHighlights.join(" · ") || "Eligible candidate in organisational scope",
+    };
+  });
+
+  // Sort by composite score descending; keep all existing slate members + top AI suggestions up to maxCandidates
+  scored.sort((a, b) => b.compositeScore - a.compositeScore);
+  const slateItems = scored.filter((item) => item.onSlate);
+  const otherItems = scored.filter((item) => !item.onSlate);
+  const combined = [...slateItems, ...otherItems].slice(0, Math.max(maxCandidates, slateItems.length));
+  combined.sort((a, b) => b.compositeScore - a.compositeScore);
+
+  // Assign live draw probabilities across non-excluded candidates
+  const activePool = combined.filter((item) => !excludedSet.has(item.person.id));
+  const probs = computeWeightedProbabilities(activePool);
+  const probMap = new Map(activePool.map((item, idx) => [item.person.id, probs[idx] ?? 0]));
+
+  return combined.map((item) => ({
+    ...item,
+    selectionProbability: probMap.get(item.person.id) ?? 0,
+  }));
+}
+
+/**
+ * Runs the AI-Weighted Random Selector Engine over vetted succession candidates.
+ */
+export function runRandomSuccessionSelector(
+  candidates: SuccessionCandidateEvaluation[],
+  options?: {
+    mode?: SelectorMode;
+    rng?: () => number;
+    personalNote?: string;
+  },
+): RandomSelectorResult | null {
+  if (!candidates.length) return null;
+  const mode: SelectorMode = options?.mode ?? "ai_weighted";
+  const sorted = [...candidates].sort((a, b) => b.compositeScore - a.compositeScore);
+  const probs = computeWeightedProbabilities(sorted);
+  const enriched = sorted.map((item, idx) => ({ ...item, selectionProbability: probs[idx] ?? 0 }));
+
+  let winner = enriched[0];
+  if (mode === "ai_weighted" && enriched.length > 1) {
+    const roll = Math.min(0.999999, Math.max(0, (options?.rng ?? Math.random)())) * 100;
+    let cumulative = 0;
+    for (const item of enriched) {
+      cumulative += item.selectionProbability;
+      if (roll <= cumulative) {
+        winner = item;
+        break;
+      }
+    }
+  }
+
+  const runnersUp = enriched.filter((item) => item.person.id !== winner.person.id).slice(0, 3);
+  const modeText = mode === "ai_weighted" ? "AI-weighted random draw" : "top-consensus AI selection";
+  const reasonParts = [
+    `Selected via ${modeText} from ${enriched.length} vetted candidate${enriched.length === 1 ? "" : "s"} (composite score ${winner.compositeScore}/100, ${winner.selectionProbability.toFixed(1)}% weight).`,
+    winner.summary ? `Key strengths: ${winner.summary}.` : "",
+    winner.personalVerified ? "Backed by personal verification check." : "",
+    options?.personalNote?.trim() ? `Reviewer note: ${options.personalNote.trim()}` : "",
+  ].filter(Boolean);
+
+  return {
+    winner,
+    runnersUp,
+    mode,
+    poolSize: enriched.length,
+    rationale: reasonParts.join(" "),
+    decidedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Builds tailored default competency requirements when an admin designates a new position for succession.
+ */
+export function buildDefaultRequirementsForPosition(title: string): PositionRequirement[] {
+  const lower = title.toLowerCase();
+  const base: PositionRequirement[] = [
+    { key: "strategic-leadership", label: "Strategic Leadership & Decision Making", kind: "competency", required: "advanced", weight: 25 },
+    { key: "operational-continuity", label: "Operational Continuity & Execution", kind: "competency", required: "advanced", weight: 25 },
+    { key: "people-governance", label: "People Management & Governance", kind: "competency", required: "intermediate", weight: 20 },
+  ];
+
+  if (lower.includes("finance") || lower.includes("cfo") || lower.includes("audit") || lower.includes("account") || lower.includes("treasury")) {
+    base.push({ key: "financial-controls", label: "Financial Controls & Regulatory Reporting", kind: "competency", required: "advanced", weight: 30 });
+  } else if (lower.includes("tech") || lower.includes("it ") || lower.includes("cto") || lower.includes("engineer") || lower.includes("cyber") || lower.includes("data")) {
+    base.push({ key: "systems-architecture", label: "Systems Reliability & Information Security", kind: "competency", required: "advanced", weight: 30 });
+  } else if (lower.includes("hr") || lower.includes("human") || lower.includes("people") || lower.includes("talent")) {
+    base.push({ key: "talent-policy", label: "Workforce Planning & Employment Governance", kind: "competency", required: "advanced", weight: 30 });
+  } else if (lower.includes("medical") || lower.includes("nurse") || lower.includes("clinical") || lower.includes("doctor") || lower.includes("health")) {
+    base.push({ key: "clinical-safety", label: "Clinical Quality & Patient Safety Governance", kind: "competency", required: "advanced", weight: 30 });
+  } else if (lower.includes("risk") || lower.includes("compliance") || lower.includes("legal")) {
+    base.push({ key: "risk-compliance", label: "Enterprise Risk & Regulatory Compliance", kind: "competency", required: "advanced", weight: 30 });
+  } else {
+    base.push({ key: "stakeholder-delivery", label: "Stakeholder Alignment & Service Delivery", kind: "competency", required: "advanced", weight: 30 });
+  }
+
+  return base;
+}

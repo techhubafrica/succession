@@ -45,6 +45,7 @@ import { CycleBar } from "@/components/workspace/suite-screens";
 import { Stage } from "@/components/workspace/stage";
 import { useWorkspace } from "@/components/workspace/state";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
+import { PositionSuccessionPicker, SuccessionRandomSelector } from "@/components/workspace/succession-selector";
 import type { CompetencyLevel, CriticalRole, Snapshot } from "@/lib/types";
 
 const BANDS = ["low", "medium", "high"] as const;
@@ -65,11 +66,12 @@ const STEPS = [
   { id: "register", n: "01", title: "Register", hint: "The employee record" },
   { id: "critical", n: "02", title: "Critical roles", hint: "Positions that matter" },
   { id: "nominate", n: "03", title: "Nominate", hint: "Potential successors" },
-  { id: "assess", n: "04", title: "Assess", hint: "Competencies" },
-  { id: "readiness", n: "05", title: "Readiness", hint: "Approved criteria" },
-  { id: "develop", n: "06", title: "Develop", hint: "Close the gaps" },
-  { id: "monitor", n: "07", title: "Monitor", hint: "Review the bench" },
-  { id: "appoint", n: "08", title: "Appoint", hint: "Fill the vacancy" },
+  { id: "selector", n: "04", title: "AI Selector", hint: "Random select engine" },
+  { id: "assess", n: "05", title: "Assess", hint: "Competencies" },
+  { id: "readiness", n: "06", title: "Readiness", hint: "Approved criteria" },
+  { id: "develop", n: "07", title: "Develop", hint: "Close the gaps" },
+  { id: "monitor", n: "08", title: "Monitor", hint: "Review the bench" },
+  { id: "appoint", n: "09", title: "Appoint", hint: "Fill the vacancy" },
 ] as const;
 const LEVELS: CompetencyLevel[] = ["basic", "intermediate", "advanced", "expert"];
 
@@ -210,17 +212,36 @@ export function SuccessionScreen() {
         ))}
       </div>
       {error && <p className="text-sm text-[var(--danger)]" role="alert">{error}</p>}
-      {role && (
-        <label className="field-label max-w-md">Position in focus
-          <select className="field" value={role.id} onChange={(event) => setRoleId(event.target.value)}>
-            {roles.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-          </select>
-        </label>
-      )}
+      <PositionSuccessionPicker
+        roles={roles}
+        activeRole={role}
+        onSelectRole={setRoleId}
+        onPositionCreated={(newRoleId, snapshot, message) => {
+          setData(snapshot);
+          setRoleId(newRoleId);
+          setStep("selector");
+          setError("");
+          setSavedMsg(message);
+        }}
+        onOpenSelector={() => setStep("selector")}
+        canEdit={edit}
+      />
       <Stage tab={step}>
         {step === "register" && <Register people={people} />}
         {step === "critical" && role && <Critical role={role} edit={approve} onSave={apply} />}
-        {step === "nominate" && role && <Nominate role={role} edit={edit} onSave={apply} />}
+        {step === "nominate" && role && <Nominate role={role} edit={edit} onSave={apply} onOpenSelector={() => setStep("selector")} />}
+        {step === "selector" && role && (
+          <SuccessionRandomSelector
+            role={role}
+            edit={edit}
+            onCommitted={(snapshot, message) => {
+              setData(snapshot);
+              setError("");
+              setSavedMsg(message);
+            }}
+            onNavigateStep={(target) => setStep(target)}
+          />
+        )}
         {step === "assess" && role && <Assess role={role} edit={edit} approve={approve} onSave={apply} />}
         {step === "readiness" && role && <Readiness role={role} approve={approve} onSave={apply} />}
         {step === "develop" && role && <Develop role={role} edit={edit} onSave={apply} />}
@@ -308,13 +329,20 @@ function Critical({ role, edit, onSave }: { role: CriticalRole; edit: boolean; o
   );
 }
 
-function Nominate({ role, edit, onSave }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+function Nominate({ role, edit, onSave, onOpenSelector }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onOpenSelector?: () => void }) {
   const { data } = useWorkspace();
   const matches = matchSuccessor(data, role);
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <article className="glass p-4">
-        <h2 className="font-semibold">On the slate</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold">On the slate</h2>
+          {onOpenSelector && (
+            <button type="button" className="btn ghost slim" onClick={onOpenSelector}>
+              Open AI Random Selector →
+            </button>
+          )}
+        </div>
         <p className="mt-1 text-sm text-[var(--muted)]">A name here is a candidate. It is not a readiness class.</p>
         <ul className="mt-3 space-y-3 text-sm">
           {role.successors.map((row) => {

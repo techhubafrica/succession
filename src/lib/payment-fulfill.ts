@@ -26,6 +26,7 @@ export async function applySubscriptionFulfillment(tx: PaymentTransactionRecord)
       list.find((o) => o.name.toLowerCase() === tx.orgName.toLowerCase()) ??
       list.find((o) => o.contact.toLowerCase() === tx.customerEmail.toLowerCase());
 
+    const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
     if (targetOrg) {
       targetOrg.plan = tx.planId;
       targetOrg.status = "active";
@@ -33,6 +34,9 @@ export async function applySubscriptionFulfillment(tx: PaymentTransactionRecord)
         targetOrg.seats = planCard.seats;
       }
       targetOrg.renewsOn = nextRenewal;
+      if (targetOrg.id === primaryOrgId || targetOrg.id === draft.tenant.id) {
+        draft.tenant.plan = tx.planId;
+      }
     }
 
     appendAudit(draft, {

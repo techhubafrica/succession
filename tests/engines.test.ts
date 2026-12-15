@@ -8,7 +8,16 @@ import { answerAssistantQuery, computeDashboardInsights, generateAutopilotDrafts
 import { branchLines, establishment, measureMix } from "../src/lib/briefing";
 import { visiblePulses } from "../src/lib/cascade";
 import { peopleInScope } from "../src/lib/scope";
-import { assessSuccessor, commandChain, isSinglePoint, readinessHorizon, successionHealth } from "../src/lib/succession-engine";
+import {
+  assessSuccessor,
+  buildDefaultRequirementsForPosition,
+  commandChain,
+  evaluateSuccessionCandidates,
+  isSinglePoint,
+  readinessHorizon,
+  runRandomSuccessionSelector,
+  successionHealth,
+} from "../src/lib/succession-engine";
 import {
   ALL_PLATFORM_PERMISSIONS,
   canApprovePlan,
@@ -894,4 +903,51 @@ test("subscription plans keep exactly 3 cards, redact RushPay/Paystack secrets, 
   const evalIsolated = evaluateMailReadiness(unconfiguredOrg, "institution", null);
   assert.equal(evalIsolated.ready, false);
   assert.equal(evalIsolated.effectiveMode, "own");
+});
+
+test("AI succession candidate evaluator and weighted random selector engine respect AI signals, personal checks, and position requirements", () => {
+  const snapshot = createSeed();
+  const financeRole = snapshot.roles.find((r) => r.id === "cr-finance")!;
+  assert.ok(financeRole);
+
+  // Baseline evaluation excludes current holder and computes normalized probabilities summing to ~100%
+  const basePool = evaluateSuccessionCandidates(snapshot, financeRole);
+  assert.ok(basePool.length >= 2);
+  assert.equal(basePool.some((c) => c.person.id === financeRole.holderId), false);
+  const probSum = basePool.reduce((sum, c) => sum + c.selectionProbability, 0);
+  assert.ok(probSum >= 98 && probSum <= 102, `Expected probability sum near 100%, got ${probSum}`);
+
+  // Personal check verification boosts candidate composite score
+  const second = basePool[1];
+  const boostedPool = evaluateSuccessionCandidates(snapshot, financeRole, {
+    verifiedIds: [second.person.id],
+  });
+  const boostedSecond = boostedPool.find((c) => c.person.id === second.person.id)!;
+  assert.equal(boostedSecond.personalVerified, true);
+  assert.ok(boostedSecond.compositeScore > second.compositeScore);
+
+  // Excluding a candidate sets their draw probability to 0%
+  const excludedPool = evaluateSuccessionCandidates(snapshot, financeRole, {
+    excludedIds: [basePool[0].person.id],
+  });
+  assert.equal(excludedPool.find((c) => c.person.id === basePool[0].person.id)?.selectionProbability, 0);
+
+  // Top consensus picks #1 composite; AI-weighted draw respects weighted roll
+  const eligible = boostedPool.filter((c) => c.selectionProbability > 0);
+  const consensus = runRandomSuccessionSelector(eligible, { mode: "top_consensus", personalNote: "Board verified" });
+  assert.ok(consensus);
+  assert.equal(consensus.winner.person.id, eligible[0].person.id);
+  assert.ok(consensus.rationale.includes("Board verified"));
+
+  const weightedTop = runRandomSuccessionSelector(eligible, { mode: "ai_weighted", rng: () => 0.01 });
+  assert.ok(weightedTop);
+  assert.equal(weightedTop.winner.person.id, eligible[0].person.id);
+
+  // Tailored default requirements for newly designated positions
+  const finReqs = buildDefaultRequirementsForPosition("Chief Finance Officer");
+  assert.ok(finReqs.some((r) => r.key === "financial-controls"));
+  const techReqs = buildDefaultRequirementsForPosition("Head of IT Infrastructure");
+  assert.ok(techReqs.some((r) => r.key === "systems-architecture"));
+  const genReqs = buildDefaultRequirementsForPosition("Regional Operations Lead");
+  assert.ok(genReqs.length >= 4);
 });
