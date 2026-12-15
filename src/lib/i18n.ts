@@ -67,6 +67,7 @@ const en: Record<string, string> = {
   "plat.operate": "Run the system",
   "plat.system": "System",
   "plat.orgs": "Organisations",
+  "plat.accounts": "Accounts",
   "plat.network": "Structure",
   "plat.plans": "Subscriptions",
   "plat.support": "Support",

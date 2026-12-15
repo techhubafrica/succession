@@ -47,6 +47,7 @@ import { ExportMenu } from "@/components/workspace/export-menu";
 import { PlatformSettingsHub, PlatformTeamManager } from "@/components/workspace/platform-settings";
 import { PlatformStructureView } from "@/components/workspace/platform-structure";
 import { PlatformBillingHub } from "@/components/workspace/platform-billing";
+import { PlatformAccountsHub } from "@/components/workspace/platform-accounts";
 import { useWorkspace } from "@/components/workspace/state";
 import {
   getDbHealthAction,
@@ -64,7 +65,7 @@ import { TODAY } from "@/lib/scope";
 import type { Notice, PlatformAccount, PlatformMember, PlatformUnit, Snapshot, SupportTicket } from "@/lib/types";
 
 const PLAN_LABEL = { trial: "Trial", growth: "Growth", enterprise: "Enterprise" } as const;
-const SECTIONS = ["organisations", "network", "subscriptions", "support", "usage", "reports", "staff", "configuration", "audit"] as const;
+const SECTIONS = ["organisations", "accounts", "network", "subscriptions", "support", "usage", "reports", "staff", "configuration", "audit"] as const;
 type Section = "operations" | (typeof SECTIONS)[number];
 type Runner = (pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }>) => Promise<boolean>;
 
@@ -157,6 +158,14 @@ const ACTION_COPY: Record<string, string> = {
   PLATFORM_USER_UNLOCKED: "Account unlocked",
   PLATFORM_USER_MFA_RESET: "User 2FA reset",
   PLATFORM_USER_PASSWORD_RESET: "Temporary password issued",
+  PLATFORM_ACCOUNT_CREATED: "Account created",
+  PLATFORM_ACCOUNT_DELETED: "Account deleted",
+  PLATFORM_ACCOUNT_SUSPENDED: "Account suspended",
+  PLATFORM_ACCOUNT_ACTIVATED: "Account activated",
+  PLATFORM_ACCOUNT_UNLOCKED: "Account unlocked",
+  PLATFORM_ACCOUNT_MFA_RESET: "Account 2FA reset",
+  PLATFORM_ACCOUNT_PASSWORD_RESET: "Account password reset",
+  PLATFORM_ACCOUNT_ROLE_CHANGED: "Account role changed",
   PLATFORM_MAINTENANCE_CLEANUP: "Maintenance cleanup",
 };
 
@@ -284,7 +293,7 @@ export function PlatformScreen() {
       {error && <p className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2 text-sm text-[var(--danger)]" role="alert">{error}</p>}
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]" role="status">{savedMsg}</p>}
       {section === "missing" && (
-        <PageHead title="That section is not on the console" subtitle="Dashboard, organisations, structure, subscriptions, support, usage, reports, staff, settings, and audit logs are the platform rooms." />
+        <PageHead title="That section is not on the console" subtitle="Dashboard, organisations, accounts, structure, subscriptions, support, usage, reports, staff, settings, and audit logs are the platform rooms." />
       )}
       {section === "operations" && (
         <Operations
@@ -310,6 +319,9 @@ export function PlatformScreen() {
       )}
       {section === "organisations" && (
         canViewOrgs ? <Organisations orgs={orgs} primaryOrgId={primaryOrgId} canWrite={canWriteOrgs} onRun={run} /> : <AccessRestricted section="Organisations" />
+      )}
+      {section === "accounts" && (
+        canViewOrgs || canStaff ? <PlatformAccountsHub /> : <AccessRestricted section="All Accounts" />
       )}
       {section === "network" && (
         canViewOrgs ? <PlatformStructureView orgs={orgs} canWrite={canWriteOrgs} onRun={run} /> : <AccessRestricted section="Structure" />

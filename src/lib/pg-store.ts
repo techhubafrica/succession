@@ -1357,7 +1357,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
         `INSERT INTO invites (id, organization_id, token, email, role, unit_id, supervisor_id, title, status, created_at, sent_at, registered_user_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          ON CONFLICT (id) DO UPDATE SET role=EXCLUDED.role, unit_id=EXCLUDED.unit_id, supervisor_id=EXCLUDED.supervisor_id, title=EXCLUDED.title, status=EXCLUDED.status, sent_at=EXCLUDED.sent_at, registered_user_id=EXCLUDED.registered_user_id`,
-        [inv.id, primaryId, inv.token, inv.email, inv.role, inv.unitId ?? null, inv.supervisorId ?? null, inv.title ?? null, inv.status, inv.createdAt, inv.sentAt ?? null, inv.registeredUserId ?? null],
+        [inv.id, primaryId, inv.token, inv.email, inv.role, inv.unitId ?? null, inv.supervisorId ?? null, inv.title ?? null, inv.status, inv.createdAt, inv.sentAt ?? null, inv.registeredUserId && userOrgMap.has(inv.registeredUserId) ? inv.registeredUserId : null],
       );
     }
 

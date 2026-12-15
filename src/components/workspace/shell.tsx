@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion, useScroll, useSpring } from "framer-motion";
 import {
   AlertTriangle, Award, BarChart3, Bell, BookOpen, Briefcase, Building2, CalendarDays, Check, CheckCircle2, ClipboardCheck, Copy, ExternalLink, FileBarChart2, FileText, Flag, Gauge, GitBranch, GraduationCap, HeartPulse,
-  ChevronDown, CreditCard, Inbox, Info, KeyRound, LayoutDashboard, Library, LifeBuoy, LogOut, Mail, Megaphone, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, ShieldAlert, SlidersHorizontal, Sparkles, Sun, Users, Workflow, Wrench, X,
+  ChevronDown, CreditCard, Inbox, Info, KeyRound, LayoutDashboard, Library, LifeBuoy, LogOut, Mail, Megaphone, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, ShieldAlert, SlidersHorizontal, Sparkles, Sun, UserCheck, Users, Workflow, Wrench, X,
 } from "lucide-react";
 import { AssistantPanel } from "@/components/assistant/panel";
 import { ProfileHost } from "@/components/workspace/person-sheet";
@@ -53,6 +53,7 @@ const ICONS: Record<string, typeof LayoutDashboard> = {
   "mod.settings": SlidersHorizontal,
   "plat.home": LayoutDashboard,
   "plat.orgs": Building2,
+  "plat.accounts": UserCheck,
   "plat.network": Network,
   "plat.plans": CreditCard,
   "plat.support": LifeBuoy,
@@ -115,6 +116,7 @@ const PLATFORM: { label: string; items: Item[] }[] = [
   { label: "plat.operate", items: [
     { href: "/app/platform", key: "plat.home", platformPerm: "platform.dashboard" },
     { href: "/app/platform/organisations", key: "plat.orgs", platformPerm: "platform.orgs.view" },
+    { href: "/app/platform/accounts", key: "plat.accounts", platformPerm: "platform.orgs.view" },
     { href: "/app/platform/network", key: "plat.network", platformPerm: "platform.orgs.view" },
     { href: "/app/platform/subscriptions", key: "plat.plans", platformPerm: "platform.subscriptions" },
     { href: "/app/platform/support", key: "plat.support", platformPerm: "platform.support.chat" },
