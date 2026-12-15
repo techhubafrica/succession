@@ -29,6 +29,15 @@ import { syncOrgRelationships } from "../src/lib/org-sync";
 import { buildOtpAuthUri, generateBackupCodes, generateTotpCode, generateTotpSecret, verifyTotpCode } from "../src/lib/totp";
 import { generateQrMatrix, gfMul, qrToSvgDataUrl } from "../src/lib/qr";
 import { attachSuite } from "../src/lib/suite-seed";
+import {
+  detectSmtpProvider,
+  emailDomainOf,
+  evaluateMailReadiness,
+  isPublicMailboxDomain,
+  toPublicMailConfig,
+  type StoredMailConfig,
+} from "../src/lib/mail-types";
+import { defaultMailConfig, sealMailSecret, unsealMailSecret } from "../src/lib/mail-store";
 
 test("weekends and holidays drop out of annual leave", () => {
   const days = businessDays("2026-12-24", "2026-12-28", ["2026-12-25", "2026-12-26"], true);
@@ -645,4 +654,83 @@ test("session token preserves consent-gated assisted support impersonation conte
   assert.equal(cfg.allowSupportImpersonation, true);
   assert.equal(cfg.features.supportAssistedAccess, true);
   assert.equal(cfg.maxFailedLoginAttempts, 5);
+});
+
+test("email & SMTP configuration detects public mailboxes, auto-detects providers, seals secrets, and routes shared vs own SMTP", () => {
+  assert.equal(isPublicMailboxDomain(emailDomainOf("hr@gmail.com")), true);
+  assert.equal(isPublicMailboxDomain(emailDomainOf("user@outlook.com")), true);
+  assert.equal(isPublicMailboxDomain(emailDomainOf("hr@meridianbank.org")), false);
+
+  assert.equal(detectSmtpProvider("smtp.gmail.com"), "google");
+  assert.equal(detectSmtpProvider("smtp.office365.com"), "microsoft");
+  assert.equal(detectSmtpProvider("smtp-relay.brevo.com"), "brevo");
+  assert.equal(detectSmtpProvider("smtp.zoho.com"), "zoho");
+  assert.equal(detectSmtpProvider("mail.meridianbank.org"), "webmail");
+
+  // AES-256-GCM sealing round-trip & zero password leakage in PublicMailConfig
+  const sealed = sealMailSecret("super-secret-smtp-key");
+  assert.ok(sealed.startsWith("enc:v1:"));
+  assert.notEqual(sealed, "super-secret-smtp-key");
+  assert.equal(unsealMailSecret(sealed), "super-secret-smtp-key");
+
+  const platformRelay: StoredMailConfig = {
+    ...defaultMailConfig("platform", "platform", { senderName: "Aegis Platform", contactEmail: "support@aegis.africa" }),
+    fromEmail: "mailer@aegis.africa",
+    replyToEmail: "support@aegis.africa",
+    receiveEmail: "support@aegis.africa",
+    smtpHost: "smtp-relay.brevo.com",
+    smtpPort: 587,
+    smtpEncryption: "tls",
+    smtpUsername: "login@smtp-brevo.com",
+    smtpPassword: "xsmtpsib-secret-value",
+    verifiedAt: "2026-12-15T12:00:00.000Z",
+    allowSharedRelay: true,
+    enabled: true,
+  };
+
+  const pubPlatform = toPublicMailConfig(platformRelay, "platform", platformRelay);
+  assert.equal(pubPlatform.ready, true);
+  assert.equal(pubPlatform.hasPassword, true);
+  assert.equal("smtpPassword" in pubPlatform, false);
+
+  // Institution using shared relay succeeds when platform relay is ready
+  const instShared: StoredMailConfig = {
+    ...defaultMailConfig("org-meridian", "institution", { senderName: "Meridian Bank", contactEmail: "hr@meridianbank.org" }),
+    deliveryMode: "shared",
+    replyToEmail: "hr@meridianbank.org",
+    receiveEmail: "inbox@meridianbank.org",
+  };
+  const sharedEval = evaluateMailReadiness(instShared, "institution", platformRelay);
+  assert.equal(sharedEval.ready, true);
+  assert.equal(sharedEval.effectiveMode, "shared");
+  assert.equal(sharedEval.effectiveFrom, "mailer@aegis.africa");
+  assert.equal(sharedEval.effectiveReplyTo, "hr@meridianbank.org");
+
+  // Public mailbox Sent-from forces own SMTP mode even if deliveryMode was shared
+  const instGmail: StoredMailConfig = {
+    ...instShared,
+    fromEmail: "meridian.hr@gmail.com",
+  };
+  const gmailEval = evaluateMailReadiness(instGmail, "institution", platformRelay);
+  assert.equal(gmailEval.effectiveMode, "own");
+  assert.equal(gmailEval.ready, false);
+
+  // Once institution connects and verifies own SMTP, it is ready and routes directly
+  const instOwnReady: StoredMailConfig = {
+    ...instGmail,
+    deliveryMode: "own",
+    smtpHost: "smtp.gmail.com",
+    smtpPort: 587,
+    smtpEncryption: "tls",
+    smtpUsername: "meridian.hr@gmail.com",
+    smtpPassword: "app-password-16ch",
+    verifiedAt: "2026-12-15T12:30:00.000Z",
+  };
+  const ownPub = toPublicMailConfig(instOwnReady, "institution", platformRelay);
+  assert.equal(ownPub.ready, true);
+  assert.equal(ownPub.ownReady, true);
+  assert.equal(ownPub.effectiveMode, "own");
+  assert.equal(ownPub.effectiveFrom, "meridian.hr@gmail.com");
+  assert.equal(ownPub.hasPassword, true);
+  assert.equal("smtpPassword" in ownPub, false);
 });

@@ -80,12 +80,18 @@ export function InvitesScreen() {
   async function send() {
     setPending(true);
     setError("");
-    const result = await inviteDirectoryAction({ unitId: unitId || undefined, audience });
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const result = await inviteDirectoryAction({ unitId: unitId || undefined, audience, origin });
     setPending(false);
     if (!result.ok || !result.snapshot) setError(result.error ?? "Could not prepare the invitations.");
     else {
       setData(result.snapshot);
-      setNote(`${result.prepared ?? 0} ${copy("ui.preparedN")}`);
+      const emailedCount = "emailed" in result && typeof result.emailed === "number" ? result.emailed : 0;
+      setNote(
+        emailedCount > 0
+          ? `${result.prepared ?? 0} ${copy("ui.preparedN")} (${emailedCount} emailed automatically)`
+          : `${result.prepared ?? 0} ${copy("ui.preparedN")}`,
+      );
     }
   }
 

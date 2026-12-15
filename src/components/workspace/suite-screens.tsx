@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { deleteEntriesAction, deleteEntryAction } from "@/lib/actions";
 import { AuthenticatorCard } from "@/components/workspace/mfa-card";
+import { MailConfigPanel } from "@/components/workspace/mail-config-panel";
 import {
   addCompetencyAction,
   addDevelopmentFeedbackAction,
@@ -139,6 +140,7 @@ export function OrganisationScreen() {
         tabs={[
           { id: "profile", label: "Profile" },
           { id: "settings", label: "Settings" },
+          ...(edit ? [{ id: "email", label: "Email & SMTP" }] : []),
           { id: "policies", label: "Policies" },
           { id: "branding", label: "Branding" },
         ]}
@@ -267,6 +269,9 @@ export function OrganisationScreen() {
             </div>
           </motion.section>
         </div>
+      )}
+      {tab === "email" && edit && (
+        <MailConfigPanel scope="institution" />
       )}
       {tab === "policies" && (
         <div className="policy-grid">

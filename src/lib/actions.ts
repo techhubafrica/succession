@@ -22,6 +22,8 @@ import type { CompetencyLevel, DevelopmentPlan } from "./types";
 import { portalCodeFor } from "./portal";
 import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
 import { redactForPlatform, resolvePlatformConfig } from "./suite";
+import { getPublicMailConfig } from "./mail-store";
+import { buildInviteEmail, sendMailForScope } from "./mailer";
 import { qrToSvgDataUrl } from "./qr";
 import {
   buildOtpAuthUri,
@@ -1727,12 +1729,13 @@ function canInvite(role: Role) {
   return can(role, "invites.manage") || can(role, "people.edit");
 }
 
-export async function inviteDirectoryAction(input: { unitId?: string; audience: "workforce" | Role }) {
+export async function inviteDirectoryAction(input: { unitId?: string; audience: "workforce" | Role; origin?: string }) {
   const session = await actor();
   if (!canInvite(session.role)) return { ok: false, error: "You cannot send invitations from this role." };
   const audience = input.audience;
   if (audience !== "workforce" && !STAFF_ROLES.includes(audience)) return { ok: false, error: "Choose the whole workforce or one role." };
   let prepared = 0;
+  const preparedRows: { email: string; token: string; role: Role; title?: string }[] = [];
   try {
     const snapshot = await updateStore((draft) => {
       const managed = managedUnitIds(draft, session);
@@ -1762,12 +1765,14 @@ export async function inviteDirectoryAction(input: { unitId?: string; audience: 
           pending.title = row.title;
           pending.sentAt = now;
           prepared += 1;
+          preparedRows.push({ email, token: pending.token, role: pending.role, title: pending.title });
           continue;
         }
         const role = STAFF_ROLES.includes(row.role) ? row.role : "employee";
+        const token = randomBytes(9).toString("hex");
         draft.invites.unshift({
           id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          token: randomBytes(9).toString("hex"),
+          token,
           email,
           role,
           unitId: row.unitId,
@@ -1778,11 +1783,47 @@ export async function inviteDirectoryAction(input: { unitId?: string; audience: 
           sentAt: now,
         });
         prepared += 1;
+        preparedRows.push({ email, token, role, title: row.title });
       }
       if (!prepared) throw new Error("Everyone in that selection already has an open account.");
       appendAudit(draft, { actor: session.displayName, action: "INVITES_FROM_DIRECTORY", entity: "people", after: `${prepared} from ${audience}` });
     });
-    return { ok: true, snapshot, prepared };
+
+    // Best-effort automatic email delivery when institution mail/SMTP is ready & enabled
+    let emailed = 0;
+    const origin = (input.origin ?? "").trim().replace(/\/+$/, "");
+    if (origin && preparedRows.length > 0) {
+      try {
+        const orgName = snapshot.tenant.brand.brandName || snapshot.tenant.name;
+        const defaults = { senderName: orgName, contactEmail: snapshot.tenant.settings?.contactEmail || "" };
+        const mailCfg = await getPublicMailConfig(snapshot.tenant.id, "institution", defaults);
+        if (mailCfg.ready && mailCfg.autoSendInvites) {
+          const pack = getPack(snapshot.tenant.packSlug);
+          for (const row of preparedRows.slice(0, 25)) {
+            const content = buildInviteEmail({
+              orgName,
+              inviteUrl: `${origin}/join/${row.token}`,
+              roleLabel: pack.roleTitles[row.role] ?? row.role,
+              title: row.title,
+            });
+            const res = await sendMailForScope({
+              scopeKey: snapshot.tenant.id,
+              scope: "institution",
+              to: row.email,
+              subject: content.subject,
+              html: content.html,
+              text: content.text,
+              defaults,
+            });
+            if (res.ok) emailed += 1;
+          }
+        }
+      } catch {
+        // Non-blocking: invite links are already prepared and saved.
+      }
+    }
+
+    return { ok: true, snapshot, prepared, emailed };
   } catch (error) {
     return fail(error);
   }

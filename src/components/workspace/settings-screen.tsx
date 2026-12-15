@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Check, Copy, Moon, ShieldCheck, SlidersHorizontal, Sun } from "lucide-react";
 import { Face, LineTabs, PageHead } from "@/components/workspace/console";
 import { AuthenticatorCard } from "@/components/workspace/mfa-card";
+import { MailConfigPanel } from "@/components/workspace/mail-config-panel";
 import { LanguageSwitch } from "@/components/language-switch";
 import { saveBrandAction, savePrefsAction, updateProfileAction } from "@/lib/actions";
 import { can, permissionsFor } from "@/lib/permissions";
@@ -24,6 +25,7 @@ export function SettingsScreen() {
   const account = data.users.find((row) => row.id === user.id);
   const person = data.people.find((row) => row.id === user.personId);
   const admin = can(user.role, "brand.edit");
+  const canConfigureEmail = can(user.role, "org.manage") || user.role === "institution_admin";
   const [welcome, setWelcome] = useState(data.tenant.welcome);
   const [name, setName] = useState(data.tenant.brand.brandName || data.tenant.name);
   const [displayName, setDisplayName] = useState(account?.displayName ?? user.displayName);
@@ -37,10 +39,11 @@ export function SettingsScreen() {
 
   useEffect(() => {
     const tab = new URLSearchParams(window.location.search).get("tab");
-    if (tab && ["look", "profile", "security", "access"].includes(tab)) {
+    if (tab && ["look", "profile", "security", "email", "access"].includes(tab)) {
+      if (tab === "email" && !canConfigureEmail) return;
       setDesk(tab);
     }
-  }, []);
+  }, [canConfigureEmail]);
 
   async function prefsUpdate(next: Parameters<typeof savePrefsAction>[0], label: string) {
     const result = await savePrefsAction(next);
@@ -78,6 +81,7 @@ export function SettingsScreen() {
           { id: "look", label: copy("ui.appearance") },
           { id: "profile", label: copy("ui.profile") },
           { id: "security", label: "Security & 2FA" },
+          ...(canConfigureEmail ? [{ id: "email", label: "Email & SMTP" }] : []),
           { id: "access", label: copy("ui.rolePanel") },
         ]}
       />
@@ -185,6 +189,9 @@ export function SettingsScreen() {
       )}
       {desk === "security" && (
         <AuthenticatorCard id="authenticator" />
+      )}
+      {desk === "email" && canConfigureEmail && (
+        <MailConfigPanel scope="institution" />
       )}
       {desk === "access" && (<>
       <section className="panel">
