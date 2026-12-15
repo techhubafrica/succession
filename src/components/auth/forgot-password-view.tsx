@@ -6,7 +6,6 @@ import { motion } from "framer-motion";
 import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, KeyRound, Mail, Moon, ShieldCheck, Sun } from "lucide-react";
 import { ThemeScope } from "@/components/theme";
 import { ShieldMark, useColorMode } from "@/components/marketing/chrome";
-import { requestPasswordResetAction } from "@/lib/actions";
 
 export function ForgotPasswordView({ returnTo = "/login" }: { returnTo?: string }) {
   const { mode, toggle } = useColorMode();
@@ -29,13 +28,22 @@ export function ForgotPasswordView({ returnTo = "/login" }: { returnTo?: string 
     setNotFound(false);
     try {
       const origin = typeof window !== "undefined" ? window.location.origin : "";
-      const res = await requestPasswordResetAction({
-        email,
-        origin,
-        returnTo: safeBack,
+      const response = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({
+          email,
+          origin,
+          returnTo: safeBack,
+        }),
       });
-      if (!res.ok) {
-        setError(res.error);
+      const res = await response.json().catch(() => null);
+      if (!res) {
+        setError("Could not reach the password reset service. Please try again.");
+      } else if (!res.ok) {
+        setError(res.error || "Could not send password reset link.");
         setNotFound(Boolean(res.notFound));
       } else {
         setSentTo(res.email);

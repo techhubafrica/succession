@@ -7,7 +7,6 @@ import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, KeyRound, Loader2, Lo
 import { ThemeScope } from "@/components/theme";
 import { ShieldMark, useColorMode } from "@/components/marketing/chrome";
 import { PasswordField } from "@/components/auth/password-field";
-import { completePasswordResetAction, verifyResetTokenAction } from "@/lib/actions";
 
 export function ResetPasswordView({ token }: { token: string }) {
   const { mode, toggle } = useColorMode();
@@ -24,11 +23,16 @@ export function ResetPasswordView({ token }: { token: string }) {
 
   useEffect(() => {
     let active = true;
-    verifyResetTokenAction(token)
+    fetch(`/api/auth/reset-password?token=${encodeURIComponent(token)}`, {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+    })
+      .then((response) => response.json())
       .then((res) => {
         if (!active) return;
-        if (!res.ok) {
-          setInvalidReason(res.error);
+        if (!res?.ok) {
+          setInvalidReason(res?.error || "This password reset link is invalid.");
         } else {
           setAccountEmail(res.email);
           setReturnTo(res.returnTo || "/login");
@@ -51,13 +55,20 @@ export function ResetPasswordView({ token }: { token: string }) {
     setPending(true);
     setError("");
     try {
-      const res = await completePasswordResetAction({
-        token,
-        newPassword,
-        confirmPassword,
+      const response = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({
+          token,
+          newPassword,
+          confirmPassword,
+        }),
       });
-      if (!res.ok) {
-        setError(res.error);
+      const res = await response.json().catch(() => null);
+      if (!res?.ok) {
+        setError(res?.error || "Could not reset your password.");
       } else {
         setReturnTo(res.returnTo || returnTo);
         setDone(true);

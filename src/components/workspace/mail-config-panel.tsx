@@ -31,18 +31,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  checkDomainDnsAction,
-  composeAndSendEmailAction,
-  deleteMailMessageAction,
-  disconnectSmtpAction,
-  markMailReadAction,
-  quickConnectGmailAction,
-  saveAndVerifySmtpAction,
-  saveMailIdentityAction,
-  sendTestEmailAction,
-  syncInboxAction,
-} from "@/lib/mail-actions";
-import {
   SMTP_PROVIDERS,
   detectSmtpProvider,
   emailDomainOf,
@@ -86,6 +74,21 @@ function formatWhen(iso: string): string {
   return sameDay
     ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : d.toLocaleDateString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+async function callMailApi<T>(scope: MailScope, action: string, payload?: Record<string, unknown>): Promise<T> {
+  const response = await fetch("/api/mail/actions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    cache: "no-store",
+    body: JSON.stringify({ scope, action, payload: payload ?? {} }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!data) {
+    throw new Error(`Server returned an invalid response (HTTP ${response.status}).`);
+  }
+  return data as T;
 }
 
 export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
@@ -387,41 +390,50 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
     setIdentityMsg(null);
     const effectiveReply = sameReplyEmail && fromEmail.trim() ? fromEmail.trim() : replyToEmail;
     const effectiveReceive = sameReplyEmail && fromEmail.trim() ? fromEmail.trim() : receiveEmail || effectiveReply;
-    const res = await saveMailIdentityAction(scope, {
-      senderName,
-      fromEmail,
-      replyToEmail: effectiveReply,
-      receiveEmail: effectiveReceive,
-      sameReplyEmail,
-      noreplyEmail: showNoreplyField ? noreplyEmail : "",
-      deliveryMode: effectiveUiMode,
-      allowSharedRelay: isPlatform ? allowSharedRelay : undefined,
-      enabled,
-      autoSendInvites: !isPlatform ? autoSendInvites : undefined,
-    });
-    setSavingIdentity(false);
-    if (!res.ok) {
-      setIdentityMsg({ tone: "err", text: res.error });
-      return;
-    }
-    hydrateFromConfig(res.config);
-    if (!isPlatform && res.config.effectiveMode === "own" && !res.config.ownReady) {
-      prefillSmtpFromAddress(fromEmail);
-      setIdentityMsg({
-        tone: "info",
-        text: fromIsPublic
-          ? "Identity saved. Now connect your mailbox SMTP credentials below (for Gmail use smtp.gmail.com and an App Password)."
-          : "Identity saved. Connect your mail server (SMTP) below to send and receive replies directly from this email.",
-      });
-    } else {
-      setIdentityMsg({
-        tone: "ok",
-        text: isPlatform
-          ? "Platform sender and receiving addresses saved."
-          : res.config.effectiveMode === "own"
-            ? `Saved. Outgoing emails send from ${res.config.effectiveFrom} and replies return to ${res.config.effectiveReplyTo}.`
-            : `Saved. Replies return to ${res.config.effectiveReplyTo}.`,
-      });
+    try {
+      const res = await callMailApi<{ ok: true; config: PublicMailConfig } | { ok: false; error: string }>(
+        scope,
+        "saveIdentity",
+        {
+          senderName,
+          fromEmail,
+          replyToEmail: effectiveReply,
+          receiveEmail: effectiveReceive,
+          sameReplyEmail,
+          noreplyEmail: showNoreplyField ? noreplyEmail : "",
+          deliveryMode: effectiveUiMode,
+          allowSharedRelay: isPlatform ? allowSharedRelay : undefined,
+          enabled,
+          autoSendInvites: !isPlatform ? autoSendInvites : undefined,
+        },
+      );
+      if (!res.ok) {
+        setIdentityMsg({ tone: "err", text: res.error });
+        return;
+      }
+      hydrateFromConfig(res.config);
+      if (!isPlatform && res.config.effectiveMode === "own" && !res.config.ownReady) {
+        prefillSmtpFromAddress(fromEmail);
+        setIdentityMsg({
+          tone: "info",
+          text: fromIsPublic
+            ? "Identity saved. Now connect your mailbox SMTP credentials below (for Gmail use smtp.gmail.com and an App Password)."
+            : "Identity saved. Connect your mail server (SMTP) below to send and receive replies directly from this email.",
+        });
+      } else {
+        setIdentityMsg({
+          tone: "ok",
+          text: isPlatform
+            ? "Platform sender and receiving addresses saved."
+            : res.config.effectiveMode === "own"
+              ? `Saved. Outgoing emails send from ${res.config.effectiveFrom} and replies return to ${res.config.effectiveReplyTo}.`
+              : `Saved. Replies return to ${res.config.effectiveReplyTo}.`,
+        });
+      }
+    } catch (err) {
+      setIdentityMsg({ tone: "err", text: err instanceof Error ? err.message : "Could not save settings." });
+    } finally {
+      setSavingIdentity(false);
     }
   }
 
@@ -430,32 +442,41 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
     if (!canEdit || verifyingSmtp) return;
     setVerifyingSmtp(true);
     setSmtpMsg(null);
-    const res = await saveAndVerifySmtpAction(scope, {
-      provider,
-      host: smtpHost,
-      port: Number(smtpPort) || 587,
-      encryption: smtpEncryption,
-      username: smtpUsername,
-      password: smtpPassword,
-      imapHost: showImapOverride ? imapHost : "",
-      imapPort: Number(imapPort) || 993,
-      imapEncryption,
-      imapUsername: showImapOverride ? imapUsername : "",
-      imapPassword: showImapOverride ? imapPassword : "",
-      activateOwnMode: !isPlatform,
-    });
-    setVerifyingSmtp(false);
-    if (!res.ok) {
-      setSmtpMsg({ tone: "err", text: res.error });
-      return;
+    try {
+      const res = await callMailApi<{ ok: true; config: PublicMailConfig } | { ok: false; error: string }>(
+        scope,
+        "connectSmtp",
+        {
+          provider,
+          host: smtpHost,
+          port: Number(smtpPort) || 587,
+          encryption: smtpEncryption,
+          username: smtpUsername,
+          password: smtpPassword,
+          imapHost: showImapOverride ? imapHost : "",
+          imapPort: Number(imapPort) || 993,
+          imapEncryption,
+          imapUsername: showImapOverride ? imapUsername : "",
+          imapPassword: showImapOverride ? imapPassword : "",
+          activateOwnMode: !isPlatform,
+        },
+      );
+      if (!res.ok) {
+        setSmtpMsg({ tone: "err", text: res.error });
+        return;
+      }
+      hydrateFromConfig(res.config);
+      setSmtpMsg({
+        tone: "ok",
+        text: isPlatform
+          ? `Platform mail server verified (${res.config.effectiveFrom}).`
+          : `Connected! Outgoing emails now send from ${res.config.effectiveFrom} and replies return to ${res.config.effectiveReplyTo}.`,
+      });
+    } catch (err) {
+      setSmtpMsg({ tone: "err", text: err instanceof Error ? err.message : "SMTP verification failed." });
+    } finally {
+      setVerifyingSmtp(false);
     }
-    hydrateFromConfig(res.config);
-    setSmtpMsg({
-      tone: "ok",
-      text: isPlatform
-        ? `Platform mail server verified (${res.config.effectiveFrom}).`
-        : `Connected! Outgoing emails now send from ${res.config.effectiveFrom} and replies return to ${res.config.effectiveReplyTo}.`,
-    });
   }
 
   async function handleQuickConnectGmail(event: React.FormEvent) {
@@ -463,43 +484,63 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
     if (!canEdit || connectingGmail) return;
     setConnectingGmail(true);
     setGmailMsg(null);
-    const res = await quickConnectGmailAction(scope, {
-      senderName: senderName || orgName,
-      gmailEmail: fromEmail,
-      appPassword: gmailAppPassword,
-      autoSendInvites: !isPlatform ? autoSendInvites : undefined,
-      allowSharedRelay: isPlatform ? allowSharedRelay : undefined,
-    });
-    setConnectingGmail(false);
-    if (!res.ok) {
-      setGmailMsg({ tone: "err", text: res.error });
-      return;
+    try {
+      const res = await callMailApi<{ ok: true; config: PublicMailConfig } | { ok: false; error: string }>(
+        scope,
+        "quickConnectGmail",
+        {
+          senderName: senderName || orgName,
+          gmailEmail: fromEmail,
+          appPassword: gmailAppPassword,
+          autoSendInvites: !isPlatform ? autoSendInvites : undefined,
+          allowSharedRelay: isPlatform ? allowSharedRelay : undefined,
+        },
+      );
+      if (!res.ok) {
+        setGmailMsg({ tone: "err", text: res.error });
+        return;
+      }
+      hydrateFromConfig(res.config);
+      setTestTo((prev) => prev || res.config.effectiveFrom);
+      setGmailMsg({
+        tone: "ok",
+        text: `Gmail connected! Outgoing emails now send from ${res.config.effectiveFrom} and replies automatically sync into your Received Emails tab.`,
+      });
+    } catch (err) {
+      setGmailMsg({ tone: "err", text: err instanceof Error ? err.message : "Could not connect Gmail." });
+    } finally {
+      setConnectingGmail(false);
     }
-    hydrateFromConfig(res.config);
-    setTestTo((prev) => prev || res.config.effectiveFrom);
-    setGmailMsg({
-      tone: "ok",
-      text: `Gmail connected! Outgoing emails now send from ${res.config.effectiveFrom} and replies automatically sync into your Received Emails tab.`,
-    });
   }
 
   async function handleDisconnectSmtp() {
     if (!canEdit || disconnecting) return;
     setDisconnecting(true);
     setSmtpMsg(null);
-    const res = await disconnectSmtpAction(scope);
-    setDisconnecting(false);
-    if (!res.ok) {
-      setSmtpMsg({ tone: "err", text: res.error });
-      return;
-    }
-    hydrateFromConfig(res.config);
-    setSmtpMsg({
-      tone: "ok",
-      text: isPlatform
+    setGmailMsg(null);
+    try {
+      const res = await callMailApi<{ ok: true; config: PublicMailConfig } | { ok: false; error: string }>(
+        scope,
+        "disconnectSmtp",
+      );
+      if (!res.ok) {
+        setSmtpMsg({ tone: "err", text: res.error });
+        setGmailMsg({ tone: "err", text: res.error });
+        return;
+      }
+      hydrateFromConfig(res.config);
+      const okText = isPlatform
         ? "Platform SMTP relay credentials cleared."
-        : "Custom mail server disconnected. Switched back to shared platform relay.",
-    });
+        : "Custom mail server disconnected. Switched back to shared platform relay.";
+      setSmtpMsg({ tone: "ok", text: okText });
+      setGmailMsg({ tone: "ok", text: okText });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not disconnect.";
+      setSmtpMsg({ tone: "err", text: msg });
+      setGmailMsg({ tone: "err", text: msg });
+    } finally {
+      setDisconnecting(false);
+    }
   }
 
   async function handleSendTest(event: React.FormEvent) {
@@ -507,26 +548,49 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
     if (!canEdit || sendingTest) return;
     setSendingTest(true);
     setTestMsg(null);
-    const res = await sendTestEmailAction(scope, testTo);
-    setSendingTest(false);
-    if (!res.ok) {
-      setTestMsg({ tone: "err", text: res.error });
-      return;
+    try {
+      const res = await callMailApi<
+        | { ok: true; messageId: string; effectiveFrom: string; effectiveMode: MailDeliveryMode; to: string; counts: MailCounts }
+        | { ok: false; error: string }
+      >(scope, "sendTest", { toEmail: testTo });
+      if (!res.ok) {
+        setTestMsg({ tone: "err", text: res.error });
+        return;
+      }
+      setCounts(res.counts);
+      setTestMsg({
+        tone: "ok",
+        text: `Test email sent to ${res.to} from ${res.effectiveFrom} (logged under Sent Emails). Reply to it and click Sync Inbox in Received Emails to test replies.`,
+      });
+    } catch (err) {
+      setTestMsg({ tone: "err", text: err instanceof Error ? err.message : "Could not send test email." });
+    } finally {
+      setSendingTest(false);
     }
-    setCounts(res.counts);
-    setTestMsg({
-      tone: "ok",
-      text: `Test email sent to ${res.to} from ${res.effectiveFrom} (logged under Sent Emails). Reply to it and click Sync Inbox in Received Emails to test replies.`,
-    });
   }
 
   async function handleCheckDns(event: React.FormEvent) {
     event.preventDefault();
     if (checkingDns) return;
     setCheckingDns(true);
-    const res = await checkDomainDnsAction(scope, dnsDomain, provider);
-    setCheckingDns(false);
-    setDnsResult(res);
+    try {
+      const res = await callMailApi<DomainDnsCheckResult>(scope, "checkDns", { domain: dnsDomain, provider });
+      setDnsResult(res);
+    } catch (err) {
+      setDnsResult({
+        ok: false,
+        domain: dnsDomain,
+        spfOk: false,
+        dmarcOk: false,
+        mxOk: false,
+        mxHosts: [],
+        records: [],
+        checkedAt: new Date().toISOString(),
+        error: err instanceof Error ? err.message : "Could not check DNS records.",
+      });
+    } finally {
+      setCheckingDns(false);
+    }
   }
 
   async function handleComposeSend(event: React.FormEvent) {
@@ -534,52 +598,68 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
     if (!canEdit || sendingCompose) return;
     setSendingCompose(true);
     setMailboxNotice(null);
-    const res = await composeAndSendEmailAction(scope, {
-      to: composeTo,
-      subject: composeSubject,
-      body: composeBody,
-    });
-    setSendingCompose(false);
-    if (!res.ok) {
-      setMailboxNotice({ tone: "err", text: res.error });
-      return;
+    try {
+      const res = await callMailApi<
+        | { ok: true; effectiveFrom: string; effectiveReplyTo: string; messages: MailMessageRecord[]; counts: MailCounts }
+        | { ok: false; error: string }
+      >(scope, "compose", {
+        to: composeTo,
+        subject: composeSubject,
+        body: composeBody,
+      });
+      if (!res.ok) {
+        setMailboxNotice({ tone: "err", text: res.error });
+        return;
+      }
+      setCounts(res.counts);
+      if (activeTab === "sent") {
+        setMessages(res.messages);
+        setSelectedMsgId(res.messages[0]?.id ?? null);
+      }
+      setComposeTo("");
+      setComposeSubject("");
+      setComposeBody("");
+      setComposeOpen(false);
+      setMailboxNotice({
+        tone: "ok",
+        text: `Email sent from ${res.effectiveFrom}. Replies will arrive at ${res.effectiveReplyTo}.`,
+      });
+    } catch (err) {
+      setMailboxNotice({ tone: "err", text: err instanceof Error ? err.message : "Could not send email." });
+    } finally {
+      setSendingCompose(false);
     }
-    setCounts(res.counts);
-    if (activeTab === "sent") {
-      setMessages(res.messages);
-      setSelectedMsgId(res.messages[0]?.id ?? null);
-    }
-    setComposeTo("");
-    setComposeSubject("");
-    setComposeBody("");
-    setComposeOpen(false);
-    setMailboxNotice({
-      tone: "ok",
-      text: `Email sent from ${res.effectiveFrom}. Replies will arrive at ${res.effectiveReplyTo}.`,
-    });
   }
 
   async function handleSyncInbox() {
     if (syncingInbox) return;
     setSyncingInbox(true);
     setMailboxNotice(null);
-    const res = await syncInboxAction(scope);
-    setSyncingInbox(false);
-    if (!res.ok) {
-      setMailboxNotice({ tone: "err", text: res.error });
-      return;
+    try {
+      const res = await callMailApi<
+        | { ok: true; synced: number; totalInMailbox: number; messages: MailMessageRecord[]; counts: MailCounts; config: PublicMailConfig }
+        | { ok: false; error: string }
+      >(scope, "syncInbox");
+      if (!res.ok) {
+        setMailboxNotice({ tone: "err", text: res.error });
+        return;
+      }
+      setMessages(res.messages);
+      setCounts(res.counts);
+      setConfig(res.config);
+      setSelectedMsgId((prev) => (prev && res.messages.some((m) => m.id === prev) ? prev : res.messages[0]?.id ?? null));
+      setMailboxNotice({
+        tone: "ok",
+        text:
+          res.synced > 0
+            ? `Synced ${res.synced} new email${res.synced === 1 ? "" : "s"} from ${res.config.receiveEmail || res.config.effectiveReplyTo} (${res.totalInMailbox} total in inbox).`
+            : `Inbox is up to date (${res.totalInMailbox} total messages in ${res.config.receiveEmail || res.config.effectiveReplyTo}).`,
+      });
+    } catch (err) {
+      setMailboxNotice({ tone: "err", text: err instanceof Error ? err.message : "Could not sync inbox." });
+    } finally {
+      setSyncingInbox(false);
     }
-    setMessages(res.messages);
-    setCounts(res.counts);
-    setConfig(res.config);
-    setSelectedMsgId((prev) => (prev && res.messages.some((m) => m.id === prev) ? prev : res.messages[0]?.id ?? null));
-    setMailboxNotice({
-      tone: "ok",
-      text:
-        res.synced > 0
-          ? `Synced ${res.synced} new email${res.synced === 1 ? "" : "s"} from ${res.config.receiveEmail || res.config.effectiveReplyTo} (${res.totalInMailbox} total in inbox).`
-          : `Inbox is up to date (${res.totalInMailbox} total messages in ${res.config.receiveEmail || res.config.effectiveReplyTo}).`,
-    });
   }
 
   async function handleSelectMessage(msg: MailMessageRecord) {
@@ -587,12 +667,20 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
     setReplyOpen(false);
     setReplyBody("");
     if (msg.direction === "received" && msg.status === "unread") {
-      const res = await markMailReadAction(scope, msg.id);
-      if (res.ok) {
-        setCounts(res.counts);
-        setMessages((prev) =>
-          prev.map((row) => (row.id === msg.id ? { ...row, status: "read", readAt: new Date().toISOString() } : row)),
+      try {
+        const res = await callMailApi<{ ok: true; counts: MailCounts } | { ok: false; error: string }>(
+          scope,
+          "markRead",
+          { id: msg.id },
         );
+        if (res.ok) {
+          setCounts(res.counts);
+          setMessages((prev) =>
+            prev.map((row) => (row.id === msg.id ? { ...row, status: "read", readAt: new Date().toISOString() } : row)),
+          );
+        }
+      } catch {
+        // non-blocking
       }
     }
   }
@@ -610,41 +698,57 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
     const subject = /^re:/i.test(selectedMessage.subject)
       ? selectedMessage.subject
       : `Re: ${selectedMessage.subject}`;
-    const res = await composeAndSendEmailAction(scope, {
-      to: recipient,
-      subject,
-      body: replyBody,
-      inReplyTo: selectedMessage.messageId || undefined,
-    });
-    setSendingReply(false);
-    if (!res.ok) {
-      setMailboxNotice({ tone: "err", text: res.error });
-      return;
+    try {
+      const res = await callMailApi<
+        | { ok: true; effectiveFrom: string; counts: MailCounts }
+        | { ok: false; error: string }
+      >(scope, "compose", {
+        to: recipient,
+        subject,
+        body: replyBody,
+        inReplyTo: selectedMessage.messageId || undefined,
+      });
+      if (!res.ok) {
+        setMailboxNotice({ tone: "err", text: res.error });
+        return;
+      }
+      setCounts(res.counts);
+      setReplyBody("");
+      setReplyOpen(false);
+      setMailboxNotice({
+        tone: "ok",
+        text: `Reply sent to ${recipient} from ${res.effectiveFrom} (saved in Sent Emails).`,
+      });
+    } catch (err) {
+      setMailboxNotice({ tone: "err", text: err instanceof Error ? err.message : "Could not send reply." });
+    } finally {
+      setSendingReply(false);
     }
-    setCounts(res.counts);
-    setReplyBody("");
-    setReplyOpen(false);
-    setMailboxNotice({
-      tone: "ok",
-      text: `Reply sent to ${recipient} from ${res.effectiveFrom} (saved in Sent Emails).`,
-    });
   }
 
   async function handleDeleteMessage(id: string) {
     if (!canEdit) return;
-    const res = await deleteMailMessageAction(scope, id);
-    if (!res.ok) {
-      setMailboxNotice({ tone: "err", text: res.error });
-      return;
-    }
-    setCounts(res.counts);
-    setMessages((prev) => {
-      const remaining = prev.filter((row) => row.id !== id);
-      if (selectedMsgId === id) {
-        setSelectedMsgId(remaining[0]?.id ?? null);
+    try {
+      const res = await callMailApi<{ ok: true; counts: MailCounts } | { ok: false; error: string }>(
+        scope,
+        "deleteMessage",
+        { id },
+      );
+      if (!res.ok) {
+        setMailboxNotice({ tone: "err", text: res.error });
+        return;
       }
-      return remaining;
-    });
+      setCounts(res.counts);
+      setMessages((prev) => {
+        const remaining = prev.filter((row) => row.id !== id);
+        if (selectedMsgId === id) {
+          setSelectedMsgId(remaining[0]?.id ?? null);
+        }
+        return remaining;
+      });
+    } catch (err) {
+      setMailboxNotice({ tone: "err", text: err instanceof Error ? err.message : "Could not delete email." });
+    }
   }
 
   async function copyText(key: string, value: string) {
