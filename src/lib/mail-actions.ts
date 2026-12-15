@@ -4,16 +4,34 @@ import { appendAudit, readStore, updateStore } from "./store";
 import { getSession } from "./session";
 import { can } from "./permissions";
 import { hasPlatformPermission, resolvePlatformConfig } from "./suite";
+import { fetchRecentInboxMessages } from "./imap-client";
+import {
+  deleteMailMessage,
+  getMailCounts,
+  listMailMessages,
+  markMailMessageRead,
+  recordMailMessage,
+} from "./mail-messages";
 import { getPublicMailConfig, readMailConfig, writeMailConfig } from "./mail-store";
-import { buildTestEmail, checkDomainDns, sendMailForScope, verifySmtpConnection } from "./mailer";
+import {
+  buildComposedEmailHtml,
+  buildTestEmail,
+  checkDomainDns,
+  sendMailForScope,
+  verifySmtpConnection,
+} from "./mailer";
 import {
   detectSmtpProvider,
   emailDomainOf,
+  inferImapHost,
   isPublicMailboxDomain,
   isValidEmail,
   type DomainDnsCheckResult,
+  type MailCounts,
   type MailDeliveryMode,
+  type MailDirection,
   type MailEncryption,
+  type MailMessageRecord,
   type MailProviderId,
   type MailScope,
   type PublicMailConfig,
@@ -69,6 +87,7 @@ export async function getMailConfigAction(scope: MailScope): Promise<
   | {
       ok: true;
       config: PublicMailConfig;
+      counts: MailCounts;
       canEdit: boolean;
       orgName: string;
       orgLogo?: string;
@@ -79,10 +98,14 @@ export async function getMailConfigAction(scope: MailScope): Promise<
 > {
   try {
     const auth = await authorizeMailScope(scope, false);
-    const config = await getPublicMailConfig(auth.scopeKey, scope, auth.defaults);
+    const [config, counts] = await Promise.all([
+      getPublicMailConfig(auth.scopeKey, scope, auth.defaults),
+      getMailCounts(auth.scopeKey),
+    ]);
     return {
       ok: true,
       config,
+      counts,
       canEdit: auth.canEdit,
       orgName: auth.defaults.senderName,
       orgLogo: scope === "institution" ? auth.snapshot.tenant.brand.logoDataUrl : undefined,
@@ -99,9 +122,10 @@ export async function saveMailIdentityAction(
   input: {
     senderName: string;
     fromEmail: string;
-    replyToEmail: string;
+    replyToEmail?: string;
     noreplyEmail?: string;
     receiveEmail?: string;
+    sameReplyEmail?: boolean;
     deliveryMode?: MailDeliveryMode;
     allowSharedRelay?: boolean;
     enabled?: boolean;
@@ -112,15 +136,16 @@ export async function saveMailIdentityAction(
     const auth = await authorizeMailScope(scope, true);
     const senderName = input.senderName.trim();
     const fromEmail = input.fromEmail.trim().toLowerCase();
-    const replyToEmail = input.replyToEmail.trim().toLowerCase();
+    const useSame = input.sameReplyEmail !== false && Boolean(fromEmail);
+    const replyToEmail = (useSame ? fromEmail : (input.replyToEmail ?? "").trim().toLowerCase()) || fromEmail;
+    const receiveEmail = (useSame ? fromEmail : (input.receiveEmail ?? "").trim().toLowerCase()) || replyToEmail;
     const noreplyEmail = (input.noreplyEmail ?? "").trim().toLowerCase();
-    const receiveEmail = (input.receiveEmail ?? "").trim().toLowerCase() || replyToEmail;
 
     if (senderName.length < 2) {
       return { ok: false, error: "Enter the sender name recipients will see." };
     }
     if (!replyToEmail || !isValidEmail(replyToEmail)) {
-      return { ok: false, error: "Enter a valid Reply-To / receiving email address." };
+      return { ok: false, error: "Enter a valid email address for sending and receiving replies." };
     }
     if (fromEmail && !isValidEmail(fromEmail)) {
       return { ok: false, error: "Enter a valid Sent-from email address." };
@@ -139,7 +164,7 @@ export async function saveMailIdentityAction(
       deliveryMode = "own";
     }
     if ((scope === "platform" || deliveryMode === "own") && !fromEmail) {
-      return { ok: false, error: "Add the Sent-from email address (for example a Gmail address or your domain address)." };
+      return { ok: false, error: "Add the institution's email address (for example Gmail or your domain email)." };
     }
 
     await writeMailConfig({
@@ -187,6 +212,11 @@ export async function saveAndVerifySmtpAction(
     encryption: MailEncryption;
     username: string;
     password?: string;
+    imapHost?: string;
+    imapPort?: number;
+    imapEncryption?: MailEncryption;
+    imapUsername?: string;
+    imapPassword?: string;
     activateOwnMode?: boolean;
   },
 ): Promise<{ ok: true; config: PublicMailConfig } | { ok: false; error: string }> {
@@ -216,23 +246,41 @@ export async function saveAndVerifySmtpAction(
     }
 
     const now = new Date().toISOString();
-    const nextFrom = current.fromEmail.trim() || (isValidEmail(username) ? username.toLowerCase() : "");
+    // Ensure From, Reply-To, and Receiving email align to the configured email when blank or using the connected mailbox
+    const mailboxEmail = isValidEmail(username) ? username.toLowerCase() : "";
+    const nextFrom = current.fromEmail.trim() || mailboxEmail;
     const nextReply = current.replyToEmail.trim() || nextFrom || auth.defaults.contactEmail;
+    const nextReceive = current.receiveEmail.trim() || nextReply;
     const nextDeliveryMode: MailDeliveryMode =
       scope === "platform" ? "platform" : input.activateOwnMode !== false ? "own" : current.deliveryMode;
+
+    const imapHost = input.imapHost !== undefined ? input.imapHost.trim() : current.imapHost;
+    const imapPort = input.imapPort ? Number(input.imapPort) : current.imapPort || 993;
+    const imapEncryption: MailEncryption =
+      input.imapEncryption === "tls" || input.imapEncryption === "none" || input.imapEncryption === "ssl"
+        ? input.imapEncryption
+        : current.imapEncryption || "ssl";
+    const imapUsername = input.imapUsername !== undefined ? input.imapUsername.trim() : current.imapUsername;
+    const imapPassword =
+      input.imapPassword && input.imapPassword.length > 0 ? input.imapPassword : current.imapPassword;
 
     await writeMailConfig({
       ...current,
       deliveryMode: nextDeliveryMode,
       fromEmail: nextFrom,
       replyToEmail: nextReply,
-      receiveEmail: current.receiveEmail.trim() || nextReply,
+      receiveEmail: nextReceive,
       provider,
       smtpHost: host,
       smtpPort: port,
       smtpEncryption: encryption,
       smtpUsername: username,
       smtpPassword: password,
+      imapHost,
+      imapPort,
+      imapEncryption,
+      imapUsername,
+      imapPassword,
       verifiedAt: now,
       lastError: undefined,
       updatedBy: auth.session.displayName,
@@ -269,8 +317,14 @@ export async function disconnectSmtpAction(
       smtpEncryption: "tls",
       smtpUsername: "",
       smtpPassword: "",
+      imapHost: "",
+      imapPort: 993,
+      imapEncryption: "ssl",
+      imapUsername: "",
+      imapPassword: "",
       verifiedAt: undefined,
       lastError: undefined,
+      lastSyncError: undefined,
       updatedBy: auth.session.displayName,
     });
 
@@ -294,7 +348,7 @@ export async function sendTestEmailAction(
   scope: MailScope,
   toEmail: string,
 ): Promise<
-  | { ok: true; messageId: string; effectiveFrom: string; effectiveMode: MailDeliveryMode; to: string }
+  | { ok: true; messageId: string; effectiveFrom: string; effectiveMode: MailDeliveryMode; to: string; counts: MailCounts }
   | { ok: false; error: string }
 > {
   try {
@@ -322,6 +376,7 @@ export async function sendTestEmailAction(
       subject: content.subject,
       html: content.html,
       text: content.text,
+      sentBy: auth.session.displayName,
       defaults: auth.defaults,
     });
     if (!sent.ok) {
@@ -337,15 +392,251 @@ export async function sendTestEmailAction(
       });
     });
 
+    const counts = await getMailCounts(auth.scopeKey);
     return {
       ok: true,
       messageId: sent.messageId,
       effectiveFrom: sent.effectiveFrom,
       effectiveMode: sent.effectiveMode,
       to: recipient,
+      counts,
     };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not send test email." };
+  }
+}
+
+export async function listMailMessagesAction(
+  scope: MailScope,
+  direction: MailDirection | "all" = "all",
+  search = "",
+): Promise<{ ok: true; messages: MailMessageRecord[]; counts: MailCounts } | { ok: false; error: string }> {
+  try {
+    const auth = await authorizeMailScope(scope, false);
+    const [messages, counts] = await Promise.all([
+      listMailMessages(auth.scopeKey, { direction, search, limit: 100 }),
+      getMailCounts(auth.scopeKey),
+    ]);
+    return { ok: true, messages, counts };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not load emails." };
+  }
+}
+
+export async function composeAndSendEmailAction(
+  scope: MailScope,
+  input: {
+    to: string;
+    subject: string;
+    body: string;
+    inReplyTo?: string;
+  },
+): Promise<
+  | {
+      ok: true;
+      messageId: string;
+      effectiveFrom: string;
+      effectiveReplyTo: string;
+      messages: MailMessageRecord[];
+      counts: MailCounts;
+    }
+  | { ok: false; error: string }
+> {
+  try {
+    const auth = await authorizeMailScope(scope, true);
+    const recipients = input.to
+      .split(/[,;\n]+/)
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean);
+    if (!recipients.length || recipients.some((r) => !isValidEmail(r))) {
+      return { ok: false, error: "Enter one or more valid recipient email addresses (comma-separated)." };
+    }
+    const subject = input.subject.trim();
+    const body = input.body.trim();
+    if (!subject) return { ok: false, error: "Enter a subject for the email." };
+    if (!body) return { ok: false, error: "Enter the message body before sending." };
+
+    const cfg = await getPublicMailConfig(auth.scopeKey, scope, auth.defaults);
+    if (!cfg.ready) {
+      return { ok: false, error: cfg.problem || "Complete your email configuration first." };
+    }
+
+    const html = buildComposedEmailHtml({
+      senderName: cfg.senderName || auth.defaults.senderName,
+      subject,
+      bodyText: body,
+    });
+
+    const sent = await sendMailForScope({
+      scopeKey: auth.scopeKey,
+      scope,
+      to: recipients,
+      subject,
+      html,
+      text: body,
+      inReplyTo: input.inReplyTo,
+      references: input.inReplyTo,
+      sentBy: auth.session.displayName,
+      defaults: auth.defaults,
+    });
+
+    if (!sent.ok) {
+      return { ok: false, error: sent.error };
+    }
+
+    await updateStore((draft) => {
+      appendAudit(draft, {
+        actor: auth.session.displayName,
+        action: input.inReplyTo ? "MAIL_REPLY_SENT" : "MAIL_COMPOSED_SENT",
+        entity: "mail_message",
+        after: `From ${sent.effectiveFrom} to ${recipients.join(", ")} — ${subject.slice(0, 60)}`,
+      });
+    });
+
+    const [messages, counts] = await Promise.all([
+      listMailMessages(auth.scopeKey, { direction: "sent", limit: 100 }),
+      getMailCounts(auth.scopeKey),
+    ]);
+
+    return {
+      ok: true,
+      messageId: sent.messageId,
+      effectiveFrom: sent.effectiveFrom,
+      effectiveReplyTo: sent.effectiveReplyTo,
+      messages,
+      counts,
+    };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not send email." };
+  }
+}
+
+export async function syncInboxAction(scope: MailScope): Promise<
+  | {
+      ok: true;
+      synced: number;
+      totalInMailbox: number;
+      messages: MailMessageRecord[];
+      counts: MailCounts;
+      config: PublicMailConfig;
+    }
+  | { ok: false; error: string }
+> {
+  try {
+    const auth = await authorizeMailScope(scope, false);
+    const stored = await readMailConfig(auth.scopeKey, scope, auth.defaults);
+
+    const imapHost = inferImapHost(stored.provider, stored.smtpHost, stored.imapHost);
+    const imapPort = stored.imapPort || 993;
+    const imapEncryption = stored.imapEncryption || "ssl";
+    const imapUsername = stored.imapUsername.trim() || stored.smtpUsername.trim();
+    const imapPassword = stored.imapPassword || stored.smtpPassword;
+
+    if (!imapHost || !imapUsername || !imapPassword) {
+      return {
+        ok: false,
+        error:
+          "Connect your own mailbox (SMTP/IMAP) under the Configuration tab to sync received replies automatically. If you use a send-only SMTP relay (Brevo/Mailgun), add your domain's IMAP host and mailbox login under Receiving Server (IMAP).",
+      };
+    }
+
+    const res = await fetchRecentInboxMessages(
+      {
+        host: imapHost,
+        port: imapPort,
+        encryption: imapEncryption,
+        username: imapUsername,
+        password: imapPassword,
+      },
+      25,
+    );
+
+    const now = new Date().toISOString();
+    if (!res.ok) {
+      await writeMailConfig({
+        ...stored,
+        lastSyncError: res.error,
+        updatedBy: auth.session.displayName,
+      });
+      return { ok: false, error: res.error };
+    }
+
+    let synced = 0;
+    for (const msg of res.messages) {
+      const saved = await recordMailMessage({
+        id: `rx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        scopeKey: auth.scopeKey,
+        direction: "received",
+        status: msg.seen ? "read" : "unread",
+        fromName: msg.fromName,
+        fromEmail: msg.fromEmail,
+        toEmails: msg.toEmails || stored.receiveEmail || stored.fromEmail,
+        replyTo: msg.replyTo || msg.fromEmail,
+        subject: msg.subject,
+        bodyText: msg.bodyText,
+        bodyHtml: msg.bodyHtml,
+        messageId: msg.messageId,
+        inReplyTo: msg.inReplyTo,
+        providerUid: msg.uid,
+        deliveryMode: "imap",
+        readAt: msg.seen ? now : undefined,
+        sentBy: "",
+        createdAt: msg.dateIso,
+      });
+      if (saved.inserted) synced += 1;
+    }
+
+    await writeMailConfig({
+      ...stored,
+      lastSyncAt: now,
+      lastSyncError: undefined,
+      updatedBy: auth.session.displayName,
+    });
+
+    const [messages, counts, config] = await Promise.all([
+      listMailMessages(auth.scopeKey, { direction: "received", limit: 100 }),
+      getMailCounts(auth.scopeKey),
+      getPublicMailConfig(auth.scopeKey, scope, auth.defaults),
+    ]);
+
+    return {
+      ok: true,
+      synced,
+      totalInMailbox: res.totalInMailbox,
+      messages,
+      counts,
+      config,
+    };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not sync received emails." };
+  }
+}
+
+export async function markMailReadAction(
+  scope: MailScope,
+  id: string,
+): Promise<{ ok: true; counts: MailCounts } | { ok: false; error: string }> {
+  try {
+    const auth = await authorizeMailScope(scope, false);
+    await markMailMessageRead(auth.scopeKey, id);
+    const counts = await getMailCounts(auth.scopeKey);
+    return { ok: true, counts };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not mark email as read." };
+  }
+}
+
+export async function deleteMailMessageAction(
+  scope: MailScope,
+  id: string,
+): Promise<{ ok: true; counts: MailCounts } | { ok: false; error: string }> {
+  try {
+    const auth = await authorizeMailScope(scope, true);
+    await deleteMailMessage(auth.scopeKey, id);
+    const counts = await getMailCounts(auth.scopeKey);
+    return { ok: true, counts };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not delete email." };
   }
 }
 

@@ -33,11 +33,13 @@ import {
   detectSmtpProvider,
   emailDomainOf,
   evaluateMailReadiness,
+  inferImapHost,
   isPublicMailboxDomain,
   toPublicMailConfig,
   type StoredMailConfig,
 } from "../src/lib/mail-types";
 import { defaultMailConfig, sealMailSecret, unsealMailSecret } from "../src/lib/mail-store";
+import { decodeRfc2047, parseImapFetchBuffer, parseRawRfc822Email } from "../src/lib/imap-client";
 
 test("weekends and holidays drop out of annual leave", () => {
   const days = businessDays("2026-12-24", "2026-12-28", ["2026-12-25", "2026-12-26"], true);
@@ -732,5 +734,58 @@ test("email & SMTP configuration detects public mailboxes, auto-detects provider
   assert.equal(ownPub.effectiveMode, "own");
   assert.equal(ownPub.effectiveFrom, "meridian.hr@gmail.com");
   assert.equal(ownPub.hasPassword, true);
+  assert.equal(ownPub.resolvedImapHost, "imap.gmail.com");
+  assert.equal(ownPub.imapReady, true);
   assert.equal("smtpPassword" in ownPub, false);
+  assert.equal("imapPassword" in ownPub, false);
+});
+
+test("IMAP host inference and RFC 822 / MIME / IMAP literal parser handle replies cleanly", () => {
+  assert.equal(inferImapHost("google", "smtp.gmail.com"), "imap.gmail.com");
+  assert.equal(inferImapHost("microsoft", "smtp.office365.com"), "outlook.office365.com");
+  assert.equal(inferImapHost("zoho", "smtp.zoho.com"), "imap.zoho.com");
+  assert.equal(inferImapHost("webmail", "smtp.meridianbank.org"), "imap.meridianbank.org");
+  assert.equal(inferImapHost("webmail", "mail.meridianbank.org"), "mail.meridianbank.org");
+  assert.equal(inferImapHost("brevo", "smtp-relay.brevo.com"), "");
+  assert.equal(inferImapHost("brevo", "smtp-relay.brevo.com", "mail.meridianbank.org"), "mail.meridianbank.org");
+
+  assert.equal(decodeRfc2047("=?UTF-8?B?UmU6IEhlbGxvIFdvcmxk?="), "Re: Hello World");
+
+  const rawEmail = [
+    "From: \"Ama Boateng\" <ama@client.org>",
+    "To: hr@meridianbank.org",
+    "Subject: =?UTF-8?Q?Re:_Invitation_to_Meridian?=",
+    "Date: Tue, 15 Dec 2026 15:30:00 +0000",
+    "Message-ID: <reply-99@client.org>",
+    "In-Reply-To: <aegis-123@meridianbank.org>",
+    "Content-Type: multipart/alternative; boundary=\"b1\"",
+    "",
+    "--b1",
+    "Content-Type: text/plain; charset=utf-8",
+    "Content-Transfer-Encoding: quoted-printable",
+    "",
+    "Thanks! I have accepted the invitation=2E",
+    "--b1",
+    "Content-Type: text/html; charset=utf-8",
+    "",
+    "<p>Thanks! I have accepted the invitation.</p>",
+    "--b1--",
+  ].join("\r\n");
+
+  const imapPayload = Buffer.from(
+    `* 42 FETCH (UID 1042 FLAGS () INTERNALDATE "15-Dec-2026 15:30:00 +0000" BODY[] {${Buffer.byteLength(rawEmail, "utf8")}}\r\n${rawEmail})\r\n`,
+    "utf8",
+  );
+  const fetched = parseImapFetchBuffer(imapPayload);
+  assert.equal(fetched.length, 1);
+  assert.equal(fetched[0].uid, "1042");
+  assert.equal(fetched[0].seen, false);
+
+  const parsed = parseRawRfc822Email(fetched[0].rawEmail, fetched[0]);
+  assert.equal(parsed.fromName, "Ama Boateng");
+  assert.equal(parsed.fromEmail, "ama@client.org");
+  assert.equal(parsed.subject, "Re: Invitation to Meridian");
+  assert.equal(parsed.messageId, "<reply-99@client.org>");
+  assert.equal(parsed.inReplyTo, "<aegis-123@meridianbank.org>");
+  assert.ok(parsed.bodyText.includes("Thanks! I have accepted the invitation."));
 });

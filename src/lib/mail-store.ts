@@ -66,7 +66,7 @@ export function defaultMailConfig(
     scopeKey,
     deliveryMode: scope === "platform" ? "platform" : "shared",
     senderName: defaults?.senderName?.trim() || (scope === "platform" ? "Aegis Platform" : "Institution Workspace"),
-    fromEmail: scope === "platform" ? contact : "",
+    fromEmail: contact,
     replyToEmail: contact,
     noreplyEmail: "",
     receiveEmail: contact,
@@ -76,6 +76,11 @@ export function defaultMailConfig(
     smtpEncryption: "tls",
     smtpUsername: "",
     smtpPassword: "",
+    imapHost: "",
+    imapPort: 993,
+    imapEncryption: "ssl",
+    imapUsername: "",
+    imapPassword: "",
     allowSharedRelay: true,
     enabled: true,
     autoSendInvites: true,
@@ -90,13 +95,17 @@ function normalizeRow(row: Record<string, unknown>, scopeKey: string, scope: Mai
     scope === "platform" ? "platform" : rawMode === "own" ? "own" : "shared";
   const rawEnc = String(row.smtp_encryption ?? row.smtpEncryption ?? "tls");
   const smtpEncryption: MailEncryption = rawEnc === "ssl" || rawEnc === "none" ? rawEnc : "tls";
+  const rawImapEnc = String(row.imap_encryption ?? row.imapEncryption ?? "ssl");
+  const imapEncryption: MailEncryption = rawImapEnc === "tls" || rawImapEnc === "none" ? rawImapEnc : "ssl";
   const host = String(row.smtp_host ?? row.smtpHost ?? "");
   const rawProvider = String(row.provider ?? "") as MailProviderId;
   const provider: MailProviderId = ["webmail", "google", "microsoft", "brevo", "mailgun", "zoho"].includes(rawProvider)
     ? rawProvider
     : detectSmtpProvider(host);
   const rawPass = String(row.smtp_password ?? row.smtpPassword ?? "");
+  const rawImapPass = String(row.imap_password ?? row.imapPassword ?? "");
   const port = Number(row.smtp_port ?? row.smtpPort ?? 587);
+  const imapPort = Number(row.imap_port ?? row.imapPort ?? 993);
 
   return {
     scopeKey,
@@ -112,6 +121,13 @@ function normalizeRow(row: Record<string, unknown>, scopeKey: string, scope: Mai
     smtpEncryption,
     smtpUsername: String(row.smtp_username ?? row.smtpUsername ?? ""),
     smtpPassword: unsealMailSecret(rawPass),
+    imapHost: String(row.imap_host ?? row.imapHost ?? ""),
+    imapPort: Number.isFinite(imapPort) && imapPort > 0 && imapPort <= 65535 ? imapPort : 993,
+    imapEncryption,
+    imapUsername: String(row.imap_username ?? row.imapUsername ?? ""),
+    imapPassword: unsealMailSecret(rawImapPass),
+    lastSyncAt: row.last_sync_at ? String(row.last_sync_at) : row.lastSyncAt ? String(row.lastSyncAt) : undefined,
+    lastSyncError: row.last_sync_error ? String(row.last_sync_error) : row.lastSyncError ? String(row.lastSyncError) : undefined,
     allowSharedRelay: row.allow_shared_relay !== undefined ? Boolean(row.allow_shared_relay) : row.allowSharedRelay !== false,
     enabled: row.enabled !== undefined ? Boolean(row.enabled) : true,
     autoSendInvites: row.auto_send_invites !== undefined ? Boolean(row.auto_send_invites) : row.autoSendInvites !== false,
@@ -169,6 +185,7 @@ export async function readMailConfig(
 
 export async function writeMailConfig(config: StoredMailConfig): Promise<StoredMailConfig> {
   const sealedPassword = sealMailSecret(config.smtpPassword);
+  const sealedImapPassword = sealMailSecret(config.imapPassword);
   const now = new Date().toISOString();
   const next: StoredMailConfig = { ...config, updatedAt: now };
 
@@ -180,13 +197,19 @@ export async function writeMailConfig(config: StoredMailConfig): Promise<StoredM
         INSERT INTO mail_configs (
           scope_key, delivery_mode, sender_name, from_email, reply_to_email,
           noreply_email, receive_email, provider, smtp_host, smtp_port,
-          smtp_encryption, smtp_username, smtp_password, allow_shared_relay,
-          enabled, auto_send_invites, verified_at, last_error, updated_at, updated_by
+          smtp_encryption, smtp_username, smtp_password,
+          imap_host, imap_port, imap_encryption, imap_username, imap_password,
+          last_sync_at, last_sync_error,
+          allow_shared_relay, enabled, auto_send_invites, verified_at, last_error,
+          updated_at, updated_by
         ) VALUES (
           $1, $2, $3, $4, $5,
           $6, $7, $8, $9, $10,
-          $11, $12, $13, $14,
-          $15, $16, $17, $18, $19, $20
+          $11, $12, $13,
+          $14, $15, $16, $17, $18,
+          $19, $20,
+          $21, $22, $23, $24, $25,
+          $26, $27
         )
         ON CONFLICT (scope_key) DO UPDATE SET
           delivery_mode = EXCLUDED.delivery_mode,
@@ -201,6 +224,13 @@ export async function writeMailConfig(config: StoredMailConfig): Promise<StoredM
           smtp_encryption = EXCLUDED.smtp_encryption,
           smtp_username = EXCLUDED.smtp_username,
           smtp_password = EXCLUDED.smtp_password,
+          imap_host = EXCLUDED.imap_host,
+          imap_port = EXCLUDED.imap_port,
+          imap_encryption = EXCLUDED.imap_encryption,
+          imap_username = EXCLUDED.imap_username,
+          imap_password = EXCLUDED.imap_password,
+          last_sync_at = EXCLUDED.last_sync_at,
+          last_sync_error = EXCLUDED.last_sync_error,
           allow_shared_relay = EXCLUDED.allow_shared_relay,
           enabled = EXCLUDED.enabled,
           auto_send_invites = EXCLUDED.auto_send_invites,
@@ -223,6 +253,13 @@ export async function writeMailConfig(config: StoredMailConfig): Promise<StoredM
           next.smtpEncryption,
           next.smtpUsername,
           sealedPassword,
+          next.imapHost,
+          next.imapPort,
+          next.imapEncryption,
+          next.imapUsername,
+          sealedImapPassword,
+          next.lastSyncAt ?? null,
+          next.lastSyncError ?? null,
           next.allowSharedRelay,
           next.enabled,
           next.autoSendInvites,
@@ -242,6 +279,7 @@ export async function writeMailConfig(config: StoredMailConfig): Promise<StoredM
   map[next.scopeKey] = {
     ...next,
     smtpPassword: sealedPassword,
+    imapPassword: sealedImapPassword,
   };
   await writeJsonMap(map);
   return next;

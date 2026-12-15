@@ -1,7 +1,9 @@
 import dns from "dns/promises";
 import nodemailer from "nodemailer";
+import { recordMailMessage } from "./mail-messages";
 import { readMailConfig } from "./mail-store";
 import {
+  emailDomainOf,
   evaluateMailReadiness,
   isValidEmail,
   type DnsRecordGuide,
@@ -109,14 +111,17 @@ export async function sendMailForScope(params: {
   html: string;
   text: string;
   replyTo?: string;
+  inReplyTo?: string;
+  references?: string;
   useNoreply?: boolean;
+  sentBy?: string;
   defaults?: { senderName?: string; contactEmail?: string };
 }): Promise<
   | { ok: true; messageId: string; effectiveFrom: string; effectiveReplyTo: string; effectiveMode: MailDeliveryMode }
   | { ok: false; error: string }
 > {
   const recipients = (Array.isArray(params.to) ? params.to : [params.to])
-    .map((item) => item.trim())
+    .map((item) => item.trim().toLowerCase())
     .filter((item) => isValidEmail(item));
   if (!recipients.length) {
     return { ok: false, error: "Provide at least one valid recipient email address." };
@@ -133,6 +138,7 @@ export async function sendMailForScope(params: {
   const smtpSource: StoredMailConfig =
     params.scope === "institution" && readiness.effectiveMode === "shared" ? platformRelay : config;
 
+  // Always send from the institution's configured email when own SMTP is active
   const fromEmail =
     params.useNoreply && config.noreplyEmail.trim() && readiness.effectiveMode !== "shared"
       ? config.noreplyEmail.trim()
@@ -143,7 +149,10 @@ export async function sendMailForScope(params: {
     params.defaults?.senderName?.trim() ||
     (params.scope === "platform" ? "Aegis Platform" : "Institution Workspace");
 
-  const replyTo = params.replyTo?.trim() || readiness.effectiveReplyTo || undefined;
+  // Replies always go back to the institution's configured Reply-To / receiving email (same email by default)
+  const replyTo = params.replyTo?.trim() || readiness.effectiveReplyTo || fromEmail;
+  const domain = emailDomainOf(fromEmail) || "aegis.local";
+  const generatedMessageId = `<aegis-${Date.now()}-${Math.random().toString(36).slice(2, 10)}@${domain}>`;
 
   const transport = createTransport({
     host: smtpSource.smtpHost,
@@ -161,16 +170,63 @@ export async function sendMailForScope(params: {
       subject: params.subject,
       text: params.text,
       html: params.html,
+      messageId: generatedMessageId,
+      inReplyTo: params.inReplyTo?.trim() || undefined,
+      references: params.references?.trim() || params.inReplyTo?.trim() || undefined,
     });
+
+    const finalMessageId = info.messageId || generatedMessageId;
+
+    await recordMailMessage({
+      id: `ml-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      scopeKey: params.scopeKey,
+      direction: "sent",
+      status: "sent",
+      fromName,
+      fromEmail,
+      toEmails: recipients.join(", "),
+      replyTo,
+      subject: params.subject,
+      bodyText: params.text,
+      bodyHtml: params.html,
+      messageId: finalMessageId,
+      inReplyTo: params.inReplyTo?.trim() || "",
+      providerUid: "",
+      deliveryMode: readiness.effectiveMode,
+      sentBy: params.sentBy || fromName,
+      createdAt: new Date().toISOString(),
+    });
+
     return {
       ok: true,
-      messageId: info.messageId || `msg-${Date.now()}`,
+      messageId: finalMessageId,
       effectiveFrom: fromEmail,
-      effectiveReplyTo: replyTo || fromEmail,
+      effectiveReplyTo: replyTo,
       effectiveMode: readiness.effectiveMode,
     };
   } catch (err) {
-    return { ok: false, error: friendlySmtpError(err, smtpSource.smtpHost) };
+    const errorText = friendlySmtpError(err, smtpSource.smtpHost);
+    await recordMailMessage({
+      id: `ml-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      scopeKey: params.scopeKey,
+      direction: "sent",
+      status: "failed",
+      fromName,
+      fromEmail,
+      toEmails: recipients.join(", "),
+      replyTo,
+      subject: params.subject,
+      bodyText: params.text,
+      bodyHtml: params.html,
+      messageId: generatedMessageId,
+      inReplyTo: params.inReplyTo?.trim() || "",
+      providerUid: "",
+      deliveryMode: readiness.effectiveMode,
+      errorMessage: errorText,
+      sentBy: params.sentBy || fromName,
+      createdAt: new Date().toISOString(),
+    });
+    return { ok: false, error: errorText };
   } finally {
     transport.close();
   }
@@ -182,6 +238,28 @@ function escapeHtml(value: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+export function buildComposedEmailHtml(params: { senderName: string; subject: string; bodyText: string }): string {
+  const paragraphs = params.bodyText
+    .trim()
+    .split(/\n{2,}/)
+    .map((block) => `<p style="margin:0 0 12px;white-space:pre-wrap;">${escapeHtml(block).replace(/\n/g, "<br/>")}</p>`)
+    .join("");
+  return `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background:#f4f5f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#172620;">
+    <div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:16px;overflow:hidden;">
+      <div style="padding:18px 24px;background:#172620;color:#ffffff;">
+        <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;opacity:0.75;font-weight:700;">${escapeHtml(params.senderName)}</div>
+        <div style="margin-top:4px;font-size:17px;font-weight:700;">${escapeHtml(params.subject)}</div>
+      </div>
+      <div style="padding:24px;font-size:14px;line-height:1.65;">
+        ${paragraphs}
+      </div>
+    </div>
+  </body>
+</html>`;
 }
 
 export function buildTestEmail(params: {
@@ -209,7 +287,7 @@ export function buildTestEmail(params: {
     `Replies go to: ${params.effectiveReplyTo}`,
     params.receiveEmail ? `Inbound / receiving address: ${params.receiveEmail}` : "",
     "",
-    "You can reply directly to this message to verify inbound delivery.",
+    "Reply directly to this email and then click Sync Inbox in the Received Emails tab to see the reply arrive.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -246,7 +324,7 @@ export function buildTestEmail(params: {
               : ""
           }
         </table>
-        <p style="margin:14px 0 0;color:#4b5563;font-size:13px;">Try replying to this message to confirm that recipient replies land in your receiving mailbox.</p>
+        <p style="margin:14px 0 0;color:#4b5563;font-size:13px;">Reply directly to this email and click <strong>Sync Inbox</strong> in your Received Emails tab to verify end-to-end replies.</p>
       </div>
     </div>
   </body>

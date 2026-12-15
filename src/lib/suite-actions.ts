@@ -7,6 +7,8 @@ import { getSession, setSession } from "./session";
 import { can } from "./permissions";
 import { hashPassword } from "./password";
 import { portalCodeFor } from "./portal";
+import { getPublicMailConfig } from "./mail-store";
+import { buildComposedEmailHtml, sendMailForScope } from "./mailer";
 import {
   ALL_PLATFORM_PERMISSIONS,
   DEFAULT_PLATFORM_PERMISSIONS,
@@ -902,10 +904,68 @@ export async function replySupportTicketAction(input: { ticketId: string; body: 
       });
     }
   })
-    .then((snapshot) => ({
-      ok: true as const,
-      snapshot: isPlatform ? redactForPlatform(snapshot) : snapshot,
-    }))
+    .then(async (snapshot) => {
+      // Best-effort email notification using the sender's configured email (non-blocking)
+      try {
+        const ticket = snapshot.tickets.find((t) => t.id === input.ticketId);
+        if (ticket) {
+          if (isPlatform) {
+            const pCfg = resolvePlatformConfig(snapshot.platformConfig);
+            const defaults = { senderName: "Aegis Platform", contactEmail: pCfg.supportEmail };
+            const mail = await getPublicMailConfig("platform", "platform", defaults);
+            const requester = snapshot.users.find((u) => u.id === ticket.createdByUserId);
+            const toEmail = requester?.email || snapshot.tenant.settings?.contactEmail || "";
+            if (mail.ready && toEmail) {
+              const subject = `Re: ${ticket.subject} [Support]`;
+              void sendMailForScope({
+                scopeKey: "platform",
+                scope: "platform",
+                to: toEmail,
+                subject,
+                text: `${session.displayName} replied to your support conversation:\n\n${body}`,
+                html: buildComposedEmailHtml({
+                  senderName: mail.senderName || "Aegis Platform",
+                  subject,
+                  bodyText: `${session.displayName} replied to your support conversation:\n\n${body}`,
+                }),
+                sentBy: session.displayName,
+                defaults,
+              });
+            }
+          } else {
+            const orgName = snapshot.tenant.brand?.brandName || snapshot.tenant.name || "Workspace";
+            const defaults = { senderName: orgName, contactEmail: snapshot.tenant.settings?.contactEmail || "" };
+            const mail = await getPublicMailConfig(snapshot.tenant.id, "institution", defaults);
+            const pCfg = resolvePlatformConfig(snapshot.platformConfig);
+            const pMail = await getPublicMailConfig("platform", "platform");
+            const toEmail = pMail.receiveEmail || pCfg.supportEmail || "";
+            if (mail.ready && toEmail) {
+              const subject = `Support message: ${ticket.subject} (${orgName})`;
+              void sendMailForScope({
+                scopeKey: snapshot.tenant.id,
+                scope: "institution",
+                to: toEmail,
+                subject,
+                text: `${session.displayName} (${orgName}) sent a support message:\n\n${body}`,
+                html: buildComposedEmailHtml({
+                  senderName: mail.senderName || orgName,
+                  subject,
+                  bodyText: `${session.displayName} (${orgName}) sent a support message:\n\n${body}`,
+                }),
+                sentBy: session.displayName,
+                defaults,
+              });
+            }
+          }
+        }
+      } catch {
+        // Non-blocking: support reply is already persisted in-app.
+      }
+      return {
+        ok: true as const,
+        snapshot: isPlatform ? redactForPlatform(snapshot) : snapshot,
+      };
+    })
     .catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 

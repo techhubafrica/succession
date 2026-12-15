@@ -1813,6 +1813,7 @@ export async function inviteDirectoryAction(input: { unitId?: string; audience: 
               subject: content.subject,
               html: content.html,
               text: content.text,
+              sentBy: session.displayName,
               defaults,
             });
             if (res.ok) emailed += 1;
