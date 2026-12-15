@@ -150,7 +150,7 @@ export async function loginAction(formData: FormData) {
     const baseMsg = door === "platform" ? "Invalid administrator email or password." : "Incorrect email/username or password.";
     return {
       ok: false,
-      error: `${baseMsg} (${remaining} attempt${remaining === 1 ? "" : "s"} left before a ${lockMinutes}-minute lockout.)`,
+      error: `${baseMsg} ${remaining} attempt${remaining === 1 ? "" : "s"} left.`,
     };
   }
   const linked = snapshot.people.find((row) => row.id === user.personId);
