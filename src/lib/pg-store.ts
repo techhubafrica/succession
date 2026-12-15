@@ -256,9 +256,23 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     const platformPermissions = Array.isArray(rawPrefs.__platformPermissions)
       ? rawPrefs.__platformPermissions.filter((item): item is PlatformPermission => typeof item === "string")
       : undefined;
+    const personalCategory =
+      rawPrefs.__personalCategory === "employee" ||
+      rawPrefs.__personalCategory === "consultant" ||
+      rawPrefs.__personalCategory === "job_seeker" ||
+      rawPrefs.__personalCategory === "individual"
+        ? rawPrefs.__personalCategory
+        : undefined;
+    const pendingOrgName = typeof rawPrefs.__pendingOrgName === "string" ? rawPrefs.__pendingOrgName : undefined;
+    const pendingJobTitle = typeof rawPrefs.__pendingJobTitle === "string" ? rawPrefs.__pendingJobTitle : undefined;
+    const linkedOrgId = typeof rawPrefs.__linkedOrgId === "string" ? rawPrefs.__linkedOrgId : undefined;
     delete rawPrefs.__mfaSecret;
     delete rawPrefs.__mfaBackupCodes;
     delete rawPrefs.__platformPermissions;
+    delete rawPrefs.__personalCategory;
+    delete rawPrefs.__pendingOrgName;
+    delete rawPrefs.__pendingJobTitle;
+    delete rawPrefs.__linkedOrgId;
     if (Object.keys(rawPrefs).length > 0) prefs[u.id] = rawPrefs as Snapshot["prefs"][string];
     if (Array.isArray(u.hats) && u.hats.length > 0) hats.push({ userId: u.id, hats: u.hats });
     if (u.notice_prefs) noticePrefs.push({ userId: u.id, ...u.notice_prefs });
@@ -281,10 +295,17 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       mfaEnabled: Boolean(u.mfa_enabled),
       ...(mfaSecret ? { mfaSecret } : {}),
       ...(mfaBackupCodes?.length ? { mfaBackupCodes } : {}),
+      ...(personalCategory ? { personalCategory } : {}),
+      ...(pendingOrgName ? { pendingOrgName } : {}),
+      ...(pendingJobTitle ? { pendingJobTitle } : {}),
+      ...(linkedOrgId ? { linkedOrgId } : {}),
     };
   });
 
-  const platformOrgs: PlatformAccount[] = orgRows.rows.map((o) => {
+  const hasWorkspaceUsers = users.some((u) => !u.platformRole && !u.blocked);
+  const platformOrgs: PlatformAccount[] = orgRows.rows
+    .filter((o) => !(o.id === "ten-aegis" && !hasWorkspaceUsers && people.length === 0))
+    .map((o) => {
     const orgUnits: PlatformUnit[] = unitsRes.rows
       .filter((u) => u.organization_id === o.id && !u.archived)
       .map((u) => ({
@@ -767,9 +788,30 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
     await client.query(`SELECT pg_advisory_xact_lock($1)`, [ADVISORY_LOCK_KEY]);
     await client.query(`SET CONSTRAINTS ALL DEFERRED`);
 
-    // 1. Organizations
-    const orgIds = snapshot.platformOrgs.map((o) => o.id);
-    for (const org of snapshot.platformOrgs) {
+    // 1. Organizations (always persist the primary workspace anchor row in PG even when 0 real orgs exist)
+    const orgsToPersist: PlatformAccount[] = snapshot.platformOrgs.some((o) => o.id === primaryId)
+      ? snapshot.platformOrgs
+      : [
+          {
+            id: primaryId,
+            name: snapshot.tenant.name || "Aegis Workspace",
+            industry: snapshot.tenant.sectorLabel || "Enterprise",
+            type: snapshot.tenant.settings?.type || "Organisation",
+            country: snapshot.tenant.country || "Ghana",
+            plan: snapshot.tenant.plan || "trial",
+            status: "pending",
+            seats: 25,
+            usedSeats: 0,
+            renewsOn: "2027-03-01",
+            contact: snapshot.tenant.settings?.contactEmail || "",
+            locations: snapshot.tenant.settings?.locations ?? ["Headquarters"],
+            units: [],
+            members: [],
+          },
+          ...snapshot.platformOrgs,
+        ];
+    const orgIds = orgsToPersist.map((o) => o.id);
+    for (const org of orgsToPersist) {
       const isPrimary = org.id === primaryId;
       await client.query(
         `INSERT INTO organizations (
@@ -949,6 +991,10 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
             ...(u.mfaSecret ? { __mfaSecret: u.mfaSecret } : {}),
             ...(u.mfaBackupCodes?.length ? { __mfaBackupCodes: u.mfaBackupCodes } : {}),
             ...(u.platformPermissions?.length ? { __platformPermissions: u.platformPermissions } : {}),
+            ...(u.personalCategory ? { __personalCategory: u.personalCategory } : {}),
+            ...(u.pendingOrgName ? { __pendingOrgName: u.pendingOrgName } : {}),
+            ...(u.pendingJobTitle ? { __pendingJobTitle: u.pendingJobTitle } : {}),
+            ...(u.linkedOrgId ? { __linkedOrgId: u.linkedOrgId } : {}),
           }),
           JSON.stringify(hatsByUser.get(u.id) ?? []),
           noticePrefByUser.has(u.id) ? JSON.stringify(noticePrefByUser.get(u.id)) : null,

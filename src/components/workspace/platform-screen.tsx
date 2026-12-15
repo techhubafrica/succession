@@ -48,6 +48,7 @@ import { PlatformSettingsHub, PlatformTeamManager } from "@/components/workspace
 import { PlatformStructureView } from "@/components/workspace/platform-structure";
 import { PlatformBillingHub } from "@/components/workspace/platform-billing";
 import { PlatformAccountsHub } from "@/components/workspace/platform-accounts";
+import { NoticesScreen } from "@/components/workspace/modules";
 import { useWorkspace } from "@/components/workspace/state";
 import {
   getDbHealthAction,
@@ -65,7 +66,7 @@ import { TODAY } from "@/lib/scope";
 import type { Notice, PlatformAccount, PlatformMember, PlatformUnit, Snapshot, SupportTicket } from "@/lib/types";
 
 const PLAN_LABEL = { trial: "Trial", growth: "Growth", enterprise: "Enterprise" } as const;
-const SECTIONS = ["organisations", "accounts", "network", "subscriptions", "support", "usage", "reports", "staff", "configuration", "audit"] as const;
+const SECTIONS = ["organisations", "accounts", "network", "subscriptions", "support", "usage", "reports", "staff", "configuration", "audit", "notifications"] as const;
 type Section = "operations" | (typeof SECTIONS)[number];
 type Runner = (pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }>) => Promise<boolean>;
 
@@ -263,7 +264,8 @@ export function PlatformScreen() {
     hasPlatformPermission(account, "platform.config") ||
     hasPlatformPermission(account, "platform.staff.manage") ||
     hasPlatformPermission(account, "platform.announcements");
-  const orgs = data.platformOrgs;
+  const hasWorkspaceUsers = data.users.some((u) => !u.platformRole && !u.blocked);
+  const orgs = data.platformOrgs.filter((org) => !(org.id === "ten-aegis" && !hasWorkspaceUsers && org.usedSeats === 0));
   const horizon = addDays(TODAY, 60);
   const lapsed = orgs.filter((org) => org.renewsOn < TODAY);
   const due = orgs.filter((org) => org.renewsOn >= TODAY && org.renewsOn <= horizon);
@@ -347,6 +349,7 @@ export function PlatformScreen() {
       {section === "audit" && (
         canAudit ? <AuditScreen scope="platform" /> : <AccessRestricted section="Audit Logs" />
       )}
+      {section === "notifications" && <NoticesScreen />}
     </div>
   );
 }

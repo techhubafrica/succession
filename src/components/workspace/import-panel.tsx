@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { Download, FileSpreadsheet, Upload } from "lucide-react";
-import { importPeopleAction } from "@/lib/actions";
 import { employeeTemplate, readEmployeeFile, type ImportDraft } from "@/lib/sheets";
 import { useWorkspace } from "@/components/workspace/state";
 
@@ -100,10 +99,17 @@ export function ImportPanel() {
               setPending(true);
               setError("");
               setNote("");
-              const result = await importPeopleAction(rows, { invite });
+              const res = await fetch("/api/people/import", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "same-origin",
+                cache: "no-store",
+                body: JSON.stringify({ rows, invite }),
+              });
+              const result = await res.json().catch(() => null);
               setPending(false);
-              if (!result.ok || !result.snapshot) {
-                setError(result.error ?? "Import failed.");
+              if (!result?.ok || !result.snapshot) {
+                setError(result?.error ?? "Import failed.");
                 return;
               }
               setData(result.snapshot);
@@ -112,7 +118,10 @@ export function ImportPanel() {
               const added = result.imported ?? 0;
               const skipped = result.skipped ?? 0;
               const invited = result.invited ?? 0;
-              setNote(`${added} added${skipped ? `, ${skipped} already in the directory` : ""}${invited ? `. ${invited} invitation${invited === 1 ? "" : "s"} waiting` : ""}.`);
+              const linked = result.linked ?? 0;
+              setNote(
+                `${added} added${skipped ? `, ${skipped} already in the directory` : ""}${linked ? `, ${linked} existing personal account${linked === 1 ? "" : "s"} auto-linked` : ""}${invited ? `. ${invited} invitation${invited === 1 ? "" : "s"} waiting` : ""}.`,
+              );
               if (result.error) setError(result.error);
             }}
           >

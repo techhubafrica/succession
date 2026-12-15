@@ -186,6 +186,8 @@ export type PlatformPermission =
   | "platform.staff.manage"
   | "platform.config";
 
+export type PersonalAccountCategory = "employee" | "consultant" | "job_seeker" | "individual";
+
 export type User = {
   id: string;
   username: string;
@@ -209,6 +211,14 @@ export type User = {
   mfaEnabled?: boolean;
   mfaSecret?: string;
   mfaBackupCodes?: string[];
+  /** Personal account classification when registered individually. */
+  personalCategory?: PersonalAccountCategory;
+  /** Company name typed manually by a personal user whose institution has not joined Aegis yet. */
+  pendingOrgName?: string;
+  /** Optional job title typed by a personal user awaiting employer match. */
+  pendingJobTitle?: string;
+  /** Linked organisation ID once matched or joined. */
+  linkedOrgId?: string;
 };
 
 export type LeaveType = {

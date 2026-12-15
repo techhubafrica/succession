@@ -30,6 +30,7 @@ import { decideAiAction, decideLeaveAction } from "@/lib/actions";
 import { closingBalance } from "@/lib/leave-engine";
 import { formatScore, gradeFromScore, weightedScore, rag } from "@/lib/performance-engine";
 import { AiInsightsStrip } from "@/components/assistant/insights-strip";
+import { JoinInstitutionCard } from "@/components/workspace/join-institution-card";
 import { Bars, Donut, Face, HqArt, KpiCardGrid, PageHead, Panel, ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { useProfile } from "@/components/workspace/person-sheet";
@@ -296,6 +297,7 @@ export function Dashboard() {
         )}
       />
 
+      <JoinInstitutionCard />
       {actionMsg && (
         <motion.div
           initial={{ opacity: 0, y: -6 }}

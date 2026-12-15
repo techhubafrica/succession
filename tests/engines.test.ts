@@ -34,7 +34,7 @@ import { buildPortalProfile, findPortalProfile, orgPortalCodeFor, portalCodeFor 
 import { buildCsvString, buildXlsxBytes } from "../src/lib/export";
 import { decodeSession, encodeSession } from "../src/lib/session";
 import { DEMO_PASSWORD, PLATFORM_ADMIN_EMAIL, verifyPassword } from "../src/lib/password";
-import { syncOrgRelationships } from "../src/lib/org-sync";
+import { autoLinkPersonalAccountsOnImport, syncOrgRelationships } from "../src/lib/org-sync";
 import { buildOtpAuthUri, generateBackupCodes, generateTotpCode, generateTotpSecret, verifyTotpCode } from "../src/lib/totp";
 import { generateQrMatrix, gfMul, qrToSvgDataUrl } from "../src/lib/qr";
 import { attachSuite } from "../src/lib/suite-seed";
@@ -950,4 +950,84 @@ test("AI succession candidate evaluator and weighted random selector engine resp
   assert.ok(techReqs.some((r) => r.key === "systems-architecture"));
   const genReqs = buildDefaultRequirementsForPosition("Regional Operations Lead");
   assert.ok(genReqs.length >= 4);
+});
+
+test("clean empty workspace reports zero active organisations and workforce import auto-links matching personal accounts", () => {
+  // 1. Clean empty workspace with only platform admin should report 0 active orgs
+  const clean = createCleanSnapshot();
+  const syncedClean = syncOrgRelationships(clean);
+  assert.equal(syncedClean.platformOrgs.length, 0);
+
+  // 2. Pre-registered personal accounts awaiting their employer auto-link on workforce import (by email OR full name + pendingOrgName)
+  const snap = createSeed();
+  snap.users.push(
+    {
+      id: "user-personal-email",
+      username: "kwesi.personal",
+      email: "kwesi.mensah@meridian.test",
+      passwordHash: "hash",
+      role: "employee",
+      displayName: "Kwesi Mensah",
+      failedAttempts: 0,
+      personalCategory: "employee",
+      pendingOrgName: "Meridian Bank",
+    },
+    {
+      id: "user-personal-name",
+      username: "adjoa.personal",
+      email: "adjoa.home@gmail.com",
+      passwordHash: "hash",
+      role: "supervisor",
+      displayName: "Adjoa Boateng",
+      failedAttempts: 0,
+      personalCategory: "employee",
+      pendingOrgName: "Meridian Bank",
+    },
+  );
+
+  const imported = [
+    {
+      id: "p-imp-1",
+      staffId: "MB-901",
+      firstName: "Kwesi",
+      lastName: "Mensah",
+      email: "kwesi.mensah@meridian.test",
+      title: "Credit Analyst",
+      unitId: "u-accra",
+      role: "employee" as const,
+      hiredOn: "2026-12-15",
+      status: "active" as const,
+      potential: 2 as const,
+      skills: [],
+      credentials: [],
+    },
+    {
+      id: "p-imp-2",
+      staffId: "MB-902",
+      firstName: "Adjoa",
+      lastName: "Boateng",
+      email: "adjoa.boateng@meridian.test",
+      title: "Branch Supervisor",
+      unitId: "u-accra",
+      role: "supervisor" as const,
+      hiredOn: "2026-12-15",
+      status: "active" as const,
+      potential: 3 as const,
+      skills: [],
+      credentials: [],
+    },
+  ];
+  snap.people.push(...imported);
+
+  const links = autoLinkPersonalAccountsOnImport(snap, imported, "org-meridian", "Meridian Bank");
+  assert.equal(links.length, 2);
+  const kwesiUser = snap.users.find((u) => u.id === "user-personal-email")!;
+  assert.equal(kwesiUser.personId, "p-imp-1");
+  assert.equal(kwesiUser.linkedOrgId, "org-meridian");
+  assert.equal(kwesiUser.pendingOrgName, undefined);
+
+  const adjoaUser = snap.users.find((u) => u.id === "user-personal-name")!;
+  assert.equal(adjoaUser.personId, "p-imp-2");
+  assert.equal(adjoaUser.linkedOrgId, "org-meridian");
+  assert.equal(adjoaUser.role, "supervisor");
 });

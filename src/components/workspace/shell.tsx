@@ -13,7 +13,7 @@ import { ProfileHost } from "@/components/workspace/person-sheet";
 import { ShieldMark } from "@/components/marketing/chrome";
 import { initials } from "@/components/workspace/console";
 import { answerAssistantQuery, getAssistantContextLabel, getContextualPrompts } from "@/lib/ai-engine";
-import { deleteEntryAction, markNoticeReadAction, markNoticesReadAction, savePrefsAction } from "@/lib/actions";
+import { savePrefsAction } from "@/lib/actions";
 import {
   acknowledgeAnnouncementAction,
   exitSupportAccessAction,
@@ -590,22 +590,31 @@ export function Shell({ children }: { children: ReactNode }) {
                           type="button"
                           className="text-xs font-semibold text-[var(--primary)] hover:underline"
                           onClick={async () => {
-                            const result = await markNoticesReadAction();
-                            if (result.snapshot) setData(result.snapshot);
+                            try {
+                              const res = await fetch("/api/notices", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                credentials: "same-origin",
+                                cache: "no-store",
+                                body: JSON.stringify({ action: "markAllRead" }),
+                              });
+                              const json = await res.json().catch(() => null);
+                              if (json?.ok && json.snapshot) setData(json.snapshot);
+                            } catch {
+                              // ignore transient error
+                            }
                           }}
                         >
                           {tx("Mark all read")}
                         </button>
                       )}
-                      {user.role !== "super_admin" && (
-                        <Link
-                          href="/app/notifications"
-                          className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
-                          onClick={() => setNotes(false)}
-                        >
-                          {tx("View all")}
-                        </Link>
-                      )}
+                      <Link
+                        href={user.role === "super_admin" ? "/app/platform/notifications" : "/app/notifications"}
+                        className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                        onClick={() => setNotes(false)}
+                      >
+                        {tx("View all")}
+                      </Link>
                     </div>
                   </div>
                   {mine.length === 0 && <p className="px-2 py-3 text-sm text-[var(--muted)]">{copy("ui.noticesEmpty")}</p>}
@@ -616,15 +625,23 @@ export function Shell({ children }: { children: ReactNode }) {
                       className="row-link mb-1 w-full text-left text-sm"
                       onClick={async () => {
                         setNotes(false);
+                        const notificationsBase = user.role === "super_admin" ? "/app/platform/notifications" : "/app/notifications";
                         if (!notice.read) {
-                          const result = await markNoticeReadAction(notice.id, true);
-                          if (result.snapshot) setData(result.snapshot);
+                          try {
+                            const res = await fetch("/api/notices", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              credentials: "same-origin",
+                              cache: "no-store",
+                              body: JSON.stringify({ action: "markRead", noticeId: notice.id, read: true }),
+                            });
+                            const json = await res.json().catch(() => null);
+                            if (json?.ok && json.snapshot) setData(json.snapshot);
+                          } catch {
+                            // still open full notifications page
+                          }
                         }
-                        if (notice.href && (notice.href.startsWith("/app/platform/support") || notice.href.startsWith("/app/support"))) {
-                          router.push(notice.href);
-                          return;
-                        }
-                        setActiveNoticeId(notice.id);
+                        router.push(`${notificationsBase}?notice=${encodeURIComponent(notice.id)}`);
                       }}
                     >
                       <span className="min-w-0 flex-1">
@@ -988,14 +1005,28 @@ export function Shell({ children }: { children: ReactNode }) {
           showHref={user.role !== "super_admin"}
           onClose={() => setActiveNoticeId(null)}
           onToggleRead={async (read) => {
-            const result = await markNoticeReadAction(activeNotice.id, read);
-            if (result.snapshot) setData(result.snapshot);
+            const res = await fetch("/api/notices", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "same-origin",
+              cache: "no-store",
+              body: JSON.stringify({ action: "markRead", noticeId: activeNotice.id, read }),
+            });
+            const json = await res.json().catch(() => null);
+            if (json?.ok && json.snapshot) setData(json.snapshot);
           }}
           onDelete={async () => {
             const id = activeNotice.id;
             setActiveNoticeId(null);
-            const result = await deleteEntryAction("notice", id);
-            if (result.ok && result.snapshot) setData(result.snapshot);
+            const res = await fetch("/api/notices", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "same-origin",
+              cache: "no-store",
+              body: JSON.stringify({ action: "delete", ids: [id] }),
+            });
+            const json = await res.json().catch(() => null);
+            if (json?.ok && json.snapshot) setData(json.snapshot);
           }}
         />
       )}

@@ -4,7 +4,7 @@ import { getSession } from "@/lib/session";
 import { hashPassword } from "@/lib/password";
 import { portalCodeFor } from "@/lib/portal";
 import { appendAudit, readStore, updateStore } from "@/lib/store";
-import { hasPlatformPermission, PLATFORM_LABEL, resolvePlatformConfig } from "@/lib/suite";
+import { hasPlatformPermission, PLATFORM_LABEL, redactForPlatform, resolvePlatformConfig } from "@/lib/suite";
 import { isValidEmail } from "@/lib/mail-types";
 import type { Role, SessionLog, Snapshot, User } from "@/lib/types";
 
@@ -202,6 +202,7 @@ export async function POST(request: Request) {
           created: { displayName, email, username, password, portalCode: createdPortalCode, role },
           accounts,
           summary: summarize(accounts),
+          snapshot: redactForPlatform(nextSnap),
         },
         { headers: { "Cache-Control": "no-store, max-age=0" } },
       );
@@ -239,6 +240,8 @@ export async function POST(request: Request) {
           }
         }
         const removeSet = new Set(targets.map((t) => t.id));
+        const removedPersonIds = new Set(targets.map((t) => t.personId).filter((id): id is string => Boolean(id)));
+        const removedEmails = new Set(targets.map((t) => t.email.trim().toLowerCase()).filter(Boolean));
         deletedIds.push(...removeSet);
         const labels = targets.map((t) => `${t.displayName} <${t.email}>`);
         draft.users = draft.users.filter((u) => !removeSet.has(u.id));
@@ -257,6 +260,64 @@ export async function POST(request: Request) {
         for (const id of removeSet) {
           delete draft.prefs[id];
         }
+
+        // Remove linked employee profiles & dependent workspace records so active seat/org counts drop immediately
+        if (removedPersonIds.size > 0) {
+          draft.people = draft.people.filter((p) => !removedPersonIds.has(p.id));
+          draft.balances = draft.balances.filter((b) => !removedPersonIds.has(b.personId));
+          draft.requests = draft.requests.filter((r) => !removedPersonIds.has(r.personId));
+          draft.goals = draft.goals.filter((g) => !removedPersonIds.has(g.personId));
+          draft.kpis = draft.kpis.filter((k) => !removedPersonIds.has(k.personId));
+          draft.appraisals = draft.appraisals.filter((a) => !removedPersonIds.has(a.personId));
+          draft.checkins = draft.checkins.filter((c) => !removedPersonIds.has(c.personId));
+          draft.nineBox = draft.nineBox.filter((n) => !removedPersonIds.has(n.personId));
+          draft.kudos = draft.kudos.filter((k) => !removedPersonIds.has(k.toId) && !removedPersonIds.has(k.fromId));
+          draft.transfers = draft.transfers.filter((tr) => !removedPersonIds.has(tr.personId));
+          draft.delegations = draft.delegations.filter((d) => !removedPersonIds.has(d.fromId) && !removedPersonIds.has(d.toId));
+          draft.pips = draft.pips.filter((p) => !removedPersonIds.has(p.personId));
+          draft.assessments = draft.assessments.filter((a) => !removedPersonIds.has(a.personId));
+          draft.feedback360 = draft.feedback360.filter((f) => !removedPersonIds.has(f.subjectId));
+          draft.promotions = draft.promotions.filter((p) => !removedPersonIds.has(p.personId));
+          draft.talentPool = draft.talentPool.filter((t) => !removedPersonIds.has(t.personId));
+          if (draft.competencyRatings) draft.competencyRatings = draft.competencyRatings.filter((r) => !removedPersonIds.has(r.personId));
+          if (draft.developmentPlans) draft.developmentPlans = draft.developmentPlans.filter((d) => !removedPersonIds.has(d.personId));
+          if (draft.readinessLog) draft.readinessLog = draft.readinessLog.filter((r) => !removedPersonIds.has(r.personId));
+        }
+
+        // Clean up platform organisations that no longer have active workspace accounts
+        const remainingWorkspaceUsers = draft.users.filter((u) => !u.platformRole);
+        const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+        draft.platformOrgs = (draft.platformOrgs ?? []).filter((org) => {
+          const isPrimary = org.id === primaryOrgId || org.id === draft.tenant.id;
+          if (isPrimary && remainingWorkspaceUsers.length === 0) {
+            return false;
+          }
+          const contactDeleted = Boolean(org.contact && removedEmails.has(org.contact.trim().toLowerCase()));
+          if (contactDeleted && (!isPrimary || remainingWorkspaceUsers.length === 0)) {
+            return false;
+          }
+          if (removedPersonIds.size > 0 && Array.isArray(org.members)) {
+            org.members = org.members.filter((m) => !removedPersonIds.has(m.id));
+            org.usedSeats = Math.max(0, org.members.length);
+          }
+          return true;
+        });
+
+        // If all non-platform workspace accounts have been deleted, reset primary tenant to clean empty anchor
+        if (remainingWorkspaceUsers.length === 0) {
+          draft.tenant.id = "ten-aegis";
+          draft.tenant.name = "Aegis Workspace";
+          draft.tenant.brand = {};
+          draft.tenant.terms = {};
+          if (draft.tenant.settings) {
+            draft.tenant.settings = { ...draft.tenant.settings, contactEmail: "", contactPhone: "" };
+          }
+          draft.people = [];
+          draft.units = [];
+          draft.roles = [];
+          draft.platformOrgs = draft.platformOrgs.filter((o) => o.id !== "ten-aegis");
+        }
+
         appendAudit(draft, {
           actor: auth.session.displayName,
           action: "PLATFORM_ACCOUNT_DELETED",
@@ -411,6 +472,7 @@ export async function POST(request: Request) {
         message: summaryMessage,
         accounts,
         summary: summarize(accounts),
+        snapshot: redactForPlatform(nextSnap),
       },
       { headers: { "Cache-Control": "no-store, max-age=0" } },
     );

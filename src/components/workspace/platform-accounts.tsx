@@ -26,6 +26,7 @@ import {
 import { Face, Modal, PageHead, StatTiles } from "@/components/workspace/console";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { useWorkspace } from "@/components/workspace/state";
 import type { PlatformAccountRow } from "@/app/api/platform/accounts/route";
 import type { Role } from "@/lib/types";
 
@@ -64,6 +65,7 @@ function randomPassword(): string {
 }
 
 export function PlatformAccountsHub() {
+  const { setData } = useWorkspace();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
@@ -183,6 +185,7 @@ export function PlatformAccountsHub() {
       }
       if (Array.isArray(data.accounts)) setAccounts(data.accounts);
       if (data.summary) setSummary(data.summary);
+      if (data.snapshot) setData(data.snapshot);
       if (data.message) setNotice({ tone: "ok", text: data.message });
       if (action === "createAccount" && data.created) {
         setCreatedInfo(data.created);

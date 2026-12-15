@@ -5,6 +5,7 @@ import { z } from "zod";
 import { appendAudit, readStore, resetStore, updateStore } from "./store";
 import { clearSession, getSession, setSession } from "./session";
 import { hashPassword, verifyPassword } from "./password";
+import { autoLinkPersonalAccountsOnImport } from "./org-sync";
 import { can } from "./permissions";
 import { getPack } from "./packs";
 import { sectorBySlug } from "./sectors";
@@ -1080,9 +1081,11 @@ export async function importPeopleAction(rows: z.infer<typeof importRow>[], opti
   let imported = 0;
   let skipped = 0;
   let invited = 0;
+  let linked = 0;
   try {
     const snapshot = await updateStore((draft) => {
       const allowed = managedUnitIds(draft, session);
+      const newlyAddedPeople: Snapshot["people"] = [];
       parsedRows.forEach((row, index) => {
         const found = resolveUnit(draft, row.unitId, allowed);
         if (!found.unit) {
@@ -1097,7 +1100,7 @@ export async function importPeopleAction(rows: z.infer<typeof importRow>[], opti
         const role = (row.role && IMPORT_ROLES.has(row.role as Role) ? row.role : "employee") as Role;
         const id = `p-${Date.now()}-${index}-${row.staffId.replace(/\s+/g, "")}`;
         const supervisor = row.supervisorId && draft.people.some((person) => person.id === row.supervisorId && person.status !== "separated") ? row.supervisorId : undefined;
-        draft.people.push({
+        const createdPerson: Snapshot["people"][number] = {
           id,
           staffId: row.staffId,
           firstName: row.firstName,
@@ -1114,7 +1117,9 @@ export async function importPeopleAction(rows: z.infer<typeof importRow>[], opti
           skills: [],
           credentials: [],
           history: [{ title: row.title, unit: found.unit.name, from: new Date().toISOString().slice(0, 10) }],
-        });
+        };
+        draft.people.push(createdPerson);
+        newlyAddedPeople.push(createdPerson);
         imported += 1;
         if (options?.invite && !draft.users.some((user) => user.email.toLowerCase() === email)) {
           draft.invites ??= [];
@@ -1135,10 +1140,51 @@ export async function importPeopleAction(rows: z.infer<typeof importRow>[], opti
         }
       });
       if (!imported && errors.length) throw new Error(errors[0]);
-      appendAudit(draft, { actor: session.displayName, action: "PEOPLE_IMPORTED", entity: "people", after: `${imported} added, ${skipped} already present` });
+
+      // Automatically link any pre-registered personal accounts whose details match the imported employees
+      const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+      const orgName = draft.tenant.brand?.brandName || draft.tenant.name || "Your Organisation";
+      const matchedLinks = autoLinkPersonalAccountsOnImport(draft, newlyAddedPeople, primaryOrgId, orgName);
+      linked = matchedLinks.length;
+      if (matchedLinks.length > 0) {
+        const companyAdmins = draft.users.filter(
+          (u) => !u.platformRole && !u.blocked && (u.role === "institution_admin" || u.role === "hr"),
+        );
+        for (const match of matchedLinks) {
+          notice(
+            draft,
+            match.user.id,
+            `Connected to ${orgName}`,
+            `${orgName} imported their workforce list matching your details (${match.person.title}). Your personal account is now linked to ${orgName}'s dashboard.`,
+            "/app",
+          );
+          for (const admin of companyAdmins) {
+            notice(
+              draft,
+              admin.id,
+              `Personal account auto-linked · ${match.user.displayName}`,
+              `${match.user.displayName} (${match.user.email}) already had a personal Aegis account and was automatically connected during your employee import.`,
+              "/app/people",
+            );
+          }
+          appendAudit(draft, {
+            actor: session.displayName,
+            action: "EMPLOYEE_AUTO_LINKED_ON_IMPORT",
+            entity: match.user.id,
+            after: `${match.user.displayName} (${match.user.email}) → ${orgName}`,
+          });
+        }
+      }
+
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PEOPLE_IMPORTED",
+        entity: "people",
+        after: `${imported} added, ${skipped} already present${linked ? `, ${linked} auto-linked` : ""}`,
+      });
     });
     const note = errors[0];
-    return { ok: true, snapshot, imported, skipped, invited, error: note };
+    return { ok: true, snapshot, imported, skipped, invited, linked, error: note };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Import failed." };
   }
@@ -1192,6 +1238,8 @@ export async function searchRegisteredOrgsAction(query: string): Promise<PublicO
 
 export async function registerAction(input: {
   accountType?: "institution" | "personal";
+  personalCategory?: "employee" | "consultant" | "job_seeker" | "individual";
+  personalRole?: Role;
   importLater?: boolean;
   joinOrgId?: string;
   org: string;
@@ -1214,6 +1262,15 @@ export async function registerAction(input: {
     return { ok: false, error: "Logo must be a PNG, JPEG or WebP." };
   }
   const accountType = input.accountType === "personal" ? "personal" : "institution";
+  const personalCategory =
+    input.personalCategory === "consultant" ||
+    input.personalCategory === "job_seeker" ||
+    input.personalCategory === "individual"
+      ? input.personalCategory
+      : "employee";
+  const ALLOWED_PERSONAL_ROLES: Role[] = ["employee", "supervisor", "branch_manager", "hr", "regional_director", "auditor"];
+  const chosenPersonalRole: Role =
+    input.personalRole && ALLOWED_PERSONAL_ROLES.includes(input.personalRole) ? input.personalRole : "employee";
   const importLater = input.importLater ?? (accountType === "institution");
   const normalizedUser = input.username.trim().toLowerCase();
   if (normalizedUser.length < 3) {
@@ -1309,7 +1366,7 @@ export async function registerAction(input: {
             email: emailClean,
             title: titleClean,
             unitId,
-            role: "employee",
+            role: chosenPersonalRole,
             hiredOn: today,
             status: "active",
             potential: 2,
@@ -1324,14 +1381,16 @@ export async function registerAction(input: {
           username: normalizedUser,
           email: emailClean,
           passwordHash: hashPassword(input.password),
-          role: "employee",
+          role: chosenPersonalRole,
           personId,
           displayName: personFullName,
           failedAttempts: 0,
           portalCode: portalCodeFor(normalizedUser, { orgName: matchedOrg?.name || draft.tenant.name, displayName: personFullName }),
+          personalCategory,
+          linkedOrgId: matchedOrg?.id ?? primaryOrgId,
         };
         draft.users.push(newUser);
-        draft.hats.push({ userId: newUser.id, hats: ["employee"] });
+        draft.hats.push({ userId: newUser.id, hats: [chosenPersonalRole === "hr" ? "hr_officer" : "employee"] });
 
         // Keep platform org seat counts & member directory in sync
         if (matchedOrg) {
@@ -1402,11 +1461,142 @@ export async function registerAction(input: {
     }
   }
 
-  // Branch B: Creating a new company / institution workspace (or standalone personal workspace)
+  // Branch A2: Personal account where the employer is NOT yet registered (or standalone individual/consultant/job seeker)
+  // Never overwrites existing institution workspaces or grants institution_admin privileges.
+  if (accountType === "personal") {
+    const personFullName = (input.adminName?.trim() || normalizedUser).slice(0, 80);
+    if (personFullName.length < 2) {
+      return { ok: false, error: "Enter your full name." };
+    }
+    const emailClean = input.email.trim().toLowerCase();
+    if (!emailClean.includes("@")) {
+      return { ok: false, error: "Enter a valid work email address." };
+    }
+    const pendingOrgClean = input.org.trim().slice(0, 100);
+    const titleClean = input.jobTitle?.trim() || (chosenPersonalRole === "employee" ? "Employee" : chosenPersonalRole.replaceAll("_", " "));
+
+    try {
+      const snapshot = await updateStore((draft) => {
+        const cfg = resolvePlatformConfig(draft.platformConfig);
+        if (!cfg.allowSelfRegistration || !cfg.features.selfRegistration) {
+          throw new Error("Self-registration is currently disabled by the platform administrator.");
+        }
+        if (draft.users.some((u) => u.username.toLowerCase() === normalizedUser)) {
+          throw new Error("That username is already taken. Please choose another.");
+        }
+        if (draft.users.some((u) => !u.blocked && u.email.toLowerCase() === emailClean)) {
+          throw new Error("An account with that email already exists. Try signing in instead.");
+        }
+
+        // If the typed company actually matches an existing registered organisation by exact name, auto-link right away!
+        const exactMatchOrg = pendingOrgClean
+          ? (draft.platformOrgs ?? []).find(
+              (o) => o.status !== "suspended" && o.name.trim().toLowerCase() === pendingOrgClean.toLowerCase(),
+            )
+          : undefined;
+
+        const stamp = Date.now();
+        const today = new Date().toISOString().slice(0, 10);
+        const parts = personFullName.split(/\s+/).filter(Boolean);
+        const firstName = parts[0] || personFullName;
+        const lastName = parts.slice(1).join(" ") || "Member";
+
+        let personId: string | undefined;
+        let linkedOrgId: string | undefined;
+
+        if (exactMatchOrg) {
+          linkedOrgId = exactMatchOrg.id;
+          const activeUnits = draft.units.filter((u) => !u.archived);
+          const defaultUnit =
+            activeUnits.find((u) => u.kind === "department" || u.kind === "branch") ??
+            activeUnits.find((u) => !u.parentId) ??
+            activeUnits[0];
+          if (defaultUnit) {
+            const existingPerson = draft.people.find(
+              (p) => p.email.toLowerCase() === emailClean && p.status !== "separated",
+            );
+            personId = existingPerson?.id ?? `p-${stamp}`;
+            if (!existingPerson) {
+              let seq = 1001 + draft.people.length;
+              let staffId = `EMP-${seq}`;
+              while (draft.people.some((p) => p.staffId.toLowerCase() === staffId.toLowerCase())) {
+                seq += 1;
+                staffId = `EMP-${seq}`;
+              }
+              draft.people.push({
+                id: personId,
+                staffId,
+                firstName,
+                lastName,
+                email: emailClean,
+                title: titleClean,
+                unitId: defaultUnit.id,
+                role: chosenPersonalRole,
+                hiredOn: today,
+                status: "active",
+                potential: 2,
+                skills: [],
+                credentials: [],
+              });
+            }
+          }
+        }
+
+        const newUser: User = {
+          id: `user-${stamp}`,
+          username: normalizedUser,
+          email: emailClean,
+          passwordHash: hashPassword(input.password),
+          role: chosenPersonalRole,
+          ...(personId ? { personId } : {}),
+          displayName: personFullName,
+          failedAttempts: 0,
+          portalCode: portalCodeFor(normalizedUser, {
+            orgName: exactMatchOrg?.name || pendingOrgClean || "Personal",
+            displayName: personFullName,
+          }),
+          personalCategory,
+          ...(linkedOrgId ? { linkedOrgId } : pendingOrgClean ? { pendingOrgName: pendingOrgClean } : {}),
+          ...(titleClean ? { pendingJobTitle: titleClean } : {}),
+        };
+        draft.users.push(newUser);
+        draft.hats.push({ userId: newUser.id, hats: [chosenPersonalRole === "hr" ? "hr_officer" : "employee"] });
+
+        notice(
+          draft,
+          newUser.id,
+          linkedOrgId
+            ? `Welcome to ${exactMatchOrg?.name}`
+            : pendingOrgClean
+              ? `Account ready · Waiting for ${pendingOrgClean}`
+              : "Welcome to your Aegis personal dashboard",
+          linkedOrgId
+            ? `Your account has been connected to ${exactMatchOrg?.name} as ${titleClean}.`
+            : pendingOrgClean
+              ? `We saved "${pendingOrgClean}" on your profile. As soon as they register on Aegis and import their employee list matching your email or name, you will be automatically added to their dashboard — or search & join them anytime from your dashboard.`
+              : "You can search for and join your company or institution directly from your dashboard whenever they are registered on Aegis.",
+          "/app",
+        );
+
+        appendAudit(draft, {
+          actor: personFullName,
+          action: "PERSONAL_ACCOUNT_REGISTERED",
+          entity: newUser.id,
+          after: `${personFullName} (${personalCategory}, ${chosenPersonalRole})${linkedOrgId ? ` → ${exactMatchOrg?.name}` : pendingOrgClean ? ` · awaiting ${pendingOrgClean}` : ""}`,
+        });
+      });
+
+      const createdUser = snapshot.users.find((u) => u.username === normalizedUser);
+      if (createdUser) await setSession(sessionUser(createdUser));
+      return { ok: true, snapshot, requiresSubscription: false };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not create your personal account." };
+    }
+  }
+
+  // Branch B: Creating a new company / institution workspace
   const rawAdminName = input.adminName?.trim() || "";
-  const orgName =
-    input.org.trim() ||
-    (accountType === "personal" && rawAdminName ? `${rawAdminName}'s Workspace` : "");
+  const orgName = input.org.trim();
   if (orgName.length < 2) return { ok: false, error: "Enter your company or institution name." };
   const adminLabel = (rawAdminName || `${orgName} Admin`).slice(0, 80);
 
@@ -1513,6 +1703,10 @@ export async function registerAction(input: {
       }
 
       const platformStaff = draft.users.filter((u) => Boolean(u.platformRole) || u.role === "super_admin");
+      // Preserve pending personal accounts awaiting their employer to join Aegis so workforce import can auto-link them!
+      const pendingPersonalUsers = draft.users.filter(
+        (u) => !u.platformRole && u.role !== "super_admin" && !u.blocked && Boolean(u.personalCategory) && !u.linkedOrgId,
+      );
       const newAdmin: User = {
         id: `user-${stamp}`,
         username: normalizedUser,
@@ -1523,8 +1717,9 @@ export async function registerAction(input: {
         displayName: adminLabel,
         failedAttempts: 0,
         portalCode: portalCodeFor(normalizedUser, { orgName, displayName: adminLabel }),
+        linkedOrgId: tenantId,
       };
-      draft.users = [...platformStaff, newAdmin];
+      draft.users = [...platformStaff, ...pendingPersonalUsers, newAdmin];
       draft.platformOrgs = draft.platformOrgs ?? [];
       draft.platformOrgs.unshift({
         id: tenantId,

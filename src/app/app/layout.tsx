@@ -47,7 +47,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
     await clearSession();
     redirect("/login?closed=1");
   }
-  if (session.role !== "super_admin" && !session.impersonation) {
+  if (session.role === "institution_admin" && !session.impersonation) {
     const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
     const primaryOrg = snapshot.platformOrgs?.find((o) => o.id === primaryOrgId || o.id === snapshot.tenant.id);
     if (primaryOrg?.status === "pending") {

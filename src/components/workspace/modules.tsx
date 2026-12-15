@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   Award,
   BarChart3,
@@ -20,8 +22,8 @@ import {
   Users,
 } from "lucide-react";
 import { motion } from "framer-motion";
-import { addWellbeingAction, decidePromotionAction, deleteEntriesAction, deleteEntryAction, giveKudoAction, markNoticeReadAction, markNoticesReadAction, respondSurveyAction } from "@/lib/actions";
-import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
+import { addWellbeingAction, decidePromotionAction, deleteEntriesAction, deleteEntryAction, giveKudoAction, respondSurveyAction } from "@/lib/actions";
+import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { ROLE_DISPLAY } from "@/lib/portal";
@@ -662,12 +664,34 @@ export function GovernanceScreen() {
   );
 }
 
+async function postNoticeApi(payload: Record<string, unknown>) {
+  const res = await fetch("/api/notices", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    cache: "no-store",
+    body: JSON.stringify(payload),
+  });
+  return res.json().catch(() => null);
+}
+
 export function NoticesScreen() {
+  return (
+    <Suspense fallback={<div className="glass p-6 text-sm text-[var(--muted)]">Loading notifications…</div>}>
+      <NoticesScreenInner />
+    </Suspense>
+  );
+}
+
+function NoticesScreenInner() {
   const { data, setData, user, copy, orgName, tx } = useWorkspace();
+  const searchParams = useSearchParams();
+  const queryNoticeId = searchParams.get("notice");
   const [filter, setFilter] = useState<"all" | "unread" | "read">("all");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
-  const [openNoticeId, setOpenNoticeId] = useState<string | null>(null);
+  const [markingAll, setMarkingAll] = useState(false);
+  const [openNoticeId, setOpenNoticeId] = useState<string | null>(queryNoticeId);
 
   const mine = data.notices.filter((n) => n.userId === user.id);
   const unreadCount = mine.filter((n) => !n.read).length;
@@ -675,23 +699,44 @@ export function NoticesScreen() {
   const validSelected = selectedIds.filter((id) => visible.some((n) => n.id === id));
   const activeNotice = openNoticeId ? mine.find((n) => n.id === openNoticeId) : undefined;
 
+  // Sync deep-linked ?notice=<id> from the notification bell dropdown and mark it read
+  useEffect(() => {
+    if (!queryNoticeId) return;
+    setOpenNoticeId(queryNoticeId);
+    const target = data.notices.find((n) => n.id === queryNoticeId && n.userId === user.id);
+    if (target && !target.read) {
+      void postNoticeApi({ action: "markRead", noticeId: target.id, read: true }).then((json) => {
+        if (json?.ok && json.snapshot) setData(json.snapshot);
+      });
+    }
+  }, [queryNoticeId, data.notices, user.id, setData]);
+
   async function openNotice(id: string, isRead: boolean) {
     setOpenNoticeId(id);
     if (!isRead) {
-      const result = await markNoticeReadAction(id, true);
-      if (result.snapshot) setData(result.snapshot);
+      const json = await postNoticeApi({ action: "markRead", noticeId: id, read: true });
+      if (json?.ok && json.snapshot) setData(json.snapshot);
     }
+  }
+
+  async function handleMarkAllRead() {
+    if (unreadCount === 0 || markingAll) return;
+    setMarkingAll(true);
+    const json = await postNoticeApi({ action: "markAllRead" });
+    setMarkingAll(false);
+    if (json?.ok && json.snapshot) setData(json.snapshot);
   }
 
   async function handleBulkDelete() {
     if (!validSelected.length) return;
     if (!window.confirm(`Delete ${validSelected.length} selected notification${validSelected.length === 1 ? "" : "s"}?`)) return;
     setDeleting(true);
-    const result = await deleteEntriesAction("notice", validSelected);
+    const json = await postNoticeApi({ action: "delete", ids: validSelected });
     setDeleting(false);
-    if (result.ok && result.snapshot) {
-      setData(result.snapshot);
+    if (json?.ok && json.snapshot) {
+      setData(json.snapshot);
       setSelectedIds([]);
+      if (openNoticeId && validSelected.includes(openNoticeId)) setOpenNoticeId(null);
     }
   }
 
@@ -714,17 +759,73 @@ export function NoticesScreen() {
             <button
               type="button"
               className="btn ghost slim"
-              disabled={unreadCount === 0}
-              onClick={async () => {
-                const result = await markNoticesReadAction();
-                if (result.snapshot) setData(result.snapshot);
-              }}
+              disabled={unreadCount === 0 || markingAll}
+              onClick={() => void handleMarkAllRead()}
             >
-              <CheckCheck size={14} /> {tx("Mark all as read")}{unreadCount > 0 ? ` (${unreadCount})` : ""}
+              <CheckCheck size={14} /> {markingAll ? "Marking…" : tx("Mark all as read")}{unreadCount > 0 ? ` (${unreadCount})` : ""}
             </button>
           </>
         )}
       />
+
+      {/* Expanded full-message reading card when a notification is clicked from the bell or list */}
+      {activeNotice && (
+        <article className="glass rounded-3xl border-2 border-[var(--primary)]/40 p-5 shadow-md sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--line)] pb-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`pill ${activeNotice.read ? "muted" : "ok"}`}>
+                  {activeNotice.read ? copy("ui.read") : copy("ui.new")}
+                </span>
+                <span className="text-xs text-[var(--muted)]">{ago(activeNotice.at)}</span>
+              </div>
+              <h2 className="mt-1.5 text-lg font-bold text-[var(--ink)] sm:text-xl">{activeNotice.title}</h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="btn ghost slim"
+                onClick={async () => {
+                  const json = await postNoticeApi({ action: "markRead", noticeId: activeNotice.id, read: !activeNotice.read });
+                  if (json?.ok && json.snapshot) setData(json.snapshot);
+                }}
+              >
+                {activeNotice.read ? "Mark unread" : "Mark read"}
+              </button>
+              <button
+                type="button"
+                className="btn ghost slim"
+                onClick={async () => {
+                  const id = activeNotice.id;
+                  setOpenNoticeId(null);
+                  const json = await postNoticeApi({ action: "delete", ids: [id] });
+                  if (json?.ok && json.snapshot) setData(json.snapshot);
+                }}
+              >
+                <Trash2 size={14} /> Delete
+              </button>
+              <button
+                type="button"
+                className="btn ghost slim"
+                onClick={() => setOpenNoticeId(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+          <div className="mt-4 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">
+            {activeNotice.body}
+          </div>
+          {activeNotice.href && (
+            <div className="mt-4 border-t border-[var(--line)] pt-3">
+              <Link href={activeNotice.href} className="btn slim">
+                <ExternalLink size={14} /> Open related page
+              </Link>
+            </div>
+          )}
+        </article>
+      )}
+
       <LineTabs
         value={filter}
         onChange={(v) => { setFilter(v as "all" | "unread" | "read"); setSelectedIds([]); }}
@@ -746,11 +847,12 @@ export function NoticesScreen() {
       <ul className="space-y-2">
         {visible.map((notice) => {
           const checked = validSelected.includes(notice.id);
+          const isSelectedCard = openNoticeId === notice.id;
           return (
             <li
               key={notice.id}
               className={`glass flex items-start gap-3 p-4 text-sm transition ${
-                checked ? "ring-2 ring-[var(--primary)]" : ""
+                checked || isSelectedCard ? "ring-2 ring-[var(--primary)]" : ""
               } ${!notice.read ? "border-l-4 border-l-[var(--primary)]" : ""}`}
             >
               <input
@@ -790,10 +892,11 @@ export function NoticesScreen() {
                 className="icon-btn grid shrink-0"
                 aria-label="Delete notification"
                 onClick={async () => {
-                  const result = await deleteEntryAction("notice", notice.id);
-                  if (result.ok && result.snapshot) {
-                    setData(result.snapshot);
+                  const json = await postNoticeApi({ action: "delete", ids: [notice.id] });
+                  if (json?.ok && json.snapshot) {
+                    setData(json.snapshot);
                     setSelectedIds((prev) => prev.filter((id) => id !== notice.id));
+                    if (openNoticeId === notice.id) setOpenNoticeId(null);
                   }
                 }}
               >
@@ -804,22 +907,6 @@ export function NoticesScreen() {
         })}
         {visible.length === 0 && <li className="glass p-6 text-center text-sm text-[var(--muted)]">Nothing waiting in this view.</li>}
       </ul>
-      {activeNotice && (
-        <NoticeModal
-          notice={activeNotice}
-          onClose={() => setOpenNoticeId(null)}
-          onToggleRead={async (read) => {
-            const result = await markNoticeReadAction(activeNotice.id, read);
-            if (result.snapshot) setData(result.snapshot);
-          }}
-          onDelete={async () => {
-            const id = activeNotice.id;
-            setOpenNoticeId(null);
-            const result = await deleteEntryAction("notice", id);
-            if (result.ok && result.snapshot) setData(result.snapshot);
-          }}
-        />
-      )}
     </div>
   );
 }

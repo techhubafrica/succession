@@ -30,7 +30,8 @@ import { ThemeScope } from "@/components/theme";
 import { PasswordField } from "@/components/auth/password-field";
 import { ShieldMark, useColorMode, useLocale } from "@/components/marketing/chrome";
 import { LanguageSwitch } from "@/components/language-switch";
-import { searchRegisteredOrgsAction, type PublicOrgSummary } from "@/lib/actions";
+import type { PublicOrgSummary } from "@/lib/actions";
+import type { PersonalAccountCategory, Role } from "@/lib/types";
 import { SECTORS, SECTOR_GROUPS, sectorBySlug } from "@/lib/sectors";
 
 const SYSTEM_AUTH_BRAND = {
@@ -43,6 +44,23 @@ const ORG_SIZES = ["1–50", "51–200", "201–500", "500+"] as const;
 const CUSTOM_SECTOR_VALUE = "__custom__";
 
 type AccountType = "institution" | "personal";
+
+const PERSONAL_CATEGORIES: { id: PersonalAccountCategory; label: string; hint: string }[] = [
+  { id: "employee", label: "Employee of a Company", hint: "Join your employer or auto-link on import" },
+  { id: "consultant", label: "Consultant / Contractor", hint: "Work with an organisation team" },
+  { id: "job_seeker", label: "Student / Trainee", hint: "Track readiness & career path" },
+  { id: "individual", label: "Other / Individual", hint: "Personal career & profile account" },
+];
+
+const PERSONAL_ROLE_OPTIONS: { value: "" | Role; label: string }[] = [
+  { value: "", label: "Not specified / Standard Employee (optional)" },
+  { value: "employee", label: "Employee / Staff" },
+  { value: "supervisor", label: "Supervisor / Team Lead" },
+  { value: "branch_manager", label: "Branch / Unit Manager" },
+  { value: "hr", label: "HR Officer" },
+  { value: "regional_director", label: "Regional Director" },
+  { value: "auditor", label: "Auditor" },
+];
 
 function orgInitials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -155,7 +173,9 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
   const [accent, setAccent] = useState("#16A34A");
   const [logoDataUrl, setLogoDataUrl] = useState("");
 
-  // Personal -> join existing company autocomplete state
+  // Personal account category & optional role + join existing company autocomplete state
+  const [personalCategory, setPersonalCategory] = useState<PersonalAccountCategory>("employee");
+  const [personalRole, setPersonalRole] = useState<"" | Role>("");
   const [orgCatalog, setOrgCatalog] = useState<PublicOrgSummary[]>(existingOrgs);
   const [selectedExistingOrg, setSelectedExistingOrg] = useState<PublicOrgSummary | null>(null);
   const [orgPopupOpen, setOrgPopupOpen] = useState(false);
@@ -185,9 +205,10 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
     if (accountType !== "personal" || selectedExistingOrg) return;
     const trimmed = org.trim();
     const timer = window.setTimeout(() => {
-      void searchRegisteredOrgsAction(trimmed)
-        .then((rows) => {
-          if (Array.isArray(rows)) setOrgCatalog(rows);
+      void fetch(`/api/public/orgs?q=${encodeURIComponent(trimmed)}`, { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json) => {
+          if (Array.isArray(json?.orgs)) setOrgCatalog(json.orgs);
         })
         .catch(() => undefined);
     }, 180);
@@ -303,6 +324,8 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
         cache: "no-store",
         body: JSON.stringify({
           accountType,
+          personalCategory: accountType === "personal" ? personalCategory : undefined,
+          personalRole: accountType === "personal" && personalRole ? personalRole : undefined,
           importLater: accountType === "institution" ? importLater : false,
           joinOrgId: accountType === "personal" && selectedExistingOrg ? selectedExistingOrg.id : undefined,
           org: selectedExistingOrg ? selectedExistingOrg.name : org,
@@ -841,6 +864,29 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
                 {/* ==================== PERSONAL FLOW ==================== */}
                 {accountType === "personal" && step === 0 && (
                   <>
+                    <div>
+                      <p className="mb-2 text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                        I am registering as
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {PERSONAL_CATEGORIES.map((cat) => (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => setPersonalCategory(cat.id)}
+                            className={`rounded-xl border px-3 py-2 text-left transition ${
+                              personalCategory === cat.id
+                                ? "border-[var(--primary)] bg-[color-mix(in_oklab,var(--primary)_10%,var(--surface))] shadow-sm"
+                                : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--primary)]/40"
+                            }`}
+                          >
+                            <span className="block text-xs font-bold text-[var(--ink)]">{cat.label}</span>
+                            <span className="mt-0.5 block text-[0.68rem] leading-snug text-[var(--muted)]">{cat.hint}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
                     <div className="grid gap-3 sm:grid-cols-2">
                       <label className="field-label">
                         Full Name
@@ -859,18 +905,34 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
                       </label>
 
                       <label className="field-label">
-                        Job Title <span className="font-normal text-[var(--muted)]">(optional)</span>
+                        Position / Role <span className="font-normal text-[var(--muted)]">(optional)</span>
                         <span className="leading-icon-wrap">
                           <span className="leading-icon" aria-hidden><Briefcase size={16} /></span>
-                          <input
+                          <select
                             className="field leading-icon-input"
-                            value={jobTitle}
-                            placeholder="Operations Officer"
-                            onChange={(e) => setJobTitle(e.target.value)}
-                          />
+                            value={personalRole}
+                            onChange={(e) => setPersonalRole(e.target.value as "" | Role)}
+                          >
+                            {PERSONAL_ROLE_OPTIONS.map((opt) => (
+                              <option key={opt.value || "none"} value={opt.value}>{opt.label}</option>
+                            ))}
+                          </select>
                         </span>
                       </label>
                     </div>
+
+                    <label className="field-label">
+                      Job Title <span className="font-normal text-[var(--muted)]">(optional)</span>
+                      <span className="leading-icon-wrap">
+                        <span className="leading-icon" aria-hidden><Briefcase size={16} /></span>
+                        <input
+                          className="field leading-icon-input"
+                          value={jobTitle}
+                          placeholder="e.g., Operations Officer, Shift Supervisor"
+                          onChange={(e) => setJobTitle(e.target.value)}
+                        />
+                      </span>
+                    </label>
 
                     <div className="grid gap-3 sm:grid-cols-2">
                       <label className="field-label">
@@ -1068,8 +1130,8 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
                       </motion.div>
                     ) : (
                       <>
-                        <p className="text-xs text-[var(--muted)]">
-                          Leave blank for a standalone personal workspace, pick an existing company from the popup if it&apos;s already registered, or fill in the optional details below.
+                        <p className="text-xs leading-relaxed text-[var(--muted)]">
+                          Start typing your company name — if your institution is already on Aegis, it will pop up to join immediately. Not listed yet? Type it manually and we&apos;ll automatically link you once they join and import their employee list (or you can join anytime from your dashboard).
                         </p>
 
                         <div className="grid gap-3 sm:grid-cols-2">
@@ -1129,8 +1191,16 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
                         <dd className="mt-0.5 font-bold">{name}</dd>
                       </div>
                       <div>
-                        <dt className="text-xs text-[var(--muted)]">Job Title</dt>
-                        <dd className="mt-0.5 font-semibold">{jobTitle.trim() || "Employee"}</dd>
+                        <dt className="text-xs text-[var(--muted)]">Account Category</dt>
+                        <dd className="mt-0.5 font-semibold">
+                          {PERSONAL_CATEGORIES.find((c) => c.id === personalCategory)?.label ?? "Employee"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-[var(--muted)]">Position / Role</dt>
+                        <dd className="mt-0.5 font-semibold">
+                          {jobTitle.trim() || PERSONAL_ROLE_OPTIONS.find((r) => r.value === personalRole)?.label.replace(" (optional)", "") || "Employee"}
+                        </dd>
                       </div>
                       <div>
                         <dt className="text-xs text-[var(--muted)]">Email</dt>
@@ -1149,35 +1219,34 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
                           </dd>
                         </div>
                       ) : (
-                        <>
-                          <div>
-                            <dt className="text-xs text-[var(--muted)]">Workspace</dt>
-                            <dd className="mt-0.5 font-semibold">{org.trim() || `${name.trim()}'s Workspace`}</dd>
-                          </div>
-                          <div>
-                            <dt className="text-xs text-[var(--muted)]">Industry / Sector</dt>
-                            <dd className="mt-0.5 font-semibold">{resolvedSectorLabel}</dd>
-                          </div>
-                        </>
+                        <div className="sm:col-span-2">
+                          <dt className="text-xs text-[var(--muted)]">Company / Institution</dt>
+                          <dd className="mt-0.5 font-semibold">
+                            {org.trim()
+                              ? `${org.trim()} (will auto-connect when registered & imported)`
+                              : "Personal account (connect to an institution anytime from dashboard)"}
+                          </dd>
+                        </div>
                       )}
                     </dl>
 
-                    {selectedExistingOrg && (
+                    {selectedExistingOrg ? (
                       <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--accent)_8%,var(--surface))] p-3.5 text-xs leading-relaxed text-[var(--muted)]">
                         <ShieldCheck size={16} className="mt-0.5 shrink-0 text-[var(--accent)]" />
                         <span>
                           Your profile will immediately appear on{" "}
-                          <strong className="text-[var(--ink)]">{selectedExistingOrg.name}&apos;s</strong> dashboard, and the company administrator will receive a notification with your full details.
+                          <strong className="text-[var(--ink)]">{selectedExistingOrg.name}&apos;s</strong> dashboard, and their administrator will receive a notification with your full details.
                         </span>
                       </div>
-                    )}
-
-                    {!selectedExistingOrg && (
+                    ) : (
                       <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--accent)_8%,var(--surface))] p-3.5 text-xs leading-relaxed text-[var(--muted)]">
                         <ShieldCheck size={16} className="mt-0.5 shrink-0 text-[var(--accent)]" />
                         <span>
-                          Next step: you&apos;ll choose your{" "}
-                          <strong className="text-[var(--ink)]">Subscription Plan</strong> before entering your workspace dashboard.
+                          You will sign in to your{" "}
+                          <strong className="text-[var(--ink)]">Personal / Employee Dashboard</strong>.{" "}
+                          {org.trim()
+                            ? `Once ${org.trim()} joins Aegis and imports their employee list matching your email or name, you'll be connected automatically — or search & join directly from your dashboard.`
+                            : "You can search for and join your company anytime directly from your dashboard."}
                         </span>
                       </div>
                     )}
@@ -1203,7 +1272,7 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
                               : "Creating your account…"
                             : selectedExistingOrg
                               ? `Create Account & Join ${selectedExistingOrg.name}`
-                              : "Create Account & Choose Subscription Plan"}
+                              : "Create Personal Account & Open Dashboard"}
                         </span>
                         <ArrowRight size={16} />
                       </button>

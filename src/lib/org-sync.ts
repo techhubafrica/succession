@@ -1,4 +1,5 @@
-import type { OrgUnit, Person, PlatformMember, PlatformUnit, Snapshot } from "./types";
+import type { OrgUnit, Person, PlatformMember, PlatformUnit, Snapshot, User } from "./types";
+import { portalCodeFor } from "./portal";
 
 const DEFAULT_PORTRAITS: Record<string, string> = {
   "p-selorm": "/portraits/selorm.jpg",
@@ -186,13 +187,21 @@ export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
   // 7. Synchronize primary workspace organization into platformOrgs so platform views never drift
   snapshot.platformOrgs = snapshot.platformOrgs ?? [];
   const primaryId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
-  let primaryOrg = snapshot.platformOrgs.find((org) => org.id === primaryId);
-
+  const hasWorkspaceUsers = snapshot.users.some((u) => !u.platformRole && !u.blocked);
   const activeHeadcount = activePeopleIds.size;
+  const isEmptyAnchor = primaryId === "ten-aegis" && !hasWorkspaceUsers && activeHeadcount === 0;
+
+  if (isEmptyAnchor) {
+    snapshot.platformOrgs = snapshot.platformOrgs.filter((org) => org.id !== "ten-aegis");
+  }
+
+  let primaryOrg = isEmptyAnchor ? undefined : snapshot.platformOrgs.find((org) => org.id === primaryId);
   const liveUnits = buildLivePlatformUnits(snapshot);
   const liveMembers = buildLivePlatformMembers(snapshot);
 
-  if (primaryOrg) {
+  if (isEmptyAnchor) {
+    // Keep platformOrgs free of phantom placeholder organisations when zero workspace accounts exist
+  } else if (primaryOrg) {
     primaryOrg.name = snapshot.tenant.brand?.brandName || snapshot.tenant.name || primaryOrg.name;
     primaryOrg.industry = snapshot.tenant.settings?.industry || snapshot.tenant.sectorLabel || primaryOrg.industry;
     primaryOrg.type = snapshot.tenant.settings?.type || primaryOrg.type;
@@ -234,7 +243,7 @@ export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
 
   // Ensure every other platform org also has valid member -> unit linkage and seat consistency
   for (const org of snapshot.platformOrgs) {
-    if (org.id === primaryOrg.id) continue;
+    if (primaryOrg && org.id === primaryOrg.id) continue;
     org.units = org.units?.length
       ? org.units
       : [{ id: `${org.id}-root`, parentId: null, name: org.name, kind: "organisation", headcount: org.usedSeats || 0, lead: "" }];
@@ -249,4 +258,56 @@ export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
   }
 
   return snapshot;
+}
+
+/**
+ * Matches newly imported employee rows against existing unlinked personal user accounts
+ * (by email, or by full name when their manually-entered pendingOrgName matches this organisation).
+ * Automatically links matching personal accounts to the institution's workspace & employee record.
+ */
+export function autoLinkPersonalAccountsOnImport(
+  draft: Snapshot,
+  importedPeople: Person[],
+  orgId: string,
+  orgName: string,
+): { user: User; person: Person }[] {
+  const linked: { user: User; person: Person }[] = [];
+  const normalizedOrg = orgName.trim().toLowerCase();
+
+  for (const person of importedPeople) {
+    const emailLower = person.email.trim().toLowerCase();
+    const fullNameLower = `${person.firstName} ${person.lastName}`.trim().toLowerCase();
+
+    const matchedUser = draft.users.find((u) => {
+      if (u.platformRole || u.role === "super_admin" || u.blocked) return false;
+      if (u.personId && draft.people.some((p) => p.id === u.personId && p.status !== "separated")) {
+        // Already linked to an active employee record
+        return false;
+      }
+      if (emailLower && u.email.trim().toLowerCase() === emailLower) return true;
+      if (fullNameLower && u.displayName.trim().toLowerCase() === fullNameLower) {
+        const pending = u.pendingOrgName?.trim().toLowerCase() ?? "";
+        if (!pending) return false;
+        return pending === normalizedOrg || normalizedOrg.includes(pending) || pending.includes(normalizedOrg);
+      }
+      return false;
+    });
+
+    if (!matchedUser) continue;
+
+    matchedUser.personId = person.id;
+    matchedUser.linkedOrgId = orgId;
+    matchedUser.pendingOrgName = undefined;
+    matchedUser.pendingJobTitle = undefined;
+    if (person.role && person.role !== "super_admin" && person.role !== "institution_admin") {
+      matchedUser.role = person.role;
+    }
+    matchedUser.portalCode = portalCodeFor(matchedUser.username, {
+      orgName,
+      displayName: matchedUser.displayName,
+    });
+    linked.push({ user: matchedUser, person });
+  }
+
+  return linked;
 }
