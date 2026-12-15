@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ArrowRight, Check, Clock, Mail, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight, Check, Clock, Mail, MapPin, Phone, ShieldCheck, Sparkles } from "lucide-react";
 import { bookDemoAction } from "@/lib/actions";
-import { PublicShell, useCopy } from "@/components/marketing/chrome";
+import { PublicShell, useCopy, usePublicSiteInfo } from "@/components/marketing/chrome";
+import { SocialIcon, socialBrandColor } from "@/components/marketing/social-icons";
+import { detectSocialPlatform, telHrefFor } from "@/lib/social";
 
 export function BookView({ mode = "demo" }: { mode?: "demo" | "contact" }) {
   return (
@@ -16,6 +18,7 @@ export function BookView({ mode = "demo" }: { mode?: "demo" | "contact" }) {
 
 function BookBody({ mode }: { mode: "demo" | "contact" }) {
   const { t } = useCopy();
+  const { contact: siteContact, socialLinks } = usePublicSiteInfo();
   const [done, setDone] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -80,6 +83,69 @@ function BookBody({ mode }: { mode: "demo" | "contact" }) {
                       <span>{item.label}</span>
                     </div>
                   ))}
+                </div>
+
+                {/* Direct Contact Details & Social Media */}
+                <div className="pub-card mt-6 space-y-4 p-5">
+                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--primary)]">
+                    Direct Contact
+                  </p>
+                  <div className="space-y-2.5 text-sm">
+                    {siteContact.phones.map((phone) => (
+                      <a
+                        key={phone}
+                        href={telHrefFor(phone)}
+                        className="flex items-center gap-2.5 font-medium text-[var(--ink)] transition hover:text-[var(--primary)]"
+                      >
+                        <Phone size={15} className="shrink-0 text-[var(--primary)]" />
+                        <span>{phone}</span>
+                      </a>
+                    ))}
+                    {siteContact.email && (
+                      <a
+                        href={`mailto:${siteContact.email}`}
+                        className="flex items-center gap-2.5 font-medium text-[var(--ink)] transition hover:text-[var(--primary)]"
+                      >
+                        <Mail size={15} className="shrink-0 text-[var(--primary)]" />
+                        <span className="break-all">{siteContact.email}</span>
+                      </a>
+                    )}
+                    {siteContact.address && (
+                      <div className="flex items-start gap-2.5 text-[var(--muted)]">
+                        <MapPin size={15} className="mt-0.5 shrink-0 text-[var(--primary)]" />
+                        <span>{siteContact.address}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {socialLinks.length > 0 && (
+                    <div className="border-t border-[var(--line)] pt-4">
+                      <p className="text-[0.68rem] font-bold uppercase tracking-[0.16em] text-[var(--muted)]">
+                        Social Media
+                      </p>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+                        {socialLinks.map((item) => {
+                          const meta = detectSocialPlatform(item.url);
+                          const color = socialBrandColor(item.platform ?? meta.id, item.url);
+                          const label = item.label || meta.name;
+                          return (
+                            <a
+                              key={item.id}
+                              href={item.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={label}
+                              title={label}
+                              className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md"
+                              style={{ background: color }}
+                            >
+                              <SocialIcon platform={item.platform ?? meta.id} url={item.url} size={18} />
+                            </a>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </>
             )}

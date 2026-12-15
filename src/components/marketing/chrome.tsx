@@ -3,10 +3,19 @@
 import Link from "next/link";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useScroll, useSpring } from "framer-motion";
-import { ArrowRight, ChevronDown, Menu, MessageCircle, Moon, Search, ShieldCheck, Sparkles, Sun, X } from "lucide-react";
+import { ArrowRight, ChevronDown, Mail, MapPin, Menu, MessageCircle, Moon, Phone, Search, ShieldCheck, Sparkles, Sun, X } from "lucide-react";
 import { AssistantPanel } from "@/components/assistant/panel";
+import { SocialIcon, socialBrandColor } from "@/components/marketing/social-icons";
 import { translate, type Locale } from "@/lib/i18n";
 import { SECTOR_GROUPS, searchSectors } from "@/lib/sectors";
+import {
+  DEFAULT_PUBLIC_CONTACT,
+  DEFAULT_SOCIAL_LINKS,
+  detectSocialPlatform,
+  telHrefFor,
+  type PublicContactInfo,
+  type SocialLink,
+} from "@/lib/social";
 import { ThemeScope } from "@/components/theme";
 import { LanguageSwitch } from "@/components/language-switch";
 
@@ -51,7 +60,30 @@ export function PublicShell({ children }: { children: ReactNode }) {
   const [chat, setChat] = useState(false);
   const [booting, setBooting] = useState(true);
   const [menu, setMenu] = useState<null | "product" | "industries" | "resources">(null);
+  const [siteInfo, setSiteInfo] = useState<{ contact: PublicContactInfo; socialLinks: SocialLink[] }>({
+    contact: DEFAULT_PUBLIC_CONTACT,
+    socialLinks: DEFAULT_SOCIAL_LINKS,
+  });
   const { mode, toggle } = useColorMode();
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/public/site-info", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        if (!active || !payload) return;
+        if (payload.contact && Array.isArray(payload.socialLinks)) {
+          setSiteInfo({
+            contact: payload.contact,
+            socialLinks: payload.socialLinks,
+          });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const seen = window.sessionStorage.getItem("aegis-boot");
@@ -97,6 +129,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
 
   return (
     <ThemeScope slug="generic" mode={mode} brand={{ primary: "#D76909", accent: "#1F8A4C", secondary: "#172620" }}>
+      <PublicSiteInfoContext.Provider value={siteInfo}>
       <LocaleContext.Provider value={copy}>
         <div className="noise" aria-hidden />
         <AnimatePresence>
@@ -256,7 +289,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
 
         <footer className="site-footer">
           <div className="pub-wrap py-16">
-            <div className="grid gap-12 border-b border-[var(--line)] pb-12 lg:grid-cols-[1.25fr_1.75fr]">
+            <div className="grid gap-12 border-b border-[var(--line)] pb-12 lg:grid-cols-[1.1fr_1.9fr]">
               <div>
                 <Link href="/" className="inline-flex items-center gap-3">
                   <ShieldMark className="h-11 w-11" />
@@ -274,13 +307,39 @@ export function PublicShell({ children }: { children: ReactNode }) {
                     <Sparkles size={13} className="text-[var(--primary)]" /> Multi-sector Ready
                   </span>
                 </div>
+                {siteInfo.socialLinks.length > 0 && (
+                  <div className="mt-6">
+                    <p className="text-[0.68rem] font-bold uppercase tracking-[0.16em] text-[var(--muted)]">Connect with us</p>
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+                      {siteInfo.socialLinks.map((item) => {
+                        const meta = detectSocialPlatform(item.url);
+                        const color = socialBrandColor(item.platform ?? meta.id, item.url);
+                        const label = item.label || meta.name;
+                        return (
+                          <a
+                            key={item.id}
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={label}
+                            title={label}
+                            className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md"
+                            style={{ background: color }}
+                          >
+                            <SocialIcon platform={item.platform ?? meta.id} url={item.url} size={18} />
+                          </a>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 <div className="mt-6 flex flex-wrap gap-2.5">
                   <Link className="btn slim" href="/register">{copy.t("nav.trial")} <ArrowRight size={14} /></Link>
                   <Link className="btn ghost slim" href="/book">{copy.t("nav.demo")}</Link>
                 </div>
               </div>
 
-              <div className="grid gap-8 sm:grid-cols-3">
+              <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
                 {footer.map(([title, items]) => (
                   <div key={title}>
                     <p className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--ink)]">{title}</p>
@@ -291,6 +350,37 @@ export function PublicShell({ children }: { children: ReactNode }) {
                     </div>
                   </div>
                 ))}
+
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--ink)]">Contact</p>
+                  <div className="mt-4 flex flex-col gap-2.5 text-sm text-[var(--muted)]">
+                    {siteInfo.contact.phones.map((phone) => (
+                      <a
+                        key={phone}
+                        href={telHrefFor(phone)}
+                        className="footer-link inline-flex w-fit items-center gap-2"
+                      >
+                        <Phone size={14} className="shrink-0 text-[var(--primary)]" />
+                        <span>{phone}</span>
+                      </a>
+                    ))}
+                    {siteInfo.contact.email && (
+                      <a
+                        href={`mailto:${siteInfo.contact.email}`}
+                        className="footer-link inline-flex w-fit items-center gap-2 break-all"
+                      >
+                        <Mail size={14} className="shrink-0 text-[var(--primary)]" />
+                        <span>{siteInfo.contact.email}</span>
+                      </a>
+                    )}
+                    {siteInfo.contact.address && (
+                      <div className="inline-flex items-start gap-2 leading-relaxed">
+                        <MapPin size={14} className="mt-1 shrink-0 text-[var(--primary)]" />
+                        <span>{siteInfo.contact.address}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -323,6 +413,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
           )}
         </AnimatePresence>
       </LocaleContext.Provider>
+      </PublicSiteInfoContext.Provider>
     </ThemeScope>
   );
 }
@@ -333,6 +424,15 @@ export function useCopy() {
   const value = useContext(LocaleContext);
   if (!value) throw new Error("Missing locale");
   return value;
+}
+
+const PublicSiteInfoContext = createContext<{ contact: PublicContactInfo; socialLinks: SocialLink[] }>({
+  contact: DEFAULT_PUBLIC_CONTACT,
+  socialLinks: DEFAULT_SOCIAL_LINKS,
+});
+
+export function usePublicSiteInfo() {
+  return useContext(PublicSiteInfoContext);
 }
 
 function Guide({ onClose }: { onClose: () => void }) {

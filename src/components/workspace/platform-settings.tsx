@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Send,
   Settings,
+  Share2,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -35,6 +36,7 @@ import {
 import { Face, Modal, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
 import { AuthenticatorCard } from "@/components/workspace/mfa-card";
 import { MailConfigPanel } from "@/components/workspace/mail-config-panel";
+import { PlatformSocialPanel } from "@/components/workspace/platform-social-panel";
 import { useWorkspace } from "@/components/workspace/state";
 import {
   getDbHealthAction,
@@ -72,7 +74,7 @@ import type {
 
 type Runner = (pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }>) => Promise<boolean>;
 
-type SettingsTab = "general" | "email" | "team" | "announcements" | "features" | "health";
+type SettingsTab = "general" | "email" | "social" | "team" | "announcements" | "features" | "health";
 
 const PERMISSION_GROUPS: ("Monitoring" | "Operations" | "Support" | "Governance")[] = [
   "Monitoring",
@@ -1265,7 +1267,7 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
 
   useEffect(() => {
     const param = new URLSearchParams(window.location.search).get("tab");
-    if (param && (["general", "email", "team", "announcements", "features", "health"] as const).includes(param as SettingsTab)) {
+    if (param && (["general", "email", "social", "team", "announcements", "features", "health"] as const).includes(param as SettingsTab)) {
       setTab(param as SettingsTab);
     }
   }, []);
@@ -1273,6 +1275,7 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
   const tabs: { id: SettingsTab; label: string; icon: typeof Settings; visible: boolean; badge?: number }[] = [
     { id: "general", label: "General & Security", icon: Settings, visible: true },
     { id: "email", label: "Email & SMTP", icon: Mail, visible: canConfig || canManageTeam },
+    { id: "social", label: "Social & Contact", icon: Share2, visible: canConfig || canManageTeam, badge: cfg.socialLinks.filter((s) => s.enabled !== false).length },
     { id: "team", label: "Team & Access Control", icon: Users, visible: canManageTeam || canConfig, badge: data.users.filter((u) => u.platformRole).length },
     { id: "announcements", label: "Announcements", icon: Megaphone, visible: canAnnounce || canConfig, badge: (data.announcements ?? []).filter((a) => a.status === "published").length || undefined },
     { id: "features", label: "Feature Flags", icon: Sliders, visible: canConfig },
@@ -1447,6 +1450,7 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
       )}
 
       {tab === "email" && <MailConfigPanel scope="platform" />}
+      {tab === "social" && <PlatformSocialPanel canConfig={canConfig} onRun={onRun} />}
       {tab === "team" && <PlatformTeamManager onRun={onRun} />}
       {tab === "announcements" && <AnnouncementsManager onRun={onRun} />}
       {tab === "features" && <FeatureFlagsPanel canConfig={canConfig} onRun={onRun} />}

@@ -42,6 +42,13 @@ import {
 } from "../src/lib/mail-types";
 import { defaultMailConfig, sealMailSecret, unsealMailSecret } from "../src/lib/mail-store";
 import { decodeRfc2047, parseImapFetchBuffer, parseRawRfc822Email } from "../src/lib/imap-client";
+import {
+  DEFAULT_PUBLIC_CONTACT,
+  DEFAULT_SOCIAL_LINKS,
+  detectSocialPlatform,
+  normalizeSocialUrl,
+  sanitizeSocialLinks,
+} from "../src/lib/social";
 
 test("weekends and holidays drop out of annual leave", () => {
   const days = businessDays("2026-12-24", "2026-12-28", ["2026-12-25", "2026-12-26"], true);
@@ -797,4 +804,34 @@ test("IMAP host inference and RFC 822 / MIME / IMAP literal parser handle replie
   assert.equal(isGmailAddress("hope.clinic@gmail.com"), true);
   assert.equal(isGmailAddress("admin@googlemail.com"), true);
   assert.equal(isGmailAddress("info@meridianbank.org"), false);
+});
+
+test("social media platform auto-detection and public contact defaults work cleanly", () => {
+  assert.equal(detectSocialPlatform("https://www.whatsapp.com/channel/0029Vb5t0vZGpLHSbGtLzU2S").id, "whatsapp");
+  assert.equal(detectSocialPlatform("https://www.facebook.com/people/Tech-Hub-Africa/61558147625486/").id, "facebook");
+  assert.equal(detectSocialPlatform("https://www.linkedin.com/company/tech-hub-africa-llc/").id, "linkedin");
+  assert.equal(detectSocialPlatform("https://www.youtube.com/@TechHubAfricallc").id, "youtube");
+  assert.equal(detectSocialPlatform("instagram.com/techhubafrica").id, "instagram");
+  assert.equal(detectSocialPlatform("https://x.com/techhubafrica").id, "x");
+  assert.equal(detectSocialPlatform("https://www.tiktok.com/@techhubafrica").id, "tiktok");
+  assert.equal(detectSocialPlatform("https://t.me/techhubafrica").id, "telegram");
+  assert.equal(detectSocialPlatform("https://github.com/techhubafrica").id, "github");
+  assert.equal(detectSocialPlatform("https://www.techhubafrica.org").id, "website");
+
+  assert.equal(normalizeSocialUrl("javascript:alert(1)"), "");
+  assert.equal(normalizeSocialUrl("instagram.com/techhub"), "https://instagram.com/techhub");
+
+  const cfg = resolvePlatformConfig();
+  assert.deepEqual(cfg.publicContact.phones, DEFAULT_PUBLIC_CONTACT.phones);
+  assert.equal(cfg.publicContact.email, "info@techhubafrica.org");
+  assert.equal(cfg.publicContact.address, "48 IPS Road — East Legon, Accra, Ghana");
+  assert.equal(cfg.socialLinks.length, DEFAULT_SOCIAL_LINKS.length);
+
+  const sanitized = sanitizeSocialLinks([
+    { id: "1", url: "instagram.com/techhub" },
+    { id: "2", url: "javascript:void(0)" },
+  ]);
+  assert.equal(sanitized.length, 1);
+  assert.equal(sanitized[0].platform, "instagram");
+  assert.equal(sanitized[0].url, "https://instagram.com/techhub");
 });

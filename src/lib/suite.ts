@@ -1,3 +1,9 @@
+import {
+  DEFAULT_PUBLIC_CONTACT,
+  DEFAULT_SOCIAL_LINKS,
+  sanitizePublicContact,
+  sanitizeSocialLinks,
+} from "./social";
 import type {
   NoticePref,
   OrgHat,
@@ -127,11 +133,13 @@ export function resolvePlatformConfig(config?: Partial<PlatformConfig>): Require
     maxImpersonationMinutes: config?.maxImpersonationMinutes ?? 60,
     defaultTrialDays: config?.defaultTrialDays ?? 30,
     defaultTrialSeats: config?.defaultTrialSeats ?? 25,
-    supportEmail: config?.supportEmail ?? "support@aegis.africa",
+    supportEmail: config?.supportEmail ?? DEFAULT_PUBLIC_CONTACT.email,
     features: {
       ...DEFAULT_PLATFORM_FEATURES,
       ...(config?.features ?? {}),
     },
+    publicContact: config?.publicContact ? sanitizePublicContact(config.publicContact) : DEFAULT_PUBLIC_CONTACT,
+    socialLinks: config?.socialLinks !== undefined ? sanitizeSocialLinks(config.socialLinks) : DEFAULT_SOCIAL_LINKS,
   };
 }
 

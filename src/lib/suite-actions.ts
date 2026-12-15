@@ -7,6 +7,7 @@ import { getSession, setSession } from "./session";
 import { can } from "./permissions";
 import { hashPassword } from "./password";
 import { portalCodeFor } from "./portal";
+import { sanitizePublicContact, sanitizeSocialLinks } from "./social";
 import { getPublicMailConfig } from "./mail-store";
 import { buildComposedEmailHtml, sendMailForScope } from "./mailer";
 import {
@@ -603,6 +604,8 @@ export async function platformConfigAction(input: Partial<PlatformConfig>) {
         ...current.features,
         ...(input.features ?? {}),
       },
+      publicContact: input.publicContact !== undefined ? sanitizePublicContact(input.publicContact) : current.publicContact,
+      socialLinks: input.socialLinks !== undefined ? sanitizeSocialLinks(input.socialLinks) : current.socialLinks,
     };
     appendAudit(draft, {
       actor: session.displayName,
