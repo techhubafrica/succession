@@ -26,6 +26,7 @@ import {
   inferImapHost,
   isPublicMailboxDomain,
   isValidEmail,
+  normalizeGmailAppPassword,
   type DomainDnsCheckResult,
   type MailCounts,
   type MailDeliveryMode,
@@ -228,8 +229,9 @@ export async function saveAndVerifySmtpAction(
     const port = Number(input.port) || 587;
     const encryption: MailEncryption = input.encryption === "ssl" || input.encryption === "none" ? input.encryption : "tls";
     const username = input.username.trim();
-    const password = input.password && input.password.length > 0 ? input.password : current.smtpPassword;
     const provider: MailProviderId = input.provider || detectSmtpProvider(host);
+    const rawPass = input.password && input.password.length > 0 ? input.password : current.smtpPassword;
+    const password = provider === "google" ? normalizeGmailAppPassword(rawPass) : rawPass;
 
     if (!host) return { ok: false, error: "Enter the SMTP server host." };
     if (!username) return { ok: false, error: "Enter your SMTP login or email address." };
@@ -299,6 +301,104 @@ export async function saveAndVerifySmtpAction(
     return { ok: true, config };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "SMTP connection check failed." };
+  }
+}
+
+export async function quickConnectGmailAction(
+  scope: MailScope,
+  input: {
+    senderName: string;
+    gmailEmail: string;
+    appPassword?: string;
+    autoSendInvites?: boolean;
+    allowSharedRelay?: boolean;
+  },
+): Promise<{ ok: true; config: PublicMailConfig } | { ok: false; error: string }> {
+  try {
+    const auth = await authorizeMailScope(scope, true);
+    const current = await readMailConfig(auth.scopeKey, scope, auth.defaults);
+
+    const senderName = input.senderName.trim() || auth.defaults.senderName;
+    const gmailEmail = input.gmailEmail.trim().toLowerCase();
+    const rawPass = input.appPassword && input.appPassword.trim().length > 0 ? input.appPassword : current.smtpPassword;
+    const appPassword = normalizeGmailAppPassword(rawPass);
+
+    if (senderName.length < 2) {
+      return { ok: false, error: "Enter the sender name recipients will see in their inbox." };
+    }
+    if (!isValidEmail(gmailEmail)) {
+      return { ok: false, error: "Enter a valid Gmail or Google Workspace email address." };
+    }
+    if (!appPassword) {
+      return {
+        ok: false,
+        error: "Paste your 16-character Google App Password (from Google Account → Security → App Passwords).",
+      };
+    }
+
+    const check = await verifySmtpConnection({
+      host: "smtp.gmail.com",
+      port: 587,
+      encryption: "tls",
+      username: gmailEmail,
+      password: appPassword,
+    });
+
+    if (!check.ok) {
+      await writeMailConfig({
+        ...current,
+        lastError: check.error,
+        updatedBy: auth.session.displayName,
+      });
+      return { ok: false, error: check.error };
+    }
+
+    const now = new Date().toISOString();
+    await writeMailConfig({
+      ...current,
+      deliveryMode: scope === "platform" ? "platform" : "own",
+      senderName,
+      fromEmail: gmailEmail,
+      replyToEmail: gmailEmail,
+      receiveEmail: gmailEmail,
+      noreplyEmail: "",
+      provider: "google",
+      smtpHost: "smtp.gmail.com",
+      smtpPort: 587,
+      smtpEncryption: "tls",
+      smtpUsername: gmailEmail,
+      smtpPassword: appPassword,
+      imapHost: "imap.gmail.com",
+      imapPort: 993,
+      imapEncryption: "ssl",
+      imapUsername: gmailEmail,
+      imapPassword: "",
+      enabled: true,
+      allowSharedRelay: scope === "platform" ? input.allowSharedRelay !== false : current.allowSharedRelay,
+      autoSendInvites: scope === "institution" ? input.autoSendInvites !== false : current.autoSendInvites,
+      verifiedAt: now,
+      lastError: undefined,
+      updatedBy: auth.session.displayName,
+    });
+
+    await updateStore((draft) => {
+      if (scope === "platform") {
+        draft.platformConfig = { ...resolvePlatformConfig(draft.platformConfig), supportEmail: gmailEmail };
+      } else if (draft.tenant.settings) {
+        draft.tenant.settings.contactEmail = gmailEmail;
+      }
+      appendAudit(draft, {
+        actor: auth.session.displayName,
+        action: scope === "platform" ? "PLATFORM_GMAIL_CONNECTED" : "INSTITUTION_GMAIL_CONNECTED",
+        entity: "mail_config",
+        after: `Quick Gmail setup verified for ${senderName} <${gmailEmail}> (SMTP + IMAP)`,
+      });
+    });
+
+    const config = await getPublicMailConfig(auth.scopeKey, scope, auth.defaults);
+    return { ok: true, config };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not connect Gmail account." };
   }
 }
 

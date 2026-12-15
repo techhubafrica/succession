@@ -155,6 +155,19 @@ export function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed);
 }
 
+/**
+ * Google displays 16-character App Passwords grouped with spaces ("abcd efgh ijkl mnop").
+ * Stripping whitespace avoids accidental 535 auth failures when users copy-paste from Google.
+ */
+export function normalizeGmailAppPassword(raw: string): string {
+  return String(raw || "").replace(/\s+/g, "");
+}
+
+export function isGmailAddress(email: string): boolean {
+  const dom = emailDomainOf(email);
+  return dom === "gmail.com" || dom === "googlemail.com";
+}
+
 export function isPublicMailboxDomain(domain: string): boolean {
   const host = String(domain || "")
     .trim()

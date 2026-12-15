@@ -9,10 +9,12 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  ExternalLink,
   Eye,
   EyeOff,
   Globe,
   Inbox,
+  KeyRound,
   Loader2,
   Mail,
   PenSquare,
@@ -23,6 +25,7 @@ import {
   Server,
   Settings2,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Unplug,
   X,
@@ -35,6 +38,7 @@ import {
   getMailConfigAction,
   listMailMessagesAction,
   markMailReadAction,
+  quickConnectGmailAction,
   saveAndVerifySmtpAction,
   saveMailIdentityAction,
   sendTestEmailAction,
@@ -46,6 +50,7 @@ import {
   emailDomainOf,
   getProviderPreset,
   inferImapHost,
+  isGmailAddress,
   isPublicMailboxDomain,
   type DomainDnsCheckResult,
   type MailCounts,
@@ -63,6 +68,7 @@ type MailConfigPanelProps = {
 };
 
 type MailPanelTab = "config" | "sent" | "received";
+type SetupMode = "gmail" | "advanced";
 
 function initialsOf(name: string): string {
   const parts = String(name || "A").trim().split(/\s+/).filter(Boolean);
@@ -88,6 +94,11 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
   const isPlatform = scope === "platform";
 
   const [activeTab, setActiveTab] = useState<MailPanelTab>("config");
+  const [setupMode, setSetupMode] = useState<SetupMode>("gmail");
+  const [gmailAppPassword, setGmailAppPassword] = useState("");
+  const [showGmailPass, setShowGmailPass] = useState(false);
+  const [connectingGmail, setConnectingGmail] = useState(false);
+  const [gmailMsg, setGmailMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [config, setConfig] = useState<PublicMailConfig | null>(null);
@@ -186,6 +197,15 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       if (!SMTP_PROVIDERS.find((p) => p.id === detected)?.primary) {
         setShowOtherProviders(true);
       }
+      // Choose Quick Gmail view if Gmail is connected or no custom non-Gmail server is configured yet
+      if (cfg.ownReady && detected !== "google") {
+        setSetupMode("advanced");
+      } else if (detected === "google" || isGmailAddress(cfg.fromEmail) || !cfg.smtpHost) {
+        setSetupMode("gmail");
+      } else {
+        setSetupMode("advanced");
+      }
+      setGmailAppPassword("");
       setSmtpHost(cfg.smtpHost || "");
       setSmtpPort(String(cfg.smtpPort || 587));
       setSmtpEncryption(cfg.smtpEncryption || "tls");
@@ -402,6 +422,31 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       text: isPlatform
         ? `Platform mail server verified (${res.config.effectiveFrom}).`
         : `Connected! Outgoing emails now send from ${res.config.effectiveFrom} and replies return to ${res.config.effectiveReplyTo}.`,
+    });
+  }
+
+  async function handleQuickConnectGmail(event: React.FormEvent) {
+    event.preventDefault();
+    if (!canEdit || connectingGmail) return;
+    setConnectingGmail(true);
+    setGmailMsg(null);
+    const res = await quickConnectGmailAction(scope, {
+      senderName: senderName || orgName,
+      gmailEmail: fromEmail,
+      appPassword: gmailAppPassword,
+      autoSendInvites: !isPlatform ? autoSendInvites : undefined,
+      allowSharedRelay: isPlatform ? allowSharedRelay : undefined,
+    });
+    setConnectingGmail(false);
+    if (!res.ok) {
+      setGmailMsg({ tone: "err", text: res.error });
+      return;
+    }
+    hydrateFromConfig(res.config);
+    setTestTo((prev) => prev || res.config.effectiveFrom);
+    setGmailMsg({
+      tone: "ok",
+      text: `Gmail connected! Outgoing emails now send from ${res.config.effectiveFrom} and replies automatically sync into your Received Emails tab.`,
     });
   }
 
@@ -738,6 +783,320 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       {/* ==================== TAB 1: CONFIGURATION ==================== */}
       {activeTab === "config" && (
         <div className="space-y-5">
+          {/* Setup Method Switcher: Quick Gmail Setup vs Custom / cPanel / Domain SMTP */}
+          <section className="panel space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-[var(--ink)] sm:text-base">Choose How You Want to Set Up Email</h3>
+                <p className="text-xs text-[var(--muted)]">
+                  Don&apos;t have cPanel or a custom domain email? Use <strong>Quick Gmail Setup</strong> — just your Gmail address and a Google App Password.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setSetupMode("gmail")}
+                className={`flex items-start gap-3 rounded-2xl border p-4 text-left transition ${
+                  setupMode === "gmail"
+                    ? "border-[var(--primary)] bg-[var(--primary)]/8 ring-1 ring-[var(--primary)]/25"
+                    : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--primary)]/40"
+                }`}
+              >
+                <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--primary)]/14 text-[var(--primary)]">
+                  <Sparkles size={17} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center justify-between gap-1.5">
+                    <strong className="text-sm font-bold text-[var(--ink)]">Quick Gmail Setup</strong>
+                    <span className="pill ok">No cPanel needed</span>
+                  </span>
+                  <span className="mt-1 block text-xs text-[var(--muted)]">
+                    Connect any Gmail or Google Workspace email in 60 seconds. Sending (SMTP) and receiving replies (IMAP) are configured automatically.
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSetupMode("advanced")}
+                className={`flex items-start gap-3 rounded-2xl border p-4 text-left transition ${
+                  setupMode === "advanced"
+                    ? "border-[var(--primary)] bg-[var(--primary)]/8 ring-1 ring-[var(--primary)]/25"
+                    : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--primary)]/40"
+                }`}
+              >
+                <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--ink)]/10 text-[var(--ink)]">
+                  <Server size={17} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center justify-between gap-1.5">
+                    <strong className="text-sm font-bold text-[var(--ink)]">cPanel / Domain / Other SMTP</strong>
+                    <span className="pill muted">Advanced</span>
+                  </span>
+                  <span className="mt-1 block text-xs text-[var(--muted)]">
+                    Use cPanel webmail, Microsoft 365, Brevo, Mailgun, Zoho Mail, custom DNS (SPF/DKIM/DMARC), or the Shared Platform Relay.
+                  </span>
+                </span>
+              </button>
+            </div>
+          </section>
+
+          {/* ========== QUICK GMAIL SETUP WIZARD (NO CPANEL NEEDED) ========== */}
+          {setupMode === "gmail" && (
+            <section className="panel space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Mail size={16} className="text-[var(--primary)]" />
+                    <h3 className="text-sm font-bold text-[var(--ink)] sm:text-base">
+                      Quick Gmail Setup (Sending &amp; Receiving Replies)
+                    </h3>
+                  </div>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    No SMTP host, port, cPanel, or DNS records needed. Everything is auto-configured for your Gmail account.
+                  </p>
+                </div>
+                <span className={`pill ${config?.ownReady && config.provider === "google" ? "ok" : "wait"}`}>
+                  {config?.ownReady && config.provider === "google" ? "Gmail Connected" : "Not Connected"}
+                </span>
+              </div>
+
+              {/* 3-Step Visual Guide with direct Google links */}
+              <div className="grid gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4 md:grid-cols-3">
+                <div className="space-y-1.5">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--primary)] text-xs font-bold text-white">
+                    1
+                  </span>
+                  <p className="text-xs font-bold text-[var(--ink)]">Turn on 2-Step Verification</p>
+                  <p className="text-[0.72rem] text-[var(--muted)]">
+                    Google requires 2-Step Verification before creating an App Password.
+                  </p>
+                  <a
+                    href="https://myaccount.google.com/security"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--primary)] hover:underline"
+                  >
+                    Open Google Security <ExternalLink size={12} />
+                  </a>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--primary)] text-xs font-bold text-white">
+                    2
+                  </span>
+                  <p className="text-xs font-bold text-[var(--ink)]">Create a Google App Password</p>
+                  <p className="text-[0.72rem] text-[var(--muted)]">
+                    Type <strong>Aegis Mail</strong> as the app name, click <strong>Create</strong>, and copy the 16-letter code shown.
+                  </p>
+                  <a
+                    href="https://myaccount.google.com/apppasswords"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--primary)] hover:underline"
+                  >
+                    Get Google App Password <ExternalLink size={12} />
+                  </a>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--primary)] text-xs font-bold text-white">
+                    3
+                  </span>
+                  <p className="text-xs font-bold text-[var(--ink)]">Paste &amp; Connect Below</p>
+                  <p className="text-[0.72rem] text-[var(--muted)]">
+                    Enter your Gmail and paste the 16-letter code (spaces are okay). We verify and set up sending &amp; receiving automatically.
+                  </p>
+                </div>
+              </div>
+
+              {/* Live Inbox Preview */}
+              <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] p-3.5">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                  <span>How Your Emails Will Appear</span>
+                  <span className="inline-flex items-center gap-1 font-semibold normal-case tracking-normal">
+                    <Inbox size={12} /> Replies arrive at: {fromEmail.trim() || "yourname@gmail.com"}
+                  </span>
+                </div>
+                <div className="flex items-start gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
+                  <div
+                    className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full text-sm font-bold text-white"
+                    style={{ background: brandColor || "var(--primary)" }}
+                  >
+                    {orgLogo ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img src={orgLogo} alt={previewName} className="h-full w-full object-cover" />
+                    ) : (
+                      initialsOf(previewName)
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-bold text-[var(--ink)]">
+                      {previewName}{" "}
+                      <span className="font-normal text-[var(--muted)]">
+                        &lt;{fromEmail.trim() || "yourinstitution@gmail.com"}&gt;
+                      </span>
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-[var(--muted)]">
+                      Sent directly from Gmail · Replies return to this same Gmail inbox
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Simple 3-Field Form */}
+              <form onSubmit={handleQuickConnectGmail} className="space-y-4">
+                <div className="grid gap-3.5 sm:grid-cols-2">
+                  <label className="field-label">
+                    {isPlatform ? "Platform Sender Name" : "Institution / Sender Name"}
+                    <input
+                      className="field"
+                      required
+                      minLength={2}
+                      disabled={!canEdit}
+                      placeholder={orgName}
+                      value={senderName}
+                      onChange={(e) => setSenderName(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="field-label">
+                    Gmail Address (Sending &amp; Receiving)
+                    <input
+                      className="field"
+                      type="email"
+                      required
+                      disabled={!canEdit}
+                      placeholder="yourinstitution@gmail.com"
+                      value={fromEmail}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFromEmail(val);
+                        setReplyToEmail(val);
+                        setReceiveEmail(val);
+                      }}
+                    />
+                  </label>
+
+                  <label className="field-label sm:col-span-2">
+                    <span className="inline-flex items-center gap-1.5">
+                      <KeyRound size={13} className="text-[var(--primary)]" />
+                      16-Character Google App Password
+                    </span>
+                    <div className="relative">
+                      <input
+                        className="field pr-10 font-mono"
+                        type={showGmailPass ? "text" : "password"}
+                        required={!(config?.hasPassword && config.provider === "google")}
+                        disabled={!canEdit}
+                        autoComplete="new-password"
+                        placeholder={
+                          config?.hasPassword && config.provider === "google"
+                            ? "Saved securely — leave blank to keep current App Password"
+                            : "xxxx xxxx xxxx xxxx"
+                        }
+                        value={gmailAppPassword}
+                        onChange={(e) => setGmailAppPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        aria-label={showGmailPass ? "Hide App Password" : "Show App Password"}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-[var(--muted)] hover:text-[var(--ink)]"
+                        onClick={() => setShowGmailPass((v) => !v)}
+                      >
+                        {showGmailPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
+                    <span className="mt-1 block text-[0.7rem] font-normal text-[var(--muted)]">
+                      Use the 16-character App Password from Google (not your normal Gmail login password). Spaces are removed automatically and it is encrypted on the server.
+                    </span>
+                  </label>
+                </div>
+
+                <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 text-xs">
+                  {isPlatform ? (
+                    <label className="flex cursor-pointer items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-4 w-4 rounded accent-[var(--primary)]"
+                        checked={allowSharedRelay}
+                        disabled={!canEdit}
+                        onChange={(e) => setAllowSharedRelay(e.target.checked)}
+                      />
+                      <span>
+                        <strong className="block font-semibold text-[var(--ink)]">
+                          Allow institutions to use this platform Gmail relay as a shared fallback
+                        </strong>
+                        <span className="text-[var(--muted)]">
+                          Institutions can still connect their own Gmail or domain mail server anytime.
+                        </span>
+                      </span>
+                    </label>
+                  ) : (
+                    <label className="flex cursor-pointer items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-4 w-4 rounded accent-[var(--primary)]"
+                        checked={autoSendInvites}
+                        disabled={!canEdit}
+                        onChange={(e) => setAutoSendInvites(e.target.checked)}
+                      />
+                      <span>
+                        <strong className="block font-semibold text-[var(--ink)]">
+                          Automatically email staff invitations from this Gmail address
+                        </strong>
+                        <span className="text-[var(--muted)]">
+                          All sent invites and replies appear in your Sent Emails &amp; Received Emails tabs.
+                        </span>
+                      </span>
+                    </label>
+                  )}
+                </div>
+
+                <p className="text-[0.72rem] text-[var(--muted)]">
+                  Auto-configured behind the scenes: Outgoing <code className="font-mono">smtp.gmail.com:587 (STARTTLS)</code> · Incoming replies <code className="font-mono">imap.gmail.com:993 (SSL/TLS)</code>.
+                </p>
+
+                {gmailMsg && (
+                  <div
+                    className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm ${
+                      gmailMsg.tone === "ok"
+                        ? "border-[var(--success)]/30 bg-[var(--success)]/10 text-[var(--success)]"
+                        : "border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]"
+                    }`}
+                  >
+                    {gmailMsg.tone === "ok" ? <CheckCircle2 size={15} className="mt-0.5 shrink-0" /> : <AlertCircle size={15} className="mt-0.5 shrink-0" />}
+                    <span>{gmailMsg.text}</span>
+                  </div>
+                )}
+
+                {canEdit && (
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button type="submit" className="btn" disabled={connectingGmail}>
+                      {connectingGmail ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />}
+                      {connectingGmail ? "Connecting to Gmail..." : "Verify & Connect Gmail"}
+                    </button>
+                    {config?.ownReady && config.provider === "google" && (
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        disabled={disconnecting}
+                        onClick={() => void handleDisconnectSmtp()}
+                      >
+                        {disconnecting ? <Loader2 size={15} className="animate-spin" /> : <Unplug size={15} />}
+                        Disconnect Gmail
+                      </button>
+                    )}
+                  </div>
+                )}
+              </form>
+            </section>
+          )}
+
+          {/* ========== ADVANCED: CPANEL / DOMAIN / OTHER SMTP ========== */}
+          {setupMode === "advanced" && (<>
           {/* Card 1: Sender & Receiving Identity + Live Inbox Preview */}
           <section className="panel space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1409,6 +1768,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
               </form>
             </section>
           )}
+          </>)}
 
           {/* Card 3: Send Test Email Strip */}
           <section className="panel space-y-3">
@@ -1449,6 +1809,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
           </section>
 
           {/* Card 4: Domain & Deliverability (SPF / DKIM / DMARC / MX) */}
+          {setupMode === "advanced" && (
           <section className="panel space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1571,6 +1932,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
               </div>
             )}
           </section>
+          )}
         </div>
       )}
 
