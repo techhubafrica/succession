@@ -12,7 +12,7 @@ import {
   markMailMessageRead,
   recordMailMessage,
 } from "./mail-messages";
-import { getPublicMailConfig, readMailConfig, writeMailConfig } from "./mail-store";
+import { getPublicMailConfig, institutionMailScopeKey, readMailConfig, writeMailConfig } from "./mail-store";
 import {
   buildComposedEmailHtml,
   buildTestEmail,
@@ -66,7 +66,7 @@ async function authorizeMailScope(scope: MailScope, requireWrite = false) {
     };
   }
 
-  // Institution scope
+  // Institution scope — strictly isolated to this specific institution only
   const isAllowed = can(session.role, "org.manage") || session.role === "institution_admin";
   if (!isAllowed) {
     throw new Error("Institution email settings are reserved for institution administrators and HR.");
@@ -75,7 +75,7 @@ async function authorizeMailScope(scope: MailScope, requireWrite = false) {
     session,
     user,
     snapshot,
-    scopeKey: snapshot.tenant.id,
+    scopeKey: institutionMailScopeKey(snapshot.tenant.id),
     canEdit: true,
     defaults: {
       senderName: snapshot.tenant.brand.brandName || snapshot.tenant.name,
@@ -184,7 +184,15 @@ export async function saveMailIdentityAction(
 
     await updateStore((draft) => {
       if (scope === "platform" && receiveEmail) {
-        draft.platformConfig = { ...resolvePlatformConfig(draft.platformConfig), supportEmail: receiveEmail };
+        const currentCfg = resolvePlatformConfig(draft.platformConfig);
+        draft.platformConfig = {
+          ...currentCfg,
+          supportEmail: receiveEmail,
+          publicContact: {
+            ...currentCfg.publicContact,
+            email: receiveEmail,
+          },
+        };
       }
       if (scope === "institution" && receiveEmail && draft.tenant.settings) {
         draft.tenant.settings.contactEmail = receiveEmail;
@@ -383,7 +391,15 @@ export async function quickConnectGmailAction(
 
     await updateStore((draft) => {
       if (scope === "platform") {
-        draft.platformConfig = { ...resolvePlatformConfig(draft.platformConfig), supportEmail: gmailEmail };
+        const currentCfg = resolvePlatformConfig(draft.platformConfig);
+        draft.platformConfig = {
+          ...currentCfg,
+          supportEmail: gmailEmail,
+          publicContact: {
+            ...currentCfg.publicContact,
+            email: gmailEmail,
+          },
+        };
       } else if (draft.tenant.settings) {
         draft.tenant.settings.contactEmail = gmailEmail;
       }

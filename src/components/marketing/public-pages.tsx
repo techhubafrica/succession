@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
   Ban,
@@ -9,6 +9,7 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
+  CreditCard,
   Crown,
   Database,
   Download,
@@ -16,15 +17,26 @@ import {
   Fingerprint,
   Gauge,
   KeyRound,
+  Loader2,
   Lock,
   Network,
   Palette,
   ShieldAlert,
   ShieldCheck,
   Users,
+  Wallet,
+  X,
 } from "lucide-react";
 import { PublicShell } from "@/components/marketing/chrome";
 import { Reveal } from "@/components/marketing/reveal";
+import {
+  DEFAULT_SUBSCRIPTION_PLANS,
+  formatMoney,
+  type BillingCycle,
+  type PaymentProvider,
+  type PublicBillingSummary,
+  type SubscriptionPlanCard,
+} from "@/lib/payment-types";
 
 function PageHero({
   kicker,
@@ -406,6 +418,77 @@ export function AiPageView() {
 
 export function PricingPageView() {
   const [annual, setAnnual] = useState(true);
+  const [billing, setBilling] = useState<PublicBillingSummary>({
+    plans: DEFAULT_SUBSCRIPTION_PLANS,
+    providers: {
+      rushpay: { enabled: false, ready: false, mode: "sandbox", currency: "GHS" },
+      paystack: { enabled: false, ready: false, mode: "test", currency: "GHS" },
+    },
+  });
+
+  // Live checkout modal state
+  const [checkoutPlan, setCheckoutPlan] = useState<SubscriptionPlanCard | null>(null);
+  const [provider, setProvider] = useState<PaymentProvider>("paystack");
+  const [buyerName, setBuyerName] = useState("");
+  const [buyerOrg, setBuyerOrg] = useState("");
+  const [buyerEmail, setBuyerEmail] = useState("");
+  const [paying, setPaying] = useState(false);
+  const [payError, setPayError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/payments/public", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.ok) return;
+        setBilling({ plans: data.plans, providers: data.providers });
+        if (data.providers?.rushpay?.ready && !data.providers?.paystack?.ready) {
+          setProvider("rushpay");
+        } else if (data.providers?.paystack?.ready) {
+          setProvider("paystack");
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const hasLiveGateway = billing.providers.rushpay.ready || billing.providers.paystack.ready;
+
+  async function startCheckout(event: React.FormEvent) {
+    event.preventDefault();
+    if (!checkoutPlan || paying) return;
+    setPaying(true);
+    setPayError("");
+    const cycle: BillingCycle = annual ? "annual" : "monthly";
+    try {
+      const res = await fetch("/api/payments/initialize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({
+          provider,
+          planId: checkoutPlan.id,
+          billingCycle: cycle,
+          email: buyerEmail,
+          name: buyerName,
+          orgName: buyerOrg,
+          origin: typeof window !== "undefined" ? window.location.origin : "",
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data?.ok || !data?.checkoutUrl) {
+        setPayError(data?.error || "Could not start payment checkout. Please try again.");
+        return;
+      }
+      window.location.assign(data.checkoutUrl);
+    } catch (err) {
+      setPayError(err instanceof Error ? err.message : "Could not reach payment service.");
+    } finally {
+      setPaying(false);
+    }
+  }
 
   const comparison = [
     ["Sample Meridian Bank sandbox", true, true, true],
@@ -426,14 +509,14 @@ export function PricingPageView() {
         <PageHero
           kicker="Transparent Plans"
           title="Start on the sample. Grow into the entire institution."
-          subtitle="No hidden module taxes. Every paid plan includes Brand Studio, multi-format exports, personal sign-in portals, and full succession governance."
+          subtitle="Three clear plans with instant RushPay and Paystack checkout. Every plan includes Brand Studio, multi-format exports, and personal sign-in portals."
           primaryCta={{ href: "/register", label: "Start free trial" }}
           secondaryCta={{ href: "/book", label: "Request enterprise quote" }}
         />
 
         <section className="pb-16 pt-2">
           <div className="pub-wrap">
-            <div className="mb-10 flex justify-center">
+            <div className="mb-10 flex flex-col items-center gap-3">
               <div className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-sm">
                 <button
                   type="button"
@@ -441,7 +524,7 @@ export function PricingPageView() {
                   className="rounded-full px-5 py-2 text-xs font-bold transition"
                   style={{ background: annual ? "var(--primary)" : "transparent", color: annual ? "#ffffff" : "var(--muted)" }}
                 >
-                  Annual billing · Save 18%
+                  Annual billing
                 </button>
                 <button
                   type="button"
@@ -452,83 +535,218 @@ export function PricingPageView() {
                   Monthly billing
                 </button>
               </div>
+              {hasLiveGateway && (
+                <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-[var(--muted)]">
+                  <span>Accepted payment methods:</span>
+                  {billing.providers.rushpay.ready && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                      <Wallet size={12} /> RushPay
+                    </span>
+                  )}
+                  {billing.providers.paystack.ready && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 font-semibold text-sky-700 dark:text-sky-300">
+                      <CreditCard size={12} /> Paystack
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
+            {/* 3 Subscription Plan Cards */}
             <div className="grid gap-6 lg:grid-cols-3">
-              {[
-                {
-                  name: "Trial",
-                  price: "$0",
-                  period: "Free exploration",
-                  desc: "Open Meridian Bank or register your institution immediately to test approvals, branding, and succession.",
-                  items: ["Complete workspace sandbox", "All 10 supported languages", "CSV, Excel & JSON data export", "Unique personal portal links"],
-                  cta: "Start free trial",
-                  href: "/register",
-                  featured: false,
-                },
-                {
-                  name: "Growth",
-                  price: annual ? "$18" : "$22",
-                  period: "per person / month",
-                  desc: "Built for multi-branch banks, schools, clinics, and companies standardizing people continuity.",
-                  items: ["Full Brand Studio & sidebar theming", "Custom leave & approval workflows", "Succession 9-box & competency ratings", "Direct & multi-person messaging"],
-                  cta: "Choose Growth",
-                  href: "/register",
-                  featured: true,
-                },
-                {
-                  name: "Enterprise",
-                  price: "Custom",
-                  period: "annual agreement",
-                  desc: "For regulated groups, universities, ministries, and multi-country operations with residency needs.",
-                  items: ["Custom domain & full white-label", "Dedicated Postgres & row-level security", "SSO, MFA enforcement & audit export", "Dedicated sector pack engineering"],
-                  cta: "Book a walkthrough",
-                  href: "/book",
-                  featured: false,
-                },
-              ].map((tier) => (
-                <article
-                  key={tier.name}
-                  className="pub-card flex flex-col justify-between p-7 sm:p-8"
-                  style={
-                    tier.featured
-                      ? {
-                          borderColor: "var(--primary)",
-                          boxShadow: "0 26px 64px color-mix(in oklab, var(--primary) 18%, transparent)",
-                          background: "linear-gradient(180deg, color-mix(in oklab, var(--primary) 10%, var(--surface)), var(--surface))",
-                        }
-                      : undefined
-                  }
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-bold uppercase tracking-[0.14em] text-[var(--primary)]">{tier.name}</p>
-                      {tier.featured && (
-                        <span className="rounded-full bg-[var(--primary)] px-3 py-0.5 text-[0.68rem] font-bold uppercase tracking-wider text-white">
-                          Recommended
+              {billing.plans.slice(0, 3).map((tier) => {
+                const amount = annual ? tier.annualPrice : tier.monthlyPrice;
+                const canPayNow = amount > 0 && hasLiveGateway;
+                return (
+                  <article
+                    key={tier.id}
+                    className="pub-card flex flex-col justify-between p-7 sm:p-8"
+                    style={
+                      tier.featured
+                        ? {
+                            borderColor: "var(--primary)",
+                            boxShadow: "0 26px 64px color-mix(in oklab, var(--primary) 18%, transparent)",
+                            background: "linear-gradient(180deg, color-mix(in oklab, var(--primary) 10%, var(--surface)), var(--surface))",
+                          }
+                        : undefined
+                    }
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-bold uppercase tracking-[0.14em] text-[var(--primary)]">{tier.name}</p>
+                        {tier.badge && (
+                          <span
+                            className={`rounded-full px-3 py-0.5 text-[0.68rem] font-bold uppercase tracking-wider ${
+                              tier.featured
+                                ? "bg-[var(--primary)] text-white"
+                                : "border border-[var(--line)] bg-[var(--bg)] text-[var(--muted)]"
+                            }`}
+                          >
+                            {tier.badge}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-4 flex items-baseline gap-2">
+                        <p className="display text-5xl font-bold">{formatMoney(amount, tier.currency)}</p>
+                        <span className="text-xs font-medium text-[var(--muted)]">
+                          {amount <= 0 ? "Free exploration" : annual ? "/ year" : "/ month"}
                         </span>
-                      )}
+                      </div>
+                      <p className="mt-2 text-xs font-semibold text-[var(--accent)]">
+                        Up to {tier.seats.toLocaleString()} seats
+                      </p>
+                      <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">{tier.tagline}</p>
+                      <ul className="mt-6 space-y-3 border-t border-[var(--line)] pt-5 text-sm">
+                        {tier.features.map((item) => (
+                          <li key={item} className="flex items-start gap-2.5">
+                            <Check size={15} className="mt-0.5 shrink-0 text-[var(--accent)]" />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
-                    <div className="mt-4 flex items-baseline gap-2">
-                      <p className="display text-5xl font-bold">{tier.price}</p>
-                      <span className="text-xs font-medium text-[var(--muted)]">{tier.period}</span>
-                    </div>
-                    <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">{tier.desc}</p>
-                    <ul className="mt-6 space-y-3 border-t border-[var(--line)] pt-5 text-sm">
-                      {tier.items.map((item) => (
-                        <li key={item} className="flex items-start gap-2.5">
-                          <Check size={15} className="mt-0.5 shrink-0 text-[var(--accent)]" />
-                          <span>{item}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                  <Link href={tier.href} className={tier.featured ? "btn mt-8 w-full" : "btn ghost mt-8 w-full"}>
-                    {tier.cta} <ArrowRight size={15} />
-                  </Link>
-                </article>
-              ))}
+
+                    {canPayNow ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCheckoutPlan(tier);
+                          setPayError("");
+                        }}
+                        className={tier.featured ? "btn mt-8 w-full" : "btn ghost mt-8 w-full"}
+                      >
+                        {tier.ctaLabel} <ArrowRight size={15} />
+                      </button>
+                    ) : (
+                      <Link
+                        href={amount <= 0 ? "/register" : "/book"}
+                        className={tier.featured ? "btn mt-8 w-full" : "btn ghost mt-8 w-full"}
+                      >
+                        {tier.ctaLabel} <ArrowRight size={15} />
+                      </Link>
+                    )}
+                  </article>
+                );
+              })}
             </div>
+
+            {/* Live RushPay & Paystack Checkout Modal */}
+            {checkoutPlan && (
+              <div
+                className="fixed inset-0 z-[80] grid place-items-center bg-black/60 p-4 backdrop-blur-sm"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Subscription Checkout"
+              >
+                <div className="w-full max-w-md rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 shadow-2xl sm:p-7">
+                  <div className="flex items-start justify-between gap-3 border-b border-[var(--line)] pb-4">
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
+                        {checkoutPlan.name} Plan · {annual ? "Annual" : "Monthly"}
+                      </p>
+                      <h3 className="display mt-1 text-2xl font-bold">
+                        {formatMoney(annual ? checkoutPlan.annualPrice : checkoutPlan.monthlyPrice, checkoutPlan.currency)}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      className="icon-btn grid"
+                      aria-label="Close checkout"
+                      onClick={() => setCheckoutPlan(null)}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  <form onSubmit={startCheckout} className="mt-4 space-y-3.5">
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                        Choose Payment Method
+                      </p>
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        {billing.providers.rushpay.ready && (
+                          <button
+                            type="button"
+                            onClick={() => setProvider("rushpay")}
+                            className={`flex items-center gap-2.5 rounded-2xl border p-3 text-left transition ${
+                              provider === "rushpay"
+                                ? "border-[var(--primary)] bg-[var(--primary)]/10 ring-1 ring-[var(--primary)]/25"
+                                : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--primary)]/40"
+                            }`}
+                          >
+                            <Wallet size={17} className="shrink-0 text-emerald-600" />
+                            <span>
+                              <strong className="block text-xs font-bold">RushPay</strong>
+                              <span className="block text-[0.68rem] text-[var(--muted)]">MoMo, Cards, Wallet</span>
+                            </span>
+                          </button>
+                        )}
+                        {billing.providers.paystack.ready && (
+                          <button
+                            type="button"
+                            onClick={() => setProvider("paystack")}
+                            className={`flex items-center gap-2.5 rounded-2xl border p-3 text-left transition ${
+                              provider === "paystack"
+                                ? "border-[var(--primary)] bg-[var(--primary)]/10 ring-1 ring-[var(--primary)]/25"
+                                : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--primary)]/40"
+                            }`}
+                          >
+                            <CreditCard size={17} className="shrink-0 text-sky-600" />
+                            <span>
+                              <strong className="block text-xs font-bold">Paystack</strong>
+                              <span className="block text-[0.68rem] text-[var(--muted)]">Card, MoMo, Bank</span>
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <label className="field-label">
+                      Your Full Name
+                      <input
+                        className="field"
+                        required
+                        value={buyerName}
+                        onChange={(e) => setBuyerName(e.target.value)}
+                      />
+                    </label>
+                    <label className="field-label">
+                      Organisation Name
+                      <input
+                        className="field"
+                        required
+                        value={buyerOrg}
+                        onChange={(e) => setBuyerOrg(e.target.value)}
+                      />
+                    </label>
+                    <label className="field-label">
+                      Billing Email
+                      <input
+                        className="field"
+                        type="email"
+                        required
+                        value={buyerEmail}
+                        onChange={(e) => setBuyerEmail(e.target.value)}
+                      />
+                    </label>
+
+                    {payError && (
+                      <p className="rounded-xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-3 py-2 text-xs text-[var(--danger)]">
+                        {payError}
+                      </p>
+                    )}
+
+                    <button type="submit" className="btn w-full" disabled={paying}>
+                      {paying ? <Loader2 size={15} className="animate-spin" /> : <Lock size={15} />}
+                      {paying
+                        ? `Connecting to ${provider === "rushpay" ? "RushPay" : "Paystack"}...`
+                        : `Pay with ${provider === "rushpay" ? "RushPay" : "Paystack"}`}
+                      <ArrowRight size={15} />
+                    </button>
+                  </form>
+                </div>
+              </div>
+            )}
 
             {/* Feature comparison table */}
             <Reveal>

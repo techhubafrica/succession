@@ -801,8 +801,8 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
             <p className="mt-1 text-xs text-[var(--muted)] sm:text-sm">
               {subtitle ??
                 (isPlatform
-                  ? "Configure the platform SMTP/IMAP mailbox, send emails directly from your platform address, and read/reply to received messages."
-                  : "Configure your institution's sending & receiving email, send messages directly from your configured email, and receive replies in the same mailbox.")}
+                  ? "Configure the Platform Admin email for the public pages (Contact & Walkthrough forms) and platform communications. This does not affect institution workspaces."
+                  : "Configure your institution's own sending & receiving email. This configuration applies strictly to your institution and does not affect any other organisation.")}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

@@ -22,7 +22,7 @@ import type { CompetencyLevel, DevelopmentPlan } from "./types";
 import { portalCodeFor } from "./portal";
 import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
 import { redactForPlatform, resolvePlatformConfig } from "./suite";
-import { getPublicMailConfig } from "./mail-store";
+import { getPublicMailConfig, institutionMailScopeKey } from "./mail-store";
 import { buildInviteEmail, buildPasswordResetEmail, sendMailForScope } from "./mailer";
 import { isValidEmail } from "./mail-types";
 import {
@@ -274,6 +274,7 @@ export async function requestPasswordResetAction(input: {
     contactEmail: snapshot.tenant.settings?.contactEmail || "",
   };
 
+  // Strict isolation: Platform staff use Platform Admin mail; institution users use ONLY their own institution's mail
   let sentResult: { ok: boolean; error?: string } = { ok: false, error: "Email delivery is not configured yet." };
   if (isPlatformStaff) {
     sentResult = await sendMailForScope({
@@ -287,10 +288,11 @@ export async function requestPasswordResetAction(input: {
       defaults: platformDefaults,
     });
   } else {
-    const instCfg = await getPublicMailConfig(snapshot.tenant.id, "institution", instDefaults);
+    const instScopeKey = institutionMailScopeKey(snapshot.tenant.id);
+    const instCfg = await getPublicMailConfig(instScopeKey, "institution", instDefaults);
     if (instCfg.ready) {
       sentResult = await sendMailForScope({
-        scopeKey: snapshot.tenant.id,
+        scopeKey: instScopeKey,
         scope: "institution",
         to: user.email,
         subject: emailBody.subject,
@@ -300,16 +302,10 @@ export async function requestPasswordResetAction(input: {
         defaults: instDefaults,
       });
     } else {
-      sentResult = await sendMailForScope({
-        scopeKey: "platform",
-        scope: "platform",
-        to: user.email,
-        subject: emailBody.subject,
-        html: emailBody.html,
-        text: emailBody.text,
-        sentBy: "Password Reset",
-        defaults: platformDefaults,
-      });
+      sentResult = {
+        ok: false,
+        error: "Your institution has not connected its Email & SMTP (or Quick Gmail) configuration yet. Please ask your institution administrator to set it up under Settings → Email & SMTP.",
+      };
     }
   }
 
@@ -2019,7 +2015,8 @@ export async function inviteDirectoryAction(input: { unitId?: string; audience: 
       try {
         const orgName = snapshot.tenant.brand.brandName || snapshot.tenant.name;
         const defaults = { senderName: orgName, contactEmail: snapshot.tenant.settings?.contactEmail || "" };
-        const mailCfg = await getPublicMailConfig(snapshot.tenant.id, "institution", defaults);
+        const instScopeKey = institutionMailScopeKey(snapshot.tenant.id);
+        const mailCfg = await getPublicMailConfig(instScopeKey, "institution", defaults);
         if (mailCfg.ready && mailCfg.autoSendInvites) {
           const pack = getPack(snapshot.tenant.packSlug);
           for (const row of preparedRows.slice(0, 25)) {
@@ -2030,7 +2027,7 @@ export async function inviteDirectoryAction(input: { unitId?: string; audience: 
               title: row.title,
             });
             const res = await sendMailForScope({
-              scopeKey: snapshot.tenant.id,
+              scopeKey: instScopeKey,
               scope: "institution",
               to: row.email,
               subject: content.subject,

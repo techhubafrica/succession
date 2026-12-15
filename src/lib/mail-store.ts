@@ -64,7 +64,7 @@ export function defaultMailConfig(
   const contact = defaults?.contactEmail?.trim() || "";
   return {
     scopeKey,
-    deliveryMode: scope === "platform" ? "platform" : "shared",
+    deliveryMode: scope === "platform" ? "platform" : "own",
     senderName: defaults?.senderName?.trim() || (scope === "platform" ? "Aegis Platform" : "Institution Workspace"),
     fromEmail: contact,
     replyToEmail: contact,
@@ -81,7 +81,7 @@ export function defaultMailConfig(
     imapEncryption: "ssl",
     imapUsername: "",
     imapPassword: "",
-    allowSharedRelay: true,
+    allowSharedRelay: false,
     enabled: true,
     autoSendInvites: true,
     updatedAt: new Date().toISOString(),
@@ -285,12 +285,18 @@ export async function writeMailConfig(config: StoredMailConfig): Promise<StoredM
   return next;
 }
 
+export function institutionMailScopeKey(orgId: string): string {
+  const clean = String(orgId || "").trim();
+  if (!clean || clean === "platform") return "inst:default";
+  return clean.startsWith("inst:") ? clean : `inst:${clean}`;
+}
+
 export async function getPublicMailConfig(
   scopeKey: string,
   scope: MailScope,
   defaults?: { senderName?: string; contactEmail?: string },
 ): Promise<PublicMailConfig> {
   const cfg = await readMailConfig(scopeKey, scope, defaults);
-  const platformCfg = scope === "institution" ? await readMailConfig("platform", "platform") : cfg;
-  return toPublicMailConfig(cfg, scope, platformCfg);
+  // Strict isolation: Platform Admin mail config is exclusively for platform & public pages and never affects institutions
+  return toPublicMailConfig(cfg, scope, scope === "platform" ? cfg : null);
 }

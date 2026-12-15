@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useState } from "react";
 import { ArrowRight, Check, Clock, Mail, MapPin, Phone, ShieldCheck, Sparkles } from "lucide-react";
-import { bookDemoAction } from "@/lib/actions";
 import { PublicShell, useCopy, usePublicSiteInfo } from "@/components/marketing/chrome";
 import { SocialLinkBadge } from "@/components/marketing/social-icons";
 import { telHrefFor } from "@/lib/social";
@@ -24,20 +23,34 @@ function BookBody({ mode }: { mode: "demo" | "contact" }) {
   const [error, setError] = useState("");
   const contact = mode === "contact";
 
-  async function onSubmit(formData: FormData) {
+  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
     setPending(true);
     setError("");
-    const result = await bookDemoAction({
-      name: String(formData.get("name") ?? ""),
-      email: String(formData.get("email") ?? ""),
-      organisation: String(formData.get("organisation") ?? ""),
-      sector: String(formData.get("sector") ?? ""),
-      size: String(formData.get("size") ?? ""),
-      note: String(formData.get("note") ?? ""),
-    });
-    setPending(false);
-    if (!result.ok) setError(result.error ?? "Could not save that.");
-    else setDone(true);
+    try {
+      const response = await fetch("/api/public/contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({
+          mode,
+          name: String(formData.get("name") ?? ""),
+          email: String(formData.get("email") ?? ""),
+          organisation: String(formData.get("organisation") ?? ""),
+          sector: String(formData.get("sector") ?? ""),
+          size: String(formData.get("size") ?? ""),
+          note: String(formData.get("note") ?? ""),
+        }),
+      });
+      const result = await response.json().catch(() => null);
+      if (!result?.ok) setError(result?.error ?? "Could not send your message. Please try again.");
+      else setDone(true);
+    } catch {
+      setError("Could not reach the contact service. Please try again.");
+    } finally {
+      setPending(false);
+    }
   }
 
   return (
@@ -154,7 +167,7 @@ function BookBody({ mode }: { mode: "demo" | "contact" }) {
               </div>
             </div>
           ) : (
-            <form action={onSubmit} className="pub-card hero-in delay-2 grid gap-4 p-6 sm:p-9">
+            <form onSubmit={onSubmit} className="pub-card hero-in delay-2 grid gap-4 p-6 sm:p-9">
               <div className="mb-1 flex items-center justify-between gap-2 border-b border-[var(--line)] pb-4">
                 <div>
                   <p className="text-base font-bold">{contact ? "Send a message" : "Schedule your walkthrough"}</p>

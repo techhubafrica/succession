@@ -8,7 +8,7 @@ import { can } from "./permissions";
 import { hashPassword } from "./password";
 import { portalCodeFor } from "./portal";
 import { sanitizePublicContact, sanitizeSocialLinks } from "./social";
-import { getPublicMailConfig } from "./mail-store";
+import { getPublicMailConfig, institutionMailScopeKey } from "./mail-store";
 import { buildComposedEmailHtml, sendMailForScope } from "./mailer";
 import {
   ALL_PLATFORM_PERMISSIONS,
@@ -938,14 +938,15 @@ export async function replySupportTicketAction(input: { ticketId: string; body: 
           } else {
             const orgName = snapshot.tenant.brand?.brandName || snapshot.tenant.name || "Workspace";
             const defaults = { senderName: orgName, contactEmail: snapshot.tenant.settings?.contactEmail || "" };
-            const mail = await getPublicMailConfig(snapshot.tenant.id, "institution", defaults);
+            const instScopeKey = institutionMailScopeKey(snapshot.tenant.id);
+            const mail = await getPublicMailConfig(instScopeKey, "institution", defaults);
             const pCfg = resolvePlatformConfig(snapshot.platformConfig);
             const pMail = await getPublicMailConfig("platform", "platform");
-            const toEmail = pMail.receiveEmail || pCfg.supportEmail || "";
+            const toEmail = pMail.receiveEmail || pCfg.publicContact.email || pCfg.supportEmail || "";
             if (mail.ready && toEmail) {
               const subject = `Support message: ${ticket.subject} (${orgName})`;
               void sendMailForScope({
-                scopeKey: snapshot.tenant.id,
+                scopeKey: instScopeKey,
                 scope: "institution",
                 to: toEmail,
                 subject,

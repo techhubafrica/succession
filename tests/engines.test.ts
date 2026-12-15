@@ -40,7 +40,7 @@ import {
   toPublicMailConfig,
   type StoredMailConfig,
 } from "../src/lib/mail-types";
-import { defaultMailConfig, sealMailSecret, unsealMailSecret } from "../src/lib/mail-store";
+import { defaultMailConfig, institutionMailScopeKey, sealMailSecret, unsealMailSecret } from "../src/lib/mail-store";
 import { decodeRfc2047, parseImapFetchBuffer, parseRawRfc822Email } from "../src/lib/imap-client";
 import {
   DEFAULT_PUBLIC_CONTACT,
@@ -50,6 +50,10 @@ import {
   sanitizeSocialLinks,
 } from "../src/lib/social";
 import { hashResetToken } from "../src/lib/password-reset-store";
+import { defaultPaymentConfig } from "../src/lib/payment-store";
+import { sanitizeSubscriptionPlans, toPublicPaymentConfig } from "../src/lib/payment-types";
+import { verifyPaystackWebhookSignature, verifyRushPayWebhookSignature } from "../src/lib/payment-gateways";
+import { createHmac } from "node:crypto";
 
 test("weekends and holidays drop out of annual leave", () => {
   const days = businessDays("2026-12-24", "2026-12-28", ["2026-12-25", "2026-12-26"], true);
@@ -844,4 +848,50 @@ test("social media platform auto-detection and public contact defaults work clea
   assert.equal(h1.length, 64);
   assert.equal(h1, h2);
   assert.notEqual(h1, hashResetToken("different-token-1234567890"));
+});
+
+test("subscription plans keep exactly 3 cards, redact RushPay/Paystack secrets, verify webhooks, and isolate institution emails", () => {
+  const plans = sanitizeSubscriptionPlans([
+    { id: "growth", name: "Business Growth", monthlyPrice: 500, annualPrice: 5000, seats: 200 },
+  ]);
+  assert.equal(plans.length, 3);
+  assert.deepEqual(plans.map((p) => p.id), ["trial", "growth", "enterprise"]);
+  assert.equal(plans[1].name, "Business Growth");
+  assert.equal(plans[1].monthlyPrice, 500);
+
+  const payCfg = {
+    ...defaultPaymentConfig(),
+    rushpayEnabled: true,
+    rushpayApiKey: "rp_test_secret_123",
+    rushpayWebhookSecret: "whsec_rush_456",
+    paystackEnabled: true,
+    paystackPublicKey: "pk_test_pub_789",
+    paystackSecretKey: "sk_test_secret_999",
+  };
+  const pubPay = toPublicPaymentConfig(payCfg);
+  assert.equal(pubPay.rushpayReady, true);
+  assert.equal(pubPay.paystackReady, true);
+  assert.equal(pubPay.hasRushpayApiKey, true);
+  assert.equal(pubPay.hasPaystackSecretKey, true);
+  assert.equal("rushpayApiKey" in pubPay, false);
+  assert.equal("paystackSecretKey" in pubPay, false);
+
+  // RushPay HMAC-SHA256 & Paystack HMAC-SHA512 webhook signature verification
+  const rawBody = JSON.stringify({ event: "payment.completed", data: { payment_reference: "RP-1" } });
+  const rushSig = createHmac("sha256", "whsec_rush_456").update(rawBody).digest("hex");
+  assert.equal(verifyRushPayWebhookSignature(rawBody, rushSig, "whsec_rush_456"), true);
+  assert.equal(verifyRushPayWebhookSignature(rawBody, "deadbeef", "whsec_rush_456"), false);
+
+  const paySig = createHmac("sha512", "sk_test_secret_999").update(rawBody).digest("hex");
+  assert.equal(verifyPaystackWebhookSignature(rawBody, paySig, "sk_test_secret_999"), true);
+  assert.equal(verifyPaystackWebhookSignature(rawBody, "badhash", "sk_test_secret_999"), false);
+
+  // Strict per-institution email isolation (each org has its own scope key and does not inherit platform email)
+  assert.notEqual(institutionMailScopeKey("org-alpha"), institutionMailScopeKey("org-beta"));
+  assert.notEqual(institutionMailScopeKey("org-alpha"), "platform");
+  const unconfiguredOrg = defaultMailConfig(institutionMailScopeKey("org-alpha"), "institution");
+  assert.equal(unconfiguredOrg.deliveryMode, "own");
+  const evalIsolated = evaluateMailReadiness(unconfiguredOrg, "institution", null);
+  assert.equal(evalIsolated.ready, false);
+  assert.equal(evalIsolated.effectiveMode, "own");
 });

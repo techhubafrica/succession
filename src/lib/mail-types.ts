@@ -397,14 +397,14 @@ export function evaluateMailReadiness(
     };
   }
 
-  // Institution scope: whenever own SMTP is configured & verified (or public mailbox / shared relay disabled), use own SMTP so emails go out directly from the institution's configured email.
+  // Institution scope: strictly isolated per institution — always uses the institution's own configured email & SMTP server, never affected by platform admin or other institutions.
   const fromIsPublic = Boolean(config.fromEmail.trim()) && isPublicMailboxDomain(emailDomainOf(config.fromEmail));
   const requestedMode: MailDeliveryMode =
-    fromIsPublic || !platformRelayAllowed
+    fromIsPublic || !platformRelayAllowed || config.deliveryMode === "own"
       ? "own"
-      : config.deliveryMode === "own"
-        ? "own"
-        : "shared";
+      : platformRelay && platformRelay.allowSharedRelay
+        ? "shared"
+        : "own";
 
   if (!config.enabled) {
     return {

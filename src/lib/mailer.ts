@@ -128,15 +128,14 @@ export async function sendMailForScope(params: {
   }
 
   const config = await readMailConfig(params.scopeKey, params.scope, params.defaults);
-  const platformRelay = params.scope === "institution" ? await readMailConfig("platform", "platform") : config;
-  const readiness = evaluateMailReadiness(config, params.scope, platformRelay);
+  // Strict isolation: Platform Admin email serves platform & public pages only; each institution uses only its own config
+  const readiness = evaluateMailReadiness(config, params.scope, params.scope === "platform" ? config : null);
 
   if (!readiness.ready) {
     return { ok: false, error: readiness.problem || "Email delivery is not configured yet." };
   }
 
-  const smtpSource: StoredMailConfig =
-    params.scope === "institution" && readiness.effectiveMode === "shared" ? platformRelay : config;
+  const smtpSource: StoredMailConfig = config;
 
   // Always send from the institution's configured email when own SMTP is active
   const fromEmail =
