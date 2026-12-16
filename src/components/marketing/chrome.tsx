@@ -4,7 +4,7 @@ import Link from "next/link";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useScroll, useSpring } from "framer-motion";
 import { ArrowRight, ChevronDown, Mail, MapPin, Menu, MessageCircle, Moon, Phone, Search, ShieldCheck, Sparkles, Sun, X } from "lucide-react";
-import { AssistantPanel } from "@/components/assistant/panel";
+import { PublicAskAegis } from "@/components/marketing/public-guide";
 import { SocialLinkBadge } from "@/components/marketing/social-icons";
 import { translate, type Locale } from "@/lib/i18n";
 import { SECTOR_GROUPS, searchSectors } from "@/lib/sectors";
@@ -403,26 +403,13 @@ export function usePublicSiteInfo() {
 
 function Guide({ onClose }: { onClose: () => void }) {
   const { t, locale } = useCopy();
-  const prompts = locale === "fr" ? ["congé", "relève", "IA", "prix"] : ["leave", "succession", "AI", "price"];
-  function reply(question: string) {
-    const q = question.toLowerCase();
-    const answers = [
-      { keys: ["succession", "relève", "releve", "successor", "bench"], en: "Aegis maps critical chairs, a 9-box and readiness: ready now, 1–2 years, 3–5 years. People approve every slate.", fr: "Aegis cartographie les postes critiques, une 9-box et la maturité : prêt maintenant, 1–2 ans, 3–5 ans. Les personnes valident chaque liste." },
-      { keys: ["leave", "congé", "conges", "absence"], en: "Leave follows the chain your institution publishes. Sick leave under three days can stop at the supervisor. You always see who holds the request.", fr: "Le congé suit la chaîne publiée par l'institution. Un congé maladie de moins de trois jours peut s'arrêter au superviseur. Vous voyez toujours qui tient la demande." },
-      { keys: ["price", "prix", "tarif", "pricing", "cost"], en: "Trial, Growth and Enterprise. The trial includes the sample Meridian Bank workspace.", fr: "Essai, Growth et Enterprise. L'essai inclut l'espace d'exemple Meridian Bank." },
-      { keys: ["ai", "ia", "autopilot", "assist"], en: "AutoPilot drafts coverage and successor notes. It cannot decline leave or decide a promotion. Ask it again inside the workspace and it answers from your own balances and chairs.", fr: "AutoPilot rédige la couverture et les notes de relève. Il ne peut ni refuser un congé ni décider une promotion." },
-      { keys: ["colour", "color", "orange", "brand", "logo"], en: "Orange and white lead. Green marks what is healthy. Each institution can still publish its own logo, primary, accent and corner radius from Brand studio.", fr: "L'orange et le blanc dominent. Le vert marque ce qui est sain. Chaque institution publie son logo et ses couleurs dans le studio de marque." },
-    ];
-    const hit = answers.find((item) => item.keys.some((key) => q.includes(key)));
-    return hit ? hit[locale === "fr" ? "fr" : "en"] : t("ask.empty");
-  }
+  const { contact } = usePublicSiteInfo();
   return (
-    <AssistantPanel
+    <PublicAskAegis
+      locale={locale}
       kicker={t("ask.kicker")}
       title={t("ask.title")}
-      hint={t("ask.hint")}
-      prompts={prompts}
-      reply={reply}
+      contact={contact}
       onClose={onClose}
     />
   );

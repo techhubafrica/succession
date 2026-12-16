@@ -199,7 +199,8 @@ function platformFeed(input: {
   users: Snapshot["users"];
 }): FeedRow[] {
   const staffIds = new Set(input.users.filter((row) => row.platformRole).map((row) => row.id));
-  const nameOf = (id: string) => input.orgs.find((org) => org.id === id)?.name ?? "Platform";
+  const nameOf = (id: string) =>
+    id === "public-visitor" ? "Website Visitor" : input.orgs.find((org) => org.id === id)?.name ?? "Platform";
   const touched = new Set(input.audit.filter((row) => row.action === "PLATFORM_TICKET").map((row) => row.entity));
   const fromAudit = input.audit.filter((row) => row.action.startsWith("PLATFORM_")).map((row) => ({
     id: row.id,
@@ -894,7 +895,9 @@ function Operations({
                     return (
                       <tr key={ticket.id}>
                         <td className="whitespace-nowrap font-mono text-xs font-semibold text-[var(--muted)]">{caseCode}</td>
-                        <td className="font-semibold">{org?.name ?? "Workspace"}</td>
+                        <td className="font-semibold">
+                          {org?.name ?? (ticket.orgId === "public-visitor" ? "Website Visitor" : "Workspace")}
+                        </td>
                         <td className="max-w-[9rem] truncate text-[var(--muted)]" title={ticket.subject}>
                           <Link href={`/app/platform/support?ticket=${ticket.id}`} className="font-medium text-[var(--ink)] hover:text-[var(--primary)]">
                             {ticket.subject}

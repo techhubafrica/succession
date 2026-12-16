@@ -79,6 +79,7 @@ import {
   verifyRushPayWebhookSignature,
   verifyStripeWebhookSignature,
 } from "../src/lib/payment-gateways";
+import { answerPublicVisitor, buildWelcomeMessage } from "../src/lib/public-assistant";
 import { createHmac } from "node:crypto";
 
 test("weekends and holidays drop out of annual leave", () => {
@@ -1166,4 +1167,45 @@ test("foreign payment gateways (Stripe, PayPal, Flutterwave) redact secrets and 
   assert.equal(verifyFlutterwaveWebhookHash("flw_hash_secret_99", "flw_hash_secret_99"), true);
   assert.equal(verifyFlutterwaveWebhookHash("wrong_hash", "flw_hash_secret_99"), false);
   assert.equal(verifyFlutterwaveWebhookHash("", "flw_hash_secret_99"), false);
+});
+
+test("public Ask Aegis handles natural conversation, remembers name/email, answers product questions, and offers team handoff", () => {
+  const welcome = buildWelcomeMessage("en");
+  assert.match(welcome.text, /Aegis/i);
+  assert.ok((welcome.followUps ?? []).length >= 3);
+
+  // Casual greeting & small talk
+  const hi = answerPublicVisitor({ question: "Hello there" });
+  assert.match(hi.text, /day|hear from you|Aegis/i);
+
+  const howAreYou = answerPublicVisitor({ question: "How are you doing today?" });
+  assert.match(howAreYou.text, /wonderfully|asking/i);
+
+  // Visitor introduces themselves -> remembers name
+  const intro = answerPublicVisitor({ question: "My name is Ama Mensah" });
+  assert.equal(intro.detectedName, "Ama Mensah");
+  assert.match(intro.text, /Ama Mensah/);
+
+  // Visitor shares email directly -> detects email and suggests team handoff
+  const emailMsg = answerPublicVisitor({
+    question: "You can reach me at ama@acmecorp.com about enterprise onboarding",
+    memory: { visitorName: "Ama Mensah", turnCount: 2 },
+  });
+  assert.equal(emailMsg.detectedEmail, "ama@acmecorp.com");
+  assert.equal(emailMsg.suggestTeamHandoff, true);
+
+  // Product question uses live billing plans
+  const cfg = defaultPaymentConfig();
+  const billing = toPublicBillingSummary(cfg);
+  const pricing = answerPublicVisitor({
+    question: "What are your pricing plans and payment methods?",
+    billing,
+  });
+  assert.match(pricing.text, /Stripe|PayPal|Paystack|RushPay/i);
+  assert.ok(pricing.links?.some((l) => l.href === "/pricing"));
+
+  // Unknown question still responds warmly and offers team handoff
+  const unknown = answerPublicVisitor({ question: "Do you integrate with legacy COBOL mainframes?" });
+  assert.equal(unknown.suggestTeamHandoff, true);
+  assert.match(unknown.text, /Message our team/i);
 });
