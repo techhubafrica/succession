@@ -4719,3 +4719,122 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================================
+ * Website Pre-Loader & Blurred Circular Page Navigation Loader
+ * ========================================================================== */
+
+@keyframes aegisSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes aegisSpinReverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes aegisBreathe {
+  0%, 100% { transform: scale(0.96); }
+  50% { transform: scale(1.04); }
+}
+
+@keyframes aegisHaloPulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.94); }
+  50% { opacity: 0.85; transform: scale(1.08); }
+}
+
+@keyframes aegisBarShimmer {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+.aegis-preloader {
+  background:
+    radial-gradient(circle at 22% 18%, rgba(215, 105, 9, 0.22), transparent 46%),
+    radial-gradient(circle at 80% 82%, rgba(31, 138, 76, 0.24), transparent 50%),
+    linear-gradient(155deg, #09120f 0%, #101e19 52%, #0b1411 100%);
+}
+
+.aegis-preloader-grid {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 42px 42px;
+  mask-image: radial-gradient(circle at center, rgba(0, 0, 0, 0.85) 20%, transparent 78%);
+}
+
+.aegis-preloader-orb-amber {
+  top: -120px;
+  left: -90px;
+  width: 340px;
+  height: 340px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(215, 105, 9, 0.32), transparent 68%);
+  filter: blur(40px);
+}
+
+.aegis-preloader-orb-emerald {
+  right: -110px;
+  bottom: -120px;
+  width: 380px;
+  height: 380px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(31, 138, 76, 0.3), transparent 68%);
+  filter: blur(44px);
+}
+
+.aegis-preloader-bar {
+  background: linear-gradient(90deg, #D76909 0%, #F4A657 45%, #1F8A4C 75%, #D76909 100%);
+  background-size: 200% 100%;
+  box-shadow: 0 0 18px rgba(244, 166, 87, 0.55);
+  transition: width 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: aegisBarShimmer 2.2s linear infinite;
+}
+
+.aegis-nav-blur-overlay {
+  background: rgba(11, 20, 17, 0.34);
+  backdrop-filter: blur(11px) saturate(140%);
+  -webkit-backdrop-filter: blur(11px) saturate(140%);
+}
+
+.aegis-nav-halo {
+  background: radial-gradient(
+    circle,
+    rgba(215, 105, 9, 0.35) 0%,
+    rgba(31, 138, 76, 0.22) 48%,
+    transparent 74%
+  );
+  filter: blur(14px);
+  animation: aegisHaloPulse 1.9s ease-in-out infinite;
+}
+
+.aegis-spin-smooth {
+  animation: aegisSpin 1.15s cubic-bezier(0.45, 0.08, 0.55, 0.92) infinite;
+  will-change: transform;
+}
+
+.aegis-spin-reverse {
+  animation: aegisSpinReverse 2.8s linear infinite;
+  will-change: transform;
+}
+
+.aegis-spin-slow {
+  animation: aegisSpin 14s linear infinite;
+  will-change: transform;
+}
+
+.aegis-logo-breathe {
+  animation: aegisBreathe 2.1s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aegis-spin-slow,
+  .aegis-spin-reverse,
+  .aegis-logo-breathe,
+  .aegis-nav-halo,
+  .aegis-preloader-bar {
+    animation: none;
+  }
+}

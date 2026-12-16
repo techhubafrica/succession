@@ -57,7 +57,6 @@ export function PublicShell({ children }: { children: ReactNode }) {
   const [query, setQuery] = useState("");
   const [cookie, setCookie] = useState(false);
   const [chat, setChat] = useState(false);
-  const [booting, setBooting] = useState(true);
   const [menu, setMenu] = useState<null | "product" | "industries" | "resources">(null);
   const [siteInfo, setSiteInfo] = useState<{ contact: PublicContactInfo; socialLinks: SocialLink[] }>({
     contact: DEFAULT_PUBLIC_CONTACT,
@@ -84,17 +83,6 @@ export function PublicShell({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  useEffect(() => {
-    const seen = window.sessionStorage.getItem("aegis-boot");
-    if (seen) setBooting(false);
-    else {
-      const timer = window.setTimeout(() => {
-        setBooting(false);
-        window.sessionStorage.setItem("aegis-boot", "1");
-      }, 900);
-      return () => window.clearTimeout(timer);
-    }
-  }, []);
   useEffect(() => {
     if (!window.localStorage.getItem("aegis-cookie")) setCookie(true);
   }, []);
@@ -131,17 +119,6 @@ export function PublicShell({ children }: { children: ReactNode }) {
       <PublicSiteInfoContext.Provider value={siteInfo}>
       <LocaleContext.Provider value={copy}>
         <div className="noise" aria-hidden />
-        <AnimatePresence>
-          {booting && (
-            <motion.div className="fixed inset-0 z-[90] grid place-items-center bg-[var(--bg)]" exit={{ opacity: 0 }} transition={{ duration: 0.4 }}>
-              <div className="text-center">
-                <ShieldMark className="mx-auto h-16 w-16 rounded-2xl shadow-lg" />
-                <p className="display mt-4 text-4xl">Aegis</p>
-                <p className="mt-2 text-sm text-[var(--muted)]">{copy.locale === "fr" ? "Ouverture du coffre…" : "Opening the workspace…"}</p>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
 
         <header className="site-header">
           <div className="site-bar">
