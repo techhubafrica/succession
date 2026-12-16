@@ -55,6 +55,21 @@ const HOME_PROVIDER_ORDER: PaymentProvider[] = ["paystack", "rushpay", "stripe",
 
 const FLAGSHIPS = ["banking", "schools", "universities", "healthcare", "corporate", "agriculture"];
 
+const HERO_SLIDES = [
+  {
+    src: "https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&fit=crop&w=1920&q=80",
+    alt: "Diverse professional team collaborating together",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&fit=crop&w=1920&q=80",
+    alt: "Modern African tech workspace collaboration",
+  },
+  {
+    src: "https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&fit=crop&w=1920&q=80",
+    alt: "Executive leadership and boardroom strategy meeting",
+  },
+] as const;
+
 const BRAND_SWATCHES = [
   { name: "Amber", hex: "#D76909" },
   { name: "Emerald", hex: "#15803D" },
@@ -112,6 +127,21 @@ export function Home() {
   const [brand, setBrand] = useState("#D76909");
   const [faq, setFaq] = useState<number | null>(0);
   const [approved, setApproved] = useState(false);
+  const [heroSlide, setHeroSlide] = useState(0);
+  const [heroSlideResetKey, setHeroSlideResetKey] = useState(0);
+
+  // Auto-advance hero image slider every 5 seconds; resets whenever a user clicks a dot
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setHeroSlide((current) => (current + 1) % HERO_SLIDES.length);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [heroSlideResetKey]);
+
+  function selectHeroSlide(index: number) {
+    setHeroSlide(index);
+    setHeroSlideResetKey((k) => k + 1);
+  }
 
   // Live subscription plans, FX conversion & payment methods from Platform Admin
   const [billing, setBilling] = useState<PublicBillingSummary>({
@@ -170,25 +200,39 @@ export function Home() {
 
   return (
     <main className="overflow-x-clip">
-      {/* 1. HERO SECTION */}
-      <section className="relative overflow-hidden pb-20 pt-10 lg:pb-28 lg:pt-16">
-        <div className="grid-fade pointer-events-none absolute inset-0 opacity-75" />
-        <div className="orb pointer-events-none absolute -left-16 -top-10 opacity-70" />
-        <div className="orb gold pointer-events-none absolute opacity-65" />
+      {/* 1. HERO SECTION — Smooth-fading Unsplash image carousel with dark gradient overlay */}
+      <section className="relative overflow-hidden bg-slate-900 pb-24 pt-12 lg:pb-32 lg:pt-20">
+        {/* Background image slider (lightweight opacity transitions, auto-advances every 5s) */}
+        <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+          {HERO_SLIDES.map((slide, idx) => (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              key={slide.src}
+              src={slide.src}
+              alt={slide.alt}
+              className={`absolute inset-0 h-full w-full object-cover object-center transition-all duration-1000 ease-in-out ${
+                heroSlide === idx ? "scale-100 opacity-100" : "scale-105 opacity-0"
+              }`}
+            />
+          ))}
+          {/* Strong dark gradient overlay for crisp white hero text readability */}
+          <div className="absolute inset-0 bg-gradient-to-r from-slate-900/95 via-slate-900/75 to-slate-900/35" />
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-900/85 via-transparent to-slate-900/40" />
+        </div>
 
-        <div className="pub-wrap relative">
+        <div className="pub-wrap relative z-10">
           <div className="grid items-center gap-12 lg:grid-cols-[1.06fr_0.94fr] lg:gap-14">
-            {/* Left column */}
-            <div>
-              <p className="pub-pill hero-in">
+            {/* Left column — left-aligned white hero copy & CTAs */}
+            <div className="text-left">
+              <p className="hero-in inline-flex items-center gap-2 rounded-full border border-white/20 bg-slate-900/60 px-3.5 py-1.5 text-xs font-bold uppercase tracking-[0.14em] text-white backdrop-blur-md">
                 <span className="live-dot" /> {t("hero.kicker")}
               </p>
 
-              <h1 className="display hero-in delay-1 mt-5 text-[2.25rem] leading-[1.02] sm:mt-6 sm:text-5xl lg:text-6xl xl:text-[4.5rem]">
+              <h1 className="display hero-in delay-1 mt-5 text-[2.25rem] leading-[1.02] text-white sm:mt-6 sm:text-5xl lg:text-6xl xl:text-[4.5rem]">
                 {t("hero.title")}
               </h1>
 
-              <p className="hero-in delay-2 mt-4 max-w-2xl text-sm leading-relaxed text-[var(--muted)] sm:mt-6 sm:text-lg">
+              <p className="hero-in delay-2 mt-4 max-w-2xl text-sm leading-relaxed text-slate-200 sm:mt-6 sm:text-lg">
                 {t("hero.sub")}
               </p>
 
@@ -196,12 +240,15 @@ export function Home() {
                 <Link className="btn px-5 py-3 text-sm sm:px-6 sm:py-3.5 sm:text-base" href="/register">
                   {t("nav.trial")} <ArrowRight size={16} />
                 </Link>
-                <a className="btn ghost px-5 py-3 text-sm sm:px-6 sm:py-3.5 sm:text-base" href="#morph">
+                <a
+                  className="inline-flex items-center justify-center gap-2 rounded-full border border-white/25 bg-white/10 px-5 py-3 text-sm font-semibold text-white backdrop-blur-md transition hover:border-white/40 hover:bg-white/20 sm:px-6 sm:py-3.5 sm:text-base"
+                  href="#morph"
+                >
                   {t("hero.watch")}
                 </a>
                 <Link
                   href="/login"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-2 text-sm font-semibold text-[var(--muted)] transition hover:text-[var(--primary)]"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-2 text-sm font-semibold text-slate-200 transition hover:text-white"
                 >
                   Open sample bank <ArrowUpRight size={15} />
                 </Link>
@@ -215,15 +262,15 @@ export function Home() {
                 ].map((stat) => (
                   <div
                     key={stat.label}
-                    className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--surface)_92%,var(--bg))] p-2.5 shadow-sm backdrop-blur-md sm:p-4"
+                    className="rounded-2xl border border-white/15 bg-slate-900/65 p-2.5 shadow-lg backdrop-blur-md sm:p-4"
                   >
                     <div className="flex items-center justify-between">
-                      <p className="display text-2xl font-bold text-[var(--primary)] sm:text-3xl lg:text-4xl">
+                      <p className="display text-2xl font-bold text-amber-400 sm:text-3xl lg:text-4xl">
                         <Count to={stat.n} suffix={stat.suffix} />
                       </p>
-                      <stat.icon size={16} className="hidden text-[var(--muted)] sm:block" />
+                      <stat.icon size={16} className="hidden text-slate-300 sm:block" />
                     </div>
-                    <p className="mt-1 text-[0.7rem] leading-tight font-medium text-[var(--muted)] sm:mt-1.5 sm:text-xs">{stat.label}</p>
+                    <p className="mt-1 text-[0.7rem] leading-tight font-medium text-slate-200 sm:mt-1.5 sm:text-xs">{stat.label}</p>
                   </div>
                 ))}
               </div>
@@ -231,7 +278,7 @@ export function Home() {
 
             {/* Right column: framed preview */}
             <div className="relative">
-              <div className="hero-frame">
+              <div className="hero-frame shadow-2xl ring-1 ring-white/15">
                 <ThemeScope slug="banking" mode="light" brand={{ primary: "#D76909", accent: "#1F8A4C" }}>
                   <DashboardPreview slug="banking" />
                 </ThemeScope>
@@ -239,17 +286,41 @@ export function Home() {
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 px-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--accent)_35%,var(--line))] bg-[color-mix(in_oklab,var(--accent)_14%,var(--surface))] px-3 py-1 text-xs font-semibold text-[var(--accent)]">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-slate-900/70 px-3 py-1 text-xs font-semibold text-emerald-300 backdrop-blur-md">
                     <CheckCircle2 size={13} /> 9-Box · Ready Now
                   </span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 py-1 text-xs font-semibold text-[var(--ink)]">
-                    <Sparkles size={13} className="text-[var(--primary)]" /> AI Draft · Human Approves
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-slate-900/70 px-3 py-1 text-xs font-semibold text-white backdrop-blur-md">
+                    <Sparkles size={13} className="text-amber-400" /> AI Draft · Human Approves
                   </span>
                 </div>
-                <span className="text-xs font-medium text-[var(--muted)]">Interactive preview</span>
+                <span className="text-xs font-medium text-slate-300">Interactive preview</span>
               </div>
             </div>
           </div>
+        </div>
+
+        {/* Subtle interactive navigation dots at bottom center */}
+        <div
+          className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-white/15 bg-slate-900/55 px-3.5 py-2 backdrop-blur-md"
+          role="tablist"
+          aria-label="Hero background slides"
+        >
+          {HERO_SLIDES.map((slide, idx) => {
+            const active = heroSlide === idx;
+            return (
+              <button
+                key={slide.src}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                aria-label={`Show hero slide ${idx + 1}: ${slide.alt}`}
+                onClick={() => selectHeroSlide(idx)}
+                className={`h-2.5 rounded-full transition-all duration-300 ${
+                  active ? "w-7 bg-white shadow-sm" : "w-2.5 bg-white/45 hover:bg-white/75"
+                }`}
+              />
+            );
+          })}
         </div>
       </section>
 
