@@ -5,13 +5,16 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
   Ban,
+  CalendarClock,
   Check,
   CheckCircle2,
   Copy,
   Eye,
+  FlaskConical,
   KeyRound,
   Loader2,
   Lock,
+  Mail,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -35,12 +38,31 @@ type Summary = {
   active: number;
   suspended: number;
   locked: number;
+  expired: number;
+  testingCount: number;
   mfaEnabled: number;
   platformCount: number;
   workspaceCount: number;
 };
 
-type FilterMode = "all" | "workspace" | "platform" | "active" | "suspended" | "locked";
+type FilterMode = "all" | "testing" | "expired" | "workspace" | "platform" | "active" | "suspended" | "locked";
+
+function datePlusDays(days: number): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function daysRemainingLabel(expiresAt?: string): string | null {
+  if (!expiresAt) return null;
+  const ms = Date.parse(expiresAt);
+  if (Number.isNaN(ms)) return null;
+  const diff = ms - Date.now();
+  if (diff <= 0) return `Expired ${expiresAt.slice(0, 10)}`;
+  const days = Math.ceil(diff / 86_400_000);
+  if (days <= 1) return `Expires today (${expiresAt.slice(0, 10)})`;
+  return `Auto-disables ${expiresAt.slice(0, 10)} (${days}d left)`;
+}
 
 const ROLE_OPTIONS: { value: Role; label: string }[] = [
   { value: "institution_admin", label: "Institution Admin" },
@@ -75,6 +97,8 @@ export function PlatformAccountsHub() {
     active: 0,
     suspended: 0,
     locked: 0,
+    expired: 0,
+    testingCount: 0,
     mfaEnabled: 0,
     platformCount: 0,
     workspaceCount: 0,
@@ -91,20 +115,32 @@ export function PlatformAccountsHub() {
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [resetPassValue, setResetPassValue] = useState("");
   const [suspendReason, setSuspendReason] = useState("");
+  const [editExpiryDate, setEditExpiryDate] = useState("");
+  const [editTestInstitution, setEditTestInstitution] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Create Account Drawer
+  // Create Account / Testing Account Drawer
   const [createOpen, setCreateOpen] = useState(false);
+  const [createTestingMode, setCreateTestingMode] = useState(true);
+  const [newInstitutionName, setNewInstitutionName] = useState("");
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState(() => randomPassword());
   const [newRole, setNewRole] = useState<Role>("institution_admin");
+  const [newExpiresAt, setNewExpiresAt] = useState(() => datePlusDays(7));
+  const [newTestNotes, setNewTestNotes] = useState("");
+  const [sendCredsEmail, setSendCredsEmail] = useState(true);
   const [createdInfo, setCreatedInfo] = useState<{
     displayName: string;
     email: string;
+    username?: string;
     password: string;
     portalCode: string;
+    isTestAccount?: boolean;
+    testInstitutionName?: string;
+    expiresAt?: string;
+    emailSent?: boolean;
   } | null>(null);
 
   const loadAccounts = useCallback(async () => {
@@ -139,13 +175,15 @@ export function PlatformAccountsHub() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return accounts.filter((acc) => {
+      if (filter === "testing" && !acc.isTestAccount) return false;
+      if (filter === "expired" && acc.status !== "expired") return false;
       if (filter === "workspace" && acc.platformRole) return false;
       if (filter === "platform" && !acc.platformRole) return false;
       if (filter === "active" && acc.status !== "active") return false;
       if (filter === "suspended" && acc.status !== "suspended") return false;
       if (filter === "locked" && acc.status !== "locked") return false;
       if (q) {
-        const hay = `${acc.displayName} ${acc.email} ${acc.username} ${acc.organizationName} ${roleLabelOf(acc)}`.toLowerCase();
+        const hay = `${acc.displayName} ${acc.email} ${acc.username} ${acc.organizationName} ${acc.testInstitutionName ?? ""} ${roleLabelOf(acc)}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -207,12 +245,21 @@ export function PlatformAccountsHub() {
       username: newUsername || newEmail,
       password: newPassword,
       role: newRole,
+      isTestAccount: createTestingMode,
+      testInstitutionName: createTestingMode ? newInstitutionName : undefined,
+      expiresAt: createTestingMode ? newExpiresAt : undefined,
+      testNotes: createTestingMode ? newTestNotes : undefined,
+      sendEmail: sendCredsEmail,
+      origin: typeof window !== "undefined" ? window.location.origin : "",
     });
     if (ok) {
+      setNewInstitutionName("");
       setNewName("");
       setNewEmail("");
       setNewUsername("");
+      setNewTestNotes("");
       setNewPassword(randomPassword());
+      setNewExpiresAt(datePlusDays(7));
       setCreateOpen(false);
     }
   }
@@ -236,26 +283,54 @@ export function PlatformAccountsHub() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {canManage && (
-              <button
-                type="button"
-                className="btn slim"
-                onClick={() => setCreateOpen((v) => !v)}
-              >
-                {createOpen ? <X size={14} /> : <UserPlus size={14} />}
-                {createOpen ? "Close Form" : "Create Account"}
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn slim"
+                  onClick={() => {
+                    if (createOpen && createTestingMode) {
+                      setCreateOpen(false);
+                    } else {
+                      setCreateTestingMode(true);
+                      setNewRole("institution_admin");
+                      setNewExpiresAt(datePlusDays(7));
+                      setCreateOpen(true);
+                    }
+                  }}
+                >
+                  {createOpen && createTestingMode ? <X size={14} /> : <FlaskConical size={14} />}
+                  {createOpen && createTestingMode ? "Close Form" : "Create Testing Account"}
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost slim"
+                  onClick={() => {
+                    if (createOpen && !createTestingMode) {
+                      setCreateOpen(false);
+                    } else {
+                      setCreateTestingMode(false);
+                      setCreateOpen(true);
+                    }
+                  }}
+                >
+                  {createOpen && !createTestingMode ? <X size={14} /> : <UserPlus size={14} />}
+                  {createOpen && !createTestingMode ? "Close Form" : "Standard Account"}
+                </button>
+              </>
             )}
             <ExportMenu
               getData={() => ({
                 filename: "aegis-all-accounts",
                 sheetName: "All Accounts",
-                headers: ["Name", "Email", "Username", "Scope / Organisation", "Role", "Status", "2FA", "Last Sign-In"],
+                headers: ["Name", "Email", "Username", "Scope / Organisation", "Role", "Type", "Auto-Disable Date", "Status", "2FA", "Last Sign-In"],
                 rows: accounts.map((a) => [
                   a.displayName,
                   a.email,
                   a.username,
                   a.organizationName,
                   roleLabelOf(a),
+                  a.isTestAccount ? "Testing Account" : "Standard",
+                  a.expiresAt ? a.expiresAt.slice(0, 10) : "Never",
                   a.status,
                   a.mfaEnabled ? "Enabled" : "Off",
                   a.lastSessionAt ? new Date(a.lastSessionAt).toLocaleString() : "Never",
@@ -270,19 +345,40 @@ export function PlatformAccountsHub() {
         items={[
           { label: "Total Accounts", value: String(summary.total), tone: "blue" },
           { label: "Active", value: String(summary.active), tone: "green" },
-          { label: "Suspended / Locked", value: `${summary.suspended} / ${summary.locked}`, tone: summary.suspended + summary.locked > 0 ? "amber" : "green" },
-          { label: "2FA Enabled", value: `${summary.mfaEnabled} / ${summary.total}`, tone: "teal" },
+          {
+            label: "Testing Accounts",
+            value: `${summary.testingCount} (${summary.expired} expired)`,
+            tone: summary.expired > 0 ? "amber" : "teal",
+          },
+          {
+            label: "Suspended / Locked",
+            value: `${summary.suspended} / ${summary.locked}`,
+            tone: summary.suspended + summary.locked > 0 ? "amber" : "green",
+          },
         ]}
       />
 
       {/* Created Account Credentials Banner */}
       {createdInfo && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--success)]/35 bg-[color-mix(in_oklab,var(--success)_10%,var(--surface))] p-4 text-xs sm:text-sm">
-          <div>
-            <p className="font-bold text-[var(--ink)]">
-              Account created for {createdInfo.displayName} ({primaryOrgName})
-            </p>
-            <p className="mt-1 text-xs text-[var(--muted)]">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-bold text-[var(--ink)]">
+                {createdInfo.isTestAccount ? "Testing account" : "Account"} created for {createdInfo.displayName} (
+                {createdInfo.testInstitutionName || primaryOrgName})
+              </p>
+              {createdInfo.isTestAccount && createdInfo.expiresAt && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[0.68rem] font-bold text-amber-800 dark:text-amber-300">
+                  <CalendarClock size={12} /> Auto-disables {createdInfo.expiresAt.slice(0, 10)}
+                </span>
+              )}
+              {createdInfo.emailSent && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[0.68rem] font-bold text-emerald-800 dark:text-emerald-300">
+                  <Mail size={12} /> Emailed to user
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[var(--muted)]">
               Login: <code className="font-mono font-semibold text-[var(--ink)]">{createdInfo.email}</code> · Password:{" "}
               <code className="rounded bg-[var(--surface)] px-1.5 py-0.5 font-mono font-bold text-[var(--ink)]">
                 {createdInfo.password}
@@ -293,16 +389,26 @@ export function PlatformAccountsHub() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              className="btn ghost slim"
+              className="btn slim"
               onClick={() =>
                 void copyText(
                   "created-creds",
-                  `Aegis Login (${primaryOrgName})\nURL: ${window.location.origin}/login\nPortal: ${window.location.origin}/portal/${createdInfo.portalCode}\nEmail: ${createdInfo.email}\nPassword: ${createdInfo.password}`,
+                  [
+                    `Aegis ${createdInfo.isTestAccount ? "Testing Account" : "Workspace"} Login — ${createdInfo.testInstitutionName || primaryOrgName}`,
+                    `Sign-In Portal: ${window.location.origin}/portal/${createdInfo.portalCode}`,
+                    `Standard Login: ${window.location.origin}/login`,
+                    `Email: ${createdInfo.email}`,
+                    createdInfo.username && createdInfo.username !== createdInfo.email ? `Username: ${createdInfo.username}` : null,
+                    `Password: ${createdInfo.password}`,
+                    createdInfo.expiresAt ? `Auto-Disable Date: ${createdInfo.expiresAt.slice(0, 10)} (access automatically expires after this date)` : null,
+                  ]
+                    .filter(Boolean)
+                    .join("\n"),
                 )
               }
             >
               {copiedKey === "created-creds" ? <Check size={13} /> : <Copy size={13} />}
-              {copiedKey === "created-creds" ? "Copied" : "Copy Credentials"}
+              {copiedKey === "created-creds" ? "Copied!" : "Copy Login Details"}
             </button>
             <button type="button" className="btn ghost slim" onClick={() => setCreatedInfo(null)}>
               Dismiss
@@ -311,7 +417,7 @@ export function PlatformAccountsHub() {
         </div>
       )}
 
-      {/* Create Workspace Account Drawer */}
+      {/* Create Testing Account / Standard Account Drawer */}
       <AnimatePresence initial={false}>
         {canManage && createOpen && (
           <motion.form
@@ -319,25 +425,82 @@ export function PlatformAccountsHub() {
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
             onSubmit={handleCreateSubmit}
-            className="panel space-y-4 overflow-hidden border-[var(--primary)]/30"
+            className="panel space-y-4 overflow-hidden border-[var(--primary)]/35"
           >
-            <div>
-              <h3 className="text-sm font-bold text-[var(--ink)]">Create Workspace User / Institution Admin</h3>
-              <p className="text-xs text-[var(--muted)]">
-                Creates an active sign-in account inside <strong>{primaryOrgName}</strong> with its own personal portal link.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
+                  {createTestingMode ? <FlaskConical size={16} className="text-[var(--primary)]" /> : <UserPlus size={16} className="text-[var(--primary)]" />}
+                  {createTestingMode
+                    ? "Create Institution Testing Account (with Auto-Disable Date)"
+                    : "Create Standard Workspace Account"}
+                </h3>
+                <p className="mt-0.5 text-xs text-[var(--muted)]">
+                  {createTestingMode
+                    ? "Generate ready-to-share testing logins for an institution. On the due date, logins and dashboard access are automatically disabled."
+                    : `Creates a permanent sign-in account inside ${primaryOrgName} with its own personal portal link.`}
+                </p>
+              </div>
+              <div className="inline-flex rounded-xl border border-[var(--line)] bg-[var(--bg)] p-1 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setCreateTestingMode(true)}
+                  className={`rounded-lg px-3 py-1.5 transition ${
+                    createTestingMode ? "bg-[var(--primary)] text-white" : "text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  Testing Account
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreateTestingMode(false)}
+                  className={`rounded-lg px-3 py-1.5 transition ${
+                    !createTestingMode ? "bg-[var(--primary)] text-white" : "text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  Permanent Account
+                </button>
+              </div>
             </div>
+
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {createTestingMode && (
+                <label className="field-label">
+                  Institution / Organisation Name
+                  <input
+                    className="field"
+                    required
+                    minLength={2}
+                    placeholder="e.g., Apex Microfinance"
+                    value={newInstitutionName}
+                    onChange={(e) => setNewInstitutionName(e.target.value)}
+                  />
+                </label>
+              )}
               <label className="field-label">
-                Full Name
-                <input className="field" required minLength={2} value={newName} onChange={(e) => setNewName(e.target.value)} />
+                {createTestingMode ? "Contact / Tester Full Name" : "Full Name"}
+                <input
+                  className="field"
+                  required
+                  minLength={2}
+                  placeholder="e.g., Ama Boateng"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                />
               </label>
               <label className="field-label">
-                Email Address
-                <input className="field" type="email" required value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
+                Login Email Address
+                <input
+                  className="field"
+                  type="email"
+                  required
+                  placeholder="e.g., demo@apexbank.com"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                />
               </label>
               <label className="field-label">
-                Role
+                Dashboard Role
                 <select className="field" value={newRole} onChange={(e) => setNewRole(e.target.value as Role)}>
                   {ROLE_OPTIONS.map((r) => (
                     <option key={r.value} value={r.value}>{r.label}</option>
@@ -349,15 +512,90 @@ export function PlatformAccountsHub() {
                 <input className="field" value={newUsername} onChange={(e) => setNewUsername(e.target.value)} />
               </label>
               <label className="field-label">
-                Temporary Password
-                <input className="field font-mono" required minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+                Login Password
+                <div className="flex gap-1.5">
+                  <input
+                    className="field flex-1 font-mono text-xs"
+                    required
+                    minLength={8}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn ghost slim shrink-0"
+                    onClick={() => setNewPassword(randomPassword())}
+                    title="Generate a fresh password"
+                  >
+                    New
+                  </button>
+                </div>
               </label>
-              <div className="flex items-end">
-                <button type="submit" className="btn w-full justify-center" disabled={busy}>
-                  {busy ? <Loader2 size={14} className="animate-spin" /> : <UserPlus size={14} />}
-                  Create Account
-                </button>
-              </div>
+
+              {createTestingMode && (
+                <>
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <label className="field-label">
+                      Auto-Disable Due Date (account stops working after this date)
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          className="field w-auto min-w-[175px]"
+                          type="date"
+                          required
+                          min={datePlusDays(0)}
+                          value={newExpiresAt}
+                          onChange={(e) => setNewExpiresAt(e.target.value)}
+                        />
+                        {[
+                          { label: "+3 Days", days: 3 },
+                          { label: "+7 Days", days: 7 },
+                          { label: "+14 Days", days: 14 },
+                          { label: "+30 Days", days: 30 },
+                        ].map((preset) => (
+                          <button
+                            key={preset.days}
+                            type="button"
+                            onClick={() => setNewExpiresAt(datePlusDays(preset.days))}
+                            className={`rounded-xl border px-2.5 py-2 text-xs font-bold transition ${
+                              newExpiresAt === datePlusDays(preset.days)
+                                ? "border-[var(--primary)] bg-[var(--primary)]/12 text-[var(--primary)]"
+                                : "border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </label>
+                  </div>
+                  <label className="field-label">
+                    Evaluation Notes (optional)
+                    <input
+                      className="field"
+                      placeholder="e.g., 7-day HR pilot"
+                      value={newTestNotes}
+                      onChange={(e) => setNewTestNotes(e.target.value)}
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[var(--ink)]">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded accent-[var(--primary)]"
+                  checked={sendCredsEmail}
+                  onChange={(e) => setSendCredsEmail(e.target.checked)}
+                />
+                Email login credentials automatically (uses Platform SMTP if configured)
+              </label>
+
+              <button type="submit" className="btn slim" disabled={busy}>
+                {busy ? <Loader2 size={14} className="animate-spin" /> : createTestingMode ? <FlaskConical size={14} /> : <UserPlus size={14} />}
+                {createTestingMode ? "Create Testing Account & Generate Logins" : "Create Account"}
+              </button>
             </div>
           </motion.form>
         )}
@@ -378,6 +616,8 @@ export function PlatformAccountsHub() {
           <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto sm:flex-wrap">
             {[
               { id: "all" as const, label: `All (${summary.total})` },
+              { id: "testing" as const, label: `Testing (${summary.testingCount})` },
+              { id: "expired" as const, label: `Expired (${summary.expired})` },
               { id: "workspace" as const, label: `Institution (${summary.workspaceCount})` },
               { id: "platform" as const, label: `Platform (${summary.platformCount})` },
               { id: "active" as const, label: `Active (${summary.active})` },
@@ -531,6 +771,11 @@ export function PlatformAccountsHub() {
                           <div className="flex flex-wrap items-center gap-1.5">
                             <strong className="text-sm font-bold text-[var(--ink)]">{acc.displayName}</strong>
                             {acc.isSelf && <span className="pill ok">You</span>}
+                            {acc.isTestAccount && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[0.65rem] font-bold uppercase text-indigo-700 dark:text-indigo-300">
+                                <FlaskConical size={10} /> Test
+                              </span>
+                            )}
                           </div>
                           <p className="text-xs text-[var(--muted)]">{acc.email}</p>
                           {acc.username.toLowerCase() !== acc.email.toLowerCase() && (
@@ -547,10 +792,14 @@ export function PlatformAccountsHub() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
                           className={`pill ${
-                            acc.status === "active" ? "ok" : acc.status === "suspended" ? "bad" : "wait"
+                            acc.status === "active"
+                              ? "ok"
+                              : acc.status === "suspended" || acc.status === "expired"
+                                ? "bad"
+                                : "wait"
                           }`}
                         >
-                          {acc.status}
+                          {acc.status === "expired" ? "expired · disabled" : acc.status}
                         </span>
                         {acc.mfaEnabled && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[0.66rem] font-semibold text-emerald-700 dark:text-emerald-300">
@@ -558,7 +807,17 @@ export function PlatformAccountsHub() {
                           </span>
                         )}
                       </div>
-                      {acc.blockedReason && (
+                      {acc.expiresAt && (
+                        <p
+                          className={`mt-1 inline-flex items-center gap-1 text-[0.7rem] font-semibold ${
+                            acc.expired ? "text-[var(--danger)]" : "text-amber-700 dark:text-amber-300"
+                          }`}
+                        >
+                          <CalendarClock size={11} />
+                          {daysRemainingLabel(acc.expiresAt)}
+                        </p>
+                      )}
+                      {acc.blockedReason && !acc.expired && (
                         <p className="mt-1 max-w-[200px] truncate text-[0.7rem] text-[var(--danger)]" title={acc.blockedReason}>
                           {acc.blockedReason}
                         </p>
@@ -585,9 +844,11 @@ export function PlatformAccountsHub() {
                             setInspectId(acc.id);
                             setResetPassValue("");
                             setSuspendReason(acc.blockedReason || "");
+                            setEditExpiryDate(acc.expiresAt ? acc.expiresAt.slice(0, 10) : datePlusDays(7));
+                            setEditTestInstitution(acc.testInstitutionName || acc.organizationName);
                           }}
                         >
-                          <Eye size={13} /> Review
+                          <Eye size={13} /> {acc.expired ? "Extend / Review" : "Review"}
                         </button>
                         {canManage && !acc.isSelf && acc.status === "locked" && (
                           <button
@@ -646,9 +907,22 @@ export function PlatformAccountsHub() {
                   <h3 className="text-base font-bold text-[var(--ink)]">{inspected.displayName}</h3>
                   <p className="text-xs text-[var(--muted)]">{inspected.email} · @{inspected.username}</p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    <span className={`pill ${inspected.status === "active" ? "ok" : inspected.status === "suspended" ? "bad" : "wait"}`}>
-                      {inspected.status}
+                    <span
+                      className={`pill ${
+                        inspected.status === "active"
+                          ? "ok"
+                          : inspected.status === "suspended" || inspected.status === "expired"
+                            ? "bad"
+                            : "wait"
+                      }`}
+                    >
+                      {inspected.status === "expired" ? "expired · disabled" : inspected.status}
                     </span>
+                    {inspected.isTestAccount && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[0.68rem] font-bold uppercase text-indigo-700 dark:text-indigo-300">
+                        <FlaskConical size={11} /> Testing Account
+                      </span>
+                    )}
                     <span className="pill muted">{roleLabelOf(inspected)}</span>
                     <span className="pill muted">{inspected.organizationName}</span>
                   </div>
@@ -783,6 +1057,103 @@ export function PlatformAccountsHub() {
                         ))}
                       </select>
                     </label>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Testing Account & Auto-Disable Schedule */}
+            {canManage && !inspected.isSelf && !inspected.platformRole && (
+              <div className="space-y-3 rounded-2xl border border-indigo-500/25 bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
+                    <CalendarClock size={14} /> Testing Account &amp; Auto-Disable Schedule
+                  </p>
+                  {inspected.expiresAt && (
+                    <span className={`pill ${inspected.expired ? "bad" : "wait"}`}>
+                      {daysRemainingLabel(inspected.expiresAt)}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[var(--muted)]">
+                  Set or extend the due date when this account automatically disables (logins refused and dashboard access revoked). Extending into the future re-enables access immediately.
+                </p>
+                {inspected.testNotes && (
+                  <p className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--ink)]">
+                    <strong>Note:</strong> {inspected.testNotes}
+                  </p>
+                )}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="field-label">
+                    Institution Name
+                    <input
+                      className="field"
+                      value={editTestInstitution}
+                      onChange={(e) => setEditTestInstitution(e.target.value)}
+                    />
+                  </label>
+                  <label className="field-label">
+                    Auto-Disable Due Date
+                    <input
+                      className="field"
+                      type="date"
+                      value={editExpiryDate}
+                      onChange={(e) => setEditExpiryDate(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { label: "+7 Days", days: 7 },
+                    { label: "+14 Days", days: 14 },
+                    { label: "+30 Days", days: 30 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.days}
+                      type="button"
+                      className="btn ghost slim"
+                      disabled={busy}
+                      onClick={() => {
+                        const nextDate = datePlusDays(preset.days);
+                        setEditExpiryDate(nextDate);
+                        void runAccountAction("updateExpiry", {
+                          userId: inspected.id,
+                          expiresAt: nextDate,
+                          testInstitutionName: editTestInstitution,
+                        });
+                      }}
+                    >
+                      Extend {preset.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn slim"
+                    disabled={busy || !editExpiryDate}
+                    onClick={() =>
+                      void runAccountAction("updateExpiry", {
+                        userId: inspected.id,
+                        expiresAt: editExpiryDate,
+                        testInstitutionName: editTestInstitution,
+                      })
+                    }
+                  >
+                    <CalendarClock size={14} /> Save Expiry Date
+                  </button>
+                  {(inspected.isTestAccount || inspected.expiresAt) && (
+                    <button
+                      type="button"
+                      className="btn ghost slim"
+                      disabled={busy}
+                      onClick={() =>
+                        void runAccountAction("updateExpiry", {
+                          userId: inspected.id,
+                          removeExpiry: true,
+                        })
+                      }
+                    >
+                      Convert to Permanent
+                    </button>
                   )}
                 </div>
               </div>

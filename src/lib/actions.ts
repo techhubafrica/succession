@@ -24,7 +24,7 @@ import { generateAutopilotDrafts } from "./ai-engine";
 import type { CompetencyLevel, DevelopmentPlan } from "./types";
 import { portalCodeFor } from "./portal";
 import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
-import { redactForPlatform, resolvePlatformConfig } from "./suite";
+import { formatAccountExpiry, isAccountExpired, redactForPlatform, resolvePlatformConfig } from "./suite";
 import { getPublicMailConfig, institutionMailScopeKey } from "./mail-store";
 import { buildInviteEmail, buildPasswordResetEmail, sendMailForScope } from "./mailer";
 import { isValidEmail } from "./mail-types";
@@ -67,15 +67,21 @@ function sessionUser(user: User, loginOrigin?: string): SessionUser {
 function accountClosed(snapshot: Snapshot, user: { id: string; personId?: string }) {
   const account = snapshot.users.find((row) => row.id === user.id);
   const linked = snapshot.people.find((row) => row.id === user.personId);
-  return Boolean(account?.blocked || linked?.status === "separated");
+  return Boolean(!account || account.blocked || isAccountExpired(account) || linked?.status === "separated");
 }
 
 async function actor() {
   const session = await getSession();
   if (!session) throw new Error("Sign in required.");
   const snapshot = await readStore();
+  const account = snapshot.users.find((row) => row.id === session.id);
   if (accountClosed(snapshot, session)) {
     await clearSession();
+    if (isAccountExpired(account)) {
+      throw new Error(
+        `This testing account expired on ${formatAccountExpiry(account?.expiresAt)} and has been automatically disabled.`,
+      );
+    }
     throw new Error("This account is closed. The institution has removed your access.");
   }
   return session;
@@ -157,6 +163,29 @@ export async function loginAction(formData: FormData) {
     };
   }
   const linked = snapshot.people.find((row) => row.id === user.personId);
+  if (isAccountExpired(user)) {
+    const expiryLabel = formatAccountExpiry(user.expiresAt);
+    await updateStore((draft) => {
+      const target = draft.users.find((row) => row.id === user.id);
+      if (target) {
+        target.blocked = true;
+        target.blockedReason = `Testing account expired on ${expiryLabel}`;
+      }
+      draft.sessions = draft.sessions ?? [];
+      draft.sessions.unshift({
+        id: `ses-${Date.now()}`,
+        userId: user.id,
+        at: new Date().toISOString(),
+        result: "locked",
+        note: `Sign-in refused: testing account expired on ${expiryLabel}.`,
+      });
+      draft.sessions = draft.sessions.slice(0, 40);
+    });
+    return {
+      ok: false,
+      error: `This testing account expired on ${expiryLabel} and has been automatically disabled. Contact your administrator to extend access or upgrade.`,
+    };
+  }
   if (user.blocked || linked?.status === "separated") {
     return { ok: false, error: "This account is closed. Access has been suspended by an administrator." };
   }

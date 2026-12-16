@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { isAccountExpired } from "./suite";
 import type { PlatformRole, Role, Snapshot, User } from "./types";
 
 export type PortalProfile = {
@@ -16,6 +17,8 @@ export type PortalProfile = {
   isPlatform?: boolean;
   isOrgPortal?: boolean;
   blocked?: boolean;
+  expired?: boolean;
+  expiresAt?: string;
 };
 
 export const ROLE_DISPLAY: Record<Role, string> = {
@@ -82,13 +85,15 @@ export function withPortalCodes<
     portalCode?: string;
     role?: Role;
     platformRole?: PlatformRole;
+    testInstitutionName?: string;
   },
 >(users: T[], orgName?: string): T[] {
   const used = new Set<string>();
   return users.map((user) => {
     const isPlatform = Boolean(user.platformRole) || user.role === "super_admin";
+    const effectiveOrg = user.testInstitutionName || orgName;
     const expected = portalCodeFor(user.username, {
-      orgName: isPlatform ? undefined : orgName,
+      orgName: isPlatform ? undefined : effectiveOrg,
       displayName: user.displayName,
       isPlatform,
     });
@@ -97,7 +102,7 @@ export function withPortalCodes<
     const shouldRefresh =
       !user.portalCode ||
       user.portalCode === legacy ||
-      (orgName && !isPlatform && !user.portalCode.includes(slugifyPortalPart(orgName, 12)));
+      (effectiveOrg && !isPlatform && !user.portalCode.includes(slugifyPortalPart(effectiveOrg, 12)));
     let code = shouldRefresh ? expected : user.portalCode!;
     while (used.has(code)) code = `${code}x`;
     used.add(code);
@@ -107,9 +112,10 @@ export function withPortalCodes<
 
 export function buildPortalProfile(snapshot: Snapshot, account: User): PortalProfile {
   const person = account.personId ? snapshot.people.find((p) => p.id === account.personId) : undefined;
-  const orgName = snapshot.tenant.brand.brandName || snapshot.tenant.name || "Organisation";
-  const fallbackLogo = snapshot.tenant.id === "ten-meridian" ? "/brand/meridian-mark.jpg" : undefined;
+  const orgName = account.testInstitutionName || snapshot.tenant.brand.brandName || snapshot.tenant.name || "Organisation";
+  const fallbackLogo = !account.testInstitutionName && snapshot.tenant.id === "ten-meridian" ? "/brand/meridian-mark.jpg" : undefined;
   const isPlatform = account.role === "super_admin" || Boolean(account.platformRole);
+  const expired = isAccountExpired(account);
   return {
     code:
       account.portalCode ||
@@ -123,13 +129,15 @@ export function buildPortalProfile(snapshot: Snapshot, account: User): PortalPro
     roleLabel: ROLE_DISPLAY[account.role] ?? account.role.replaceAll("_", " "),
     title: person?.title,
     orgName,
-    orgLogoUrl: snapshot.tenant.brand.logoDataUrl || fallbackLogo,
+    orgLogoUrl: account.testInstitutionName ? undefined : snapshot.tenant.brand.logoDataUrl || fallbackLogo,
     orgPrimary: snapshot.tenant.brand.primary,
     orgAccent: snapshot.tenant.brand.accent,
     orgSecondary: snapshot.tenant.brand.secondary,
     avatarDataUrl: account.avatarDataUrl || person?.avatarDataUrl,
     isPlatform,
-    blocked: Boolean(account.blocked || person?.status === "separated"),
+    blocked: Boolean(account.blocked || expired || person?.status === "separated"),
+    expired,
+    expiresAt: account.expiresAt,
   };
 }
 

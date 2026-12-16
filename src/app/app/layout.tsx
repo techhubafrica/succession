@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { Shell } from "@/components/workspace/shell";
 import { WorkspaceProvider } from "@/components/workspace/state";
-import { redactForPlatform } from "@/lib/suite";
+import { isAccountExpired, redactForPlatform } from "@/lib/suite";
 import { clearSession, getSession, setSession } from "@/lib/session";
 import { readStore } from "@/lib/store";
 import { readPaymentConfig } from "@/lib/payment-store";
@@ -45,11 +45,12 @@ export default async function Layout({ children }: { children: React.ReactNode }
   const snapshot = session.role === "super_admin" ? redactForPlatform(stored) : stored;
   const account = snapshot.users.find((user) => user.id === session.id);
   const linked = snapshot.people.find((person) => person.id === session.personId);
-  if (account?.blocked || linked?.status === "separated") {
+  const accountExpired = isAccountExpired(account);
+  if (!account || account.blocked || accountExpired || linked?.status === "separated") {
     await clearSession();
-    redirect("/login?closed=1");
+    redirect(accountExpired ? "/login?expired=1" : "/login?closed=1");
   }
-  if (session.role === "institution_admin" && !session.impersonation) {
+  if (session.role === "institution_admin" && !session.impersonation && !account.isTestAccount) {
     const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
     const primaryOrg = snapshot.platformOrgs?.find((o) => o.id === primaryOrgId || o.id === snapshot.tenant.id);
     if (primaryOrg?.status === "pending") {

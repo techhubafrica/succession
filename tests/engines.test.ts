@@ -21,7 +21,10 @@ import {
 import {
   ALL_PLATFORM_PERMISSIONS,
   canApprovePlan,
+  formatAccountExpiry,
   hasPlatformPermission,
+  isAccountExpired,
+  normalizeExpiryInput,
   platformPermissionsFor,
   redactForPlatform,
   resolvePlatformConfig,
@@ -1208,4 +1211,50 @@ test("public Ask Aegis handles natural conversation, remembers name/email, answe
   const unknown = answerPublicVisitor({ question: "Do you integrate with legacy COBOL mainframes?" });
   assert.equal(unknown.suggestTeamHandoff, true);
   assert.match(unknown.text, /Message our team/i);
+});
+
+test("institution testing accounts automatically expire on due date and block portal access", () => {
+  const iso = normalizeExpiryInput("2026-12-20");
+  assert.equal(iso, "2026-12-20T23:59:59.999Z");
+  assert.equal(formatAccountExpiry(iso), "2026-12-20");
+
+  const snap = createSeed();
+  const tester = {
+    id: "usr-test-apex",
+    username: "apex.demo@apexbank.test",
+    email: "apex.demo@apexbank.test",
+    passwordHash: "hash",
+    role: "institution_admin" as const,
+    displayName: "Kofi Appiah",
+    failedAttempts: 0,
+    blocked: false,
+    isTestAccount: true,
+    testInstitutionName: "Apex Microfinance",
+    expiresAt: iso,
+    portalCode: portalCodeFor("apex.demo@apexbank.test", {
+      orgName: "Apex Microfinance",
+      displayName: "Kofi Appiah",
+    }),
+  };
+  snap.users.push(tester);
+
+  // Active before due date
+  assert.equal(isAccountExpired(tester, Date.parse("2026-12-18T12:00:00Z")), false);
+  assert.equal(isAccountExpired(tester, Date.parse("2026-12-20T23:59:59.000Z")), false);
+
+  // Automatically disabled when due date passes
+  assert.equal(isAccountExpired(tester, Date.parse("2026-12-21T00:00:00.000Z")), true);
+
+  // Portal profile uses testing institution name and flags expired accounts as blocked
+  const expiredTester = { ...tester, expiresAt: "2020-01-01T23:59:59.999Z" };
+  const profile = buildPortalProfile(snap, expiredTester);
+  assert.equal(profile.orgName, "Apex Microfinance");
+  assert.equal(profile.expired, true);
+  assert.equal(profile.blocked, true);
+
+  // Extending expiry into the future restores active portal status
+  const extendedTester = { ...tester, expiresAt: "2099-12-31T23:59:59.999Z" };
+  const activeProfile = buildPortalProfile(snap, extendedTester);
+  assert.equal(activeProfile.expired, false);
+  assert.equal(activeProfile.blocked, false);
 });

@@ -277,3 +277,43 @@ export function redactForPlatform(snapshot: Snapshot): Snapshot {
     notices: snapshot.notices.filter((notice) => snapshot.users.some((user) => user.id === notice.userId && user.platformRole)),
   };
 }
+
+/**
+ * Normalizes a date or datetime string into an ISO-8601 UTC expiry timestamp.
+ * Date-only values (`YYYY-MM-DD`) expire at the end of that day (`23:59:59.999Z`).
+ */
+export function normalizeExpiryInput(raw?: string | null): string | undefined {
+  const value = String(raw ?? "").trim();
+  if (!value) return undefined;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const ms = Date.parse(`${value}T23:59:59.999Z`);
+    return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
+  }
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
+}
+
+export function parseAccountExpiryMs(expiresAt?: string | null): number | null {
+  if (!expiresAt) return null;
+  const trimmed = expiresAt.trim();
+  if (!trimmed) return null;
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? `${trimmed}T23:59:59.999Z` : trimmed;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/** Returns true when a time-limited/testing account's auto-disable date has passed. */
+export function isAccountExpired(
+  user?: { expiresAt?: string | null } | null,
+  nowMs: number = Date.now(),
+): boolean {
+  const expiryMs = parseAccountExpiryMs(user?.expiresAt);
+  return expiryMs !== null && expiryMs <= nowMs;
+}
+
+export function formatAccountExpiry(expiresAt?: string | null): string {
+  const ms = parseAccountExpiryMs(expiresAt);
+  if (ms === null) return "";
+  const d = new Date(ms);
+  return d.toISOString().slice(0, 10);
+}

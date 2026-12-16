@@ -57,10 +57,12 @@ function orgInitials(name: string) {
 export function LoginView({
   nextPath = "/app",
   closed = false,
+  expired = false,
   portal,
 }: {
   nextPath?: string;
   closed?: boolean;
+  expired?: boolean;
   portal?: PortalProfile;
 }) {
   const router = useRouter();
@@ -411,16 +413,19 @@ export function LoginView({
                 )}
               </AnimatePresence>
 
-              {(closed || error) && (
+              {(closed || expired || error) && (
                 <p
                   className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3.5 py-2.5 text-sm text-[var(--danger)]"
                   role="alert"
                 >
-                  {error || translate(copy.locale, "ui.closedBanner")}
+                  {error ||
+                    (expired
+                      ? "This testing account has expired and has been automatically disabled. Contact your administrator to extend access or upgrade to a live plan."
+                      : translate(copy.locale, "ui.closedBanner"))}
                 </p>
               )}
 
-              <button type="submit" disabled={pending || closed} className="btn mt-2 w-full">
+              <button type="submit" disabled={pending || closed || expired} className="btn mt-2 w-full">
                 <Lock size={15} />
                 {pending
                   ? needsOtp

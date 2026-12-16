@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { getSession, setSession } from "@/lib/session";
-import { appendAudit, updateStore } from "@/lib/store";
+import { clearSession, getSession, setSession } from "@/lib/session";
+import { appendAudit, readStore, updateStore } from "@/lib/store";
+import { isAccountExpired } from "@/lib/suite";
 import { portalCodeFor } from "@/lib/portal";
 import type { Role, User } from "@/lib/types";
 
@@ -13,6 +14,12 @@ export async function POST(request: Request) {
     const session = await getSession();
     if (!session) {
       return NextResponse.json({ ok: false, error: "Sign in required." }, { status: 401 });
+    }
+    const checkSnap = await readStore();
+    const checkUser = checkSnap.users.find((u) => u.id === session.id);
+    if (!checkUser || checkUser.blocked || isAccountExpired(checkUser)) {
+      await clearSession();
+      return NextResponse.json({ ok: false, error: "This account is disabled or has expired." }, { status: 403 });
     }
     if (session.role === "super_admin") {
       return NextResponse.json({ ok: false, error: "Platform administrators do not join tenant organisations." }, { status: 403 });

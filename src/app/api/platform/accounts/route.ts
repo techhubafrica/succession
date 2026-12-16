@@ -4,7 +4,18 @@ import { getSession } from "@/lib/session";
 import { hashPassword } from "@/lib/password";
 import { portalCodeFor } from "@/lib/portal";
 import { appendAudit, readStore, updateStore } from "@/lib/store";
-import { hasPlatformPermission, PLATFORM_LABEL, redactForPlatform, resolvePlatformConfig } from "@/lib/suite";
+import {
+  formatAccountExpiry,
+  hasPlatformPermission,
+  isAccountExpired,
+  normalizeExpiryInput,
+  parseAccountExpiryMs,
+  PLATFORM_LABEL,
+  redactForPlatform,
+  resolvePlatformConfig,
+} from "@/lib/suite";
+import { getPublicMailConfig } from "@/lib/mail-store";
+import { buildComposedEmailHtml, sendMailForScope } from "@/lib/mailer";
 import { isValidEmail } from "@/lib/mail-types";
 import type { Role, SessionLog, Snapshot, User } from "@/lib/types";
 
@@ -29,7 +40,7 @@ export type PlatformAccountRow = {
   platformRole?: string;
   platformRoleLabel?: string;
   organizationName: string;
-  status: "active" | "suspended" | "locked";
+  status: "active" | "suspended" | "locked" | "expired";
   blocked: boolean;
   blockedReason?: string;
   failedAttempts: number;
@@ -41,6 +52,11 @@ export type PlatformAccountRow = {
   lastSessionResult?: SessionLog["result"];
   recentSessions: SessionLog[];
   isSelf: boolean;
+  isTestAccount: boolean;
+  testInstitutionName?: string;
+  expiresAt?: string;
+  expired: boolean;
+  testNotes?: string;
 };
 
 async function authorizeAccounts(requireWrite = false) {
@@ -78,7 +94,14 @@ function buildAccountRows(snapshot: Snapshot, currentUserId: string): PlatformAc
     const userSessions = sessions.filter((s) => s.userId === u.id).slice(0, 6);
     const latest = userSessions[0];
     const locked = Boolean(u.lockedUntil && new Date(u.lockedUntil).getTime() > now);
-    const status: PlatformAccountRow["status"] = u.blocked ? "suspended" : locked ? "locked" : "active";
+    const expired = isAccountExpired(u, now);
+    const status: PlatformAccountRow["status"] = expired
+      ? "expired"
+      : u.blocked
+        ? "suspended"
+        : locked
+          ? "locked"
+          : "active";
     return {
       id: u.id,
       displayName: u.displayName,
@@ -87,10 +110,15 @@ function buildAccountRows(snapshot: Snapshot, currentUserId: string): PlatformAc
       role: u.role,
       platformRole: u.platformRole,
       platformRoleLabel: u.platformRole ? PLATFORM_LABEL[u.platformRole] : undefined,
-      organizationName: u.platformRole ? "Platform Control Plane" : orgName,
+      organizationName: u.platformRole
+        ? "Platform Control Plane"
+        : u.testInstitutionName || orgName,
       status,
-      blocked: Boolean(u.blocked),
-      blockedReason: u.blockedReason,
+      blocked: Boolean(u.blocked || expired),
+      blockedReason:
+        expired && !u.blockedReason
+          ? `Testing account auto-disabled on ${formatAccountExpiry(u.expiresAt)}`
+          : u.blockedReason,
       failedAttempts: u.failedAttempts ?? 0,
       lockedUntil: locked ? u.lockedUntil : undefined,
       mfaEnabled: Boolean(u.mfaEnabled && u.mfaSecret),
@@ -100,6 +128,11 @@ function buildAccountRows(snapshot: Snapshot, currentUserId: string): PlatformAc
       lastSessionResult: latest?.result,
       recentSessions: userSessions,
       isSelf: u.id === currentUserId,
+      isTestAccount: Boolean(u.isTestAccount),
+      testInstitutionName: u.testInstitutionName,
+      expiresAt: u.expiresAt,
+      expired,
+      testNotes: u.testNotes,
     };
   });
 }
@@ -110,6 +143,8 @@ function summarize(rows: PlatformAccountRow[]) {
     active: rows.filter((r) => r.status === "active").length,
     suspended: rows.filter((r) => r.status === "suspended").length,
     locked: rows.filter((r) => r.status === "locked").length,
+    expired: rows.filter((r) => r.status === "expired").length,
+    testingCount: rows.filter((r) => r.isTestAccount).length,
     mfaEnabled: rows.filter((r) => r.mfaEnabled).length,
     platformCount: rows.filter((r) => Boolean(r.platformRole)).length,
     workspaceCount: rows.filter((r) => !r.platformRole).length,
@@ -151,6 +186,12 @@ export async function POST(request: Request) {
       const username = String(payload?.username ?? email).trim().toLowerCase();
       const password = String(payload?.password ?? "");
       const role = String(payload?.role ?? "institution_admin") as Role;
+      const isTestAccount = Boolean(payload?.isTestAccount);
+      const testInstitutionName = String(payload?.testInstitutionName ?? "").trim().slice(0, 120);
+      const testNotes = String(payload?.testNotes ?? "").trim().slice(0, 300);
+      const expiresAtIso = normalizeExpiryInput(payload?.expiresAt ? String(payload.expiresAt) : undefined);
+      const sendEmail = Boolean(payload?.sendEmail);
+      const origin = String(payload?.origin ?? "").trim().replace(/\/+$/, "");
 
       if (displayName.length < 2) {
         return NextResponse.json({ ok: false, error: "Enter the user's full name." }, { status: 400 });
@@ -161,6 +202,27 @@ export async function POST(request: Request) {
       if (!WORKSPACE_ROLES.includes(role)) {
         return NextResponse.json({ ok: false, error: "Choose a valid workspace role." }, { status: 400 });
       }
+      if (isTestAccount) {
+        if (testInstitutionName.length < 2) {
+          return NextResponse.json(
+            { ok: false, error: "Enter the institution name for this testing account." },
+            { status: 400 },
+          );
+        }
+        const expiryMs = parseAccountExpiryMs(expiresAtIso);
+        if (!expiryMs) {
+          return NextResponse.json(
+            { ok: false, error: "Choose a valid auto-disable expiry date for this testing account." },
+            { status: 400 },
+          );
+        }
+        if (expiryMs <= Date.now()) {
+          return NextResponse.json(
+            { ok: false, error: "The auto-disable expiry date must be in the future." },
+            { status: 400 },
+          );
+        }
+      }
       const cfg = resolvePlatformConfig(auth.snapshot.platformConfig);
       const minLen = Math.max(6, cfg.passwordMinLength || 8);
       if (password.length < minLen) {
@@ -168,13 +230,18 @@ export async function POST(request: Request) {
       }
 
       let createdPortalCode = "";
+      let resolvedOrgName = "";
       const nextSnap = await updateStore((draft) => {
         if (draft.users.some((u) => u.email.toLowerCase() === email || u.username.toLowerCase() === username)) {
           throw new Error("An account with that email or username already exists.");
         }
         const id = `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        const orgName = draft.tenant.brand.brandName || draft.tenant.name || "Workspace";
-        createdPortalCode = portalCodeFor(username, { orgName, displayName });
+        resolvedOrgName =
+          (isTestAccount && testInstitutionName) ||
+          draft.tenant.brand.brandName ||
+          draft.tenant.name ||
+          "Workspace";
+        createdPortalCode = portalCodeFor(username, { orgName: resolvedOrgName, displayName });
         draft.users.push({
           id,
           username,
@@ -185,21 +252,101 @@ export async function POST(request: Request) {
           failedAttempts: 0,
           portalCode: createdPortalCode,
           blocked: false,
+          ...(isTestAccount
+            ? {
+                isTestAccount: true,
+                testInstitutionName: resolvedOrgName,
+                expiresAt: expiresAtIso,
+                ...(testNotes ? { testNotes } : {}),
+              }
+            : expiresAtIso
+              ? { expiresAt: expiresAtIso }
+              : {}),
         });
         appendAudit(draft, {
           actor: auth.session.displayName,
-          action: "PLATFORM_ACCOUNT_CREATED",
+          action: isTestAccount ? "PLATFORM_TEST_ACCOUNT_CREATED" : "PLATFORM_ACCOUNT_CREATED",
           entity: id,
-          after: `${displayName} <${email}> (${role})`,
+          after: isTestAccount
+            ? `${displayName} <${email}> for ${resolvedOrgName} (${role}) · auto-disables ${formatAccountExpiry(expiresAtIso)}`
+            : `${displayName} <${email}> (${role})`,
         });
       });
+
+      // Optionally email login credentials via Platform Admin's SMTP
+      let emailSent = false;
+      if (sendEmail) {
+        try {
+          const defaults = {
+            senderName: "Aegis Platform",
+            contactEmail: cfg.publicContact.email || cfg.supportEmail,
+          };
+          const platformMail = await getPublicMailConfig("platform", "platform", defaults);
+          if (platformMail.ready) {
+            const baseUrl = origin || "https://succession.techhubafrica.org";
+            const portalUrl = `${baseUrl}/portal/${createdPortalCode}`;
+            const loginUrl = `${baseUrl}/login`;
+            const subject = isTestAccount
+              ? `Your Aegis Testing Account Credentials — ${resolvedOrgName}`
+              : `Your Aegis Workspace Login — ${resolvedOrgName}`;
+            const bodyLines = [
+              `Hello ${displayName},`,
+              "",
+              isTestAccount
+                ? `A testing account has been prepared for ${resolvedOrgName} so your team can explore Aegis.`
+                : `An Aegis workspace account has been created for you under ${resolvedOrgName}.`,
+              "",
+              `Personal Sign-In Portal: ${portalUrl}`,
+              `Standard Login Page: ${loginUrl}`,
+              `Email / Login: ${email}`,
+              username !== email ? `Username: ${username}` : null,
+              `Password: ${password}`,
+              expiresAtIso ? `Testing Access Expires: ${formatAccountExpiry(expiresAtIso)} (account automatically disables on due date)` : null,
+              testNotes ? `Notes: ${testNotes}` : null,
+              "",
+              "Please keep these credentials secure and let us know if you need any assistance during your evaluation.",
+            ].filter((line): line is string => line !== null);
+
+            const sent = await sendMailForScope({
+              scopeKey: "platform",
+              scope: "platform",
+              to: email,
+              subject,
+              text: bodyLines.join("\n"),
+              html: buildComposedEmailHtml({
+                senderName: platformMail.senderName || "Aegis Platform",
+                subject,
+                bodyText: bodyLines.join("\n"),
+              }),
+              sentBy: auth.session.displayName,
+              defaults,
+            });
+            emailSent = sent.ok;
+          }
+        } catch {
+          // Non-blocking: credentials are still displayed to admin to copy.
+        }
+      }
 
       const accounts = buildAccountRows(nextSnap, auth.session.id);
       return NextResponse.json(
         {
           ok: true,
-          message: `Account created for ${displayName}.`,
-          created: { displayName, email, username, password, portalCode: createdPortalCode, role },
+          message: isTestAccount
+            ? `Testing account created for ${resolvedOrgName} (${displayName}) — auto-disables on ${formatAccountExpiry(expiresAtIso)}.${emailSent ? " Credentials emailed." : ""}`
+            : `Account created for ${displayName}.${emailSent ? " Credentials emailed." : ""}`,
+          created: {
+            displayName,
+            email,
+            username,
+            password,
+            portalCode: createdPortalCode,
+            role,
+            isTestAccount,
+            testInstitutionName: resolvedOrgName,
+            expiresAt: expiresAtIso,
+            emailSent,
+          },
           accounts,
           summary: summarize(accounts),
           snapshot: redactForPlatform(nextSnap),
@@ -361,6 +508,11 @@ export async function POST(request: Request) {
 
       if (action === "activate") {
         for (const t of targets) {
+          if (isAccountExpired(t)) {
+            throw new Error(
+              `${t.displayName}'s testing account expired on ${formatAccountExpiry(t.expiresAt)}. Extend its expiry date (or convert to permanent) in Review to re-enable access.`,
+            );
+          }
           t.blocked = false;
           t.blockedReason = undefined;
           t.failedAttempts = 0;
@@ -376,6 +528,63 @@ export async function POST(request: Request) {
           targets.length === 1
             ? `Activated ${targets[0].displayName}.`
             : `Activated ${targets.length} accounts.`;
+        return;
+      }
+
+      if (action === "updateExpiry") {
+        const t = targets[0];
+        if (t.platformRole) {
+          throw new Error("Platform staff accounts do not use testing expiry dates.");
+        }
+        const removeExpiry = Boolean(payload?.removeExpiry);
+        if (removeExpiry) {
+          t.expiresAt = undefined;
+          t.isTestAccount = false;
+          t.blocked = false;
+          t.blockedReason = undefined;
+          t.failedAttempts = 0;
+          t.lockedUntil = undefined;
+          appendAudit(draft, {
+            actor: auth.session.displayName,
+            action: "PLATFORM_TEST_ACCOUNT_CONVERTED",
+            entity: t.id,
+            after: `${t.email} converted to permanent account`,
+          });
+          summaryMessage = `Converted ${t.displayName} to a permanent account with no expiry date.`;
+          return;
+        }
+        const nextIso = normalizeExpiryInput(payload?.expiresAt ? String(payload.expiresAt) : undefined);
+        const nextMs = parseAccountExpiryMs(nextIso);
+        if (!nextIso || !nextMs) {
+          throw new Error("Choose a valid expiry date.");
+        }
+        const expiredNow = nextMs <= Date.now();
+        t.expiresAt = nextIso;
+        t.isTestAccount = true;
+        if (typeof payload?.testInstitutionName === "string" && payload.testInstitutionName.trim()) {
+          t.testInstitutionName = payload.testInstitutionName.trim().slice(0, 120);
+        }
+        if (typeof payload?.testNotes === "string") {
+          t.testNotes = payload.testNotes.trim().slice(0, 300) || undefined;
+        }
+        if (expiredNow) {
+          t.blocked = true;
+          t.blockedReason = `Testing account expired on ${formatAccountExpiry(nextIso)}`;
+        } else {
+          t.blocked = false;
+          t.blockedReason = undefined;
+          t.failedAttempts = 0;
+          t.lockedUntil = undefined;
+        }
+        appendAudit(draft, {
+          actor: auth.session.displayName,
+          action: "PLATFORM_TEST_ACCOUNT_EXPIRY_UPDATED",
+          entity: t.id,
+          after: `${t.email} · expires ${formatAccountExpiry(nextIso)}`,
+        });
+        summaryMessage = expiredNow
+          ? `Disabled ${t.displayName} (expiry set to ${formatAccountExpiry(nextIso)}).`
+          : `Updated ${t.displayName}'s auto-disable date to ${formatAccountExpiry(nextIso)} and enabled access.`;
         return;
       }
 

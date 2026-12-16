@@ -40,6 +40,7 @@ export default async function PortalPage({ params }: { params: Promise<{ code: s
     <LoginView
       nextPath="/app"
       closed={Boolean(profile.blocked)}
+      expired={Boolean(profile.expired)}
       portal={profile}
     />
   );

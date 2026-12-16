@@ -219,6 +219,14 @@ export type User = {
   pendingJobTitle?: string;
   /** Linked organisation ID once matched or joined. */
   linkedOrgId?: string;
+  /** True when created by Platform Admin as a time-limited institution testing account. */
+  isTestAccount?: boolean;
+  /** Target institution/organisation name this testing account was issued for. */
+  testInstitutionName?: string;
+  /** ISO-8601 timestamp when the account is automatically disabled (logins & dashboard blocked). */
+  expiresAt?: string;
+  /** Optional Platform Admin note for a testing account. */
+  testNotes?: string;
 };
 
 export type LeaveType = {

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
-import { updateStore } from "@/lib/store";
-import { redactForPlatform } from "@/lib/suite";
+import { clearSession, getSession } from "@/lib/session";
+import { readStore, updateStore } from "@/lib/store";
+import { isAccountExpired, redactForPlatform } from "@/lib/suite";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +10,12 @@ export async function POST(request: Request) {
     const session = await getSession();
     if (!session) {
       return NextResponse.json({ ok: false, error: "Sign in required." }, { status: 401 });
+    }
+    const checkSnap = await readStore();
+    const checkUser = checkSnap.users.find((u) => u.id === session.id);
+    if (!checkUser || checkUser.blocked || isAccountExpired(checkUser)) {
+      await clearSession();
+      return NextResponse.json({ ok: false, error: "This account is disabled or has expired." }, { status: 403 });
     }
 
     const body = await request.json().catch(() => ({}));
