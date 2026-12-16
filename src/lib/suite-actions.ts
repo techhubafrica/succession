@@ -455,7 +455,6 @@ export async function addDevelopmentFeedbackAction(id: string, feedback: string,
   }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
-const ORG_PLANS = ["trial", "growth", "enterprise"] as const;
 const ORG_STATUSES = ["pending", "active", "suspended"] as const;
 
 function enumValue<T extends string>(value: string | undefined, allowed: readonly T[], label: string) {
@@ -479,7 +478,7 @@ export async function platformOrgAction(input: {
   id?: string;
   name?: string;
   status?: (typeof ORG_STATUSES)[number];
-  plan?: (typeof ORG_PLANS)[number];
+  plan?: string;
   industry?: string;
   type?: string;
   country?: string;
@@ -496,7 +495,9 @@ export async function platformOrgAction(input: {
       ? hasPlatformPermission(actor, "platform.subscriptions") || hasPlatformPermission(actor, "platform.orgs.manage")
       : hasPlatformPermission(actor, "platform.orgs.manage");
     if (!allowed) throw new Error("Your platform role cannot change organisation accounts or subscriptions.");
-    const plan = enumValue(input.plan, ORG_PLANS, "Plan");
+    const plan = input.plan?.trim()
+      ? input.plan.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 32)
+      : undefined;
     const status = enumValue(input.status, ORG_STATUSES, "Status");
     if (input.renewsOn && !/^\d{4}-\d{2}-\d{2}$/.test(input.renewsOn)) throw new Error("Renewal date needs a calendar day.");
     if (input.id) {
@@ -504,7 +505,13 @@ export async function platformOrgAction(input: {
       if (!org) throw new Error("That organisation is not registered.");
       if (input.name?.trim()) org.name = cleanLine(input.name, org.name, 80);
       if (status) org.status = status;
-      if (plan) org.plan = plan;
+      if (plan) {
+        org.plan = plan;
+        const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+        if (org.id === primaryOrgId || org.id === draft.tenant.id) {
+          draft.tenant.plan = plan;
+        }
+      }
       if (input.industry != null) org.industry = cleanLine(input.industry, org.industry);
       if (input.type != null) org.type = cleanLine(input.type, org.type);
       if (input.country != null) org.country = cleanLine(input.country, org.country);

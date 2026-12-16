@@ -46,7 +46,7 @@ import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { PlatformSettingsHub, PlatformTeamManager } from "@/components/workspace/platform-settings";
 import { PlatformStructureView } from "@/components/workspace/platform-structure";
-import { PlatformBillingHub } from "@/components/workspace/platform-billing";
+import { DashboardPaymentMethodsWidget, PlatformBillingHub } from "@/components/workspace/platform-billing";
 import { PlatformAccountsHub } from "@/components/workspace/platform-accounts";
 import { NoticesScreen } from "@/components/workspace/modules";
 import { useWorkspace } from "@/components/workspace/state";
@@ -65,7 +65,10 @@ import { orgPortalCodeFor } from "@/lib/portal";
 import { TODAY } from "@/lib/scope";
 import type { Notice, PlatformAccount, PlatformMember, PlatformUnit, Snapshot, SupportTicket } from "@/lib/types";
 
-const PLAN_LABEL = { trial: "Trial", growth: "Growth", enterprise: "Enterprise" } as const;
+const PLAN_LABEL: Record<string, string> = { trial: "Trial", growth: "Growth", enterprise: "Enterprise" };
+function planLabelOf(plan: string) {
+  return PLAN_LABEL[plan] ?? plan.replaceAll("-", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
 const SECTIONS = ["organisations", "accounts", "network", "subscriptions", "support", "usage", "reports", "staff", "configuration", "audit", "notifications"] as const;
 type Section = "operations" | (typeof SECTIONS)[number];
 type Runner = (pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }>) => Promise<boolean>;
@@ -309,6 +312,7 @@ export function PlatformScreen() {
           tickets={openTickets}
           note={data.platformConfig.maintenanceNote}
           canWrite={canWriteOrgs}
+          canSubscriptions={canSubscriptions}
           canSupport={canSupport}
           canBroadcast={canBroadcast}
           audit={data.audit}
@@ -404,7 +408,7 @@ function FeedBadge({ action }: { action: string }) {
 }
 
 function Operations({
-  orgs, active, used, purchased, lapsed, due, pending, tickets, note, canBroadcast, audit, sessions, users, notices, userId, onRun,
+  orgs, active, used, purchased, lapsed, due, pending, tickets, note, canSubscriptions, canBroadcast, audit, sessions, users, notices, userId, onRun,
 }: {
   orgs: PlatformAccount[];
   active: number;
@@ -416,6 +420,7 @@ function Operations({
   tickets: SupportTicket[];
   note: string;
   canWrite: boolean;
+  canSubscriptions: boolean;
   canSupport: boolean;
   canBroadcast: boolean;
   audit: Snapshot["audit"];
@@ -714,6 +719,8 @@ function Operations({
         </Panel>
       </section>
 
+      <DashboardPaymentMethodsWidget canEdit={canSubscriptions} />
+
       <section className="plat-mid-grid">
         <Panel
           title="Organisations"
@@ -768,7 +775,7 @@ function Operations({
                       </td>
                       <td className="text-[var(--muted)]">{industryName(org.industry)}</td>
                       <td className="text-[var(--muted)]">{org.country}</td>
-                      <td>{PLAN_LABEL[org.plan]}</td>
+                      <td>{planLabelOf(org.plan)}</td>
                       <td><span className={pillClass}>{statusLabel}</span></td>
                       <td className="whitespace-nowrap font-medium">
                         {org.usedSeats.toLocaleString()} / {org.seats.toLocaleString()}
@@ -1107,7 +1114,7 @@ function OrgTable({ orgs, onOpen }: { orgs: PlatformAccount[]; onOpen?: (id: str
               <td>{industryName(org.industry)}</td>
               <td>{org.country}</td>
               <td className="whitespace-nowrap">{structureBrief(org)}</td>
-              <td>{PLAN_LABEL[org.plan]}</td>
+              <td>{planLabelOf(org.plan)}</td>
               <td><Status org={org} /></td>
               <td className="whitespace-nowrap" style={{ minWidth: 145 }}>
                 <div className="text-xs font-semibold">{seatLine(org)}</div>
@@ -1169,7 +1176,7 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
               filename: "platform-organisations",
               sheetName: "Organisations",
               headers: ["Name", "Type", "Industry", "Country", "Plan", "Status", "Used Seats", "Purchased Seats", "Renews On", "Contact"],
-              rows: filtered.map((o) => [o.name, o.type, o.industry, o.country, PLAN_LABEL[o.plan], o.status, o.usedSeats, o.seats, o.renewsOn, o.contact]),
+              rows: filtered.map((o) => [o.name, o.type, o.industry, o.country, planLabelOf(o.plan), o.status, o.usedSeats, o.seats, o.renewsOn, o.contact]),
             })}
           />
         )}
@@ -1314,7 +1321,7 @@ function Structure({ orgs, canWrite, onRun }: { orgs: PlatformAccount[]; canWrit
             <button key={item.id} type="button" className={item.id === org?.id ? "org-pick on" : "org-pick"} onClick={() => { setOrgId(item.id); setUnitId(null); }}>
               {item.logoUrl ? <img className="org-mark" src={item.logoUrl} alt="" /> : <Face name={item.name} mark="place" size={36} />}
               <b>{item.name}</b>
-              <span style={{ gridColumn: 2 }}>{item.country} · {PLAN_LABEL[item.plan]}</span>
+              <span style={{ gridColumn: 2 }}>{item.country} · {planLabelOf(item.plan)}</span>
               <small style={{ gridColumn: 2 }}>{structureSummary(item)}</small>
               <Status org={item} />
             </button>
@@ -1465,7 +1472,7 @@ function OrgPortrait({ org, canWrite, onRun }: { org: PlatformAccount; canWrite:
         </div>
       </div>
       <dl className="org-facts">
-        <div><dt>Plan</dt><dd>{PLAN_LABEL[org.plan]}</dd></div>
+        <div><dt>Plan</dt><dd>{planLabelOf(org.plan)}</dd></div>
         <div><dt>Seats</dt><dd>{org.usedSeats}/{org.seats}</dd></div>
         <div><dt>Renews</dt><dd>{org.renewsOn}</dd></div>
         <div><dt>Industry</dt><dd>{org.industry}</dd></div>
@@ -1566,7 +1573,7 @@ function Subscriptions({ orgs, lapsed, due, canWrite, onRun }: { orgs: PlatformA
               filename: "platform-subscriptions",
               sheetName: "Subscriptions",
               headers: ["Organisation", "Plan", "Status", "Used Seats", "Total Seats", "Renews On"],
-              rows: orgs.map((o) => [o.name, PLAN_LABEL[o.plan], o.status, o.usedSeats, o.seats, o.renewsOn]),
+              rows: orgs.map((o) => [o.name, planLabelOf(o.plan), o.status, o.usedSeats, o.seats, o.renewsOn]),
             })}
           />
         )}
@@ -1598,7 +1605,7 @@ function Subscriptions({ orgs, lapsed, due, canWrite, onRun }: { orgs: PlatformA
                       <option value="growth">Growth</option>
                       <option value="enterprise">Enterprise</option>
                     </select>
-                  ) : <span className="pill muted">{PLAN_LABEL[org.plan]}</span>}
+                  ) : <span className="pill muted">{planLabelOf(org.plan)}</span>}
                 </td>
                 <td><Status org={org} /></td>
                 <td style={{ minWidth: 145 }}>

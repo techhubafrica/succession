@@ -552,9 +552,9 @@ export function PricingPageView() {
               )}
             </div>
 
-            {/* 3 Subscription Plan Cards */}
-            <div className="grid gap-6 lg:grid-cols-3">
-              {billing.plans.slice(0, 3).map((tier) => {
+            {/* Dynamic Subscription Plan Cards */}
+            <div className={`grid gap-6 ${billing.plans.length >= 4 ? "md:grid-cols-2 xl:grid-cols-4" : billing.plans.length === 2 ? "md:grid-cols-2 max-w-4xl mx-auto" : "lg:grid-cols-3"}`}>
+              {billing.plans.map((tier) => {
                 const amount = annual ? tier.annualPrice : tier.monthlyPrice;
                 const canPayNow = amount > 0 && hasLiveGateway;
                 return (

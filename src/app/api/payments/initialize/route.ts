@@ -12,8 +12,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({}));
     const provider: PaymentProvider = body?.provider === "rushpay" ? "rushpay" : "paystack";
-    const planId: PlanTierId =
-      body?.planId === "enterprise" ? "enterprise" : body?.planId === "trial" ? "trial" : "growth";
+    const planId: PlanTierId = String(body?.planId ?? "growth").trim().toLowerCase() || "growth";
     const billingCycle: BillingCycle = body?.billingCycle === "annual" ? "annual" : "monthly";
     const customerEmail = String(body?.email ?? "").trim().toLowerCase();
     const customerName = String(body?.name ?? "").trim();

@@ -5,6 +5,7 @@ import { savePrefsAction } from "@/lib/actions";
 import { translate, type Locale } from "@/lib/i18n";
 import { translatePhrase } from "@/lib/i18n-phrases";
 import { contrastRatio, cssVars, getPack, resolveTheme, term } from "@/lib/packs";
+import { DEFAULT_SUBSCRIPTION_PLANS, planAllowsEntitlement, type PlanEntitlementKey, type SubscriptionPlanCard } from "@/lib/payment-types";
 import type { IndustryPack, SessionUser, Snapshot } from "@/lib/types";
 
 type Workspace = {
@@ -20,6 +21,8 @@ type Workspace = {
   orgLogo?: string;
   orgCover?: string;
   pack: IndustryPack;
+  activePlan: SubscriptionPlanCard;
+  hasPlanFeature: (key: PlanEntitlementKey) => boolean;
 };
 
 const Ctx = createContext<Workspace | null>(null);
@@ -35,10 +38,28 @@ export function useOptionalTx() {
   return value?.tx ?? ((text: string) => text);
 }
 
-export function WorkspaceProvider({ snapshot, user, children }: { snapshot: Snapshot; user: SessionUser; children: ReactNode }) {
+export function WorkspaceProvider({
+  snapshot,
+  user,
+  activePlan,
+  children,
+}: {
+  snapshot: Snapshot;
+  user: SessionUser;
+  activePlan?: SubscriptionPlanCard;
+  children: ReactNode;
+}) {
   const [data, setData] = useState(snapshot);
   const prefs = data.prefs[user.id];
   const isPlatform = user.role === "super_admin";
+  const resolvedPlan =
+    activePlan ??
+    DEFAULT_SUBSCRIPTION_PLANS.find((p) => p.id === data.tenant.plan) ??
+    DEFAULT_SUBSCRIPTION_PLANS[0];
+  const hasPlanFeature = useCallback(
+    (key: PlanEntitlementKey) => (isPlatform ? true : planAllowsEntitlement(resolvedPlan, key)),
+    [isPlatform, resolvedPlan],
+  );
   const pack = getPack(data.tenant.packSlug);
   const rawBrand = data.tenant.brand ?? {};
 
@@ -162,7 +183,7 @@ export function WorkspaceProvider({ snapshot, user, children }: { snapshot: Snap
   } as CSSProperties;
 
   return (
-    <Ctx.Provider value={{ data, setData, user: session, t, copy, tx, locale, setLocale, orgName, orgLogo, orgCover, pack }}>
+    <Ctx.Provider value={{ data, setData, user: session, t, copy, tx, locale, setLocale, orgName, orgLogo, orgCover, pack, activePlan: resolvedPlan, hasPlanFeature }}>
       <div className="studio min-h-screen" data-mode={theme.mode} data-bg={theme.background} data-density={theme.density} data-pack={data.tenant.packSlug} style={style}>
         {children}
       </div>

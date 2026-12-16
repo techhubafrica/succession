@@ -4,13 +4,15 @@ import { WorkspaceProvider } from "@/components/workspace/state";
 import { redactForPlatform } from "@/lib/suite";
 import { clearSession, getSession, setSession } from "@/lib/session";
 import { readStore } from "@/lib/store";
+import { readPaymentConfig } from "@/lib/payment-store";
+import { resolvePlanForTenant } from "@/lib/payment-types";
 
 export const dynamic = "force-dynamic";
 
 export default async function Layout({ children }: { children: React.ReactNode }) {
   const session = await getSession();
   if (!session) redirect("/login");
-  const stored = await readStore();
+  const [stored, paymentCfg] = await Promise.all([readStore(), readPaymentConfig()]);
   const signedIn = stored.users.find((user) => user.id === session.id);
 
   // Validate active consent-gated assisted support impersonation
@@ -54,8 +56,9 @@ export default async function Layout({ children }: { children: React.ReactNode }
       redirect("/subscribe");
     }
   }
+  const activePlan = resolvePlanForTenant(paymentCfg.plans, stored.tenant.plan);
   return (
-    <WorkspaceProvider snapshot={snapshot} user={session}>
+    <WorkspaceProvider snapshot={snapshot} user={session} activePlan={activePlan}>
       <Shell>{children}</Shell>
     </WorkspaceProvider>
   );

@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion, useScroll, useSpring } from "framer-motion";
 import {
   AlertTriangle, Award, BarChart3, Bell, BookOpen, Briefcase, Building2, CalendarDays, Check, CheckCircle2, ClipboardCheck, Copy, ExternalLink, FileBarChart2, FileText, Flag, Gauge, GitBranch, GraduationCap, HeartPulse,
-  ChevronDown, CreditCard, Inbox, Info, KeyRound, LayoutDashboard, Library, LifeBuoy, LogOut, Mail, Megaphone, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, ShieldAlert, SlidersHorizontal, Sparkles, Sun, UserCheck, Users, Workflow, Wrench, X,
+  ChevronDown, CreditCard, Inbox, Info, KeyRound, LayoutDashboard, Library, LifeBuoy, Lock, LogOut, Mail, Megaphone, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, ShieldAlert, SlidersHorizontal, Sparkles, Sun, UserCheck, Users, Workflow, Wrench, X,
 } from "lucide-react";
 import { AssistantPanel } from "@/components/assistant/panel";
 import { ProfileHost } from "@/components/workspace/person-sheet";
@@ -27,6 +27,7 @@ import { PLATFORM_LABEL, hasPlatformPermission, resolvePlatformConfig, visibleAn
 import { fullName, peopleInScope } from "@/lib/scope";
 import { LanguageSwitch } from "@/components/language-switch";
 import { Face } from "@/components/workspace/console";
+import { ALL_PLAN_ENTITLEMENTS, requiredEntitlementForNavKey, requiredEntitlementForPath } from "@/lib/payment-types";
 import { useWorkspace } from "@/components/workspace/state";
 
 type Item = { href: string; key: string; perm?: Permission; also?: Permission; platformPerm?: PlatformPermission };
@@ -138,7 +139,7 @@ function allowed(role: Parameters<typeof can>[0], item: Item) {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { data, setData, user, t, copy, tx, locale, setLocale, orgName, orgLogo, pack } = useWorkspace();
+  const { data, setData, user, t, copy, tx, locale, setLocale, orgName, orgLogo, pack, activePlan, hasPlanFeature } = useWorkspace();
   const path = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -454,8 +455,16 @@ export function Shell({ children }: { children: ReactNode }) {
               {group.items.map((item) => {
                 const on = path === item.href;
                 const Icon = ICONS[item.key] ?? Sparkles;
+                const reqFeature = user.role !== "super_admin" ? requiredEntitlementForNavKey(item.key) : null;
+                const planLocked = Boolean(reqFeature && !hasPlanFeature(reqFeature));
                 return (
-                  <Link key={item.href} href={item.href} className={on ? "nav-link on" : "nav-link"} onClick={() => setMenu(false)}>
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`${on ? "nav-link on" : "nav-link"}${planLocked ? " opacity-65" : ""}`}
+                    title={planLocked ? `Upgrade from ${activePlan.name} to unlock ${copy(item.key)}` : undefined}
+                    onClick={() => setMenu(false)}
+                  >
                     {on && (
                       <motion.span
                         layoutId="rail-active-pill"
@@ -465,8 +474,9 @@ export function Shell({ children }: { children: ReactNode }) {
                     )}
                     <Icon size={16} className="shrink-0" />
                     <span className="truncate">{copy(item.key)}</span>
-                    {item.key === "app.messages" && unreadMail > 0 && <span className="badge ml-auto">{unreadMail}</span>}
-                    {item.key === "mod.support" && unreadSupportReplies > 0 && <span className="badge ml-auto">{unreadSupportReplies}</span>}
+                    {planLocked && <Lock size={12} className="ml-auto shrink-0 opacity-70" />}
+                    {!planLocked && item.key === "app.messages" && unreadMail > 0 && <span className="badge ml-auto">{unreadMail}</span>}
+                    {!planLocked && item.key === "mod.support" && unreadSupportReplies > 0 && <span className="badge ml-auto">{unreadSupportReplies}</span>}
                     {item.key === "plat.support" && (unreadSupportReplies > 0 || openTickets > 0) && (
                       <span className="badge ml-auto">{unreadSupportReplies || openTickets}</span>
                     )}
@@ -554,10 +564,14 @@ export function Shell({ children }: { children: ReactNode }) {
               <span className="max-w-[10rem] truncate">{orgName}</span>
             </Link>
           )}
-          <button className="command-btn" onClick={() => setOpen(true)}>
-            <Search size={15} />
-            <span className="truncate">{user.role === "super_admin" ? tx("Search organisations, features...") : tx("Search...")}</span>
-            <kbd>Ctrl + K</kbd>
+          <button type="button" className="command-btn group" onClick={() => setOpen(true)}>
+            <span className="command-ico" aria-hidden>
+              <Search size={14} />
+            </span>
+            <span className="min-w-0 flex-1 truncate text-left">
+              {user.role === "super_admin" ? tx("Search organisations, accounts, plans…") : tx("Search people, leave, succession…")}
+            </span>
+            <kbd>Ctrl K</kbd>
           </button>
           <div className="bar-tools ml-auto flex shrink-0 items-center gap-1.5">
             <button type="button" className="icon-btn mobile-only" aria-label={copy("ui.search")} onClick={() => setOpen(true)}><Search size={15} /></button>
@@ -656,24 +670,26 @@ export function Shell({ children }: { children: ReactNode }) {
                 </div>
               )}
             </div>
-            {user.role !== "super_admin" && (
+            {user.role !== "super_admin" && hasPlanFeature("messaging_invites") && (
               <Link href="/app/messages" className="icon-btn relative hidden sm:grid" aria-label={copy("app.messages")}>
                 <Mail size={16} />
                 {unreadMail > 0 && <span className="badge absolute -right-1 -top-1">{unreadMail}</span>}
               </Link>
             )}
-            <button
-              type="button"
-              className="btn ghost slim relative h-[2.15rem] w-[2.15rem] !rounded-full !p-0 sm:h-auto sm:w-auto sm:!px-3 sm:!py-1.5"
-              onClick={() => setAssist((value) => !value)}
-              aria-expanded={assist}
-              aria-label={copy("ui.assistant")}
-              title="Open Aegis AI Assistant (Alt+A)"
-            >
-              <Sparkles size={15} className="text-[var(--primary)]" />
-              <span className="hidden sm:inline font-semibold">Aegis AI</span>
-              {pendingAiCount > 0 && <span className="badge absolute -right-1 -top-1">{pendingAiCount}</span>}
-            </button>
+            {(user.role === "super_admin" || hasPlanFeature("ai_autopilot")) && (
+              <button
+                type="button"
+                className="btn ghost slim relative h-[2.15rem] w-[2.15rem] !rounded-full !p-0 sm:h-auto sm:w-auto sm:!px-3 sm:!py-1.5"
+                onClick={() => setAssist((value) => !value)}
+                aria-expanded={assist}
+                aria-label={copy("ui.assistant")}
+                title="Open Aegis AI Assistant (Alt+A)"
+              >
+                <Sparkles size={15} className="text-[var(--primary)]" />
+                <span className="hidden sm:inline font-semibold">Aegis AI</span>
+                {pendingAiCount > 0 && <span className="badge absolute -right-1 -top-1">{pendingAiCount}</span>}
+              </button>
+            )}
             <button
               type="button"
               className="icon-btn hidden sm:grid"
@@ -974,7 +990,50 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         )}
 
-        <div className="page-enter px-4 py-6 md:px-8"><ProfileHost>{children}</ProfileHost></div>
+        <div className="page-enter px-4 py-6 md:px-8">
+          <ProfileHost>
+            {(() => {
+              const requiredEnt = user.role !== "super_admin" ? requiredEntitlementForPath(path) : null;
+              if (requiredEnt && !hasPlanFeature(requiredEnt.key)) {
+                return (
+                  <section className="mx-auto max-w-2xl rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-7 text-center shadow-lg sm:p-10">
+                    <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] text-[var(--primary)]">
+                      <Lock size={26} />
+                    </div>
+                    <p className="mt-4 text-xs font-bold uppercase tracking-[0.16em] text-[var(--primary)]">
+                      Plan Upgrade Required · Current Plan: {activePlan.name}
+                    </p>
+                    <h1 className="display mt-2 text-2xl sm:text-3xl">{requiredEnt.label}</h1>
+                    <p className="mx-auto mt-2.5 max-w-lg text-sm leading-relaxed text-[var(--muted)]">
+                      {requiredEnt.description} This capability is not enabled on your institution&apos;s{" "}
+                      <strong className="text-[var(--ink)]">{activePlan.name}</strong> plan ({activePlan.seats.toLocaleString()} seats).
+                    </p>
+                    <div className="mt-5 flex flex-wrap justify-center gap-1.5">
+                      {activePlan.entitlements.map((k) => {
+                        const def = ALL_PLAN_ENTITLEMENTS.find((e) => e.key === k);
+                        if (!def) return null;
+                        return (
+                          <span key={k} className="rounded-full border border-[var(--line)] bg-[var(--bg)] px-2.5 py-0.5 text-[0.7rem] font-semibold text-[var(--muted)]">
+                            ✓ {def.shortLabel}
+                          </span>
+                        );
+                      })}
+                    </div>
+                    <div className="mt-7 flex flex-wrap justify-center gap-3">
+                      <Link href="/subscribe" className="btn">
+                        <CreditCard size={15} /> View Plans &amp; Upgrade
+                      </Link>
+                      <Link href="/app" className="btn ghost">
+                        Return to Dashboard
+                      </Link>
+                    </div>
+                  </section>
+                );
+              }
+              return children;
+            })()}
+          </ProfileHost>
+        </div>
         {assist && (
           <motion.div
             initial={{ opacity: 0, y: 14, scale: 0.98 }}
@@ -1121,14 +1180,57 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       )}
       {open && (
-        <div className="fixed inset-0 z-50 grid place-items-start bg-black/45 px-4 pt-24 backdrop-blur-sm" onClick={() => setOpen(false)}>
-          <div className="glass pop-in mx-auto w-full max-w-lg p-4" onClick={(event) => event.stopPropagation()}>
-            <input autoFocus className="field" placeholder={user.role === "super_admin" ? "Organisations, support, configuration…" : "People, leave, succession…"} value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Command palette" />
-            <div className="mt-3 space-y-1">
+        <div className="fixed inset-0 z-50 grid place-items-start bg-black/50 px-4 pt-16 backdrop-blur-md sm:pt-24" onClick={() => setOpen(false)}>
+          <div className="pop-in mx-auto w-full max-w-xl overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-center gap-3 border-b border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-4 py-3.5">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] text-[var(--primary)]">
+                <Search size={16} />
+              </span>
+              <input
+                autoFocus
+                className="w-full bg-transparent text-sm font-medium text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
+                placeholder={user.role === "super_admin" ? "Search organisations, accounts, plans, settings…" : "Search people, leave, succession, modules…"}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                aria-label="Command palette"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  className="icon-btn grid h-7 w-7"
+                  aria-label="Clear search"
+                >
+                  <X size={14} />
+                </button>
+              )}
+              <kbd className="hidden rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-[0.66rem] font-bold text-[var(--muted)] sm:inline-block">
+                ESC
+              </kbd>
+            </div>
+            <div className="max-h-80 space-y-1 overflow-auto p-3">
+              <p className="px-2.5 pb-1 text-[0.66rem] font-bold uppercase tracking-[0.14em] text-[var(--muted)]">
+                {query ? `Results (${hits.length})` : "Quick Navigation"}
+              </p>
               {hits.map((hit) => (
-                <Link key={hit.label + hit.href} href={hit.href} className="row-link text-sm" onClick={() => setOpen(false)}>{hit.label}</Link>
+                <Link
+                  key={hit.label + hit.href}
+                  href={hit.href}
+                  className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-[var(--ink)] transition hover:bg-[color-mix(in_oklab,var(--primary)_10%,var(--surface))] hover:text-[var(--primary)]"
+                  onClick={() => {
+                    setOpen(false);
+                    setQuery("");
+                  }}
+                >
+                  <span className="truncate">{hit.label}</span>
+                  <span className="text-xs text-[var(--muted)]">↵</span>
+                </Link>
               ))}
-              {query && hits.length === 0 && <p className="px-2 py-3 text-sm text-[var(--muted)]">No matches.</p>}
+              {query && hits.length === 0 && (
+                <p className="px-3 py-6 text-center text-sm text-[var(--muted)]">
+                  No matches found for &ldquo;{query}&rdquo;.
+                </p>
+              )}
             </div>
           </div>
         </div>

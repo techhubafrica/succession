@@ -552,7 +552,7 @@ export type Tenant = {
   country: string;
   timezone: string;
   size: string;
-  plan: "trial" | "growth" | "enterprise";
+  plan: string;
   brand: BrandOverride;
   terms: TermOverrides;
   welcome: string;
@@ -646,7 +646,7 @@ export type PlatformAccount = {
   industry: string;
   type: string;
   country: string;
-  plan: "trial" | "growth" | "enterprise";
+  plan: string;
   status: "pending" | "active" | "suspended";
   seats: number;
   usedSeats: number;

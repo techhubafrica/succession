@@ -4838,3 +4838,134 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
     animation: none;
   }
 }
+
+/* ============================================================================
+ * Modern Dashboard Search Boxes & Command Bar Polish
+ * ========================================================================== */
+
+.studio .command-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  max-width: 26rem;
+  padding: 0.42rem 0.55rem 0.42rem 0.48rem;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--line) 90%, var(--primary) 10%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--surface) 94%, var(--bg)),
+    color-mix(in oklab, var(--bg) 55%, var(--surface))
+  );
+  color: var(--muted);
+  font-size: 0.83rem;
+  font-weight: 500;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 2px 10px rgba(15, 23, 42, 0.05);
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease, background 180ms ease;
+}
+
+.studio .command-btn .command-ico {
+  display: grid;
+  place-items: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--primary) 13%, var(--surface));
+  color: var(--primary);
+  transition: background 180ms ease, color 180ms ease, transform 180ms ease;
+}
+
+.studio .command-btn:hover,
+.studio .command-btn:focus-visible {
+  background: var(--surface);
+  border-color: color-mix(in oklab, var(--primary) 55%, var(--line));
+  color: var(--ink);
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--primary) 12%, transparent),
+    0 8px 22px rgba(15, 23, 42, 0.09);
+  transform: translateY(-1px);
+  outline: none;
+}
+
+.studio .command-btn:hover .command-ico {
+  background: var(--primary);
+  color: #ffffff;
+  transform: scale(1.04);
+}
+
+.studio .command-btn kbd {
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 0.22rem 0.58rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.studio[data-mode="dark"] .command-btn {
+  background: linear-gradient(
+    180deg,
+    rgba(22, 33, 56, 0.92),
+    rgba(15, 23, 42, 0.85)
+  );
+  border-color: rgba(148, 163, 184, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 4px 16px rgba(0, 0, 0, 0.28);
+}
+
+.studio[data-mode="dark"] .command-btn:hover {
+  background: rgba(26, 39, 65, 0.98);
+  border-color: color-mix(in oklab, var(--primary) 65%, rgba(148, 163, 184, 0.3));
+}
+
+.studio[data-mode="dark"] .command-btn kbd {
+  background: rgba(15, 23, 42, 0.85);
+  border-color: rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+
+/* Unified elevated styling for inline dashboard search inputs */
+.studio .leading-icon-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.studio .leading-icon-wrap .leading-icon {
+  transition: color 180ms ease, transform 180ms ease;
+}
+
+.studio .leading-icon-wrap:focus-within .leading-icon {
+  color: var(--primary);
+  transform: scale(1.06);
+}
+
+.studio input[type="search"].field,
+.studio .leading-icon-input.field,
+.studio input.field[placeholder*="Search"],
+.studio input.field[placeholder*="search"] {
+  border-radius: 14px;
+  border-color: color-mix(in oklab, var(--line) 88%, var(--primary) 12%);
+  background: color-mix(in oklab, var(--surface) 92%, var(--bg));
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: border-color 180ms ease, box-shadow 180ms ease, background 180ms ease;
+}
+
+.studio input[type="search"].field:focus,
+.studio .leading-icon-input.field:focus,
+.studio input.field[placeholder*="Search"]:focus,
+.studio input.field[placeholder*="search"]:focus {
+  background: var(--surface);
+  border-color: var(--primary);
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--primary) 14%, transparent),
+    0 4px 14px rgba(15, 23, 42, 0.06);
+}

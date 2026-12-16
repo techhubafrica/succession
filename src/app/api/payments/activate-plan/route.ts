@@ -23,13 +23,12 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json().catch(() => ({}));
-    const planId: PlanTierId =
-      body?.planId === "enterprise" ? "enterprise" : body?.planId === "growth" ? "growth" : "trial";
+    const planId: PlanTierId = String(body?.planId ?? "trial").trim().toLowerCase() || "trial";
     const billingCycle: BillingCycle = body?.billingCycle === "monthly" ? "monthly" : "annual";
 
     const cfg = await readPaymentConfig();
     const pub = toPublicPaymentConfig(cfg);
-    const plan = cfg.plans.find((p) => p.id === planId) ?? cfg.plans[0];
+    const plan = cfg.plans.find((p) => p.id.toLowerCase() === planId) ?? cfg.plans[0];
     if (!plan) {
       return NextResponse.json({ ok: false, error: "Selected subscription plan was not found." }, { status: 400 });
     }

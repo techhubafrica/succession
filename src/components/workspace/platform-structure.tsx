@@ -36,7 +36,10 @@ import type { PlatformAccount, PlatformMember, PlatformUnit, Snapshot } from "@/
 
 type Runner = (pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }>) => Promise<boolean>;
 
-const PLAN_LABEL = { trial: "Trial", growth: "Growth", enterprise: "Enterprise" } as const;
+const PLAN_LABEL: Record<string, string> = { trial: "Trial", growth: "Growth", enterprise: "Enterprise" };
+function planLabelOf(plan: string) {
+  return PLAN_LABEL[plan] ?? plan.replaceAll("-", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 const KIND_STYLE: Record<string, { label: string; bg: string; text: string; dot: string }> = {
   organisation: { label: "HQ / Organisation", bg: "rgba(215, 105, 9, 0.14)", text: "#D76909", dot: "#D76909" },
@@ -514,7 +517,7 @@ export function PlatformStructureView({
                           <span className={`pill ${statusPillClass(item.status)}`}>{item.status}</span>
                         </div>
                         <p className="mt-0.5 truncate text-[0.72rem] text-[var(--muted)]">
-                          {item.country} · {PLAN_LABEL[item.plan]}
+                          {item.country} · {planLabelOf(item.plan)}
                         </p>
                         <p className="mt-0.5 truncate text-[0.7rem] font-medium text-[var(--primary)]">
                           {orgSummary(item)}
@@ -652,7 +655,7 @@ export function PlatformStructureView({
                   <div className="mt-4 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-5">
                     <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3">
                       <p className="text-[0.65rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">Plan</p>
-                      <p className="mt-1 text-sm font-bold text-[var(--ink)]">{PLAN_LABEL[org.plan]}</p>
+                      <p className="mt-1 text-sm font-bold text-[var(--ink)]">{planLabelOf(org.plan)}</p>
                     </div>
                     <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3">
                       <div className="flex items-center justify-between text-[0.65rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">

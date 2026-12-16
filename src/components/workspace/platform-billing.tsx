@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import {
   AlertCircle,
@@ -14,10 +15,13 @@ import {
   EyeOff,
   Layers,
   Loader2,
+  Lock,
+  Plus,
   Receipt,
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Wallet,
 } from "lucide-react";
 import { Face, PageHead, ProgressBar, StatTiles } from "@/components/workspace/console";
@@ -25,9 +29,12 @@ import { ExportMenu } from "@/components/workspace/export-menu";
 import { platformOrgAction } from "@/lib/suite-actions";
 import { TODAY } from "@/lib/scope";
 import {
+  ALL_PLAN_ENTITLEMENTS,
   DEFAULT_SUBSCRIPTION_PLANS,
   formatMoney,
+  slugifyPlanId,
   type PaymentTransactionRecord,
+  type PlanEntitlementKey,
   type PublicPaymentConfig,
   type SubscriptionPlanCard,
 } from "@/lib/payment-types";
@@ -35,7 +42,14 @@ import type { PlatformAccount, Snapshot } from "@/lib/types";
 
 type Runner = (pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }>) => Promise<boolean>;
 
-const PLAN_LABEL = { trial: "Starter", growth: "Growth", enterprise: "Enterprise" } as const;
+function planDisplayName(planId: string, plans: SubscriptionPlanCard[]): string {
+  const match = plans.find((p) => p.id === planId);
+  if (match) return match.name;
+  if (planId === "trial") return "Starter";
+  if (planId === "growth") return "Growth";
+  if (planId === "enterprise") return "Enterprise";
+  return planId;
+}
 
 function addDays(iso: string, days: number) {
   const date = new Date(`${iso}T00:00:00Z`);
@@ -115,7 +129,13 @@ export function PlatformBillingHub({
   const [origin, setOrigin] = useState("https://succession.techhubafrica.org");
 
   useEffect(() => {
-    if (typeof window !== "undefined") setOrigin(window.location.origin);
+    if (typeof window !== "undefined") {
+      setOrigin(window.location.origin);
+      const qTab = new URLSearchParams(window.location.search).get("tab");
+      if (qTab === "plans" || qTab === "gateways" || qTab === "organisations" || qTab === "transactions") {
+        setTab(qTab);
+      }
+    }
   }, []);
 
   const hydrate = useCallback((cfg: PublicPaymentConfig) => {
@@ -262,6 +282,62 @@ export function PlatformBillingHub({
     }
   }
 
+  function addNewPlanCard() {
+    const nextNum = plans.length + 1;
+    const newId = slugifyPlanId(`custom-plan-${nextNum}-${Date.now().toString(36).slice(-3)}`, nextNum);
+    const created: SubscriptionPlanCard = {
+      id: newId,
+      name: `Custom Plan ${nextNum}`,
+      tagline: "Tailored institutional plan with custom seat capacity and module access.",
+      badge: "New Tier",
+      monthlyPrice: 750,
+      annualPrice: 7500,
+      currency: "GHS",
+      seats: 300,
+      featured: false,
+      ctaLabel: `Subscribe to Plan ${nextNum}`,
+      features: [
+        "Up to 300 staff seats included",
+        "Succession Planning & AI Random Selector",
+        "Performance appraisals & OKRs",
+        "Institution Email & Direct Messaging",
+      ],
+      entitlements: [
+        "core_workspace",
+        "leave_management",
+        "performance_okrs",
+        "succession_ai",
+        "brand_studio",
+        "messaging_invites",
+        "analytics_reports",
+      ],
+    };
+    setPlans((prev) => [...prev, created]);
+    setEditingPlans(true);
+    setPlansMsg({ tone: "ok", text: "New plan card added below — customize its name, price, features, and access permissions, then click Save Plans." });
+  }
+
+  function removePlanCard(index: number) {
+    if (plans.length <= 1) return;
+    const target = plans[index];
+    if (!window.confirm(`Remove the "${target.name}" plan card? Click Save Plans afterwards to apply.`)) return;
+    setPlans((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  function togglePlanEntitlement(planIndex: number, key: PlanEntitlementKey) {
+    if (key === "core_workspace") return;
+    setPlans((prev) =>
+      prev.map((p, i) => {
+        if (i !== planIndex) return p;
+        const has = (p.entitlements ?? []).includes(key);
+        const nextEnts = has
+          ? p.entitlements.filter((k) => k !== key)
+          : [...(p.entitlements ?? ["core_workspace"]), key];
+        return { ...p, entitlements: nextEnts };
+      }),
+    );
+  }
+
   async function savePlans(event: React.FormEvent) {
     event.preventDefault();
     if (!canEditBilling || savingPlans) return;
@@ -281,7 +357,10 @@ export function PlatformBillingHub({
       }
       hydrate(data.config);
       setEditingPlans(false);
-      setPlansMsg({ tone: "ok", text: "All 3 subscription plan cards updated live on the pricing page and checkout." });
+      setPlansMsg({
+        tone: "ok",
+        text: `Saved ${data.config.plans.length} subscription plan card${data.config.plans.length === 1 ? "" : "s"} and their live workspace access rules.`,
+      });
     } catch (err) {
       setPlansMsg({ tone: "err", text: err instanceof Error ? err.message : "Could not save plans." });
     } finally {
@@ -324,7 +403,7 @@ export function PlatformBillingHub({
               filename: "platform-subscriptions",
               sheetName: "Subscriptions",
               headers: ["Organisation", "Plan", "Status", "Used Seats", "Total Seats", "Renews On"],
-              rows: orgs.map((o) => [o.name, PLAN_LABEL[o.plan], o.status, o.usedSeats, o.seats, o.renewsOn]),
+              rows: orgs.map((o) => [o.name, planDisplayName(o.plan, plans), o.status, o.usedSeats, o.seats, o.renewsOn]),
             })}
           />
         }
@@ -427,13 +506,22 @@ export function PlatformBillingHub({
             </div>
 
             {canEditBilling && (
-              <button
-                type="button"
-                className={editingPlans ? "btn ghost slim" : "btn slim"}
-                onClick={() => setEditingPlans((v) => !v)}
-              >
-                <Edit3 size={14} /> {editingPlans ? "Close Plan Editor" : "Edit 3 Plan Cards"}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="btn ghost slim"
+                  onClick={addNewPlanCard}
+                >
+                  <Plus size={14} /> Add New Plan Card
+                </button>
+                <button
+                  type="button"
+                  className={editingPlans ? "btn ghost slim" : "btn slim"}
+                  onClick={() => setEditingPlans((v) => !v)}
+                >
+                  <Edit3 size={14} /> {editingPlans ? "Close Plan Editor" : `Edit Plans (${plans.length})`}
+                </button>
+              </div>
             )}
           </div>
 
@@ -450,16 +538,16 @@ export function PlatformBillingHub({
             </div>
           )}
 
-          {/* Exactly 3 Cards */}
-          <div className="grid gap-5 lg:grid-cols-3">
-            {plans.slice(0, 3).map((card, idx) => {
+          {/* Dynamic Subscription Plan Cards */}
+          <div className={`grid gap-5 ${plans.length >= 4 ? "md:grid-cols-2 xl:grid-cols-4" : "lg:grid-cols-3"}`}>
+            {plans.map((card, idx) => {
               const price = annualPreview ? card.annualPrice : card.monthlyPrice;
               return (
                 <motion.article
                   key={card.id}
                   initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.28, delay: idx * 0.06 }}
+                  transition={{ duration: 0.28, delay: idx * 0.05 }}
                   className="relative flex flex-col justify-between rounded-3xl border p-6 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
                   style={
                     card.featured
@@ -502,11 +590,27 @@ export function PlatformBillingHub({
                     </div>
 
                     <p className="mt-2 text-xs font-semibold text-[var(--accent)]">
-                      Up to {card.seats.toLocaleString()} seats included
+                      Up to {card.seats.toLocaleString()} seats · {(card.entitlements ?? []).length} module pack{(card.entitlements ?? []).length === 1 ? "" : "s"}
                     </p>
                     <p className="mt-2.5 text-xs leading-relaxed text-[var(--muted)]">{card.tagline}</p>
 
-                    <ul className="mt-5 space-y-2 border-t border-[var(--line)] pt-4 text-xs">
+                    {/* Active capability access badges */}
+                    <div className="mt-4 flex flex-wrap gap-1">
+                      {(card.entitlements ?? []).map((key) => {
+                        const def = ALL_PLAN_ENTITLEMENTS.find((e) => e.key === key);
+                        if (!def) return null;
+                        return (
+                          <span
+                            key={key}
+                            className="rounded-full border border-[var(--line)] bg-[var(--bg)] px-2 py-0.5 text-[0.62rem] font-semibold text-[var(--ink)]"
+                          >
+                            {def.shortLabel}
+                          </span>
+                        );
+                      })}
+                    </div>
+
+                    <ul className="mt-4 space-y-2 border-t border-[var(--line)] pt-4 text-xs">
                       {card.features.map((feat, fi) => (
                         <li key={fi} className="flex items-start gap-2 text-[var(--ink)]">
                           <Check size={14} className="mt-0.5 shrink-0 text-[var(--accent)]" />
@@ -528,60 +632,82 @@ export function PlatformBillingHub({
             })}
           </div>
 
-          {/* Inline 3-Plan Editor */}
+          {/* Dynamic Plan Cards & Capabilities Editor */}
           {editingPlans && canEditBilling && (
             <form onSubmit={savePlans} className="panel space-y-5">
-              <div>
-                <h3 className="text-base font-bold text-[var(--ink)]">Customize the 3 Subscription Cards</h3>
-                <p className="text-xs text-[var(--muted)]">
-                  Changes sync immediately to the public /pricing page and RushPay / Paystack checkout amounts.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-[var(--ink)]">
+                    Add, Edit &amp; Configure Plan Cards ({plans.length})
+                  </h3>
+                  <p className="text-xs text-[var(--muted)]">
+                    Define pricing, seat caps, feature bullets, and exact workspace access permissions for each plan. Changes sync live to /pricing, /subscribe, and workspace access enforcement.
+                  </p>
+                </div>
+                <button type="button" className="btn ghost slim" onClick={addNewPlanCard}>
+                  <Plus size={14} /> Add Another Plan Card
+                </button>
               </div>
-              <div className="grid gap-4 lg:grid-cols-3">
-                {plans.slice(0, 3).map((card, index) => (
+              <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+                {plans.map((card, index) => (
                   <div
                     key={card.id}
                     className="space-y-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
                         Card {index + 1} · {card.id}
                       </span>
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold">
+                      <div className="flex items-center gap-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold">
+                          <input
+                            type="checkbox"
+                            className="h-3.5 w-3.5 rounded accent-[var(--primary)]"
+                            checked={card.featured}
+                            onChange={(e) =>
+                              setPlans((prev) =>
+                                prev.map((p, i) => (i === index ? { ...p, featured: e.target.checked } : p)),
+                              )
+                            }
+                          />
+                          Highlight
+                        </label>
+                        {plans.length > 1 && (
+                          <button
+                            type="button"
+                            className="icon-btn grid text-[var(--danger)]"
+                            title="Delete plan card"
+                            aria-label={`Delete ${card.name}`}
+                            onClick={() => removePlanCard(index)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="field-label">
+                        Plan Name
                         <input
-                          type="checkbox"
-                          className="h-3.5 w-3.5 rounded accent-[var(--primary)]"
-                          checked={card.featured}
+                          className="field"
+                          required
+                          value={card.name}
                           onChange={(e) =>
-                            setPlans((prev) =>
-                              prev.map((p, i) => (i === index ? { ...p, featured: e.target.checked } : p)),
-                            )
+                            setPlans((prev) => prev.map((p, i) => (i === index ? { ...p, name: e.target.value } : p)))
                           }
                         />
-                        Highlight
+                      </label>
+                      <label className="field-label">
+                        Badge
+                        <input
+                          className="field"
+                          value={card.badge ?? ""}
+                          onChange={(e) =>
+                            setPlans((prev) => prev.map((p, i) => (i === index ? { ...p, badge: e.target.value } : p)))
+                          }
+                        />
                       </label>
                     </div>
-                    <label className="field-label">
-                      Plan Name
-                      <input
-                        className="field"
-                        required
-                        value={card.name}
-                        onChange={(e) =>
-                          setPlans((prev) => prev.map((p, i) => (i === index ? { ...p, name: e.target.value } : p)))
-                        }
-                      />
-                    </label>
-                    <label className="field-label">
-                      Badge
-                      <input
-                        className="field"
-                        value={card.badge ?? ""}
-                        onChange={(e) =>
-                          setPlans((prev) => prev.map((p, i) => (i === index ? { ...p, badge: e.target.value } : p)))
-                        }
-                      />
-                    </label>
                     <div className="grid grid-cols-2 gap-2">
                       <label className="field-label">
                         Monthly Price
@@ -636,7 +762,7 @@ export function PlatformBillingHub({
                         <input
                           className="field"
                           type="number"
-                          min={5}
+                          min={1}
                           value={card.seats}
                           onChange={(e) =>
                             setPlans((prev) =>
@@ -647,9 +773,19 @@ export function PlatformBillingHub({
                       </label>
                     </div>
                     <label className="field-label">
+                      CTA Button Label
+                      <input
+                        className="field"
+                        value={card.ctaLabel}
+                        onChange={(e) =>
+                          setPlans((prev) => prev.map((p, i) => (i === index ? { ...p, ctaLabel: e.target.value } : p)))
+                        }
+                      />
+                    </label>
+                    <label className="field-label">
                       Description
                       <textarea
-                        className="field min-h-16"
+                        className="field min-h-14"
                         value={card.tagline}
                         onChange={(e) =>
                           setPlans((prev) => prev.map((p, i) => (i === index ? { ...p, tagline: e.target.value } : p)))
@@ -657,9 +793,9 @@ export function PlatformBillingHub({
                       />
                     </label>
                     <label className="field-label">
-                      Features (one per line)
+                      Display Features (one per line)
                       <textarea
-                        className="field min-h-24 text-xs"
+                        className="field min-h-20 text-xs"
                         value={card.features.join("\n")}
                         onChange={(e) =>
                           setPlans((prev) =>
@@ -672,13 +808,45 @@ export function PlatformBillingHub({
                         }
                       />
                     </label>
+
+                    {/* Per-Plan Enforced Workspace Access & Capabilities */}
+                    <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
+                      <p className="flex items-center gap-1.5 text-[0.7rem] font-bold uppercase tracking-[0.12em] text-[var(--primary)]">
+                        <Lock size={12} /> What This Plan Can Access &amp; Do
+                      </p>
+                      <div className="grid gap-1.5">
+                        {ALL_PLAN_ENTITLEMENTS.map((ent) => {
+                          const enabled = ent.alwaysIncluded || (card.entitlements ?? []).includes(ent.key);
+                          return (
+                            <label
+                              key={ent.key}
+                              className={`flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1 text-xs transition ${
+                                enabled ? "bg-[color-mix(in_oklab,var(--primary)_7%,transparent)]" : "opacity-75 hover:opacity-100"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded accent-[var(--primary)]"
+                                checked={enabled}
+                                disabled={ent.alwaysIncluded}
+                                onChange={() => togglePlanEntitlement(index, ent.key)}
+                              />
+                              <span className="min-w-0 leading-snug">
+                                <strong className="block text-[var(--ink)]">{ent.shortLabel}</strong>
+                                <span className="block text-[0.68rem] text-[var(--muted)]">{ent.description}</span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button type="submit" className="btn" disabled={savingPlans}>
                   {savingPlans ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-                  {savingPlans ? "Saving plans..." : "Save 3 Subscription Plans"}
+                  {savingPlans ? "Saving plans..." : `Save All ${plans.length} Subscription Plan${plans.length === 1 ? "" : "s"}`}
                 </button>
               </div>
             </form>
@@ -1092,12 +1260,15 @@ export function PlatformBillingHub({
                             )
                           }
                         >
-                          <option value="trial">Starter / Trial</option>
-                          <option value="growth">Growth</option>
-                          <option value="enterprise">Enterprise</option>
+                          {plans.map((p) => (
+                            <option key={p.id} value={p.id}>{p.name}</option>
+                          ))}
+                          {!plans.some((p) => p.id === org.plan) && (
+                            <option value={org.plan}>{planDisplayName(org.plan, plans)}</option>
+                          )}
                         </select>
                       ) : (
-                        <span className="pill muted">{PLAN_LABEL[org.plan]}</span>
+                        <span className="pill muted">{planDisplayName(org.plan, plans)}</span>
                       )}
                     </td>
                     <td>
@@ -1219,5 +1390,377 @@ export function PlatformBillingHub({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Compact, live Payment Methods (RushPay & Paystack) & Plan Cards configuration panel
+ * rendered directly on the Platform Admin Dashboard home screen.
+ */
+export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean }) {
+  const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState(false);
+  const [config, setConfig] = useState<PublicPaymentConfig | null>(null);
+
+  const [rushpayEnabled, setRushpayEnabled] = useState(false);
+  const [rushpayMode, setRushpayMode] = useState<"sandbox" | "live">("sandbox");
+  const [rushpayApiBase, setRushpayApiBase] = useState("https://core.rushpay.cash");
+  const [rushpayApiKey, setRushpayApiKey] = useState("");
+  const [rushpayWebhookSecret, setRushpayWebhookSecret] = useState("");
+  const [rushpayCurrency, setRushpayCurrency] = useState("GHS");
+
+  const [paystackEnabled, setPaystackEnabled] = useState(false);
+  const [paystackMode, setPaystackMode] = useState<"test" | "live">("test");
+  const [paystackPublicKey, setPaystackPublicKey] = useState("");
+  const [paystackSecretKey, setPaystackSecretKey] = useState("");
+  const [paystackWebhookSecret, setPaystackWebhookSecret] = useState("");
+  const [paystackCurrency, setPaystackCurrency] = useState("GHS");
+
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState<"rushpay" | "paystack" | null>(null);
+  const [msg, setMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+
+  const hydrate = useCallback((cfg: PublicPaymentConfig) => {
+    setConfig(cfg);
+    setRushpayEnabled(cfg.rushpayEnabled);
+    setRushpayMode(cfg.rushpayMode);
+    setRushpayApiBase(cfg.rushpayApiBase || "https://core.rushpay.cash");
+    setRushpayApiKey("");
+    setRushpayWebhookSecret("");
+    setRushpayCurrency(cfg.rushpayCurrency || "GHS");
+    setPaystackEnabled(cfg.paystackEnabled);
+    setPaystackMode(cfg.paystackMode);
+    setPaystackPublicKey(cfg.paystackPublicKey || "");
+    setPaystackSecretKey("");
+    setPaystackWebhookSecret("");
+    setPaystackCurrency(cfg.paystackCurrency || "GHS");
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/payments/config", { credentials: "same-origin", cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.ok && data.config) hydrate(data.config);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hydrate]);
+
+  async function saveQuickGateways(event: React.FormEvent) {
+    event.preventDefault();
+    if (!canEdit || saving) return;
+    setSaving(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/payments/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({
+          action: "saveGateways",
+          payload: {
+            rushpayEnabled,
+            rushpayMode,
+            rushpayApiBase,
+            rushpayApiKey,
+            rushpayWebhookSecret,
+            rushpayCurrency,
+            paystackEnabled,
+            paystackMode,
+            paystackPublicKey,
+            paystackSecretKey,
+            paystackWebhookSecret,
+            paystackCurrency,
+          },
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data?.ok) {
+        setMsg({ tone: "err", text: data?.error || "Could not save payment methods." });
+      } else {
+        hydrate(data.config);
+        setMsg({ tone: "ok", text: "Payment methods updated and active immediately across subscription checkout." });
+      }
+    } catch {
+      setMsg({ tone: "err", text: "Could not reach billing service." });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function testGateway(provider: "rushpay" | "paystack") {
+    setTesting(provider);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/payments/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(
+          provider === "rushpay"
+            ? { action: "testRushpay", payload: { rushpayApiBase, rushpayApiKey } }
+            : { action: "testPaystack", payload: { paystackSecretKey } },
+        ),
+      });
+      const data = await res.json().catch(() => null);
+      setMsg({
+        tone: data?.ok ? "ok" : "err",
+        text: data?.ok ? data.message : data?.error || `Could not verify ${provider}.`,
+      });
+    } finally {
+      setTesting(null);
+    }
+  }
+
+  return (
+    <section className="panel space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] text-[var(--primary)]">
+            <Wallet size={19} />
+          </span>
+          <div>
+            <h2 className="text-base font-bold text-[var(--ink)]">Payment Methods &amp; Subscription Plans</h2>
+            <p className="text-xs text-[var(--muted)]">
+              Configure RushPay &amp; Paystack credentials directly here, or add and edit subscription plan cards.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/app/platform/subscriptions?tab=plans" className="btn ghost slim">
+            <Layers size={14} /> Manage Plan Cards ({config?.plans.length ?? 3})
+          </Link>
+          {canEdit && (
+            <button
+              type="button"
+              className={expanded ? "btn ghost slim" : "btn slim"}
+              onClick={() => setExpanded((v) => !v)}
+            >
+              <CreditCard size={14} /> {expanded ? "Hide Gateway Form" : "Configure Payment Methods"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Live status cards */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">RushPay</p>
+            <p className="mt-0.5 text-sm font-bold text-[var(--ink)]">
+              {loading ? "Checking…" : config?.rushpayReady ? `Active · ${config.rushpayMode.toUpperCase()} (${config.rushpayCurrency})` : "Not configured"}
+            </p>
+          </div>
+          <span className={`pill ${config?.rushpayReady ? "ok" : "wait"}`}>
+            {config?.rushpayReady ? "Live" : "Setup"}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Paystack</p>
+            <p className="mt-0.5 text-sm font-bold text-[var(--ink)]">
+              {loading ? "Checking…" : config?.paystackReady ? `Active · ${config.paystackMode.toUpperCase()} (${config.paystackCurrency})` : "Not configured"}
+            </p>
+          </div>
+          <span className={`pill ${config?.paystackReady ? "ok" : "wait"}`}>
+            {config?.paystackReady ? "Live" : "Setup"}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5 sm:col-span-2 lg:col-span-1">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Active Plan Cards</p>
+            <p className="mt-0.5 text-sm font-bold text-[var(--ink)]">
+              {loading ? "Loading…" : `${config?.plans.length ?? 3} plans · Role-enforced access`}
+            </p>
+          </div>
+          <Link href="/app/platform/subscriptions?tab=plans" className="text-xs font-bold text-[var(--primary)] hover:underline">
+            Edit / Add →
+          </Link>
+        </div>
+      </div>
+
+      {/* Inline Gateway Configuration directly on the Platform Admin Dashboard */}
+      {expanded && canEdit && (
+        <form onSubmit={saveQuickGateways} className="space-y-4 border-t border-[var(--line)] pt-4">
+          <div className="grid gap-4 xl:grid-cols-2">
+            {/* RushPay */}
+            <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-[var(--ink)]">RushPay Configuration</span>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded accent-[var(--primary)]"
+                    checked={rushpayEnabled}
+                    onChange={(e) => setRushpayEnabled(e.target.checked)}
+                  />
+                  Enable RushPay
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="field-label">
+                  Mode
+                  <select className="field" value={rushpayMode} onChange={(e) => setRushpayMode(e.target.value as "sandbox" | "live")}>
+                    <option value="sandbox">Sandbox</option>
+                    <option value="live">Live</option>
+                  </select>
+                </label>
+                <label className="field-label">
+                  Currency
+                  <select className="field" value={rushpayCurrency} onChange={(e) => setRushpayCurrency(e.target.value)}>
+                    <option value="GHS">GHS</option>
+                    <option value="USD">USD</option>
+                    <option value="NGN">NGN</option>
+                  </select>
+                </label>
+              </div>
+              <label className="field-label">
+                API Base URL
+                <input className="field" value={rushpayApiBase} onChange={(e) => setRushpayApiBase(e.target.value)} />
+              </label>
+              <label className="field-label">
+                RushPay Secret API Key
+                <input
+                  className="field"
+                  type="password"
+                  autoComplete="new-password"
+                  value={rushpayApiKey}
+                  placeholder={config?.hasRushpayApiKey ? "Saved (leave blank to keep)" : "rp_live_... or rp_test_..."}
+                  onChange={(e) => setRushpayApiKey(e.target.value)}
+                />
+              </label>
+              <label className="field-label">
+                Webhook Secret
+                <input
+                  className="field"
+                  type="password"
+                  autoComplete="new-password"
+                  value={rushpayWebhookSecret}
+                  placeholder={config?.hasRushpayWebhookSecret ? "Saved (leave blank to keep)" : "whsec_..."}
+                  onChange={(e) => setRushpayWebhookSecret(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn ghost slim"
+                disabled={testing === "rushpay"}
+                onClick={() => void testGateway("rushpay")}
+              >
+                {testing === "rushpay" ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />}
+                Test RushPay Connection
+              </button>
+            </div>
+
+            {/* Paystack */}
+            <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-[var(--ink)]">Paystack Configuration</span>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded accent-[var(--primary)]"
+                    checked={paystackEnabled}
+                    onChange={(e) => setPaystackEnabled(e.target.checked)}
+                  />
+                  Enable Paystack
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="field-label">
+                  Mode
+                  <select className="field" value={paystackMode} onChange={(e) => setPaystackMode(e.target.value as "test" | "live")}>
+                    <option value="test">Test</option>
+                    <option value="live">Live</option>
+                  </select>
+                </label>
+                <label className="field-label">
+                  Currency
+                  <select className="field" value={paystackCurrency} onChange={(e) => setPaystackCurrency(e.target.value)}>
+                    <option value="GHS">GHS</option>
+                    <option value="NGN">NGN</option>
+                    <option value="USD">USD</option>
+                    <option value="KES">KES</option>
+                    <option value="ZAR">ZAR</option>
+                  </select>
+                </label>
+              </div>
+              <label className="field-label">
+                Paystack Public Key
+                <input
+                  className="field"
+                  value={paystackPublicKey}
+                  placeholder="pk_live_... or pk_test_..."
+                  onChange={(e) => setPaystackPublicKey(e.target.value)}
+                />
+              </label>
+              <label className="field-label">
+                Paystack Secret Key
+                <input
+                  className="field"
+                  type="password"
+                  autoComplete="new-password"
+                  value={paystackSecretKey}
+                  placeholder={config?.hasPaystackSecretKey ? "Saved (leave blank to keep)" : "sk_live_... or sk_test_..."}
+                  onChange={(e) => setPaystackSecretKey(e.target.value)}
+                />
+              </label>
+              <label className="field-label">
+                Webhook Secret (optional)
+                <input
+                  className="field"
+                  type="password"
+                  autoComplete="new-password"
+                  value={paystackWebhookSecret}
+                  placeholder={config?.hasPaystackWebhookSecret ? "Saved (leave blank to keep)" : "Optional override"}
+                  onChange={(e) => setPaystackWebhookSecret(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn ghost slim"
+                disabled={testing === "paystack"}
+                onClick={() => void testGateway("paystack")}
+              >
+                {testing === "paystack" ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />}
+                Test Paystack Connection
+              </button>
+            </div>
+          </div>
+
+          {msg && (
+            <div
+              className={`flex items-start gap-2 rounded-2xl border px-3.5 py-2.5 text-xs ${
+                msg.tone === "ok"
+                  ? "border-[var(--success)]/30 bg-[var(--success)]/10 text-[var(--success)]"
+                  : "border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]"
+              }`}
+            >
+              {msg.tone === "ok" ? <CheckCircle2 size={15} className="mt-0.5 shrink-0" /> : <AlertCircle size={15} className="mt-0.5 shrink-0" />}
+              <span>{msg.text}</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button type="submit" className="btn slim" disabled={saving}>
+              {saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+              {saving ? "Saving Payment Methods…" : "Save Payment Methods"}
+            </button>
+            <Link href="/app/platform/subscriptions?tab=gateways" className="text-xs font-semibold text-[var(--primary)] hover:underline">
+              Open Full Billing &amp; Webhook URLs →
+            </Link>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }

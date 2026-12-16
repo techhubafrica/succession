@@ -6,6 +6,8 @@ import { appendAudit, readStore, resetStore, updateStore } from "./store";
 import { clearSession, getSession, setSession } from "./session";
 import { hashPassword, verifyPassword } from "./password";
 import { autoLinkPersonalAccountsOnImport } from "./org-sync";
+import { readPaymentConfig } from "./payment-store";
+import { resolvePlanForTenant } from "./payment-types";
 import { can } from "./permissions";
 import { getPack } from "./packs";
 import { sectorBySlug } from "./sectors";
@@ -1082,9 +1084,24 @@ export async function importPeopleAction(rows: z.infer<typeof importRow>[], opti
   let skipped = 0;
   let invited = 0;
   let linked = 0;
+  const paymentCfg = await readPaymentConfig();
   try {
     const snapshot = await updateStore((draft) => {
       const allowed = managedUnitIds(draft, session);
+      const activePlan = resolvePlanForTenant(paymentCfg.plans, draft.tenant.plan);
+      const primaryOrgIdCheck = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+      const primaryOrgCheck = draft.platformOrgs?.find((o) => o.id === primaryOrgIdCheck || o.id === draft.tenant.id);
+      const seatLimit = Math.max(activePlan.seats, primaryOrgCheck?.seats ?? activePlan.seats);
+      const currentActiveCount = draft.people.filter((p) => p.status !== "separated").length;
+      const netNewRows = parsedRows.filter(
+        (r) => !draft.people.some((p) => p.email.toLowerCase() === r.email.toLowerCase() || p.staffId.toLowerCase() === r.staffId.toLowerCase()),
+      ).length;
+      if (currentActiveCount + netNewRows > seatLimit) {
+        const remaining = Math.max(0, seatLimit - currentActiveCount);
+        throw new Error(
+          `Your ${activePlan.name} plan allows up to ${seatLimit.toLocaleString()} seats (${remaining} remaining). Upgrade your subscription plan to import ${netNewRows} more employees.`,
+        );
+      }
       const newlyAddedPeople: Snapshot["people"] = [];
       parsedRows.forEach((row, index) => {
         const found = resolveUnit(draft, row.unitId, allowed);

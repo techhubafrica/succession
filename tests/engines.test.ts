@@ -60,7 +60,14 @@ import {
 } from "../src/lib/social";
 import { hashResetToken } from "../src/lib/password-reset-store";
 import { defaultPaymentConfig } from "../src/lib/payment-store";
-import { sanitizeSubscriptionPlans, toPublicPaymentConfig } from "../src/lib/payment-types";
+import {
+  DEFAULT_SUBSCRIPTION_PLANS,
+  planAllowsEntitlement,
+  requiredEntitlementForPath,
+  resolvePlanForTenant,
+  sanitizeSubscriptionPlans,
+  toPublicPaymentConfig,
+} from "../src/lib/payment-types";
 import { verifyPaystackWebhookSignature, verifyRushPayWebhookSignature } from "../src/lib/payment-gateways";
 import { createHmac } from "node:crypto";
 
@@ -859,14 +866,43 @@ test("social media platform auto-detection and public contact defaults work clea
   assert.notEqual(h1, hashResetToken("different-token-1234567890"));
 });
 
-test("subscription plans keep exactly 3 cards, redact RushPay/Paystack secrets, verify webhooks, and isolate institution emails", () => {
-  const plans = sanitizeSubscriptionPlans([
-    { id: "growth", name: "Business Growth", monthlyPrice: 500, annualPrice: 5000, seats: 200 },
+test("dynamic subscription plans support adding custom cards with enforced entitlements, redact secrets, verify webhooks, and isolate institution emails", () => {
+  const defaultPlans = sanitizeSubscriptionPlans([]);
+  assert.equal(defaultPlans.length, 3);
+  assert.deepEqual(defaultPlans.map((p) => p.id), ["trial", "growth", "enterprise"]);
+
+  // Adding a 4th custom plan card and customizing existing cards preserves all cards and their entitlements
+  const customPlans = sanitizeSubscriptionPlans([
+    ...DEFAULT_SUBSCRIPTION_PLANS,
+    {
+      id: "campus-pro",
+      name: "Campus Pro",
+      monthlyPrice: 650,
+      annualPrice: 6500,
+      seats: 400,
+      entitlements: ["succession_ai", "performance_okrs"],
+    },
   ]);
-  assert.equal(plans.length, 3);
-  assert.deepEqual(plans.map((p) => p.id), ["trial", "growth", "enterprise"]);
-  assert.equal(plans[1].name, "Business Growth");
-  assert.equal(plans[1].monthlyPrice, 500);
+  assert.equal(customPlans.length, 4);
+  const campus = resolvePlanForTenant(customPlans, "campus-pro");
+  assert.equal(campus.name, "Campus Pro");
+  assert.equal(campus.seats, 400);
+  assert.equal(planAllowsEntitlement(campus, "core_workspace"), true);
+  assert.equal(planAllowsEntitlement(campus, "succession_ai"), true);
+  assert.equal(planAllowsEntitlement(campus, "ai_autopilot"), false);
+
+  // Built-in Starter vs Growth vs Enterprise entitlements enforce route access accurately
+  const starter = resolvePlanForTenant(customPlans, "trial");
+  const growth = resolvePlanForTenant(customPlans, "growth");
+  const enterprise = resolvePlanForTenant(customPlans, "enterprise");
+  assert.equal(planAllowsEntitlement(starter, "leave_management"), true);
+  assert.equal(planAllowsEntitlement(starter, "succession_ai"), false);
+  assert.equal(planAllowsEntitlement(growth, "succession_ai"), true);
+  assert.equal(planAllowsEntitlement(growth, "ai_autopilot"), false);
+  assert.equal(planAllowsEntitlement(enterprise, "ai_autopilot"), true);
+  assert.equal(requiredEntitlementForPath("/app/succession")?.key, "succession_ai");
+  assert.equal(requiredEntitlementForPath("/app/inbox")?.key, "ai_autopilot");
+  assert.equal(requiredEntitlementForPath("/app"), null);
 
   const payCfg = {
     ...defaultPaymentConfig(),

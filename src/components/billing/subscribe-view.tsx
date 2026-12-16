@@ -19,6 +19,7 @@ import {
 import { ThemeScope } from "@/components/theme";
 import { ShieldMark, useColorMode } from "@/components/marketing/chrome";
 import {
+  ALL_PLAN_ENTITLEMENTS,
   formatMoney,
   type BillingCycle,
   type PaymentProvider,
@@ -227,9 +228,9 @@ export function SubscribeView({ billing, userName, userEmail, orgName, orgId, ne
           </div>
         )}
 
-        {/* 3 Subscription Plan Cards */}
-        <div className="mt-10 grid gap-6 lg:grid-cols-3">
-          {billing.plans.slice(0, 3).map((tier, index) => {
+        {/* Dynamic Subscription Plan Cards */}
+        <div className={`mt-10 grid gap-6 ${billing.plans.length >= 4 ? "md:grid-cols-2 xl:grid-cols-4" : billing.plans.length === 2 ? "mx-auto max-w-4xl md:grid-cols-2" : "lg:grid-cols-3"}`}>
+          {billing.plans.map((tier, index) => {
             const amount = annual ? tier.annualPrice : tier.monthlyPrice;
             const isFree = amount <= 0;
             const requiresOnlinePay = !isFree && hasLiveGateway;
@@ -279,7 +280,24 @@ export function SubscribeView({ billing, userName, userEmail, orgName, orgId, ne
                   </p>
                   <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">{tier.tagline}</p>
 
-                  <ul className="mt-6 space-y-2.5 border-t border-[var(--line)] pt-5 text-sm">
+                  {tier.entitlements && tier.entitlements.length > 0 && (
+                    <div className="mt-4 flex flex-wrap gap-1.5">
+                      {tier.entitlements.map((key) => {
+                        const def = ALL_PLAN_ENTITLEMENTS.find((e) => e.key === key);
+                        if (!def) return null;
+                        return (
+                          <span
+                            key={key}
+                            className="rounded-full border border-[var(--line)] bg-[var(--bg)] px-2.5 py-0.5 text-[0.65rem] font-semibold text-[var(--ink)]"
+                          >
+                            {def.shortLabel}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <ul className="mt-5 space-y-2.5 border-t border-[var(--line)] pt-5 text-sm">
                     {tier.features.map((item) => (
                       <li key={item} className="flex items-start gap-2.5">
                         <Check size={15} className="mt-0.5 shrink-0 text-[var(--accent)]" />

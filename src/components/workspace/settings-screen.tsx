@@ -18,7 +18,7 @@ const DENSITIES = [
 ] as const;
 
 export function SettingsScreen() {
-  const { data, setData, user, pack, copy, tx, locale, setLocale } = useWorkspace();
+  const { data, setData, user, pack, copy, tx, locale, setLocale, activePlan, hasPlanFeature } = useWorkspace();
   const prefs = data.prefs[user.id];
   const mode = prefs?.mode ?? data.tenant.brand.defaultMode ?? pack.theme.defaultMode;
   const density = prefs?.density ?? data.tenant.brand.density ?? "comfortable";
@@ -191,7 +191,22 @@ export function SettingsScreen() {
         <AuthenticatorCard id="authenticator" />
       )}
       {desk === "email" && canConfigureEmail && (
-        <MailConfigPanel scope="institution" />
+        hasPlanFeature("institution_email") ? (
+          <MailConfigPanel scope="institution" />
+        ) : (
+          <section className="panel space-y-3 text-center py-8">
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--primary)]">
+              Current Plan: {activePlan.name}
+            </p>
+            <h2 className="text-xl font-bold">Institution Email (SMTP &amp; Quick Gmail)</h2>
+            <p className="mx-auto max-w-md text-sm text-[var(--muted)]">
+              Custom institution SMTP sending, Quick Gmail setup, and synced IMAP Sent &amp; Received inbox are unlocked on plans that include Institution Email.
+            </p>
+            <div className="pt-2">
+              <Link href="/subscribe" className="btn slim">Upgrade Subscription Plan</Link>
+            </div>
+          </section>
+        )
       )}
       {desk === "access" && (<>
       <section className="panel">

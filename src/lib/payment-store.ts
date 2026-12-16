@@ -62,12 +62,7 @@ function normalizeConfigRow(row: Record<string, unknown>): StoredPaymentConfig {
 
 function normalizeTxRow(row: Record<string, unknown>): PaymentTransactionRecord {
   const provider: PaymentProvider = String(row.provider) === "rushpay" ? "rushpay" : "paystack";
-  const planId: PlanTierId =
-    row.plan_id === "growth" || row.planId === "growth"
-      ? "growth"
-      : row.plan_id === "enterprise" || row.planId === "enterprise"
-        ? "enterprise"
-        : "trial";
+  const planId: PlanTierId = String(row.plan_id ?? row.planId ?? "growth").trim() || "growth";
   const billingCycle: BillingCycle =
     String(row.billing_cycle ?? row.billingCycle) === "annual" ? "annual" : "monthly";
   const rawStatusVal = String(row.status ?? "pending");
@@ -112,7 +107,36 @@ export async function readPaymentConfig(): Promise<StoredPaymentConfig> {
       const res = await getPool().query<Record<string, unknown>>(
         `SELECT * FROM payment_configs WHERE id = 'default' LIMIT 1`,
       );
-      if (res.rows[0]) return normalizeConfigRow(res.rows[0]);
+      if (res.rows[0]) {
+        const cfg = normalizeConfigRow(res.rows[0]);
+        // Also prefer normalized subscription_plans rows if populated
+        try {
+          const planRows = await getPool().query<Record<string, unknown>>(
+            `SELECT * FROM subscription_plans ORDER BY sort_order ASC, id ASC`,
+          );
+          if (planRows.rows.length > 0) {
+            cfg.plans = sanitizeSubscriptionPlans(
+              planRows.rows.map((p) => ({
+                id: String(p.id),
+                name: String(p.name),
+                tagline: String(p.tagline ?? ""),
+                badge: String(p.badge ?? ""),
+                monthlyPrice: Number(p.monthly_price ?? 0),
+                annualPrice: Number(p.annual_price ?? 0),
+                currency: String(p.currency ?? "GHS"),
+                seats: Number(p.seats ?? 25),
+                featured: Boolean(p.featured),
+                ctaLabel: String(p.cta_label ?? "Choose Plan"),
+                features: Array.isArray(p.features) ? p.features : [],
+                entitlements: Array.isArray(p.entitlements) ? p.entitlements : undefined,
+              })),
+            );
+          }
+        } catch {
+          // subscription_plans table not migrated yet; fall back cleanly to payment_configs.plans_json
+        }
+        return cfg;
+      }
       return defaultPaymentConfig();
     } catch (error) {
       console.warn("[aegis-payments] PG read fallback to JSON:", error instanceof Error ? error.message : error);
@@ -188,6 +212,57 @@ export async function writePaymentConfig(config: StoredPaymentConfig): Promise<S
           next.updatedBy,
         ],
       );
+      // Sync normalized subscription_plans table (non-blocking if migration 010 hasn't run yet)
+      try {
+        const pool = getPool();
+        const ids = next.plans.map((p) => p.id);
+        if (ids.length > 0) {
+          await pool.query(`DELETE FROM subscription_plans WHERE NOT (id = ANY($1::text[]))`, [ids]);
+        }
+        for (let i = 0; i < next.plans.length; i++) {
+          const p = next.plans[i];
+          await pool.query(
+            `
+            INSERT INTO subscription_plans (
+              id, name, tagline, badge, monthly_price, annual_price, currency,
+              seats, featured, cta_label, features, entitlements, sort_order, updated_at
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14)
+            ON CONFLICT (id) DO UPDATE SET
+              name = EXCLUDED.name,
+              tagline = EXCLUDED.tagline,
+              badge = EXCLUDED.badge,
+              monthly_price = EXCLUDED.monthly_price,
+              annual_price = EXCLUDED.annual_price,
+              currency = EXCLUDED.currency,
+              seats = EXCLUDED.seats,
+              featured = EXCLUDED.featured,
+              cta_label = EXCLUDED.cta_label,
+              features = EXCLUDED.features,
+              entitlements = EXCLUDED.entitlements,
+              sort_order = EXCLUDED.sort_order,
+              updated_at = EXCLUDED.updated_at
+            `,
+            [
+              p.id,
+              p.name,
+              p.tagline,
+              p.badge ?? "",
+              p.monthlyPrice,
+              p.annualPrice,
+              p.currency,
+              p.seats,
+              Boolean(p.featured),
+              p.ctaLabel,
+              JSON.stringify(p.features ?? []),
+              JSON.stringify(p.entitlements ?? []),
+              i,
+              next.updatedAt,
+            ],
+          );
+        }
+      } catch {
+        // non-blocking if subscription_plans table does not exist yet
+      }
       return next;
     } catch (error) {
       console.warn("[aegis-payments] PG write fallback to JSON:", error instanceof Error ? error.message : error);
