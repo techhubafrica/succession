@@ -432,7 +432,7 @@ const GATEWAY_META: Record<PaymentProvider, { label: string; subtitle: string; f
 const PROVIDER_ORDER: PaymentProvider[] = ["paystack", "rushpay", "stripe", "paypal", "flutterwave"];
 
 export function PricingPageView() {
-  const [annual, setAnnual] = useState(true);
+  const [annual, setAnnual] = useState(false);
   const [billing, setBilling] = useState<PublicBillingSummary>({
     plans: DEFAULT_SUBSCRIPTION_PLANS,
     fx: DEFAULT_FX_SETTINGS,
@@ -557,19 +557,19 @@ export function PricingPageView() {
                 <div className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-sm">
                   <button
                     type="button"
-                    onClick={() => setAnnual(true)}
-                    className="rounded-full px-5 py-2 text-xs font-bold transition"
-                    style={{ background: annual ? "var(--primary)" : "transparent", color: annual ? "#ffffff" : "var(--muted)" }}
-                  >
-                    Annual billing
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setAnnual(false)}
                     className="rounded-full px-5 py-2 text-xs font-bold transition"
                     style={{ background: !annual ? "var(--primary)" : "transparent", color: !annual ? "#ffffff" : "var(--muted)" }}
                   >
                     Monthly billing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAnnual(true)}
+                    className="rounded-full px-5 py-2 text-xs font-bold transition"
+                    style={{ background: annual ? "var(--primary)" : "transparent", color: annual ? "#ffffff" : "var(--muted)" }}
+                  >
+                    Annual billing
                   </button>
                 </div>
 
@@ -698,7 +698,7 @@ export function PricingPageView() {
                       </button>
                     ) : (
                       <Link
-                        href={rawAmount <= 0 ? "/register" : "/book"}
+                        href={`/register?plan=${encodeURIComponent(tier.id)}`}
                         className={tier.featured ? "btn mt-8 w-full" : "btn ghost mt-8 w-full"}
                       >
                         {tier.ctaLabel} <ArrowRight size={15} />

@@ -58,7 +58,7 @@ type Props = {
 
 export function SubscribeView({ billing, userName, userEmail, orgName, orgId, nextPath }: Props) {
   const { mode } = useColorMode();
-  const [annual, setAnnual] = useState(true);
+  const [annual, setAnnual] = useState(false);
   const [displayCurrency, setDisplayCurrency] = useState<DisplayCurrency>(billing.fx.displayCurrency);
   const [activatingId, setActivatingId] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -212,19 +212,19 @@ export function SubscribeView({ billing, userName, userEmail, orgName, orgId, ne
               <div className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-sm">
                 <button
                   type="button"
-                  onClick={() => setAnnual(true)}
-                  className="rounded-full px-5 py-2 text-xs font-bold transition"
-                  style={{ background: annual ? "var(--primary)" : "transparent", color: annual ? "#ffffff" : "var(--muted)" }}
-                >
-                  Annual billing
-                </button>
-                <button
-                  type="button"
                   onClick={() => setAnnual(false)}
                   className="rounded-full px-5 py-2 text-xs font-bold transition"
                   style={{ background: !annual ? "var(--primary)" : "transparent", color: !annual ? "#ffffff" : "var(--muted)" }}
                 >
                   Monthly billing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnnual(true)}
+                  className="rounded-full px-5 py-2 text-xs font-bold transition"
+                  style={{ background: annual ? "var(--primary)" : "transparent", color: annual ? "#ffffff" : "var(--muted)" }}
+                >
+                  Annual billing
                 </button>
               </div>
 
