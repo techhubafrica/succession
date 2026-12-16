@@ -294,3 +294,458 @@ export function verifyPaystackWebhookSignature(rawBody: string, signatureHeader:
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
 }
+
+/* ==================== STRIPE (https://api.stripe.com/v1) ==================== */
+
+export async function testStripeConnection(cfg: {
+  secretKey: string;
+}): Promise<{ ok: true; message: string; mode: "test" | "live" } | { ok: false; error: string }> {
+  const secretKey = cfg.secretKey.trim();
+  if (!secretKey) return { ok: false, error: "Enter your Stripe Secret Key (sk_test_... or sk_live_...)." };
+  try {
+    const res = await fetch("https://api.stripe.com/v1/balance", {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        Accept: "application/json",
+      },
+      cache: "no-store",
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      return { ok: false, error: String(data?.error?.message || `Stripe rejected credentials (HTTP ${res.status}).`) };
+    }
+    const isLive = secretKey.startsWith("sk_live_");
+    return {
+      ok: true,
+      mode: isLive ? "live" : "test",
+      message: `Connected to Stripe (${isLive ? "Live" : "Test"} mode verified).`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? `Could not reach Stripe API: ${err.message}` : "Could not reach Stripe API.",
+    };
+  }
+}
+
+export async function initializeStripePayment(params: {
+  config: StoredPaymentConfig;
+  email: string;
+  amount: number;
+  currency: string;
+  description: string;
+  reference: string;
+  successUrl: string;
+  cancelUrl: string;
+  metadata: Record<string, string>;
+}): Promise<
+  | { ok: true; providerReference: string; checkoutUrl: string; rawStatus: string }
+  | { ok: false; error: string }
+> {
+  const secretKey = params.config.stripeSecretKey.trim();
+  if (!secretKey) return { ok: false, error: "Stripe secret key is not configured yet." };
+  const unitAmount = Math.round(params.amount * 100);
+  if (unitAmount < 50) {
+    return { ok: false, error: "Stripe requires a minimum payment amount of 0.50." };
+  }
+  const currency = (params.currency || params.config.stripeCurrency || "USD").toLowerCase();
+  const form = new URLSearchParams();
+  form.set("mode", "payment");
+  form.set("success_url", params.successUrl);
+  form.set("cancel_url", params.cancelUrl);
+  form.set("client_reference_id", params.reference);
+  form.set("customer_email", params.email.trim().toLowerCase());
+  form.set("line_items[0][quantity]", "1");
+  form.set("line_items[0][price_data][currency]", currency);
+  form.set("line_items[0][price_data][unit_amount]", String(unitAmount));
+  form.set("line_items[0][price_data][product_data][name]", params.description);
+  for (const [k, v] of Object.entries(params.metadata)) {
+    if (v) form.set(`metadata[${k}]`, String(v));
+  }
+
+  try {
+    const res = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json",
+      },
+      body: form.toString(),
+      cache: "no-store",
+    });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok || !payload?.id || !payload?.url) {
+      return {
+        ok: false,
+        error: String(payload?.error?.message || `Stripe checkout failed (HTTP ${res.status}).`),
+      };
+    }
+    return {
+      ok: true,
+      providerReference: String(payload.id),
+      checkoutUrl: String(payload.url),
+      rawStatus: String(payload.payment_status ?? "unpaid"),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? `Stripe request failed: ${err.message}` : "Stripe request failed.",
+    };
+  }
+}
+
+export async function verifyStripePayment(
+  config: StoredPaymentConfig,
+  sessionId: string,
+): Promise<{ ok: true; paid: boolean; rawStatus: string; amount?: number } | { ok: false; error: string }> {
+  const secretKey = config.stripeSecretKey.trim();
+  if (!secretKey) return { ok: false, error: "Stripe secret key is not configured." };
+  try {
+    const res = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        Accept: "application/json",
+      },
+      cache: "no-store",
+    });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok) {
+      return { ok: false, error: String(payload?.error?.message || `Stripe verify failed (HTTP ${res.status}).`) };
+    }
+    const status = String(payload?.payment_status ?? payload?.status ?? "").toLowerCase();
+    const paid = status === "paid";
+    const amount = payload?.amount_total !== undefined ? Number(payload.amount_total) / 100 : undefined;
+    return { ok: true, paid, rawStatus: status || "pending", amount };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Could not verify Stripe session." };
+  }
+}
+
+export function verifyStripeWebhookSignature(rawBody: string, signatureHeader: string, webhookSecret: string): boolean {
+  if (!signatureHeader || !webhookSecret) return false;
+  const parts = Object.fromEntries(
+    signatureHeader
+      .split(",")
+      .map((kv) => kv.trim().split("="))
+      .filter((pair) => pair.length === 2),
+  );
+  const t = parts.t;
+  const v1 = parts.v1;
+  if (!t || !v1) return false;
+  const expected = createHmac("sha256", webhookSecret).update(`${t}.${rawBody}`, "utf8").digest("hex").toLowerCase();
+  const a = Buffer.from(v1.toLowerCase());
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/* ==================== PAYPAL (REST v2 Orders API) ==================== */
+
+function paypalBase(mode: "sandbox" | "live"): string {
+  return mode === "live" ? "https://api-m.paypal.com" : "https://api-m.sandbox.paypal.com";
+}
+
+async function getPayPalAccessToken(cfg: {
+  mode: "sandbox" | "live";
+  clientId: string;
+  clientSecret: string;
+}): Promise<{ ok: true; token: string } | { ok: false; error: string }> {
+  const clientId = cfg.clientId.trim();
+  const clientSecret = cfg.clientSecret.trim();
+  if (!clientId || !clientSecret) {
+    return { ok: false, error: "Enter both your PayPal Client ID and Client Secret." };
+  }
+  try {
+    const auth = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
+    const res = await fetch(`${paypalBase(cfg.mode)}/v1/oauth2/token`, {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${auth}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json",
+      },
+      body: "grant_type=client_credentials",
+      cache: "no-store",
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.access_token) {
+      return { ok: false, error: String(data?.error_description || data?.message || `PayPal rejected credentials (HTTP ${res.status}).`) };
+    }
+    return { ok: true, token: String(data.access_token) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? `Could not reach PayPal API: ${err.message}` : "Could not reach PayPal API.",
+    };
+  }
+}
+
+export async function testPayPalConnection(cfg: {
+  mode: "sandbox" | "live";
+  clientId: string;
+  clientSecret: string;
+}): Promise<{ ok: true; message: string; mode: "sandbox" | "live" } | { ok: false; error: string }> {
+  const auth = await getPayPalAccessToken(cfg);
+  if (!auth.ok) return auth;
+  return {
+    ok: true,
+    mode: cfg.mode,
+    message: `Connected to PayPal (${cfg.mode === "live" ? "Live" : "Sandbox"} OAuth verified).`,
+  };
+}
+
+export async function initializePayPalPayment(params: {
+  config: StoredPaymentConfig;
+  amount: number;
+  currency: string;
+  description: string;
+  reference: string;
+  returnUrl: string;
+  cancelUrl: string;
+}): Promise<
+  | { ok: true; providerReference: string; checkoutUrl: string; rawStatus: string }
+  | { ok: false; error: string }
+> {
+  const auth = await getPayPalAccessToken({
+    mode: params.config.paypalMode,
+    clientId: params.config.paypalClientId,
+    clientSecret: params.config.paypalClientSecret,
+  });
+  if (!auth.ok) return auth;
+  const currency = (params.currency || params.config.paypalCurrency || "USD").toUpperCase();
+  try {
+    const res = await fetch(`${paypalBase(params.config.paypalMode)}/v2/checkout/orders`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        intent: "CAPTURE",
+        purchase_units: [
+          {
+            reference_id: params.reference,
+            description: params.description.slice(0, 127),
+            amount: {
+              currency_code: currency,
+              value: params.amount.toFixed(2),
+            },
+          },
+        ],
+        application_context: {
+          brand_name: "Aegis",
+          landing_page: "BILLING",
+          user_action: "PAY_NOW",
+          return_url: params.returnUrl,
+          cancel_url: params.cancelUrl,
+        },
+      }),
+      cache: "no-store",
+    });
+    const payload = await res.json().catch(() => null);
+    const links: { rel?: string; href?: string }[] = Array.isArray(payload?.links) ? payload.links : [];
+    const approveLink = links.find((l) => l.rel === "approve" || l.rel === "payer-action")?.href;
+    if (!res.ok || !payload?.id || !approveLink) {
+      return {
+        ok: false,
+        error: String(payload?.message || payload?.details?.[0]?.description || `PayPal order creation failed (HTTP ${res.status}).`),
+      };
+    }
+    return {
+      ok: true,
+      providerReference: String(payload.id),
+      checkoutUrl: String(approveLink),
+      rawStatus: String(payload.status ?? "CREATED").toLowerCase(),
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? `PayPal request failed: ${err.message}` : "PayPal request failed." };
+  }
+}
+
+export async function verifyPayPalPayment(
+  config: StoredPaymentConfig,
+  orderId: string,
+): Promise<{ ok: true; paid: boolean; rawStatus: string; amount?: number } | { ok: false; error: string }> {
+  const auth = await getPayPalAccessToken({
+    mode: config.paypalMode,
+    clientId: config.paypalClientId,
+    clientSecret: config.paypalClientSecret,
+  });
+  if (!auth.ok) return auth;
+  const base = paypalBase(config.paypalMode);
+  try {
+    let res = await fetch(`${base}/v2/checkout/orders/${encodeURIComponent(orderId)}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        Accept: "application/json",
+      },
+      cache: "no-store",
+    });
+    let payload = await res.json().catch(() => null);
+    if (!res.ok) {
+      return { ok: false, error: String(payload?.message || `PayPal verify failed (HTTP ${res.status}).`) };
+    }
+    let status = String(payload?.status ?? "").toUpperCase();
+    // If buyer approved on PayPal, automatically capture the order now
+    if (status === "APPROVED") {
+      res = await fetch(`${base}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${auth.token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        cache: "no-store",
+      });
+      payload = await res.json().catch(() => null);
+      if (res.ok && payload?.status) {
+        status = String(payload.status).toUpperCase();
+      }
+    }
+    const paid = status === "COMPLETED";
+    const amountVal = payload?.purchase_units?.[0]?.amount?.value;
+    const amount = amountVal !== undefined ? Number(amountVal) : undefined;
+    return { ok: true, paid, rawStatus: status.toLowerCase() || "pending", amount };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Could not verify PayPal order." };
+  }
+}
+
+/* ==================== FLUTTERWAVE (https://api.flutterwave.com/v3) ==================== */
+
+export async function testFlutterwaveConnection(cfg: {
+  secretKey: string;
+}): Promise<{ ok: true; message: string; mode: "test" | "live" } | { ok: false; error: string }> {
+  const secretKey = cfg.secretKey.trim();
+  if (!secretKey) return { ok: false, error: "Enter your Flutterwave Secret Key (FLWSECK_TEST-... or FLWSECK-...)." };
+  try {
+    const res = await fetch("https://api.flutterwave.com/v3/balances", {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        Accept: "application/json",
+      },
+      cache: "no-store",
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.status !== "success") {
+      return { ok: false, error: String(data?.message || `Flutterwave rejected credentials (HTTP ${res.status}).`) };
+    }
+    const isTest = secretKey.toUpperCase().includes("TEST");
+    return {
+      ok: true,
+      mode: isTest ? "test" : "live",
+      message: `Connected to Flutterwave (${isTest ? "Test" : "Live"} mode verified).`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? `Could not reach Flutterwave API: ${err.message}` : "Could not reach Flutterwave API.",
+    };
+  }
+}
+
+export async function initializeFlutterwavePayment(params: {
+  config: StoredPaymentConfig;
+  email: string;
+  name: string;
+  amount: number;
+  currency: string;
+  description: string;
+  reference: string;
+  redirectUrl: string;
+  metadata: Record<string, unknown>;
+}): Promise<
+  | { ok: true; providerReference: string; checkoutUrl: string; rawStatus: string }
+  | { ok: false; error: string }
+> {
+  const secretKey = params.config.flutterwaveSecretKey.trim();
+  if (!secretKey) return { ok: false, error: "Flutterwave secret key is not configured yet." };
+  const currency = (params.currency || params.config.flutterwaveCurrency || "USD").toUpperCase();
+  try {
+    const res = await fetch("https://api.flutterwave.com/v3/payments", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        tx_ref: params.reference,
+        amount: Number(params.amount.toFixed(2)),
+        currency,
+        redirect_url: params.redirectUrl,
+        customer: {
+          email: params.email.trim().toLowerCase(),
+          name: params.name || "Aegis Subscriber",
+        },
+        customizations: {
+          title: "Aegis Subscription",
+          description: params.description,
+        },
+        meta: params.metadata,
+      }),
+      cache: "no-store",
+    });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok || payload?.status !== "success" || !payload?.data?.link) {
+      return {
+        ok: false,
+        error: String(payload?.message || `Flutterwave checkout failed (HTTP ${res.status}).`),
+      };
+    }
+    return {
+      ok: true,
+      providerReference: params.reference,
+      checkoutUrl: String(payload.data.link),
+      rawStatus: "pending",
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? `Flutterwave request failed: ${err.message}` : "Flutterwave request failed.",
+    };
+  }
+}
+
+export async function verifyFlutterwavePayment(
+  config: StoredPaymentConfig,
+  txRef: string,
+): Promise<{ ok: true; paid: boolean; rawStatus: string; amount?: number } | { ok: false; error: string }> {
+  const secretKey = config.flutterwaveSecretKey.trim();
+  if (!secretKey) return { ok: false, error: "Flutterwave secret key is not configured." };
+  try {
+    const res = await fetch(
+      `https://api.flutterwave.com/v3/transactions/verify_by_reference?tx_ref=${encodeURIComponent(txRef)}`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${secretKey}`,
+          Accept: "application/json",
+        },
+        cache: "no-store",
+      },
+    );
+    const payload = await res.json().catch(() => null);
+    if (!res.ok || payload?.status !== "success") {
+      return { ok: false, error: String(payload?.message || `Flutterwave verify failed (HTTP ${res.status}).`) };
+    }
+    const status = String(payload?.data?.status ?? "").toLowerCase();
+    const paid = status === "successful";
+    const amount = payload?.data?.amount !== undefined ? Number(payload.data.amount) : undefined;
+    return { ok: true, paid, rawStatus: status || "pending", amount };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Could not verify Flutterwave transaction." };
+  }
+}
+
+export function verifyFlutterwaveWebhookHash(headerHash: string, expectedHash: string): boolean {
+  if (!headerHash || !expectedHash) return false;
+  const a = Buffer.from(headerHash.trim());
+  const b = Buffer.from(expectedHash.trim());
+  return a.length === b.length && timingSafeEqual(a, b);
+}

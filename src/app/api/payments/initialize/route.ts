@@ -2,16 +2,31 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { readStore } from "@/lib/store";
 import { isValidEmail } from "@/lib/mail-types";
-import { initializePaystackPayment, initializeRushPayPayment } from "@/lib/payment-gateways";
+import {
+  initializeFlutterwavePayment,
+  initializePayPalPayment,
+  initializePaystackPayment,
+  initializeRushPayPayment,
+  initializeStripePayment,
+} from "@/lib/payment-gateways";
 import { readPaymentConfig, savePaymentTransaction } from "@/lib/payment-store";
-import { toPublicPaymentConfig, type BillingCycle, type PaymentProvider, type PlanTierId } from "@/lib/payment-types";
+import {
+  convertCurrencyAmount,
+  toPublicPaymentConfig,
+  type BillingCycle,
+  type PaymentProvider,
+  type PlanTierId,
+} from "@/lib/payment-types";
 
 export const dynamic = "force-dynamic";
+
+const VALID_PROVIDERS: PaymentProvider[] = ["rushpay", "paystack", "stripe", "paypal", "flutterwave"];
 
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({}));
-    const provider: PaymentProvider = body?.provider === "rushpay" ? "rushpay" : "paystack";
+    const rawProv = String(body?.provider ?? "paystack").toLowerCase() as PaymentProvider;
+    const provider: PaymentProvider = VALID_PROVIDERS.includes(rawProv) ? rawProv : "paystack";
     const planId: PlanTierId = String(body?.planId ?? "growth").trim().toLowerCase() || "growth";
     const billingCycle: BillingCycle = body?.billingCycle === "annual" ? "annual" : "monthly";
     const customerEmail = String(body?.email ?? "").trim().toLowerCase();
@@ -24,28 +39,31 @@ export async function POST(request: Request) {
 
     const cfg = await readPaymentConfig();
     const pub = toPublicPaymentConfig(cfg);
-    const plan = cfg.plans.find((p) => p.id === planId);
+    const plan = cfg.plans.find((p) => p.id.toLowerCase() === planId);
     if (!plan) {
       return NextResponse.json({ ok: false, error: "Selected subscription plan was not found." }, { status: 400 });
     }
 
-    const amount = billingCycle === "annual" ? plan.annualPrice : plan.monthlyPrice;
-    if (amount <= 0) {
+    const rawAmount = billingCycle === "annual" ? plan.annualPrice : plan.monthlyPrice;
+    if (rawAmount <= 0) {
       return NextResponse.json(
-        { ok: false, error: "This plan is free — start your trial directly from the registration page." },
+        { ok: false, error: "This plan is free — activate it directly without online checkout." },
         { status: 400 },
       );
     }
 
-    if (provider === "rushpay" && !pub.rushpayReady) {
+    const readiness: Record<PaymentProvider, { ready: boolean; label: string; currency: string }> = {
+      rushpay: { ready: pub.rushpayReady, label: "RushPay", currency: cfg.rushpayCurrency || "GHS" },
+      paystack: { ready: pub.paystackReady, label: "Paystack", currency: cfg.paystackCurrency || "GHS" },
+      stripe: { ready: pub.stripeReady, label: "Stripe", currency: cfg.stripeCurrency || "USD" },
+      paypal: { ready: pub.paypalReady, label: "PayPal", currency: cfg.paypalCurrency || "USD" },
+      flutterwave: { ready: pub.flutterwaveReady, label: "Flutterwave", currency: cfg.flutterwaveCurrency || "USD" },
+    };
+
+    const gw = readiness[provider];
+    if (!gw.ready) {
       return NextResponse.json(
-        { ok: false, error: "RushPay is not enabled or configured yet. Please contact the platform administrator." },
-        { status: 400 },
-      );
-    }
-    if (provider === "paystack" && !pub.paystackReady) {
-      return NextResponse.json(
-        { ok: false, error: "Paystack is not enabled or configured yet. Please contact the platform administrator." },
+        { ok: false, error: `${gw.label} is not enabled or configured yet. Please pick another payment method or contact the platform administrator.` },
         { status: 400 },
       );
     }
@@ -65,15 +83,21 @@ export async function POST(request: Request) {
       (host ? `${proto}://${host}` : "https://succession.techhubafrica.org");
 
     const reference = `AEG-${provider.slice(0, 2).toUpperCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-    const currency = provider === "rushpay" ? cfg.rushpayCurrency || plan.currency : cfg.paystackCurrency || plan.currency;
+
+    // Convert plan price into the selected gateway's settlement currency automatically!
+    const currency = gw.currency.toUpperCase();
+    const amount = convertCurrencyAmount(rawAmount, plan.currency, currency, cfg.fxSettings);
+
     const returnUrl = `${origin}/billing/callback?provider=${provider}&ref=${encodeURIComponent(reference)}`;
+    const cancelUrl = `${origin}/pricing?cancelled=1`;
+    const description = `Aegis ${plan.name} Plan (${billingCycle === "annual" ? "Annual" : "Monthly"})`;
 
     const init =
       provider === "rushpay"
         ? await initializeRushPayPayment({
             config: cfg,
             amount,
-            description: `Aegis ${plan.name} Plan (${billingCycle === "annual" ? "Annual" : "Monthly"})`,
+            description,
             callbackUrl: `${origin}/api/payments/webhook/rushpay`,
             returnUrl,
             metadata: {
@@ -86,22 +110,69 @@ export async function POST(request: Request) {
               customer_name: customerName,
             },
           })
-        : await initializePaystackPayment({
-            config: cfg,
-            email: customerEmail,
-            amount,
-            currency,
-            reference,
-            callbackUrl: returnUrl,
-            metadata: {
-              local_ref: reference,
-              plan_id: plan.id,
-              billing_cycle: billingCycle,
-              org_id: orgId,
-              org_name: orgName,
-              customer_name: customerName,
-            },
-          });
+        : provider === "stripe"
+          ? await initializeStripePayment({
+              config: cfg,
+              email: customerEmail,
+              amount,
+              currency,
+              description,
+              reference,
+              successUrl: returnUrl,
+              cancelUrl,
+              metadata: {
+                local_ref: reference,
+                plan_id: plan.id,
+                billing_cycle: billingCycle,
+                org_id: orgId,
+                org_name: orgName,
+                customer_name: customerName,
+              },
+            })
+          : provider === "paypal"
+            ? await initializePayPalPayment({
+                config: cfg,
+                amount,
+                currency,
+                description,
+                reference,
+                returnUrl,
+                cancelUrl,
+              })
+            : provider === "flutterwave"
+              ? await initializeFlutterwavePayment({
+                  config: cfg,
+                  email: customerEmail,
+                  name: customerName,
+                  amount,
+                  currency,
+                  description,
+                  reference,
+                  redirectUrl: returnUrl,
+                  metadata: {
+                    local_ref: reference,
+                    plan_id: plan.id,
+                    billing_cycle: billingCycle,
+                    org_id: orgId,
+                    org_name: orgName,
+                  },
+                })
+              : await initializePaystackPayment({
+                  config: cfg,
+                  email: customerEmail,
+                  amount,
+                  currency,
+                  reference,
+                  callbackUrl: returnUrl,
+                  metadata: {
+                    local_ref: reference,
+                    plan_id: plan.id,
+                    billing_cycle: billingCycle,
+                    org_id: orgId,
+                    org_name: orgName,
+                    customer_name: customerName,
+                  },
+                });
 
     if (!init.ok) {
       return NextResponse.json({ ok: false, error: init.error }, { status: 400 });
@@ -135,12 +206,14 @@ export async function POST(request: Request) {
         reference,
         providerReference: init.providerReference,
         checkoutUrl: init.checkoutUrl,
+        amount,
+        currency,
       },
       { headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   } catch (error) {
     return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : "Could not initialize payment." },
+      { ok: false, error: error instanceof Error ? error.message : "Could not initialize checkout." },
       { status: 500, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   }

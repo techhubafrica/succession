@@ -9,7 +9,7 @@ import { formatMoney, type PaymentTransactionRecord } from "@/lib/payment-types"
 
 function BillingCallbackContent() {
   const params = useSearchParams();
-  const ref = params.get("ref") || params.get("reference") || params.get("trxref") || "";
+  const ref = params.get("ref") || params.get("reference") || params.get("trxref") || params.get("tx_ref") || "";
   const [loading, setLoading] = useState(true);
   const [paid, setPaid] = useState(false);
   const [tx, setTx] = useState<PaymentTransactionRecord | null>(null);

@@ -16,6 +16,7 @@ import {
   FileCheck2,
   Fingerprint,
   Gauge,
+  Globe2,
   KeyRound,
   Loader2,
   Lock,
@@ -30,9 +31,13 @@ import {
 import { PublicShell } from "@/components/marketing/chrome";
 import { Reveal } from "@/components/marketing/reveal";
 import {
+  DEFAULT_FX_SETTINGS,
   DEFAULT_SUBSCRIPTION_PLANS,
+  DISPLAY_CURRENCIES,
+  convertCurrencyAmount,
   formatMoney,
   type BillingCycle,
+  type DisplayCurrency,
   type PaymentProvider,
   type PublicBillingSummary,
   type SubscriptionPlanCard,
@@ -416,15 +421,30 @@ export function AiPageView() {
   );
 }
 
+const GATEWAY_META: Record<PaymentProvider, { label: string; subtitle: string; foreign: boolean }> = {
+  rushpay: { label: "RushPay", subtitle: "MoMo, Cards, Wallet", foreign: false },
+  paystack: { label: "Paystack", subtitle: "Card, MoMo, Bank", foreign: false },
+  stripe: { label: "Stripe", subtitle: "International Visa, Mastercard, Amex", foreign: true },
+  paypal: { label: "PayPal", subtitle: "PayPal Wallet & Global Cards", foreign: true },
+  flutterwave: { label: "Flutterwave", subtitle: "Foreign Cards, Apple Pay & MoMo", foreign: true },
+};
+
+const PROVIDER_ORDER: PaymentProvider[] = ["paystack", "rushpay", "stripe", "paypal", "flutterwave"];
+
 export function PricingPageView() {
   const [annual, setAnnual] = useState(true);
   const [billing, setBilling] = useState<PublicBillingSummary>({
     plans: DEFAULT_SUBSCRIPTION_PLANS,
+    fx: DEFAULT_FX_SETTINGS,
     providers: {
       rushpay: { enabled: false, ready: false, mode: "sandbox", currency: "GHS" },
       paystack: { enabled: false, ready: false, mode: "test", currency: "GHS" },
+      stripe: { enabled: false, ready: false, mode: "test", currency: "USD" },
+      paypal: { enabled: false, ready: false, mode: "sandbox", currency: "USD" },
+      flutterwave: { enabled: false, ready: false, mode: "test", currency: "USD" },
     },
   });
+  const [displayCurrency, setDisplayCurrency] = useState<DisplayCurrency>(DEFAULT_FX_SETTINGS.displayCurrency);
 
   // Live checkout modal state
   const [checkoutPlan, setCheckoutPlan] = useState<SubscriptionPlanCard | null>(null);
@@ -441,12 +461,18 @@ export function PricingPageView() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data?.ok) return;
-        setBilling({ plans: data.plans, providers: data.providers });
-        if (data.providers?.rushpay?.ready && !data.providers?.paystack?.ready) {
-          setProvider("rushpay");
-        } else if (data.providers?.paystack?.ready) {
-          setProvider("paystack");
-        }
+        const fx = data.fx ?? DEFAULT_FX_SETTINGS;
+        const providers: PublicBillingSummary["providers"] = {
+          rushpay: data.providers?.rushpay ?? { enabled: false, ready: false, mode: "sandbox", currency: "GHS" },
+          paystack: data.providers?.paystack ?? { enabled: false, ready: false, mode: "test", currency: "GHS" },
+          stripe: data.providers?.stripe ?? { enabled: false, ready: false, mode: "test", currency: "USD" },
+          paypal: data.providers?.paypal ?? { enabled: false, ready: false, mode: "sandbox", currency: "USD" },
+          flutterwave: data.providers?.flutterwave ?? { enabled: false, ready: false, mode: "test", currency: "USD" },
+        };
+        setBilling({ plans: data.plans, fx, providers });
+        setDisplayCurrency(fx.displayCurrency);
+        const firstReady = PROVIDER_ORDER.find((p) => providers[p]?.ready);
+        if (firstReady) setProvider(firstReady);
       })
       .catch(() => undefined);
     return () => {
@@ -454,7 +480,11 @@ export function PricingPageView() {
     };
   }, []);
 
-  const hasLiveGateway = billing.providers.rushpay.ready || billing.providers.paystack.ready;
+  const readyProviders = PROVIDER_ORDER.filter((p) => billing.providers[p]?.ready);
+  const hasLiveGateway = readyProviders.length > 0;
+  const activeCurrency: DisplayCurrency = billing.fx.allowVisitorSwitch
+    ? displayCurrency
+    : billing.fx.displayCurrency;
 
   async function startCheckout(event: React.FormEvent) {
     event.preventDefault();
@@ -503,13 +533,19 @@ export function PricingPageView() {
     ["Dedicated Postgres, SSO & residency SLA", false, false, true],
   ] as const;
 
+  const checkoutRawAmount = checkoutPlan ? (annual ? checkoutPlan.annualPrice : checkoutPlan.monthlyPrice) : 0;
+  const selectedGatewayCurrency = billing.providers[provider]?.currency || "USD";
+  const checkoutSettlementAmount = checkoutPlan
+    ? convertCurrencyAmount(checkoutRawAmount, checkoutPlan.currency, selectedGatewayCurrency, billing.fx)
+    : 0;
+
   return (
     <PublicShell>
       <main>
         <PageHero
           kicker="Transparent Plans"
           title="Start on the sample. Grow into the entire institution."
-          subtitle="Three clear plans with instant RushPay and Paystack checkout. Every plan includes Brand Studio, multi-format exports, and personal sign-in portals."
+          subtitle="Clear subscription plans supporting both local (Ghana Cedis / Mobile Money) and international foreign-currency payments (USD, EUR, GBP cards & PayPal)."
           primaryCta={{ href: "/register", label: "Start free trial" }}
           secondaryCta={{ href: "/book", label: "Request enterprise quote" }}
         />
@@ -517,37 +553,73 @@ export function PricingPageView() {
         <section className="pb-16 pt-2">
           <div className="pub-wrap">
             <div className="mb-10 flex flex-col items-center gap-3">
-              <div className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-sm">
-                <button
-                  type="button"
-                  onClick={() => setAnnual(true)}
-                  className="rounded-full px-5 py-2 text-xs font-bold transition"
-                  style={{ background: annual ? "var(--primary)" : "transparent", color: annual ? "#ffffff" : "var(--muted)" }}
-                >
-                  Annual billing
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAnnual(false)}
-                  className="rounded-full px-5 py-2 text-xs font-bold transition"
-                  style={{ background: !annual ? "var(--primary)" : "transparent", color: !annual ? "#ffffff" : "var(--muted)" }}
-                >
-                  Monthly billing
-                </button>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <div className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-sm">
+                  <button
+                    type="button"
+                    onClick={() => setAnnual(true)}
+                    className="rounded-full px-5 py-2 text-xs font-bold transition"
+                    style={{ background: annual ? "var(--primary)" : "transparent", color: annual ? "#ffffff" : "var(--muted)" }}
+                  >
+                    Annual billing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAnnual(false)}
+                    className="rounded-full px-5 py-2 text-xs font-bold transition"
+                    style={{ background: !annual ? "var(--primary)" : "transparent", color: !annual ? "#ffffff" : "var(--muted)" }}
+                  >
+                    Monthly billing
+                  </button>
+                </div>
+
+                {billing.fx.allowVisitorSwitch && (
+                  <div
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-sm"
+                    role="group"
+                    aria-label="Display currency"
+                  >
+                    <span className="inline-flex items-center gap-1 px-2 text-[0.68rem] font-bold uppercase tracking-wider text-[var(--muted)]">
+                      <Globe2 size={12} />
+                    </span>
+                    {DISPLAY_CURRENCIES.map((cur) => (
+                      <button
+                        key={cur.code}
+                        type="button"
+                        onClick={() => setDisplayCurrency(cur.code)}
+                        className="rounded-full px-3 py-1.5 text-xs font-bold transition"
+                        style={{
+                          background: activeCurrency === cur.code ? "var(--primary)" : "transparent",
+                          color: activeCurrency === cur.code ? "#ffffff" : "var(--muted)",
+                        }}
+                      >
+                        {cur.symbol} {cur.code}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
+
               {hasLiveGateway && (
                 <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-[var(--muted)]">
                   <span>Accepted payment methods:</span>
-                  {billing.providers.rushpay.ready && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
-                      <Wallet size={12} /> RushPay
-                    </span>
-                  )}
-                  {billing.providers.paystack.ready && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 font-semibold text-sky-700 dark:text-sky-300">
-                      <CreditCard size={12} /> Paystack
-                    </span>
-                  )}
+                  {readyProviders.map((prov) => {
+                    const meta = GATEWAY_META[prov];
+                    return (
+                      <span
+                        key={prov}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-semibold ${
+                          meta.foreign
+                            ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
+                            : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        }`}
+                      >
+                        {meta.foreign ? <Globe2 size={12} /> : prov === "rushpay" ? <Wallet size={12} /> : <CreditCard size={12} />}
+                        {meta.label}
+                        <span className="opacity-75">({billing.providers[prov].currency})</span>
+                      </span>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -555,8 +627,10 @@ export function PricingPageView() {
             {/* Dynamic Subscription Plan Cards */}
             <div className={`grid gap-6 ${billing.plans.length >= 4 ? "md:grid-cols-2 xl:grid-cols-4" : billing.plans.length === 2 ? "md:grid-cols-2 max-w-4xl mx-auto" : "lg:grid-cols-3"}`}>
               {billing.plans.map((tier) => {
-                const amount = annual ? tier.annualPrice : tier.monthlyPrice;
-                const canPayNow = amount > 0 && hasLiveGateway;
+                const rawAmount = annual ? tier.annualPrice : tier.monthlyPrice;
+                const shownAmount = convertCurrencyAmount(rawAmount, tier.currency, activeCurrency, billing.fx);
+                const isConverted = rawAmount > 0 && tier.currency.toUpperCase() !== activeCurrency.toUpperCase();
+                const canPayNow = rawAmount > 0 && hasLiveGateway;
                 return (
                   <article
                     key={tier.id}
@@ -587,11 +661,16 @@ export function PricingPageView() {
                         )}
                       </div>
                       <div className="mt-4 flex items-baseline gap-2">
-                        <p className="display text-5xl font-bold">{formatMoney(amount, tier.currency)}</p>
+                        <p className="display text-4xl font-bold sm:text-5xl">{formatMoney(shownAmount, activeCurrency)}</p>
                         <span className="text-xs font-medium text-[var(--muted)]">
-                          {amount <= 0 ? "Free exploration" : annual ? "/ year" : "/ month"}
+                          {rawAmount <= 0 ? "Free exploration" : annual ? "/ year" : "/ month"}
                         </span>
                       </div>
+                      {isConverted && (
+                        <p className="mt-1 text-[0.72rem] text-[var(--muted)]">
+                          Base price: {formatMoney(rawAmount, tier.currency)} · 1 USD = {billing.fx.usdToGhs} GHS
+                        </p>
+                      )}
                       <p className="mt-2 text-xs font-semibold text-[var(--accent)]">
                         Up to {tier.seats.toLocaleString()} seats
                       </p>
@@ -619,7 +698,7 @@ export function PricingPageView() {
                       </button>
                     ) : (
                       <Link
-                        href={amount <= 0 ? "/register" : "/book"}
+                        href={rawAmount <= 0 ? "/register" : "/book"}
                         className={tier.featured ? "btn mt-8 w-full" : "btn ghost mt-8 w-full"}
                       >
                         {tier.ctaLabel} <ArrowRight size={15} />
@@ -630,7 +709,7 @@ export function PricingPageView() {
               })}
             </div>
 
-            {/* Live RushPay & Paystack Checkout Modal */}
+            {/* Live Local & Foreign Checkout Modal */}
             {checkoutPlan && (
               <div
                 className="fixed inset-0 z-[80] grid place-items-center bg-black/60 p-4 backdrop-blur-sm"
@@ -638,15 +717,20 @@ export function PricingPageView() {
                 aria-modal="true"
                 aria-label="Subscription Checkout"
               >
-                <div className="w-full max-w-md rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 shadow-2xl sm:p-7">
+                <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 shadow-2xl sm:p-7">
                   <div className="flex items-start justify-between gap-3 border-b border-[var(--line)] pb-4">
                     <div>
                       <p className="text-xs font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
                         {checkoutPlan.name} Plan · {annual ? "Annual" : "Monthly"}
                       </p>
                       <h3 className="display mt-1 text-2xl font-bold">
-                        {formatMoney(annual ? checkoutPlan.annualPrice : checkoutPlan.monthlyPrice, checkoutPlan.currency)}
+                        {formatMoney(checkoutSettlementAmount, selectedGatewayCurrency)}
                       </h3>
+                      {checkoutPlan.currency.toUpperCase() !== selectedGatewayCurrency.toUpperCase() && (
+                        <p className="mt-0.5 text-[0.72rem] text-[var(--muted)]">
+                          Converted from {formatMoney(checkoutRawAmount, checkoutPlan.currency)} for {GATEWAY_META[provider].label} ({selectedGatewayCurrency})
+                        </p>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -661,43 +745,46 @@ export function PricingPageView() {
                   <form onSubmit={startCheckout} className="mt-4 space-y-3.5">
                     <div className="space-y-2">
                       <p className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
-                        Choose Payment Method
+                        Choose Payment Method (Local or Foreign)
                       </p>
                       <div className="grid gap-2.5 sm:grid-cols-2">
-                        {billing.providers.rushpay.ready && (
-                          <button
-                            type="button"
-                            onClick={() => setProvider("rushpay")}
-                            className={`flex items-center gap-2.5 rounded-2xl border p-3 text-left transition ${
-                              provider === "rushpay"
-                                ? "border-[var(--primary)] bg-[var(--primary)]/10 ring-1 ring-[var(--primary)]/25"
-                                : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--primary)]/40"
-                            }`}
-                          >
-                            <Wallet size={17} className="shrink-0 text-emerald-600" />
-                            <span>
-                              <strong className="block text-xs font-bold">RushPay</strong>
-                              <span className="block text-[0.68rem] text-[var(--muted)]">MoMo, Cards, Wallet</span>
-                            </span>
-                          </button>
-                        )}
-                        {billing.providers.paystack.ready && (
-                          <button
-                            type="button"
-                            onClick={() => setProvider("paystack")}
-                            className={`flex items-center gap-2.5 rounded-2xl border p-3 text-left transition ${
-                              provider === "paystack"
-                                ? "border-[var(--primary)] bg-[var(--primary)]/10 ring-1 ring-[var(--primary)]/25"
-                                : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--primary)]/40"
-                            }`}
-                          >
-                            <CreditCard size={17} className="shrink-0 text-sky-600" />
-                            <span>
-                              <strong className="block text-xs font-bold">Paystack</strong>
-                              <span className="block text-[0.68rem] text-[var(--muted)]">Card, MoMo, Bank</span>
-                            </span>
-                          </button>
-                        )}
+                        {readyProviders.map((prov) => {
+                          const meta = GATEWAY_META[prov];
+                          const gwCur = billing.providers[prov].currency;
+                          const gwAmt = convertCurrencyAmount(checkoutRawAmount, checkoutPlan.currency, gwCur, billing.fx);
+                          return (
+                            <button
+                              key={prov}
+                              type="button"
+                              onClick={() => setProvider(prov)}
+                              className={`flex items-start gap-2.5 rounded-2xl border p-3 text-left transition ${
+                                provider === prov
+                                  ? "border-[var(--primary)] bg-[var(--primary)]/10 ring-1 ring-[var(--primary)]/25"
+                                  : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--primary)]/40"
+                              }`}
+                            >
+                              {meta.foreign ? (
+                                <Globe2 size={17} className="mt-0.5 shrink-0 text-indigo-600" />
+                              ) : prov === "rushpay" ? (
+                                <Wallet size={17} className="mt-0.5 shrink-0 text-emerald-600" />
+                              ) : (
+                                <CreditCard size={17} className="mt-0.5 shrink-0 text-sky-600" />
+                              )}
+                              <span className="min-w-0">
+                                <span className="flex items-center gap-1.5">
+                                  <strong className="text-xs font-bold">{meta.label}</strong>
+                                  <span className="rounded-full bg-[var(--bg)] px-1.5 py-0.5 text-[0.6rem] font-bold uppercase text-[var(--muted)]">
+                                    {meta.foreign ? "Foreign" : "Local"}
+                                  </span>
+                                </span>
+                                <span className="block text-[0.68rem] text-[var(--muted)]">{meta.subtitle}</span>
+                                <span className="mt-0.5 block text-[0.68rem] font-bold text-[var(--ink)]">
+                                  {formatMoney(gwAmt, gwCur)}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -739,8 +826,8 @@ export function PricingPageView() {
                     <button type="submit" className="btn w-full" disabled={paying}>
                       {paying ? <Loader2 size={15} className="animate-spin" /> : <Lock size={15} />}
                       {paying
-                        ? `Connecting to ${provider === "rushpay" ? "RushPay" : "Paystack"}...`
-                        : `Pay with ${provider === "rushpay" ? "RushPay" : "Paystack"}`}
+                        ? `Connecting to ${GATEWAY_META[provider].label}...`
+                        : `Pay ${formatMoney(checkoutSettlementAmount, selectedGatewayCurrency)} via ${GATEWAY_META[provider].label}`}
                       <ArrowRight size={15} />
                     </button>
                   </form>

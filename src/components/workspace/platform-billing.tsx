@@ -5,6 +5,7 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import {
   AlertCircle,
+  ArrowLeftRight,
   Check,
   CheckCircle2,
   Copy,
@@ -13,6 +14,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Globe,
   Layers,
   Loader2,
   Lock,
@@ -30,9 +32,16 @@ import { platformOrgAction } from "@/lib/suite-actions";
 import { TODAY } from "@/lib/scope";
 import {
   ALL_PLAN_ENTITLEMENTS,
+  convertCurrencyAmount,
+  convertPlanCardCurrency,
+  DEFAULT_FX_SETTINGS,
   DEFAULT_SUBSCRIPTION_PLANS,
+  DISPLAY_CURRENCIES,
   formatMoney,
   slugifyPlanId,
+  type DisplayCurrency,
+  type FxSettings,
+  type PaymentProvider,
   type PaymentTransactionRecord,
   type PlanEntitlementKey,
   type PublicPaymentConfig,
@@ -122,6 +131,40 @@ export function PlatformBillingHub({
   const [testingPaystack, setTestingPaystack] = useState(false);
   const [paystackTestMsg, setPaystackTestMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
 
+  // Stripe (Global Cards / Apple Pay / Google Pay)
+  const [stripeEnabled, setStripeEnabled] = useState(false);
+  const [stripeMode, setStripeMode] = useState<"test" | "live">("test");
+  const [stripePublishableKey, setStripePublishableKey] = useState("");
+  const [stripeSecretKey, setStripeSecretKey] = useState("");
+  const [stripeWebhookSecret, setStripeWebhookSecret] = useState("");
+  const [stripeCurrency, setStripeCurrency] = useState("USD");
+  const [testingStripe, setTestingStripe] = useState(false);
+  const [stripeTestMsg, setStripeTestMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+
+  // PayPal (Global Wallet & Foreign Cards)
+  const [paypalEnabled, setPaypalEnabled] = useState(false);
+  const [paypalMode, setPaypalMode] = useState<"sandbox" | "live">("sandbox");
+  const [paypalClientId, setPaypalClientId] = useState("");
+  const [paypalClientSecret, setPaypalClientSecret] = useState("");
+  const [paypalCurrency, setPaypalCurrency] = useState("USD");
+  const [testingPaypal, setTestingPaypal] = useState(false);
+  const [paypalTestMsg, setPaypalTestMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+
+  // Flutterwave (Africa + International Multi-Currency)
+  const [flutterwaveEnabled, setFlutterwaveEnabled] = useState(false);
+  const [flutterwaveMode, setFlutterwaveMode] = useState<"test" | "live">("test");
+  const [flutterwavePublicKey, setFlutterwavePublicKey] = useState("");
+  const [flutterwaveSecretKey, setFlutterwaveSecretKey] = useState("");
+  const [flutterwaveWebhookHash, setFlutterwaveWebhookHash] = useState("");
+  const [flutterwaveCurrency, setFlutterwaveCurrency] = useState("USD");
+  const [testingFlutterwave, setTestingFlutterwave] = useState(false);
+  const [flutterwaveTestMsg, setFlutterwaveTestMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+
+  // FX / Public Display Currency (GHS <-> USD / EUR / GBP)
+  const [fx, setFx] = useState<FxSettings>({ ...DEFAULT_FX_SETTINGS });
+  const [fetchingFx, setFetchingFx] = useState(false);
+  const [savingFx, setSavingFx] = useState(false);
+
   const [savingGateways, setSavingGateways] = useState(false);
   const [gatewayMsg, setGatewayMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [verifyingRef, setVerifyingRef] = useState<string | null>(null);
@@ -141,6 +184,7 @@ export function PlatformBillingHub({
   const hydrate = useCallback((cfg: PublicPaymentConfig) => {
     setConfig(cfg);
     setPlans(cfg.plans);
+    setFx(cfg.fxSettings ?? { ...DEFAULT_FX_SETTINGS });
     setRushpayEnabled(cfg.rushpayEnabled);
     setRushpayMode(cfg.rushpayMode);
     setRushpayApiBase(cfg.rushpayApiBase || "https://core.rushpay.cash");
@@ -154,6 +198,26 @@ export function PlatformBillingHub({
     setPaystackSecretKey("");
     setPaystackWebhookSecret("");
     setPaystackCurrency(cfg.paystackCurrency || "GHS");
+
+    setStripeEnabled(Boolean(cfg.stripeEnabled));
+    setStripeMode(cfg.stripeMode || "test");
+    setStripePublishableKey(cfg.stripePublishableKey || "");
+    setStripeSecretKey("");
+    setStripeWebhookSecret("");
+    setStripeCurrency(cfg.stripeCurrency || "USD");
+
+    setPaypalEnabled(Boolean(cfg.paypalEnabled));
+    setPaypalMode(cfg.paypalMode || "sandbox");
+    setPaypalClientId(cfg.paypalClientId || "");
+    setPaypalClientSecret("");
+    setPaypalCurrency(cfg.paypalCurrency || "USD");
+
+    setFlutterwaveEnabled(Boolean(cfg.flutterwaveEnabled));
+    setFlutterwaveMode(cfg.flutterwaveMode || "test");
+    setFlutterwavePublicKey(cfg.flutterwavePublicKey || "");
+    setFlutterwaveSecretKey("");
+    setFlutterwaveWebhookHash("");
+    setFlutterwaveCurrency(cfg.flutterwaveCurrency || "USD");
   }, []);
 
   const loadBilling = useCallback(async () => {
@@ -210,6 +274,23 @@ export function PlatformBillingHub({
             paystackSecretKey,
             paystackWebhookSecret,
             paystackCurrency,
+            stripeEnabled,
+            stripeMode,
+            stripePublishableKey,
+            stripeSecretKey,
+            stripeWebhookSecret,
+            stripeCurrency,
+            paypalEnabled,
+            paypalMode,
+            paypalClientId,
+            paypalClientSecret,
+            paypalCurrency,
+            flutterwaveEnabled,
+            flutterwaveMode,
+            flutterwavePublicKey,
+            flutterwaveSecretKey,
+            flutterwaveWebhookHash,
+            flutterwaveCurrency,
           },
         }),
       });
@@ -282,6 +363,158 @@ export function PlatformBillingHub({
     }
   }
 
+  async function testStripe() {
+    setTestingStripe(true);
+    setStripeTestMsg(null);
+    try {
+      const res = await fetch("/api/payments/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action: "testStripe", payload: { stripeSecretKey } }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data?.ok) setStripeTestMsg({ tone: "err", text: data?.error || "Stripe check failed." });
+      else {
+        setStripeMode(data.mode);
+        setStripeTestMsg({ tone: "ok", text: data.message });
+      }
+    } catch (err) {
+      setStripeTestMsg({ tone: "err", text: err instanceof Error ? err.message : "Stripe check failed." });
+    } finally {
+      setTestingStripe(false);
+    }
+  }
+
+  async function testPaypal() {
+    setTestingPaypal(true);
+    setPaypalTestMsg(null);
+    try {
+      const res = await fetch("/api/payments/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action: "testPaypal", payload: { paypalMode, paypalClientId, paypalClientSecret } }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data?.ok) setPaypalTestMsg({ tone: "err", text: data?.error || "PayPal check failed." });
+      else setPaypalTestMsg({ tone: "ok", text: data.message });
+    } catch (err) {
+      setPaypalTestMsg({ tone: "err", text: err instanceof Error ? err.message : "PayPal check failed." });
+    } finally {
+      setTestingPaypal(false);
+    }
+  }
+
+  async function testFlutterwave() {
+    setTestingFlutterwave(true);
+    setFlutterwaveTestMsg(null);
+    try {
+      const res = await fetch("/api/payments/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action: "testFlutterwave", payload: { flutterwaveSecretKey } }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data?.ok) setFlutterwaveTestMsg({ tone: "err", text: data?.error || "Flutterwave check failed." });
+      else {
+        setFlutterwaveMode(data.mode);
+        setFlutterwaveTestMsg({ tone: "ok", text: data.message });
+      }
+    } catch (err) {
+      setFlutterwaveTestMsg({ tone: "err", text: err instanceof Error ? err.message : "Flutterwave check failed." });
+    } finally {
+      setTestingFlutterwave(false);
+    }
+  }
+
+  async function fetchLiveFxRates() {
+    setFetchingFx(true);
+    setPlansMsg(null);
+    try {
+      const res = await fetch("/api/payments/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action: "fetchLiveRates" }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data?.ok) {
+        setPlansMsg({ tone: "err", text: data?.error || "Could not fetch live exchange rates." });
+      } else {
+        setFx((prev) => ({
+          ...prev,
+          usdToGhs: data.usdToGhs ?? prev.usdToGhs,
+          usdToEur: data.usdToEur ?? prev.usdToEur,
+          usdToGbp: data.usdToGbp ?? prev.usdToGbp,
+          ratesUpdatedAt: data.ratesUpdatedAt,
+        }));
+        setPlansMsg({ tone: "ok", text: data.message || "Live exchange rates loaded." });
+      }
+    } catch {
+      setPlansMsg({ tone: "err", text: "Could not fetch live exchange rates." });
+    } finally {
+      setFetchingFx(false);
+    }
+  }
+
+  async function saveFxOnly(nextFx: FxSettings) {
+    if (!canEditBilling || savingFx) return;
+    setSavingFx(true);
+    setPlansMsg(null);
+    try {
+      const res = await fetch("/api/payments/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action: "saveFx", payload: nextFx }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data?.ok) {
+        setPlansMsg({ tone: "err", text: data?.error || "Could not save display currency settings." });
+      } else {
+        hydrate(data.config);
+        setPlansMsg({
+          tone: "ok",
+          text: `Public display currency updated to ${data.config.fxSettings.displayCurrency} (1 USD = ${data.config.fxSettings.usdToGhs} GHS).`,
+        });
+      }
+    } finally {
+      setSavingFx(false);
+    }
+  }
+
+  async function convertStoredPlansCurrency(target: DisplayCurrency) {
+    const converted = plans.map((p) => convertPlanCardCurrency(p, target, fx));
+    const nextFx: FxSettings = { ...fx, displayCurrency: target };
+    setPlans(converted);
+    setFx(nextFx);
+    if (!canEditBilling) return;
+    setSavingPlans(true);
+    setPlansMsg(null);
+    try {
+      const res = await fetch("/api/payments/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action: "savePlans", payload: { plans: converted, fxSettings: nextFx } }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data?.ok) {
+        setPlansMsg({ tone: "err", text: data?.error || "Could not convert plan cards." });
+      } else {
+        hydrate(data.config);
+        setPlansMsg({
+          tone: "ok",
+          text: `Converted all ${converted.length} plan cards to ${target} (1 USD = ${nextFx.usdToGhs} GHS) and published live.`,
+        });
+      }
+    } finally {
+      setSavingPlans(false);
+    }
+  }
+
   function addNewPlanCard() {
     const nextNum = plans.length + 1;
     const newId = slugifyPlanId(`custom-plan-${nextNum}-${Date.now().toString(36).slice(-3)}`, nextNum);
@@ -348,7 +581,7 @@ export function PlatformBillingHub({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ action: "savePlans", payload: { plans } }),
+        body: JSON.stringify({ action: "savePlans", payload: { plans, fxSettings: fx } }),
       });
       const data = await res.json().catch(() => null);
       if (!data?.ok) {
@@ -428,9 +661,14 @@ export function PlatformBillingHub({
           { id: "plans" as const, label: "Subscription Plans (3 Cards)", icon: Layers },
           {
             id: "gateways" as const,
-            label: "Payment Methods (RushPay & Paystack)",
+            label: "Payment Methods (Local & Foreign)",
             icon: Wallet,
-            badge: (config?.rushpayReady ? 1 : 0) + (config?.paystackReady ? 1 : 0),
+            badge:
+              (config?.rushpayReady ? 1 : 0) +
+              (config?.paystackReady ? 1 : 0) +
+              (config?.stripeReady ? 1 : 0) +
+              (config?.paypalReady ? 1 : 0) +
+              (config?.flutterwaveReady ? 1 : 0),
           },
           { id: "organisations" as const, label: "Organisation Renewals", icon: CreditCard, badge: orgs.length },
           { id: "transactions" as const, label: "Transactions", icon: Receipt, badge: transactions.length },
@@ -538,10 +776,149 @@ export function PlatformBillingHub({
             </div>
           )}
 
+          {/* Public Currency Display & GHS <-> USD / EUR / GBP Converter */}
+          <section className="panel space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] text-[var(--primary)]">
+                  <ArrowLeftRight size={17} />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--ink)]">Public Display Currency &amp; Cedis ↔ Dollars Converter</h3>
+                  <p className="text-xs text-[var(--muted)]">
+                    Switch what currency plan cards display publicly on /pricing and /subscribe, or convert all card prices between GHS (GH₵) and USD ($).
+                  </p>
+                </div>
+              </div>
+              {canEditBilling && (
+                <button
+                  type="button"
+                  className="btn ghost slim"
+                  disabled={fetchingFx}
+                  onClick={() => void fetchLiveFxRates()}
+                >
+                  {fetchingFx ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+                  Fetch Live FX Rate
+                </button>
+              )}
+            </div>
+
+            <div className="grid gap-3 lg:grid-cols-[1.2fr_1fr_auto] lg:items-end">
+              <div>
+                <p className="mb-1.5 text-[0.7rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                  Public Display Currency
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {DISPLAY_CURRENCIES.map((cur) => {
+                    const active = fx.displayCurrency === cur.code;
+                    return (
+                      <button
+                        key={cur.code}
+                        type="button"
+                        onClick={() => setFx((prev) => ({ ...prev, displayCurrency: cur.code }))}
+                        className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                          active
+                            ? "border-[var(--primary)] bg-[var(--primary)] text-white shadow-sm"
+                            : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--primary)]/50"
+                        }`}
+                      >
+                        {cur.symbol} {cur.code}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="field-label">
+                  1 USD = GHS
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.1"
+                    className="field"
+                    value={fx.usdToGhs}
+                    onChange={(e) => setFx((prev) => ({ ...prev, usdToGhs: Number(e.target.value) || prev.usdToGhs }))}
+                  />
+                </label>
+                <label className="field-label">
+                  1 USD = EUR
+                  <input
+                    type="number"
+                    step="0.001"
+                    min="0.1"
+                    className="field"
+                    value={fx.usdToEur}
+                    onChange={(e) => setFx((prev) => ({ ...prev, usdToEur: Number(e.target.value) || prev.usdToEur }))}
+                  />
+                </label>
+                <label className="field-label">
+                  1 USD = GBP
+                  <input
+                    type="number"
+                    step="0.001"
+                    min="0.1"
+                    className="field"
+                    value={fx.usdToGbp}
+                    onChange={(e) => setFx((prev) => ({ ...prev, usdToGbp: Number(e.target.value) || prev.usdToGbp }))}
+                  />
+                </label>
+              </div>
+
+              {canEditBilling && (
+                <button
+                  type="button"
+                  className="btn slim"
+                  disabled={savingFx}
+                  onClick={() => void saveFxOnly(fx)}
+                >
+                  {savingFx ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                  Save Public Currency
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[var(--ink)]">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded accent-[var(--primary)]"
+                  checked={fx.allowVisitorSwitch}
+                  onChange={(e) => setFx((prev) => ({ ...prev, allowVisitorSwitch: e.target.checked }))}
+                />
+                Allow visitors on /pricing &amp; /subscribe to switch between GHS, USD, EUR &amp; GBP
+              </label>
+
+              {canEditBilling && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingPlans}
+                    className="btn ghost slim !text-xs"
+                    onClick={() => void convertStoredPlansCurrency("USD")}
+                  >
+                    <ArrowLeftRight size={13} /> Convert All Cards → USD ($)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingPlans}
+                    className="btn ghost slim !text-xs"
+                    onClick={() => void convertStoredPlansCurrency("GHS")}
+                  >
+                    <ArrowLeftRight size={13} /> Convert All Cards → Cedis (GH₵)
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+
           {/* Dynamic Subscription Plan Cards */}
           <div className={`grid gap-5 ${plans.length >= 4 ? "md:grid-cols-2 xl:grid-cols-4" : "lg:grid-cols-3"}`}>
             {plans.map((card, idx) => {
-              const price = annualPreview ? card.annualPrice : card.monthlyPrice;
+              const rawPrice = annualPreview ? card.annualPrice : card.monthlyPrice;
+              const shownCurrency = fx.displayCurrency || card.currency;
+              const shownPrice = convertCurrencyAmount(rawPrice, card.currency, shownCurrency, fx);
+              const isConverted = shownCurrency !== card.currency.toUpperCase() && rawPrice > 0;
               return (
                 <motion.article
                   key={card.id}
@@ -582,12 +959,17 @@ export function PlatformBillingHub({
 
                     <div className="mt-4 flex items-baseline gap-1.5">
                       <span className="display text-4xl font-bold text-[var(--ink)]">
-                        {formatMoney(price, card.currency)}
+                        {formatMoney(shownPrice, shownCurrency)}
                       </span>
                       <span className="text-xs text-[var(--muted)]">
-                        {price <= 0 ? "Free trial" : annualPreview ? "/ year" : "/ month"}
+                        {shownPrice <= 0 ? "Free trial" : annualPreview ? "/ year" : "/ month"}
                       </span>
                     </div>
+                    {isConverted && (
+                      <p className="mt-1 text-[0.7rem] font-medium text-[var(--muted)]">
+                        Base price: {formatMoney(rawPrice, card.currency)} · Publicly shown in {shownCurrency}
+                      </p>
+                    )}
 
                     <p className="mt-2 text-xs font-semibold text-[var(--accent)]">
                       Up to {card.seats.toLocaleString()} seats · {(card.entitlements ?? []).length} module pack{(card.entitlements ?? []).length === 1 ? "" : "s"}
@@ -1191,6 +1573,330 @@ export function PlatformBillingHub({
             </section>
           </div>
 
+          {/* INTERNATIONAL / FOREIGN TRANSACTION GATEWAYS */}
+          <div className="pt-2">
+            <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
+              <Globe size={15} /> International &amp; Foreign Transaction Gateways
+            </h3>
+            <p className="mt-0.5 text-xs text-[var(--muted)]">
+              Accept foreign cards, international wallets, USD, EUR, GBP, CAD, and cross-border payments worldwide. Plan prices convert automatically into each gateway&apos;s settlement currency.
+            </p>
+          </div>
+
+          <div className="grid gap-5 xl:grid-cols-3">
+            {/* STRIPE */}
+            <section className="panel space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="grid h-9 w-9 place-items-center rounded-xl bg-indigo-600/15 text-indigo-600">
+                    <Globe size={17} />
+                  </span>
+                  <div>
+                    <h4 className="text-base font-bold text-[var(--ink)]">Stripe</h4>
+                    <p className="text-xs text-[var(--muted)]">Global Visa/Mastercard/Amex, Apple Pay &amp; Google Pay</p>
+                  </div>
+                </div>
+                <span className={`pill ${config?.stripeReady ? "ok" : "wait"}`}>
+                  {config?.stripeReady ? `Active (${config.stripeMode})` : "Not Active"}
+                </span>
+              </div>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-3.5 py-2.5 text-xs font-semibold">
+                <span>Enable Stripe for foreign checkout</span>
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded accent-[var(--primary)]"
+                  checked={stripeEnabled}
+                  disabled={!canEditBilling}
+                  onChange={(e) => setStripeEnabled(e.target.checked)}
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="field-label">
+                  Mode
+                  <select className="field" disabled={!canEditBilling} value={stripeMode} onChange={(e) => setStripeMode(e.target.value as "test" | "live")}>
+                    <option value="test">Test</option>
+                    <option value="live">Live</option>
+                  </select>
+                </label>
+                <label className="field-label">
+                  Currency
+                  <select className="field" disabled={!canEditBilling} value={stripeCurrency} onChange={(e) => setStripeCurrency(e.target.value)}>
+                    <option value="USD">USD ($)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="GBP">GBP (£)</option>
+                    <option value="CAD">CAD</option>
+                    <option value="AUD">AUD</option>
+                    <option value="GHS">GHS</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="field-label">
+                Publishable Key
+                <input
+                  className="field"
+                  disabled={!canEditBilling}
+                  value={stripePublishableKey}
+                  onChange={(e) => setStripePublishableKey(e.target.value)}
+                  placeholder="pk_live_... or pk_test_..."
+                />
+              </label>
+              <label className="field-label">
+                Secret Key
+                <input
+                  className="field"
+                  type="password"
+                  disabled={!canEditBilling}
+                  autoComplete="new-password"
+                  value={stripeSecretKey}
+                  onChange={(e) => setStripeSecretKey(e.target.value)}
+                  placeholder={config?.hasStripeSecretKey ? "Encrypted & saved — leave blank to keep" : "sk_live_... or sk_test_..."}
+                />
+              </label>
+              <label className="field-label">
+                Webhook Signing Secret
+                <input
+                  className="field"
+                  type="password"
+                  disabled={!canEditBilling}
+                  autoComplete="new-password"
+                  value={stripeWebhookSecret}
+                  onChange={(e) => setStripeWebhookSecret(e.target.value)}
+                  placeholder={config?.hasStripeWebhookSecret ? "Encrypted & saved — leave blank to keep" : "whsec_..."}
+                />
+              </label>
+
+              <div className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2 text-[var(--muted)]">
+                  <span>Stripe Webhook URL</span>
+                  <button type="button" className="font-semibold text-[var(--primary)] hover:underline" onClick={() => void copyVal("stripe-wh", `${origin}/api/payments/webhook/stripe`)}>
+                    {copiedKey === "stripe-wh" ? "Copied" : "Copy"}
+                  </button>
+                </div>
+                <code className="mt-1 block break-all font-mono text-[0.68rem]">{origin}/api/payments/webhook/stripe</code>
+              </div>
+
+              {stripeTestMsg && (
+                <p className={`rounded-xl border px-3 py-2 text-xs ${stripeTestMsg.tone === "ok" ? "border-[var(--success)]/30 bg-[var(--success)]/10 text-[var(--success)]" : "border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]"}`}>
+                  {stripeTestMsg.text}
+                </p>
+              )}
+
+              {canEditBilling && (
+                <button type="button" className="btn ghost slim" disabled={testingStripe} onClick={() => void testStripe()}>
+                  {testingStripe ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                  Test Stripe Connection
+                </button>
+              )}
+            </section>
+
+            {/* PAYPAL */}
+            <section className="panel space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="grid h-9 w-9 place-items-center rounded-xl bg-blue-600/15 text-blue-600">
+                    <Wallet size={17} />
+                  </span>
+                  <div>
+                    <h4 className="text-base font-bold text-[var(--ink)]">PayPal</h4>
+                    <p className="text-xs text-[var(--muted)]">PayPal Wallet &amp; international cards (200+ markets)</p>
+                  </div>
+                </div>
+                <span className={`pill ${config?.paypalReady ? "ok" : "wait"}`}>
+                  {config?.paypalReady ? `Active (${config.paypalMode})` : "Not Active"}
+                </span>
+              </div>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-3.5 py-2.5 text-xs font-semibold">
+                <span>Enable PayPal for foreign checkout</span>
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded accent-[var(--primary)]"
+                  checked={paypalEnabled}
+                  disabled={!canEditBilling}
+                  onChange={(e) => setPaypalEnabled(e.target.checked)}
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="field-label">
+                  Mode
+                  <select className="field" disabled={!canEditBilling} value={paypalMode} onChange={(e) => setPaypalMode(e.target.value as "sandbox" | "live")}>
+                    <option value="sandbox">Sandbox</option>
+                    <option value="live">Live</option>
+                  </select>
+                </label>
+                <label className="field-label">
+                  Currency
+                  <select className="field" disabled={!canEditBilling} value={paypalCurrency} onChange={(e) => setPaypalCurrency(e.target.value)}>
+                    <option value="USD">USD ($)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="GBP">GBP (£)</option>
+                    <option value="CAD">CAD</option>
+                    <option value="AUD">AUD</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="field-label">
+                PayPal Client ID
+                <input
+                  className="field"
+                  disabled={!canEditBilling}
+                  value={paypalClientId}
+                  onChange={(e) => setPaypalClientId(e.target.value)}
+                  placeholder="A... (from PayPal Developer Dashboard)"
+                />
+              </label>
+              <label className="field-label">
+                PayPal Client Secret
+                <input
+                  className="field"
+                  type="password"
+                  disabled={!canEditBilling}
+                  autoComplete="new-password"
+                  value={paypalClientSecret}
+                  onChange={(e) => setPaypalClientSecret(e.target.value)}
+                  placeholder={config?.hasPaypalClientSecret ? "Encrypted & saved — leave blank to keep" : "E..."}
+                />
+              </label>
+
+              <div className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2 text-[var(--muted)]">
+                  <span>PayPal Webhook URL</span>
+                  <button type="button" className="font-semibold text-[var(--primary)] hover:underline" onClick={() => void copyVal("paypal-wh", `${origin}/api/payments/webhook/paypal`)}>
+                    {copiedKey === "paypal-wh" ? "Copied" : "Copy"}
+                  </button>
+                </div>
+                <code className="mt-1 block break-all font-mono text-[0.68rem]">{origin}/api/payments/webhook/paypal</code>
+              </div>
+
+              {paypalTestMsg && (
+                <p className={`rounded-xl border px-3 py-2 text-xs ${paypalTestMsg.tone === "ok" ? "border-[var(--success)]/30 bg-[var(--success)]/10 text-[var(--success)]" : "border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]"}`}>
+                  {paypalTestMsg.text}
+                </p>
+              )}
+
+              {canEditBilling && (
+                <button type="button" className="btn ghost slim" disabled={testingPaypal} onClick={() => void testPaypal()}>
+                  {testingPaypal ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                  Test PayPal Connection
+                </button>
+              )}
+            </section>
+
+            {/* FLUTTERWAVE */}
+            <section className="panel space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="grid h-9 w-9 place-items-center rounded-xl bg-amber-500/15 text-amber-600">
+                    <CreditCard size={17} />
+                  </span>
+                  <div>
+                    <h4 className="text-base font-bold text-[var(--ink)]">Flutterwave</h4>
+                    <p className="text-xs text-[var(--muted)]">International USD/EUR/GBP + Pan-African Cards &amp; MoMo</p>
+                  </div>
+                </div>
+                <span className={`pill ${config?.flutterwaveReady ? "ok" : "wait"}`}>
+                  {config?.flutterwaveReady ? `Active (${config.flutterwaveMode})` : "Not Active"}
+                </span>
+              </div>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-3.5 py-2.5 text-xs font-semibold">
+                <span>Enable Flutterwave</span>
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded accent-[var(--primary)]"
+                  checked={flutterwaveEnabled}
+                  disabled={!canEditBilling}
+                  onChange={(e) => setFlutterwaveEnabled(e.target.checked)}
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="field-label">
+                  Mode
+                  <select className="field" disabled={!canEditBilling} value={flutterwaveMode} onChange={(e) => setFlutterwaveMode(e.target.value as "test" | "live")}>
+                    <option value="test">Test</option>
+                    <option value="live">Live</option>
+                  </select>
+                </label>
+                <label className="field-label">
+                  Currency
+                  <select className="field" disabled={!canEditBilling} value={flutterwaveCurrency} onChange={(e) => setFlutterwaveCurrency(e.target.value)}>
+                    <option value="USD">USD ($)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="GBP">GBP (£)</option>
+                    <option value="GHS">GHS (GH₵)</option>
+                    <option value="NGN">NGN (₦)</option>
+                    <option value="KES">KES</option>
+                    <option value="ZAR">ZAR</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="field-label">
+                Public Key
+                <input
+                  className="field"
+                  disabled={!canEditBilling}
+                  value={flutterwavePublicKey}
+                  onChange={(e) => setFlutterwavePublicKey(e.target.value)}
+                  placeholder="FLWPUBK-..."
+                />
+              </label>
+              <label className="field-label">
+                Secret Key
+                <input
+                  className="field"
+                  type="password"
+                  disabled={!canEditBilling}
+                  autoComplete="new-password"
+                  value={flutterwaveSecretKey}
+                  onChange={(e) => setFlutterwaveSecretKey(e.target.value)}
+                  placeholder={config?.hasFlutterwaveSecretKey ? "Encrypted & saved — leave blank to keep" : "FLWSECK-..."}
+                />
+              </label>
+              <label className="field-label">
+                Webhook Secret Hash
+                <input
+                  className="field"
+                  type="password"
+                  disabled={!canEditBilling}
+                  autoComplete="new-password"
+                  value={flutterwaveWebhookHash}
+                  onChange={(e) => setFlutterwaveWebhookHash(e.target.value)}
+                  placeholder={config?.hasFlutterwaveWebhookHash ? "Encrypted & saved — leave blank to keep" : "Secret hash from Flutterwave"}
+                />
+              </label>
+
+              <div className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2 text-[var(--muted)]">
+                  <span>Flutterwave Webhook URL</span>
+                  <button type="button" className="font-semibold text-[var(--primary)] hover:underline" onClick={() => void copyVal("flw-wh", `${origin}/api/payments/webhook/flutterwave`)}>
+                    {copiedKey === "flw-wh" ? "Copied" : "Copy"}
+                  </button>
+                </div>
+                <code className="mt-1 block break-all font-mono text-[0.68rem]">{origin}/api/payments/webhook/flutterwave</code>
+              </div>
+
+              {flutterwaveTestMsg && (
+                <p className={`rounded-xl border px-3 py-2 text-xs ${flutterwaveTestMsg.tone === "ok" ? "border-[var(--success)]/30 bg-[var(--success)]/10 text-[var(--success)]" : "border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]"}`}>
+                  {flutterwaveTestMsg.text}
+                </p>
+              )}
+
+              {canEditBilling && (
+                <button type="button" className="btn ghost slim" disabled={testingFlutterwave} onClick={() => void testFlutterwave()}>
+                  {testingFlutterwave ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                  Test Flutterwave Connection
+                </button>
+              )}
+            </section>
+          </div>
+
           {gatewayMsg && (
             <div
               className={`flex items-start gap-2 rounded-2xl border px-4 py-3 text-xs sm:text-sm ${
@@ -1322,14 +2028,14 @@ export function PlatformBillingHub({
       {!loading && tab === "transactions" && (
         <div className="suite-card space-y-3 overflow-auto">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-[var(--ink)]">Recent RushPay &amp; Paystack Transactions</h3>
+            <h3 className="text-sm font-bold text-[var(--ink)]">Recent Payment Transactions (Local &amp; Foreign)</h3>
             <button type="button" className="btn ghost slim" onClick={() => void loadBilling()}>
               <RefreshCw size={13} /> Refresh
             </button>
           </div>
           {transactions.length === 0 ? (
             <p className="py-8 text-center text-xs text-[var(--muted)]">
-              No payment transactions recorded yet. Once an organisation checks out via RushPay or Paystack, every transaction appears here.
+              No payment transactions recorded yet. Once an organisation checks out via RushPay, Paystack, Stripe, PayPal, or Flutterwave, every transaction appears here.
             </p>
           ) : (
             <table className="data-table">
@@ -1394,7 +2100,7 @@ export function PlatformBillingHub({
 }
 
 /**
- * Compact, live Payment Methods (RushPay & Paystack) & Plan Cards configuration panel
+ * Compact, live Payment Methods (Local + International) & Plan Cards configuration panel
  * rendered directly on the Platform Admin Dashboard home screen.
  */
 export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean }) {
@@ -1416,8 +2122,28 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
   const [paystackWebhookSecret, setPaystackWebhookSecret] = useState("");
   const [paystackCurrency, setPaystackCurrency] = useState("GHS");
 
+  const [stripeEnabled, setStripeEnabled] = useState(false);
+  const [stripeMode, setStripeMode] = useState<"test" | "live">("test");
+  const [stripePublishableKey, setStripePublishableKey] = useState("");
+  const [stripeSecretKey, setStripeSecretKey] = useState("");
+  const [stripeWebhookSecret, setStripeWebhookSecret] = useState("");
+  const [stripeCurrency, setStripeCurrency] = useState("USD");
+
+  const [paypalEnabled, setPaypalEnabled] = useState(false);
+  const [paypalMode, setPaypalMode] = useState<"sandbox" | "live">("sandbox");
+  const [paypalClientId, setPaypalClientId] = useState("");
+  const [paypalClientSecret, setPaypalClientSecret] = useState("");
+  const [paypalCurrency, setPaypalCurrency] = useState("USD");
+
+  const [flutterwaveEnabled, setFlutterwaveEnabled] = useState(false);
+  const [flutterwaveMode, setFlutterwaveMode] = useState<"test" | "live">("test");
+  const [flutterwavePublicKey, setFlutterwavePublicKey] = useState("");
+  const [flutterwaveSecretKey, setFlutterwaveSecretKey] = useState("");
+  const [flutterwaveWebhookHash, setFlutterwaveWebhookHash] = useState("");
+  const [flutterwaveCurrency, setFlutterwaveCurrency] = useState("USD");
+
   const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState<"rushpay" | "paystack" | null>(null);
+  const [testing, setTesting] = useState<PaymentProvider | null>(null);
   const [msg, setMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
 
   const hydrate = useCallback((cfg: PublicPaymentConfig) => {
@@ -1434,6 +2160,23 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
     setPaystackSecretKey("");
     setPaystackWebhookSecret("");
     setPaystackCurrency(cfg.paystackCurrency || "GHS");
+    setStripeEnabled(cfg.stripeEnabled);
+    setStripeMode(cfg.stripeMode);
+    setStripePublishableKey(cfg.stripePublishableKey || "");
+    setStripeSecretKey("");
+    setStripeWebhookSecret("");
+    setStripeCurrency(cfg.stripeCurrency || "USD");
+    setPaypalEnabled(cfg.paypalEnabled);
+    setPaypalMode(cfg.paypalMode);
+    setPaypalClientId(cfg.paypalClientId || "");
+    setPaypalClientSecret("");
+    setPaypalCurrency(cfg.paypalCurrency || "USD");
+    setFlutterwaveEnabled(cfg.flutterwaveEnabled);
+    setFlutterwaveMode(cfg.flutterwaveMode);
+    setFlutterwavePublicKey(cfg.flutterwavePublicKey || "");
+    setFlutterwaveSecretKey("");
+    setFlutterwaveWebhookHash("");
+    setFlutterwaveCurrency(cfg.flutterwaveCurrency || "USD");
   }, []);
 
   useEffect(() => {
@@ -1478,6 +2221,23 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
             paystackSecretKey,
             paystackWebhookSecret,
             paystackCurrency,
+            stripeEnabled,
+            stripeMode,
+            stripePublishableKey,
+            stripeSecretKey,
+            stripeWebhookSecret,
+            stripeCurrency,
+            paypalEnabled,
+            paypalMode,
+            paypalClientId,
+            paypalClientSecret,
+            paypalCurrency,
+            flutterwaveEnabled,
+            flutterwaveMode,
+            flutterwavePublicKey,
+            flutterwaveSecretKey,
+            flutterwaveWebhookHash,
+            flutterwaveCurrency,
           },
         }),
       });
@@ -1495,19 +2255,26 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
     }
   }
 
-  async function testGateway(provider: "rushpay" | "paystack") {
+  async function testGateway(provider: PaymentProvider) {
     setTesting(provider);
     setMsg(null);
     try {
+      const requestBody =
+        provider === "rushpay"
+          ? { action: "testRushpay", payload: { rushpayApiBase, rushpayApiKey } }
+          : provider === "paystack"
+            ? { action: "testPaystack", payload: { paystackSecretKey } }
+            : provider === "stripe"
+              ? { action: "testStripe", payload: { stripeSecretKey } }
+              : provider === "paypal"
+                ? { action: "testPaypal", payload: { paypalMode, paypalClientId, paypalClientSecret } }
+                : { action: "testFlutterwave", payload: { flutterwaveSecretKey } };
+
       const res = await fetch("/api/payments/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify(
-          provider === "rushpay"
-            ? { action: "testRushpay", payload: { rushpayApiBase, rushpayApiKey } }
-            : { action: "testPaystack", payload: { paystackSecretKey } },
-        ),
+        body: JSON.stringify(requestBody),
       });
       const data = await res.json().catch(() => null);
       setMsg({
@@ -1527,16 +2294,16 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
             <Wallet size={19} />
           </span>
           <div>
-            <h2 className="text-base font-bold text-[var(--ink)]">Payment Methods &amp; Subscription Plans</h2>
+            <h2 className="text-base font-bold text-[var(--ink)]">Payment Methods (Local &amp; Foreign) &amp; Plan Currency</h2>
             <p className="text-xs text-[var(--muted)]">
-              Configure RushPay &amp; Paystack credentials directly here, or add and edit subscription plan cards.
+              Configure RushPay, Paystack, Stripe, PayPal &amp; Flutterwave, or convert plan cards between Cedis (GH₵) and Dollars ($).
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <Link href="/app/platform/subscriptions?tab=plans" className="btn ghost slim">
-            <Layers size={14} /> Manage Plan Cards ({config?.plans.length ?? 3})
+            <Layers size={14} /> Plan Cards &amp; Currency ({config?.fxSettings?.displayCurrency ?? "GHS"})
           </Link>
           {canEdit && (
             <button
@@ -1550,11 +2317,11 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
         </div>
       </div>
 
-      {/* Live status cards */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {/* Live status cards — Local + Foreign gateways + Public Currency */}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5">
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">RushPay</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">RushPay · Local</p>
             <p className="mt-0.5 text-sm font-bold text-[var(--ink)]">
               {loading ? "Checking…" : config?.rushpayReady ? `Active · ${config.rushpayMode.toUpperCase()} (${config.rushpayCurrency})` : "Not configured"}
             </p>
@@ -1566,7 +2333,7 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
 
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5">
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Paystack</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Paystack · Africa</p>
             <p className="mt-0.5 text-sm font-bold text-[var(--ink)]">
               {loading ? "Checking…" : config?.paystackReady ? `Active · ${config.paystackMode.toUpperCase()} (${config.paystackCurrency})` : "Not configured"}
             </p>
@@ -1576,15 +2343,53 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
           </span>
         </div>
 
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5 sm:col-span-2 lg:col-span-1">
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5">
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Active Plan Cards</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Stripe · Foreign Cards</p>
             <p className="mt-0.5 text-sm font-bold text-[var(--ink)]">
-              {loading ? "Loading…" : `${config?.plans.length ?? 3} plans · Role-enforced access`}
+              {loading ? "Checking…" : config?.stripeReady ? `Active · ${config.stripeMode.toUpperCase()} (${config.stripeCurrency})` : "Not configured"}
+            </p>
+          </div>
+          <span className={`pill ${config?.stripeReady ? "ok" : "wait"}`}>
+            {config?.stripeReady ? "Live" : "Setup"}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">PayPal · Global</p>
+            <p className="mt-0.5 text-sm font-bold text-[var(--ink)]">
+              {loading ? "Checking…" : config?.paypalReady ? `Active · ${config.paypalMode.toUpperCase()} (${config.paypalCurrency})` : "Not configured"}
+            </p>
+          </div>
+          <span className={`pill ${config?.paypalReady ? "ok" : "wait"}`}>
+            {config?.paypalReady ? "Live" : "Setup"}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Flutterwave · Foreign &amp; Africa</p>
+            <p className="mt-0.5 text-sm font-bold text-[var(--ink)]">
+              {loading ? "Checking…" : config?.flutterwaveReady ? `Active · ${config.flutterwaveMode.toUpperCase()} (${config.flutterwaveCurrency})` : "Not configured"}
+            </p>
+          </div>
+          <span className={`pill ${config?.flutterwaveReady ? "ok" : "wait"}`}>
+            {config?.flutterwaveReady ? "Live" : "Setup"}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Public Plans &amp; FX</p>
+            <p className="mt-0.5 text-sm font-bold text-[var(--ink)]">
+              {loading
+                ? "Loading…"
+                : `${config?.plans.length ?? 3} cards · ${config?.fxSettings?.displayCurrency ?? "GHS"} (1 USD = ${config?.fxSettings?.usdToGhs ?? 15.5} GHS)`}
             </p>
           </div>
           <Link href="/app/platform/subscriptions?tab=plans" className="text-xs font-bold text-[var(--primary)] hover:underline">
-            Edit / Add →
+            Convert →
           </Link>
         </div>
       </div>
@@ -1596,7 +2401,7 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
             {/* RushPay */}
             <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-[var(--ink)]">RushPay Configuration</span>
+                <span className="text-sm font-bold text-[var(--ink)]">RushPay (Local)</span>
                 <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold">
                   <input
                     type="checkbox"
@@ -1604,7 +2409,7 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
                     checked={rushpayEnabled}
                     onChange={(e) => setRushpayEnabled(e.target.checked)}
                   />
-                  Enable RushPay
+                  Enable
                 </label>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -1657,14 +2462,14 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
                 onClick={() => void testGateway("rushpay")}
               >
                 {testing === "rushpay" ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />}
-                Test RushPay Connection
+                Test RushPay
               </button>
             </div>
 
             {/* Paystack */}
             <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-[var(--ink)]">Paystack Configuration</span>
+                <span className="text-sm font-bold text-[var(--ink)]">Paystack (Ghana &amp; Africa)</span>
                 <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold">
                   <input
                     type="checkbox"
@@ -1672,7 +2477,7 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
                     checked={paystackEnabled}
                     onChange={(e) => setPaystackEnabled(e.target.checked)}
                   />
-                  Enable Paystack
+                  Enable
                 </label>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -1732,8 +2537,221 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
                 onClick={() => void testGateway("paystack")}
               >
                 {testing === "paystack" ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />}
-                Test Paystack Connection
+                Test Paystack
               </button>
+            </div>
+
+            {/* Stripe (International) */}
+            <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-[var(--ink)]">Stripe (Foreign Cards · 135+ Currencies)</span>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded accent-[var(--primary)]"
+                    checked={stripeEnabled}
+                    onChange={(e) => setStripeEnabled(e.target.checked)}
+                  />
+                  Enable
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="field-label">
+                  Mode
+                  <select className="field" value={stripeMode} onChange={(e) => setStripeMode(e.target.value as "test" | "live")}>
+                    <option value="test">Test</option>
+                    <option value="live">Live</option>
+                  </select>
+                </label>
+                <label className="field-label">
+                  Currency
+                  <select className="field" value={stripeCurrency} onChange={(e) => setStripeCurrency(e.target.value)}>
+                    <option value="USD">USD ($)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="GBP">GBP (£)</option>
+                    <option value="GHS">GHS (GH₵)</option>
+                  </select>
+                </label>
+              </div>
+              <label className="field-label">
+                Stripe Publishable Key
+                <input
+                  className="field"
+                  value={stripePublishableKey}
+                  placeholder="pk_live_... or pk_test_..."
+                  onChange={(e) => setStripePublishableKey(e.target.value)}
+                />
+              </label>
+              <label className="field-label">
+                Stripe Secret Key
+                <input
+                  className="field"
+                  type="password"
+                  autoComplete="new-password"
+                  value={stripeSecretKey}
+                  placeholder={config?.hasStripeSecretKey ? "Saved (leave blank to keep)" : "sk_live_... or sk_test_..."}
+                  onChange={(e) => setStripeSecretKey(e.target.value)}
+                />
+              </label>
+              <label className="field-label">
+                Webhook Signing Secret
+                <input
+                  className="field"
+                  type="password"
+                  autoComplete="new-password"
+                  value={stripeWebhookSecret}
+                  placeholder={config?.hasStripeWebhookSecret ? "Saved (leave blank to keep)" : "whsec_..."}
+                  onChange={(e) => setStripeWebhookSecret(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn ghost slim"
+                disabled={testing === "stripe"}
+                onClick={() => void testGateway("stripe")}
+              >
+                {testing === "stripe" ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />}
+                Test Stripe
+              </button>
+            </div>
+
+            {/* PayPal (Global) */}
+            <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-[var(--ink)]">PayPal (Global Foreign Checkout)</span>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded accent-[var(--primary)]"
+                    checked={paypalEnabled}
+                    onChange={(e) => setPaypalEnabled(e.target.checked)}
+                  />
+                  Enable
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="field-label">
+                  Mode
+                  <select className="field" value={paypalMode} onChange={(e) => setPaypalMode(e.target.value as "sandbox" | "live")}>
+                    <option value="sandbox">Sandbox</option>
+                    <option value="live">Live</option>
+                  </select>
+                </label>
+                <label className="field-label">
+                  Currency
+                  <select className="field" value={paypalCurrency} onChange={(e) => setPaypalCurrency(e.target.value)}>
+                    <option value="USD">USD ($)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="GBP">GBP (£)</option>
+                  </select>
+                </label>
+              </div>
+              <label className="field-label">
+                PayPal Client ID
+                <input
+                  className="field"
+                  value={paypalClientId}
+                  placeholder="A... PayPal REST Client ID"
+                  onChange={(e) => setPaypalClientId(e.target.value)}
+                />
+              </label>
+              <label className="field-label">
+                PayPal Client Secret
+                <input
+                  className="field"
+                  type="password"
+                  autoComplete="new-password"
+                  value={paypalClientSecret}
+                  placeholder={config?.hasPaypalClientSecret ? "Saved (leave blank to keep)" : "E... PayPal REST Secret"}
+                  onChange={(e) => setPaypalClientSecret(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn ghost slim"
+                disabled={testing === "paypal"}
+                onClick={() => void testGateway("paypal")}
+              >
+                {testing === "paypal" ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />}
+                Test PayPal
+              </button>
+            </div>
+
+            {/* Flutterwave (International & Pan-African) */}
+            <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4 xl:col-span-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-[var(--ink)]">Flutterwave (Foreign Cards, Apple Pay, USD/EUR/GBP &amp; MoMo)</span>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded accent-[var(--primary)]"
+                    checked={flutterwaveEnabled}
+                    onChange={(e) => setFlutterwaveEnabled(e.target.checked)}
+                  />
+                  Enable
+                </label>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="field-label">
+                  Mode
+                  <select className="field" value={flutterwaveMode} onChange={(e) => setFlutterwaveMode(e.target.value as "test" | "live")}>
+                    <option value="test">Test</option>
+                    <option value="live">Live</option>
+                  </select>
+                </label>
+                <label className="field-label">
+                  Currency
+                  <select className="field" value={flutterwaveCurrency} onChange={(e) => setFlutterwaveCurrency(e.target.value)}>
+                    <option value="USD">USD ($)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="GBP">GBP (£)</option>
+                    <option value="GHS">GHS (GH₵)</option>
+                    <option value="NGN">NGN (₦)</option>
+                  </select>
+                </label>
+                <label className="field-label">
+                  Public Key
+                  <input
+                    className="field"
+                    value={flutterwavePublicKey}
+                    placeholder="FLWPUBK-..."
+                    onChange={(e) => setFlutterwavePublicKey(e.target.value)}
+                  />
+                </label>
+                <label className="field-label">
+                  Secret Key
+                  <input
+                    className="field"
+                    type="password"
+                    autoComplete="new-password"
+                    value={flutterwaveSecretKey}
+                    placeholder={config?.hasFlutterwaveSecretKey ? "Saved (leave blank to keep)" : "FLWSECK-..."}
+                    onChange={(e) => setFlutterwaveSecretKey(e.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <label className="field-label flex-1 min-w-[200px]">
+                  Webhook Secret Hash (verif-hash)
+                  <input
+                    className="field"
+                    type="password"
+                    autoComplete="new-password"
+                    value={flutterwaveWebhookHash}
+                    placeholder={config?.hasFlutterwaveWebhookHash ? "Saved (leave blank to keep)" : "Your verif-hash"}
+                    onChange={(e) => setFlutterwaveWebhookHash(e.target.value)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn ghost slim"
+                  disabled={testing === "flutterwave"}
+                  onClick={() => void testGateway("flutterwave")}
+                >
+                  {testing === "flutterwave" ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />}
+                  Test Flutterwave
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1756,7 +2774,7 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
               {saving ? "Saving Payment Methods…" : "Save Payment Methods"}
             </button>
             <Link href="/app/platform/subscriptions?tab=gateways" className="text-xs font-semibold text-[var(--primary)] hover:underline">
-              Open Full Billing &amp; Webhook URLs →
+              Open Full Billing, Currency Converter &amp; Webhook URLs →
             </Link>
           </div>
         </form>

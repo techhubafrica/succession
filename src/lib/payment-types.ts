@@ -1,6 +1,108 @@
-export type PaymentProvider = "rushpay" | "paystack";
+export type PaymentProvider = "rushpay" | "paystack" | "stripe" | "paypal" | "flutterwave";
 export type BillingCycle = "monthly" | "annual";
 export type PlanTierId = string;
+export type DisplayCurrency = "GHS" | "USD" | "EUR" | "GBP";
+
+export const DISPLAY_CURRENCIES: { code: DisplayCurrency; label: string; symbol: string }[] = [
+  { code: "GHS", label: "Ghana Cedis (GHS)", symbol: "GH₵" },
+  { code: "USD", label: "US Dollars (USD)", symbol: "$" },
+  { code: "EUR", label: "Euros (EUR)", symbol: "€" },
+  { code: "GBP", label: "British Pounds (GBP)", symbol: "£" },
+];
+
+export type FxSettings = {
+  /** Public currency used by default on /pricing and /subscribe. */
+  displayCurrency: DisplayCurrency;
+  /** Exchange rate: 1 USD = X GHS (e.g., 15.5). */
+  usdToGhs: number;
+  /** Exchange rate: 1 USD = X EUR (e.g., 0.92). */
+  usdToEur: number;
+  /** Exchange rate: 1 USD = X GBP (e.g., 0.79). */
+  usdToGbp: number;
+  /** Whether public visitors can also switch display currency on /pricing & /subscribe. */
+  allowVisitorSwitch: boolean;
+  /** ISO timestamp when rates were last updated or fetched. */
+  ratesUpdatedAt?: string;
+};
+
+export const DEFAULT_FX_SETTINGS: FxSettings = {
+  displayCurrency: "GHS",
+  usdToGhs: 15.5,
+  usdToEur: 0.92,
+  usdToGbp: 0.79,
+  allowVisitorSwitch: true,
+};
+
+export function sanitizeFxSettings(raw?: unknown): FxSettings {
+  const rec = (raw && typeof raw === "object" ? raw : {}) as Partial<FxSettings>;
+  const dc = String(rec.displayCurrency ?? DEFAULT_FX_SETTINGS.displayCurrency).toUpperCase();
+  const displayCurrency: DisplayCurrency =
+    dc === "USD" || dc === "EUR" || dc === "GBP" ? dc : "GHS";
+  const positive = (v: unknown, fallback: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0.0001 && n < 100000 ? Math.round(n * 10000) / 10000 : fallback;
+  };
+  return {
+    displayCurrency,
+    usdToGhs: positive(rec.usdToGhs, DEFAULT_FX_SETTINGS.usdToGhs),
+    usdToEur: positive(rec.usdToEur, DEFAULT_FX_SETTINGS.usdToEur),
+    usdToGbp: positive(rec.usdToGbp, DEFAULT_FX_SETTINGS.usdToGbp),
+    allowVisitorSwitch: rec.allowVisitorSwitch !== false,
+    ratesUpdatedAt: typeof rec.ratesUpdatedAt === "string" ? rec.ratesUpdatedAt : undefined,
+  };
+}
+
+/**
+ * Converts an amount from one currency (GHS/USD/EUR/GBP/NGN/KES/ZAR) to another
+ * using the configured FX settings (pivoted through USD).
+ */
+export function convertCurrencyAmount(
+  amount: number,
+  fromCurrency: string,
+  toCurrency: string,
+  fx: FxSettings = DEFAULT_FX_SETTINGS,
+): number {
+  const from = (fromCurrency || "GHS").toUpperCase();
+  const to = (toCurrency || "GHS").toUpperCase();
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
+  if (from === to) return Math.round(amount * 100) / 100;
+
+  // Units per 1 USD
+  const perUsd: Record<string, number> = {
+    USD: 1,
+    GHS: fx.usdToGhs || DEFAULT_FX_SETTINGS.usdToGhs,
+    EUR: fx.usdToEur || DEFAULT_FX_SETTINGS.usdToEur,
+    GBP: fx.usdToGbp || DEFAULT_FX_SETTINGS.usdToGbp,
+    NGN: 1550,
+    KES: 129,
+    ZAR: 18.2,
+  };
+
+  const fromRate = perUsd[from] ?? 1;
+  const toRate = perUsd[to] ?? 1;
+  const inUsd = amount / fromRate;
+  const converted = inUsd * toRate;
+  // Clean rounding: nearest whole unit for large amounts >= 100, 2 decimals for smaller amounts
+  return converted >= 100 ? Math.round(converted) : Math.round(converted * 100) / 100;
+}
+
+/**
+ * Converts a SubscriptionPlanCard's stored monthly & annual prices into targetCurrency.
+ */
+export function convertPlanCardCurrency(
+  plan: SubscriptionPlanCard,
+  targetCurrency: DisplayCurrency,
+  fx: FxSettings = DEFAULT_FX_SETTINGS,
+): SubscriptionPlanCard {
+  const from = (plan.currency || "GHS").toUpperCase();
+  if (from === targetCurrency) return plan;
+  return {
+    ...plan,
+    currency: targetCurrency,
+    monthlyPrice: convertCurrencyAmount(plan.monthlyPrice, from, targetCurrency, fx),
+    annualPrice: convertCurrencyAmount(plan.annualPrice, from, targetCurrency, fx),
+  };
+}
 
 export type PlanEntitlementKey =
   | "core_workspace"
@@ -147,6 +249,25 @@ export type StoredPaymentConfig = {
   paystackSecretKey: string;
   paystackWebhookSecret: string;
   paystackCurrency: string;
+  // International / Foreign Transaction Gateways
+  stripeEnabled: boolean;
+  stripeMode: "test" | "live";
+  stripePublishableKey: string;
+  stripeSecretKey: string;
+  stripeWebhookSecret: string;
+  stripeCurrency: string;
+  paypalEnabled: boolean;
+  paypalMode: "sandbox" | "live";
+  paypalClientId: string;
+  paypalClientSecret: string;
+  paypalCurrency: string;
+  flutterwaveEnabled: boolean;
+  flutterwaveMode: "test" | "live";
+  flutterwavePublicKey: string;
+  flutterwaveSecretKey: string;
+  flutterwaveWebhookHash: string;
+  flutterwaveCurrency: string;
+  fxSettings: FxSettings;
   plans: SubscriptionPlanCard[];
   updatedAt: string;
   updatedBy: string;
@@ -154,21 +275,41 @@ export type StoredPaymentConfig = {
 
 export type PublicPaymentConfig = Omit<
   StoredPaymentConfig,
-  "rushpayApiKey" | "rushpayWebhookSecret" | "paystackSecretKey" | "paystackWebhookSecret"
+  | "rushpayApiKey"
+  | "rushpayWebhookSecret"
+  | "paystackSecretKey"
+  | "paystackWebhookSecret"
+  | "stripeSecretKey"
+  | "stripeWebhookSecret"
+  | "paypalClientSecret"
+  | "flutterwaveSecretKey"
+  | "flutterwaveWebhookHash"
 > & {
   hasRushpayApiKey: boolean;
   hasRushpayWebhookSecret: boolean;
   hasPaystackSecretKey: boolean;
   hasPaystackWebhookSecret: boolean;
+  hasStripeSecretKey: boolean;
+  hasStripeWebhookSecret: boolean;
+  hasPaypalClientSecret: boolean;
+  hasFlutterwaveSecretKey: boolean;
+  hasFlutterwaveWebhookHash: boolean;
   rushpayReady: boolean;
   paystackReady: boolean;
+  stripeReady: boolean;
+  paypalReady: boolean;
+  flutterwaveReady: boolean;
 };
 
 export type PublicBillingSummary = {
   plans: SubscriptionPlanCard[];
+  fx: FxSettings;
   providers: {
     rushpay: { enabled: boolean; ready: boolean; mode: "sandbox" | "live"; currency: string };
     paystack: { enabled: boolean; ready: boolean; mode: "test" | "live"; currency: string; publicKey?: string };
+    stripe: { enabled: boolean; ready: boolean; mode: "test" | "live"; currency: string; publishableKey?: string };
+    paypal: { enabled: boolean; ready: boolean; mode: "sandbox" | "live"; currency: string };
+    flutterwave: { enabled: boolean; ready: boolean; mode: "test" | "live"; currency: string };
   };
 };
 
@@ -408,8 +549,19 @@ export function requiredEntitlementForPath(pathname: string): PlanEntitlementDef
 
 export function formatMoney(amount: number, currency = "GHS"): string {
   const cur = (currency || "GHS").toUpperCase();
-  if (amount <= 0) return `${cur === "GHS" ? "GH₵" : cur === "USD" ? "$" : `${cur} `}0`;
-  const symbol = cur === "GHS" ? "GH₵" : cur === "USD" ? "$" : cur === "NGN" ? "₦" : cur === "EUR" ? "€" : `${cur} `;
+  const symbol =
+    cur === "GHS"
+      ? "GH₵"
+      : cur === "USD"
+        ? "$"
+        : cur === "EUR"
+          ? "€"
+          : cur === "GBP"
+            ? "£"
+            : cur === "NGN"
+              ? "₦"
+              : `${cur} `;
+  if (amount <= 0) return `${symbol}0`;
   return `${symbol}${amount.toLocaleString(undefined, { minimumFractionDigits: amount % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
 
@@ -419,18 +571,35 @@ export function toPublicPaymentConfig(cfg: StoredPaymentConfig): PublicPaymentCo
     rushpayWebhookSecret,
     paystackSecretKey,
     paystackWebhookSecret,
+    stripeSecretKey,
+    stripeWebhookSecret,
+    paypalClientSecret,
+    flutterwaveSecretKey,
+    flutterwaveWebhookHash,
     ...rest
   } = cfg;
   const hasRushpayApiKey = Boolean(rushpayApiKey && rushpayApiKey.trim().length > 0);
   const hasPaystackSecretKey = Boolean(paystackSecretKey && paystackSecretKey.trim().length > 0);
+  const hasStripeSecretKey = Boolean(stripeSecretKey && stripeSecretKey.trim().length > 0);
+  const hasPaypalClientSecret = Boolean(paypalClientSecret && paypalClientSecret.trim().length > 0);
+  const hasFlutterwaveSecretKey = Boolean(flutterwaveSecretKey && flutterwaveSecretKey.trim().length > 0);
+
   return {
     ...rest,
     hasRushpayApiKey,
     hasRushpayWebhookSecret: Boolean(rushpayWebhookSecret && rushpayWebhookSecret.trim().length > 0),
     hasPaystackSecretKey,
     hasPaystackWebhookSecret: Boolean(paystackWebhookSecret && paystackWebhookSecret.trim().length > 0),
+    hasStripeSecretKey,
+    hasStripeWebhookSecret: Boolean(stripeWebhookSecret && stripeWebhookSecret.trim().length > 0),
+    hasPaypalClientSecret,
+    hasFlutterwaveSecretKey,
+    hasFlutterwaveWebhookHash: Boolean(flutterwaveWebhookHash && flutterwaveWebhookHash.trim().length > 0),
     rushpayReady: Boolean(cfg.rushpayEnabled && hasRushpayApiKey && cfg.rushpayApiBase.trim()),
     paystackReady: Boolean(cfg.paystackEnabled && hasPaystackSecretKey),
+    stripeReady: Boolean(cfg.stripeEnabled && hasStripeSecretKey),
+    paypalReady: Boolean(cfg.paypalEnabled && cfg.paypalClientId.trim() && hasPaypalClientSecret),
+    flutterwaveReady: Boolean(cfg.flutterwaveEnabled && hasFlutterwaveSecretKey),
   };
 }
 
@@ -438,6 +607,7 @@ export function toPublicBillingSummary(cfg: StoredPaymentConfig): PublicBillingS
   const pub = toPublicPaymentConfig(cfg);
   return {
     plans: pub.plans,
+    fx: sanitizeFxSettings(pub.fxSettings),
     providers: {
       rushpay: {
         enabled: pub.rushpayEnabled,
@@ -451,6 +621,25 @@ export function toPublicBillingSummary(cfg: StoredPaymentConfig): PublicBillingS
         mode: pub.paystackMode,
         currency: pub.paystackCurrency,
         publicKey: pub.paystackReady ? pub.paystackPublicKey || undefined : undefined,
+      },
+      stripe: {
+        enabled: pub.stripeEnabled,
+        ready: pub.stripeReady,
+        mode: pub.stripeMode,
+        currency: pub.stripeCurrency,
+        publishableKey: pub.stripeReady ? pub.stripePublishableKey || undefined : undefined,
+      },
+      paypal: {
+        enabled: pub.paypalEnabled,
+        ready: pub.paypalReady,
+        mode: pub.paypalMode,
+        currency: pub.paypalCurrency,
+      },
+      flutterwave: {
+        enabled: pub.flutterwaveEnabled,
+        ready: pub.flutterwaveReady,
+        mode: pub.flutterwaveMode,
+        currency: pub.flutterwaveCurrency,
       },
     },
   };

@@ -4,7 +4,9 @@ import { getPool, isDatabaseConfigured } from "./db";
 import { ensurePgReady } from "./pg-store";
 import { sealMailSecret, unsealMailSecret } from "./mail-store";
 import {
+  DEFAULT_FX_SETTINGS,
   DEFAULT_SUBSCRIPTION_PLANS,
+  sanitizeFxSettings,
   sanitizeSubscriptionPlans,
   type BillingCycle,
   type PaymentProvider,
@@ -34,13 +36,39 @@ export function defaultPaymentConfig(): StoredPaymentConfig {
     paystackSecretKey: "",
     paystackWebhookSecret: "",
     paystackCurrency: "GHS",
-    plans: DEFAULT_SUBSCRIPTION_PLANS.map((p) => ({ ...p, features: [...p.features] })),
+    stripeEnabled: false,
+    stripeMode: "test",
+    stripePublishableKey: "",
+    stripeSecretKey: "",
+    stripeWebhookSecret: "",
+    stripeCurrency: "USD",
+    paypalEnabled: false,
+    paypalMode: "sandbox",
+    paypalClientId: "",
+    paypalClientSecret: "",
+    paypalCurrency: "USD",
+    flutterwaveEnabled: false,
+    flutterwaveMode: "test",
+    flutterwavePublicKey: "",
+    flutterwaveSecretKey: "",
+    flutterwaveWebhookHash: "",
+    flutterwaveCurrency: "USD",
+    fxSettings: { ...DEFAULT_FX_SETTINGS },
+    plans: DEFAULT_SUBSCRIPTION_PLANS.map((p) => ({ ...p, features: [...p.features], entitlements: [...p.entitlements] })),
     updatedAt: new Date().toISOString(),
     updatedBy: "",
   };
 }
 
 function normalizeConfigRow(row: Record<string, unknown>): StoredPaymentConfig {
+  const extra = (
+    row.extra_gateways && typeof row.extra_gateways === "object"
+      ? row.extra_gateways
+      : row.extraGateways && typeof row.extraGateways === "object"
+        ? row.extraGateways
+        : {}
+  ) as Record<string, unknown>;
+
   return {
     rushpayEnabled: Boolean(row.rushpay_enabled ?? row.rushpayEnabled ?? false),
     rushpayMode: String(row.rushpay_mode ?? row.rushpayMode) === "live" ? "live" : "sandbox",
@@ -54,6 +82,24 @@ function normalizeConfigRow(row: Record<string, unknown>): StoredPaymentConfig {
     paystackSecretKey: unsealMailSecret(String(row.paystack_secret_key ?? row.paystackSecretKey ?? "")),
     paystackWebhookSecret: unsealMailSecret(String(row.paystack_webhook_secret ?? row.paystackWebhookSecret ?? "")),
     paystackCurrency: String(row.paystack_currency ?? row.paystackCurrency ?? "GHS").toUpperCase(),
+    stripeEnabled: Boolean(extra.stripeEnabled ?? row.stripeEnabled ?? false),
+    stripeMode: String(extra.stripeMode ?? row.stripeMode) === "live" ? "live" : "test",
+    stripePublishableKey: String(extra.stripePublishableKey ?? row.stripePublishableKey ?? "").trim(),
+    stripeSecretKey: unsealMailSecret(String(extra.stripeSecretKey ?? row.stripeSecretKey ?? "")),
+    stripeWebhookSecret: unsealMailSecret(String(extra.stripeWebhookSecret ?? row.stripeWebhookSecret ?? "")),
+    stripeCurrency: String(extra.stripeCurrency ?? row.stripeCurrency ?? "USD").toUpperCase(),
+    paypalEnabled: Boolean(extra.paypalEnabled ?? row.paypalEnabled ?? false),
+    paypalMode: String(extra.paypalMode ?? row.paypalMode) === "live" ? "live" : "sandbox",
+    paypalClientId: String(extra.paypalClientId ?? row.paypalClientId ?? "").trim(),
+    paypalClientSecret: unsealMailSecret(String(extra.paypalClientSecret ?? row.paypalClientSecret ?? "")),
+    paypalCurrency: String(extra.paypalCurrency ?? row.paypalCurrency ?? "USD").toUpperCase(),
+    flutterwaveEnabled: Boolean(extra.flutterwaveEnabled ?? row.flutterwaveEnabled ?? false),
+    flutterwaveMode: String(extra.flutterwaveMode ?? row.flutterwaveMode) === "live" ? "live" : "test",
+    flutterwavePublicKey: String(extra.flutterwavePublicKey ?? row.flutterwavePublicKey ?? "").trim(),
+    flutterwaveSecretKey: unsealMailSecret(String(extra.flutterwaveSecretKey ?? row.flutterwaveSecretKey ?? "")),
+    flutterwaveWebhookHash: unsealMailSecret(String(extra.flutterwaveWebhookHash ?? row.flutterwaveWebhookHash ?? "")),
+    flutterwaveCurrency: String(extra.flutterwaveCurrency ?? row.flutterwaveCurrency ?? "USD").toUpperCase(),
+    fxSettings: sanitizeFxSettings(row.fx_settings ?? row.fxSettings),
     plans: sanitizeSubscriptionPlans(row.plans_json ?? row.plans),
     updatedAt: String(row.updated_at ?? row.updatedAt ?? new Date().toISOString()),
     updatedBy: String(row.updated_by ?? row.updatedBy ?? ""),
@@ -61,7 +107,11 @@ function normalizeConfigRow(row: Record<string, unknown>): StoredPaymentConfig {
 }
 
 function normalizeTxRow(row: Record<string, unknown>): PaymentTransactionRecord {
-  const provider: PaymentProvider = String(row.provider) === "rushpay" ? "rushpay" : "paystack";
+  const rawProv = String(row.provider ?? "paystack").toLowerCase();
+  const provider: PaymentProvider =
+    rawProv === "rushpay" || rawProv === "stripe" || rawProv === "paypal" || rawProv === "flutterwave"
+      ? rawProv
+      : "paystack";
   const planId: PlanTierId = String(row.plan_id ?? row.planId ?? "growth").trim() || "growth";
   const billingCycle: BillingCycle =
     String(row.billing_cycle ?? row.billingCycle) === "annual" ? "annual" : "monthly";
@@ -155,6 +205,7 @@ export async function writePaymentConfig(config: StoredPaymentConfig): Promise<S
   const now = new Date().toISOString();
   const next: StoredPaymentConfig = {
     ...config,
+    fxSettings: sanitizeFxSettings(config.fxSettings),
     plans: sanitizeSubscriptionPlans(config.plans),
     updatedAt: now,
   };
@@ -162,6 +213,25 @@ export async function writePaymentConfig(config: StoredPaymentConfig): Promise<S
   const sealedRushWh = sealMailSecret(next.rushpayWebhookSecret);
   const sealedPayKey = sealMailSecret(next.paystackSecretKey);
   const sealedPayWh = sealMailSecret(next.paystackWebhookSecret);
+  const sealedExtra = {
+    stripeEnabled: Boolean(next.stripeEnabled),
+    stripeMode: next.stripeMode === "live" ? "live" : "test",
+    stripePublishableKey: next.stripePublishableKey.trim(),
+    stripeSecretKey: sealMailSecret(next.stripeSecretKey),
+    stripeWebhookSecret: sealMailSecret(next.stripeWebhookSecret),
+    stripeCurrency: next.stripeCurrency.trim().toUpperCase() || "USD",
+    paypalEnabled: Boolean(next.paypalEnabled),
+    paypalMode: next.paypalMode === "live" ? "live" : "sandbox",
+    paypalClientId: next.paypalClientId.trim(),
+    paypalClientSecret: sealMailSecret(next.paypalClientSecret),
+    paypalCurrency: next.paypalCurrency.trim().toUpperCase() || "USD",
+    flutterwaveEnabled: Boolean(next.flutterwaveEnabled),
+    flutterwaveMode: next.flutterwaveMode === "live" ? "live" : "test",
+    flutterwavePublicKey: next.flutterwavePublicKey.trim(),
+    flutterwaveSecretKey: sealMailSecret(next.flutterwaveSecretKey),
+    flutterwaveWebhookHash: sealMailSecret(next.flutterwaveWebhookHash),
+    flutterwaveCurrency: next.flutterwaveCurrency.trim().toUpperCase() || "USD",
+  };
 
   if (isDatabaseConfigured()) {
     try {
@@ -171,11 +241,11 @@ export async function writePaymentConfig(config: StoredPaymentConfig): Promise<S
         INSERT INTO payment_configs (
           id, rushpay_enabled, rushpay_mode, rushpay_api_base, rushpay_api_key, rushpay_webhook_secret, rushpay_currency,
           paystack_enabled, paystack_mode, paystack_public_key, paystack_secret_key, paystack_webhook_secret, paystack_currency,
-          plans_json, updated_at, updated_by
+          plans_json, extra_gateways, fx_settings, updated_at, updated_by
         ) VALUES (
           'default', $1, $2, $3, $4, $5, $6,
           $7, $8, $9, $10, $11, $12,
-          $13::jsonb, $14, $15
+          $13::jsonb, $14::jsonb, $15::jsonb, $16, $17
         )
         ON CONFLICT (id) DO UPDATE SET
           rushpay_enabled = EXCLUDED.rushpay_enabled,
@@ -191,6 +261,8 @@ export async function writePaymentConfig(config: StoredPaymentConfig): Promise<S
           paystack_webhook_secret = EXCLUDED.paystack_webhook_secret,
           paystack_currency = EXCLUDED.paystack_currency,
           plans_json = EXCLUDED.plans_json,
+          extra_gateways = EXCLUDED.extra_gateways,
+          fx_settings = EXCLUDED.fx_settings,
           updated_at = EXCLUDED.updated_at,
           updated_by = EXCLUDED.updated_by
         `,
@@ -208,6 +280,8 @@ export async function writePaymentConfig(config: StoredPaymentConfig): Promise<S
           sealedPayWh,
           next.paystackCurrency,
           JSON.stringify(next.plans),
+          JSON.stringify(sealedExtra),
+          JSON.stringify(next.fxSettings),
           next.updatedAt,
           next.updatedBy,
         ],
@@ -275,6 +349,12 @@ export async function writePaymentConfig(config: StoredPaymentConfig): Promise<S
     rushpayWebhookSecret: sealedRushWh,
     paystackSecretKey: sealedPayKey,
     paystackWebhookSecret: sealedPayWh,
+    extraGateways: sealedExtra,
+    stripeSecretKey: sealedExtra.stripeSecretKey,
+    stripeWebhookSecret: sealedExtra.stripeWebhookSecret,
+    paypalClientSecret: sealedExtra.paypalClientSecret,
+    flutterwaveSecretKey: sealedExtra.flutterwaveSecretKey,
+    flutterwaveWebhookHash: sealedExtra.flutterwaveWebhookHash,
   });
   return next;
 }

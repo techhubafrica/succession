@@ -1,6 +1,12 @@
 import { appendAudit, updateStore } from "./store";
 import { findPaymentTransaction, readPaymentConfig, savePaymentTransaction } from "./payment-store";
-import { verifyPaystackPayment, verifyRushPayPayment } from "./payment-gateways";
+import {
+  verifyFlutterwavePayment,
+  verifyPayPalPayment,
+  verifyPaystackPayment,
+  verifyRushPayPayment,
+  verifyStripePayment,
+} from "./payment-gateways";
 import type { PaymentTransactionRecord } from "./payment-types";
 
 if (typeof window !== "undefined") {
@@ -65,7 +71,13 @@ export async function verifyAndFulfillPayment(reference: string): Promise<
   const check =
     tx.provider === "rushpay"
       ? await verifyRushPayPayment(cfg, lookupRef)
-      : await verifyPaystackPayment(cfg, lookupRef);
+      : tx.provider === "stripe"
+        ? await verifyStripePayment(cfg, lookupRef)
+        : tx.provider === "paypal"
+          ? await verifyPayPalPayment(cfg, lookupRef)
+          : tx.provider === "flutterwave"
+            ? await verifyFlutterwavePayment(cfg, tx.reference)
+            : await verifyPaystackPayment(cfg, lookupRef);
 
   if (!check.ok) {
     return { ok: false, error: check.error };

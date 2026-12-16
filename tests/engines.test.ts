@@ -61,14 +61,24 @@ import {
 import { hashResetToken } from "../src/lib/password-reset-store";
 import { defaultPaymentConfig } from "../src/lib/payment-store";
 import {
+  DEFAULT_FX_SETTINGS,
   DEFAULT_SUBSCRIPTION_PLANS,
+  convertCurrencyAmount,
+  convertPlanCardCurrency,
   planAllowsEntitlement,
   requiredEntitlementForPath,
   resolvePlanForTenant,
+  sanitizeFxSettings,
   sanitizeSubscriptionPlans,
+  toPublicBillingSummary,
   toPublicPaymentConfig,
 } from "../src/lib/payment-types";
-import { verifyPaystackWebhookSignature, verifyRushPayWebhookSignature } from "../src/lib/payment-gateways";
+import {
+  verifyFlutterwaveWebhookHash,
+  verifyPaystackWebhookSignature,
+  verifyRushPayWebhookSignature,
+  verifyStripeWebhookSignature,
+} from "../src/lib/payment-gateways";
 import { createHmac } from "node:crypto";
 
 test("weekends and holidays drop out of annual leave", () => {
@@ -1066,4 +1076,94 @@ test("clean empty workspace reports zero active organisations and workforce impo
   assert.equal(adjoaUser.personId, "p-imp-2");
   assert.equal(adjoaUser.linkedOrgId, "org-meridian");
   assert.equal(adjoaUser.role, "supervisor");
+});
+
+test("FX currency converter converts plan cards between GHS, USD, EUR, and GBP accurately", () => {
+  const fx = sanitizeFxSettings({
+    displayCurrency: "USD",
+    usdToGhs: 15.5,
+    usdToEur: 0.92,
+    usdToGbp: 0.79,
+    allowVisitorSwitch: true,
+  });
+
+  // Same currency & free plans stay untouched
+  assert.equal(convertCurrencyAmount(0, "GHS", "USD", fx), 0);
+  assert.equal(convertCurrencyAmount(1550, "GHS", "GHS", fx), 1550);
+
+  // GHS -> USD -> GHS round-trip
+  const inUsd = convertCurrencyAmount(1550, "GHS", "USD", fx);
+  assert.equal(inUsd, 100);
+  assert.equal(convertCurrencyAmount(inUsd, "USD", "GHS", fx), 1550);
+
+  // USD -> EUR & GBP
+  assert.equal(convertCurrencyAmount(100, "USD", "EUR", fx), 92);
+  assert.equal(convertCurrencyAmount(100, "USD", "GBP", fx), 79);
+
+  // Plan card conversion GHS -> USD -> GHS
+  const growth = DEFAULT_SUBSCRIPTION_PLANS.find((p) => p.id === "growth")!;
+  const growthInUsd = convertPlanCardCurrency(growth, "USD", fx);
+  assert.equal(growthInUsd.currency, "USD");
+  assert.equal(growthInUsd.monthlyPrice, convertCurrencyAmount(growth.monthlyPrice, "GHS", "USD", fx));
+  assert.equal(growthInUsd.annualPrice, convertCurrencyAmount(growth.annualPrice, "GHS", "USD", fx));
+
+  const growthBackGhs = convertPlanCardCurrency(growthInUsd, "GHS", fx);
+  assert.equal(growthBackGhs.currency, "GHS");
+  assert.ok(Math.abs(growthBackGhs.monthlyPrice - growth.monthlyPrice) <= 1);
+});
+
+test("foreign payment gateways (Stripe, PayPal, Flutterwave) redact secrets and verify webhooks", () => {
+  const cfg = defaultPaymentConfig();
+  cfg.stripeEnabled = true;
+  cfg.stripePublishableKey = "pk_test_12345";
+  cfg.stripeSecretKey = "sk_test_super_secret";
+  cfg.stripeWebhookSecret = "whsec_stripe_secret";
+  cfg.stripeCurrency = "USD";
+
+  cfg.paypalEnabled = true;
+  cfg.paypalClientId = "paypal_client_abc";
+  cfg.paypalClientSecret = "paypal_secret_xyz";
+  cfg.paypalCurrency = "EUR";
+
+  cfg.flutterwaveEnabled = true;
+  cfg.flutterwavePublicKey = "FLWPUBK_TEST-123";
+  cfg.flutterwaveSecretKey = "FLWSECK_TEST-secret";
+  cfg.flutterwaveWebhookHash = "flw_hash_secret_99";
+  cfg.flutterwaveCurrency = "GBP";
+
+  cfg.fxSettings = { ...DEFAULT_FX_SETTINGS, displayCurrency: "USD", usdToGhs: 16 };
+
+  const pub = toPublicPaymentConfig(cfg);
+  assert.equal(pub.stripeReady, true);
+  assert.equal(pub.paypalReady, true);
+  assert.equal(pub.flutterwaveReady, true);
+  assert.equal(pub.hasStripeSecretKey, true);
+  assert.equal(pub.hasPaypalClientSecret, true);
+  assert.equal(pub.hasFlutterwaveSecretKey, true);
+  assert.equal("stripeSecretKey" in pub, false);
+  assert.equal("paypalClientSecret" in pub, false);
+  assert.equal("flutterwaveSecretKey" in pub, false);
+
+  const summary = toPublicBillingSummary(cfg);
+  assert.equal(summary.fx.displayCurrency, "USD");
+  assert.equal(summary.fx.usdToGhs, 16);
+  assert.equal(summary.providers.stripe.ready, true);
+  assert.equal(summary.providers.stripe.currency, "USD");
+  assert.equal(summary.providers.paypal.ready, true);
+  assert.equal(summary.providers.paypal.currency, "EUR");
+  assert.equal(summary.providers.flutterwave.ready, true);
+  assert.equal(summary.providers.flutterwave.currency, "GBP");
+
+  // Stripe HMAC-SHA256 webhook verification (t=...,v1=...)
+  const rawBody = JSON.stringify({ id: "evt_1", type: "checkout.session.completed" });
+  const ts = "1765700000";
+  const expectedSig = createHmac("sha256", "whsec_stripe_secret").update(`${ts}.${rawBody}`).digest("hex");
+  assert.equal(verifyStripeWebhookSignature(rawBody, `t=${ts},v1=${expectedSig}`, "whsec_stripe_secret"), true);
+  assert.equal(verifyStripeWebhookSignature(rawBody, `t=${ts},v1=${expectedSig}`, "whsec_wrong"), false);
+  assert.equal(verifyStripeWebhookSignature(rawBody, "", "whsec_stripe_secret"), false);
+
+  // Flutterwave verif-hash verification
+  assert.equal(verifyFlutterwaveWebhookHash("flw_hash_secret_99", "flw_hash_secret_99"), true);
+  assert.equal(verifyFlutterwaveWebhookHash("wrong_hash", "flw_hash_secret_99"), false);
+  assert.equal(verifyFlutterwaveWebhookHash("", "flw_hash_secret_99"), false);
 });

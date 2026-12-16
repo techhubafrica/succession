@@ -34,13 +34,14 @@ export async function POST(request: Request) {
     }
 
     const amount = billingCycle === "annual" ? plan.annualPrice : plan.monthlyPrice;
-    const hasLiveGateway = pub.rushpayReady || pub.paystackReady;
+    const hasLiveGateway =
+      pub.rushpayReady || pub.paystackReady || pub.stripeReady || pub.paypalReady || pub.flutterwaveReady;
     if (amount > 0 && hasLiveGateway) {
       return NextResponse.json(
         {
           ok: false,
           requiresPayment: true,
-          error: "Complete payment via RushPay or Paystack to activate this paid plan.",
+          error: "Complete payment via an active payment gateway to activate this paid plan.",
         },
         { status: 400 },
       );
