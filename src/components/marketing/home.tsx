@@ -37,10 +37,8 @@ import {
   ALL_PLAN_ENTITLEMENTS,
   DEFAULT_FX_SETTINGS,
   DEFAULT_SUBSCRIPTION_PLANS,
-  DISPLAY_CURRENCIES,
   convertCurrencyAmount,
   formatMoney,
-  type DisplayCurrency,
   type PaymentProvider,
   type PublicBillingSummary,
 } from "@/lib/payment-types";
@@ -127,7 +125,6 @@ export function Home() {
       flutterwave: { enabled: false, ready: false, mode: "test", currency: "USD" },
     },
   });
-  const [displayCurrency, setDisplayCurrency] = useState<DisplayCurrency>(DEFAULT_FX_SETTINGS.displayCurrency);
 
   useEffect(() => {
     let active = true;
@@ -144,7 +141,6 @@ export function Home() {
           flutterwave: data.providers?.flutterwave ?? { enabled: false, ready: false, mode: "test", currency: "USD" },
         };
         setBilling({ plans: data.plans, fx, providers });
-        setDisplayCurrency(fx.displayCurrency);
       })
       .catch(() => undefined);
     return () => {
@@ -154,9 +150,7 @@ export function Home() {
 
   const readyProviders = HOME_PROVIDER_ORDER.filter((p) => billing.providers[p]?.ready);
   const hasLiveGateway = readyProviders.length > 0;
-  const activeCurrency: DisplayCurrency = billing.fx.allowVisitorSwitch
-    ? displayCurrency
-    : billing.fx.displayCurrency;
+  const activeCurrency = billing.fx.displayCurrency;
 
   useEffect(() => {
     if (held) return;
@@ -805,32 +799,6 @@ export function Home() {
                       Annual billing
                     </button>
                   </div>
-
-                  {billing.fx.allowVisitorSwitch && (
-                    <div
-                      className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-sm"
-                      role="group"
-                      aria-label="Display currency"
-                    >
-                      <span className="inline-flex items-center px-2 text-[var(--muted)]">
-                        <Globe2 size={12} />
-                      </span>
-                      {DISPLAY_CURRENCIES.map((cur) => (
-                        <button
-                          key={cur.code}
-                          type="button"
-                          onClick={() => setDisplayCurrency(cur.code)}
-                          className="rounded-full px-3 py-1.5 text-xs font-bold transition"
-                          style={{
-                            background: activeCurrency === cur.code ? "var(--primary)" : "transparent",
-                            color: activeCurrency === cur.code ? "#ffffff" : "var(--muted)",
-                          }}
-                        >
-                          {cur.symbol} {cur.code}
-                        </button>
-                      ))}
-                    </div>
-                  )}
                 </div>
 
                 {hasLiveGateway && (
