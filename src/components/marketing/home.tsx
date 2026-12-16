@@ -285,7 +285,7 @@ export function Home() {
   return (
     <main className="overflow-x-clip">
       {/* ==================== 1. FULL-BLEED CINEMATIC HERO SLIDER ==================== */}
-      <section className="relative min-h-[680px] overflow-hidden bg-slate-900 lg:min-h-[820px]">
+      <section className="relative min-h-[680px] overflow-hidden bg-slate-900 text-white lg:min-h-[820px]">
         {/* Automatic smooth-fading Unsplash image carousel */}
         <div className="pointer-events-none absolute inset-0" aria-hidden="true">
           {HERO_SLIDES.map((slide, idx) => (
@@ -355,23 +355,17 @@ export function Home() {
               >
                 <Link
                   href="/register"
-                  className="inline-flex items-center justify-center gap-2 rounded-full bg-[var(--primary)] px-8 py-4 text-center text-base font-bold text-white shadow-xl shadow-black/30 transition-all duration-300 hover:scale-[1.03] hover:brightness-110 sm:text-lg"
+                  className="inline-flex min-h-[56px] items-center justify-center gap-2.5 rounded-full bg-[var(--primary)] px-8 py-3.5 text-center text-base font-bold !text-white shadow-xl shadow-black/30 transition-all duration-300 hover:scale-[1.03] hover:brightness-110 sm:text-lg"
                 >
                   {t("nav.trial")} <ArrowRight size={18} />
                 </Link>
                 <a
                   href="#morph"
-                  className="inline-flex items-center justify-center gap-2 rounded-full border border-white/30 bg-white/10 px-8 py-4 text-center text-base font-semibold text-white backdrop-blur-md transition-all duration-300 hover:border-white/50 hover:bg-white/20 sm:text-lg"
+                  className="inline-flex min-h-[56px] items-center justify-center gap-2.5 rounded-full border-2 border-white/45 bg-slate-950/55 px-8 py-3.5 text-center text-base font-semibold !text-white shadow-lg shadow-black/20 backdrop-blur-md transition-all duration-300 hover:scale-[1.02] hover:border-white hover:bg-white hover:!text-slate-900 sm:text-lg"
                 >
-                  <PlayCircle size={20} />
-                  {t("hero.watch")}
+                  <PlayCircle size={20} className="shrink-0" />
+                  <span>{t("hero.watch")}</span>
                 </a>
-                <Link
-                  href="/login"
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-semibold text-slate-200 transition hover:text-white"
-                >
-                  Open sample bank <ArrowUpRight size={15} />
-                </Link>
               </motion.div>
 
               {/* Subtle animated metrics row */}
@@ -690,13 +684,13 @@ export function Home() {
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <Link
                   href="/register"
-                  className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3.5 text-sm font-bold text-slate-900 shadow-lg transition hover:bg-slate-100"
+                  className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3.5 text-sm font-bold !text-slate-900 shadow-lg transition hover:bg-slate-100"
                 >
                   Configure your institution <ArrowRight size={15} />
                 </Link>
                 <Link
                   href={`/industries/${activeMorph.slug}`}
-                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-300 transition hover:text-white"
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold !text-slate-300 transition hover:!text-white"
                 >
                   Explore {activeMorph.title} pack <ArrowUpRight size={15} />
                 </Link>
@@ -1016,10 +1010,10 @@ export function Home() {
                     href={`/register?plan=${encodeURIComponent(tier.id)}`}
                     className={
                       featured
-                        ? "mt-8 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary)] px-5 py-3.5 text-center text-sm font-bold text-white shadow-lg transition hover:brightness-110"
+                        ? "mt-8 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary)] px-5 py-3.5 text-center text-sm font-bold !text-white shadow-lg transition hover:brightness-110"
                         : rawAmount <= 0
-                          ? "mt-8 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--bg)] px-5 py-3.5 text-center text-sm font-bold text-[var(--ink)] transition hover:border-[var(--primary)]/50 hover:text-[var(--primary)]"
-                          : "mt-8 flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3.5 text-center text-sm font-bold text-white transition hover:bg-slate-800"
+                          ? "mt-8 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--bg)] px-5 py-3.5 text-center text-sm font-bold !text-[var(--ink)] transition hover:border-[var(--primary)]/50 hover:!text-[var(--primary)]"
+                          : "mt-8 flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3.5 text-center text-sm font-bold !text-white transition hover:bg-slate-800"
                     }
                   >
                     {tier.ctaLabel} <ArrowRight size={15} />
@@ -1070,13 +1064,13 @@ export function Home() {
           <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
             <Link
               href="/register"
-              className="w-full rounded-full bg-[var(--primary)] px-8 py-4 text-center text-base font-bold text-white shadow-xl transition-all duration-300 hover:scale-[1.03] hover:brightness-110 sm:w-auto sm:text-lg"
+              className="w-full rounded-full bg-[var(--primary)] px-8 py-4 text-center text-base font-bold !text-white shadow-xl transition-all duration-300 hover:scale-[1.03] hover:brightness-110 sm:w-auto sm:text-lg"
             >
               Start Free Trial
             </Link>
             <Link
               href="/login"
-              className="w-full rounded-full border-2 border-white/30 bg-transparent px-8 py-4 text-center text-base font-bold text-white transition-all duration-300 hover:bg-white/10 sm:w-auto sm:text-lg"
+              className="w-full rounded-full border-2 border-white/40 bg-slate-950/40 px-8 py-4 text-center text-base font-bold !text-white backdrop-blur-md transition-all duration-300 hover:border-white hover:bg-white hover:!text-slate-900 sm:w-auto sm:text-lg"
             >
               Enter the Sample Bank
             </Link>
