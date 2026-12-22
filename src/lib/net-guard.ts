@@ -1,4 +1,5 @@
 import dns from "dns/promises";
+import https from "https";
 import net from "net";
 
 if (typeof window !== "undefined") {
@@ -14,6 +15,18 @@ const BLOCKED_HOSTNAMES = new Set([
   "metadata.goog",
   "instance-data",
 ]);
+
+const PUBLIC_DNS_SERVERS = ["1.1.1.1", "8.8.8.8", "9.9.9.9", "1.0.0.1"];
+const DNS_CACHE_TTL_MS = 60_000;
+
+type ResolvedRecord = { address: string; family: 4 | 6 };
+const dnsCache = new Map<string, { expiresAt: number; records: ResolvedRecord[] }>();
+
+function createPublicResolver(): dns.Resolver {
+  const resolver = new dns.Resolver({ timeout: 4_000, tries: 2 });
+  resolver.setServers(PUBLIC_DNS_SERVERS);
+  return resolver;
+}
 
 function isPrivateIpv4(ip: string): boolean {
   const parts = ip.split(".").map((p) => Number(p));
@@ -89,24 +102,112 @@ export function validateExternalHostSyntax(
 }
 
 /**
- * Full SSRF guard: validates host syntax AND checks resolved DNS records so a hostname
+ * Resolves a hostname using OS DNS first and automatically falls back to reliable public
+ * DNS resolvers (1.1.1.1 / 8.8.8.8 / 9.9.9.9) if the server's local stub resolver fails
+ * (e.g. Tailscale MagicDNS or broken /etc/resolv.conf). Always prefers IPv4 first.
+ */
+export async function resolveExternalAddresses(host: string): Promise<ResolvedRecord[]> {
+  const clean = host.trim().toLowerCase();
+  const ipVer = net.isIP(clean);
+  if (ipVer === 4 || ipVer === 6) {
+    return [{ address: clean, family: ipVer }];
+  }
+
+  const now = Date.now();
+  const cached = dnsCache.get(clean);
+  if (cached && cached.expiresAt > now) {
+    return cached.records;
+  }
+
+  let records: ResolvedRecord[] = [];
+
+  // 1. Try system resolver first
+  try {
+    const sys = await dns.lookup(clean, { all: true });
+    records = sys
+      .filter((r) => r.address && (r.family === 4 || r.family === 6))
+      .map((r) => ({ address: r.address, family: r.family as 4 | 6 }));
+  } catch {
+    records = [];
+  }
+
+  // 2. Fallback to public recursive resolvers (Cloudflare, Google, Quad9) if OS DNS failed
+  if (records.length === 0) {
+    const resolver = createPublicResolver();
+    const [v4Res, v6Res] = await Promise.allSettled([
+      resolver.resolve4(clean),
+      resolver.resolve6(clean),
+    ]);
+    if (v4Res.status === "fulfilled") {
+      for (const ip of v4Res.value) records.push({ address: ip, family: 4 });
+    }
+    if (v6Res.status === "fulfilled") {
+      for (const ip of v6Res.value) records.push({ address: ip, family: 6 });
+    }
+  }
+
+  // Sort IPv4 ahead of IPv6 so hosts without IPv6 routing never stall on AAAA records
+  records.sort((a, b) => a.family - b.family);
+
+  if (records.length > 0) {
+    dnsCache.set(clean, { expiresAt: now + DNS_CACHE_TTL_MS, records });
+  }
+  return records;
+}
+
+/**
+ * Resilient TXT record lookup (OS DNS first, automatic public DNS fallback).
+ */
+export async function resolvePublicTxt(domain: string): Promise<string[][]> {
+  try {
+    const rows = await dns.resolveTxt(domain);
+    if (rows.length > 0) return rows;
+  } catch {
+    // fall through to public resolver
+  }
+  const resolver = createPublicResolver();
+  return resolver.resolveTxt(domain);
+}
+
+/**
+ * Resilient MX record lookup (OS DNS first, automatic public DNS fallback).
+ */
+export async function resolvePublicMx(domain: string): Promise<{ exchange: string; priority: number }[]> {
+  try {
+    const rows = await dns.resolveMx(domain);
+    if (rows.length > 0) return rows;
+  } catch {
+    // fall through to public resolver
+  }
+  const resolver = createPublicResolver();
+  return resolver.resolveMx(domain);
+}
+
+/**
+ * Full SSRF guard: validates host syntax AND checks all resolved DNS records so a hostname
  * cannot resolve to loopback, RFC1918 private networks, or cloud metadata IPs.
+ * Returns the validated public IP (`resolvedIp`) so callers can connect directly with SNI
+ * (preventing both broken OS DNS failures and DNS rebinding attacks).
  */
 export async function assertSafeExternalHost(
   rawHost: string,
   label = "Server host",
-): Promise<{ ok: true; host: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; host: string; resolvedIp: string; family: 4 | 6 } | { ok: false; error: string }> {
   const syntax = validateExternalHostSyntax(rawHost, label);
   if (!syntax.ok) return syntax;
 
-  if (net.isIP(syntax.host)) {
-    return syntax;
+  const directVer = net.isIP(syntax.host);
+  if (directVer === 4 || directVer === 6) {
+    return { ok: true, host: syntax.host, resolvedIp: syntax.host, family: directVer };
   }
 
   try {
-    const records = await dns.lookup(syntax.host, { all: true });
+    const records = await resolveExternalAddresses(syntax.host);
     if (!records.length) {
-      return { ok: false, error: `Could not resolve ${label.toLowerCase()} "${syntax.host}". Check the spelling.` };
+      return {
+        ok: false,
+        error: `Could not find ${label.toLowerCase()} "${syntax.host}". Verify the hostname spelling (e.g., smtp.gmail.com or mail.yourdomain.com).`,
+      };
     }
     for (const rec of records) {
       if (isPrivateOrReservedIp(rec.address)) {
@@ -116,7 +217,13 @@ export async function assertSafeExternalHost(
         };
       }
     }
-    return syntax;
+    const preferred = records.find((r) => r.family === 4) ?? records[0];
+    return {
+      ok: true,
+      host: syntax.host,
+      resolvedIp: preferred.address,
+      family: preferred.family,
+    };
   } catch {
     return {
       ok: false,
@@ -149,4 +256,91 @@ export async function validateSafeHttpsBaseUrl(
   const hostCheck = await assertSafeExternalHost(parsed.hostname, label);
   if (!hostCheck.ok) return hostCheck;
   return { ok: true, url: `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "") };
+}
+
+/**
+ * Outbound HTTPS fetch with automatic public DNS + IPv4 fallback if native fetch()
+ * fails due to a broken local stub resolver (e.g. Tailscale MagicDNS on cPanel hosts).
+ * Always enforces SSRF checks before connecting.
+ */
+export async function resilientFetch(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (nativeErr) {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw nativeErr;
+    }
+    if (parsed.protocol !== "https:") {
+      throw nativeErr;
+    }
+    const hostCheck = await assertSafeExternalHost(parsed.hostname, "API host");
+    if (!hostCheck.ok) {
+      throw new Error(hostCheck.error);
+    }
+
+    const method = (init?.method || "GET").toUpperCase();
+    const outHeaders: Record<string, string> = {};
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => {
+        outHeaders[key] = value;
+      });
+    }
+    if (!Object.keys(outHeaders).some((k) => k.toLowerCase() === "host")) {
+      outHeaders.Host = parsed.host;
+    }
+
+    let bodyBuf: Buffer | undefined;
+    if (typeof init?.body === "string") {
+      bodyBuf = Buffer.from(init.body, "utf8");
+    } else if (init?.body instanceof URLSearchParams) {
+      bodyBuf = Buffer.from(init.body.toString(), "utf8");
+      if (!Object.keys(outHeaders).some((k) => k.toLowerCase() === "content-type")) {
+        outHeaders["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8";
+      }
+    } else if (init?.body instanceof Uint8Array) {
+      bodyBuf = Buffer.from(init.body);
+    }
+    if (bodyBuf && !Object.keys(outHeaders).some((k) => k.toLowerCase() === "content-length")) {
+      outHeaders["Content-Length"] = String(bodyBuf.byteLength);
+    }
+
+    return await new Promise<Response>((resolve, reject) => {
+      const req = https.request(
+        {
+          host: hostCheck.resolvedIp,
+          port: parsed.port ? Number(parsed.port) : 443,
+          path: `${parsed.pathname}${parsed.search}`,
+          method,
+          headers: outHeaders,
+          servername: hostCheck.host,
+          minVersion: "TLSv1.2",
+          rejectUnauthorized: true,
+          timeout: 18_000,
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("end", () => {
+            const respHeaders = new Headers();
+            for (const [k, v] of Object.entries(res.headers)) {
+              if (Array.isArray(v)) respHeaders.set(k, v.join(", "));
+              else if (typeof v === "string") respHeaders.set(k, v);
+            }
+            const status = res.statusCode ?? 502;
+            const payload = Buffer.concat(chunks);
+            resolve(new Response(payload, { status, statusText: res.statusMessage ?? "", headers: respHeaders }));
+          });
+        },
+      );
+      req.on("timeout", () => {
+        req.destroy(new Error(`Request to ${parsed.hostname} timed out.`));
+      });
+      req.on("error", reject);
+      if (bodyBuf) req.write(bodyBuf);
+      req.end();
+    });
+  }
 }

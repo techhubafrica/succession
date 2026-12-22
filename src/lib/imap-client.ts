@@ -308,6 +308,7 @@ class SimpleImapSession {
       throw new Error(hostCheck.error);
     }
     const host = hostCheck.host;
+    const connectIp = hostCheck.resolvedIp;
     const port = Number(cfg.port) || (cfg.encryption === "ssl" ? 993 : 143);
     const useTls = cfg.encryption === "ssl";
 
@@ -326,8 +327,8 @@ class SimpleImapSession {
       };
 
       const sock = useTls
-        ? tls.connect({ host, port, servername: host, minVersion: "TLSv1.2", rejectUnauthorized: true }, onConnect)
-        : net.connect({ host, port }, onConnect);
+        ? tls.connect({ host: connectIp, port, servername: host, minVersion: "TLSv1.2", rejectUnauthorized: true }, onConnect)
+        : net.connect({ host: connectIp, port }, onConnect);
       sock.once("error", onError);
     });
 

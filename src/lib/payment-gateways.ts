@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import type { StoredPaymentConfig } from "./payment-types";
-import { validateSafeHttpsBaseUrl } from "./net-guard";
+import { resilientFetch, validateSafeHttpsBaseUrl } from "./net-guard";
 
 if (typeof window !== "undefined") {
   throw new Error("src/lib/payment-gateways.ts must never be imported in browser/client code.");
@@ -18,7 +18,7 @@ export async function testRushPayConnection(cfg: {
   if (!safeBase.ok) return { ok: false, error: safeBase.error };
   const base = safeBase.url;
   try {
-    const res = await fetch(`${base}/api/v1/merchant/transactions?limit=1`, {
+    const res = await resilientFetch(`${base}/api/v1/merchant/transactions?limit=1`, {
       method: "GET",
       headers: {
         "X-API-Key": apiKey,
@@ -65,7 +65,7 @@ export async function initializeRushPayPayment(params: {
   if (!safeBase.ok) return { ok: false, error: safeBase.error };
   const base = safeBase.url;
   try {
-    const res = await fetch(`${base}/api/v1/merchant/payments/create`, {
+    const res = await resilientFetch(`${base}/api/v1/merchant/payments/create`, {
       method: "POST",
       headers: {
         "X-API-Key": apiKey,
@@ -125,7 +125,7 @@ export async function verifyRushPayPayment(
   if (!safeBase.ok) return { ok: false, error: safeBase.error };
   const base = safeBase.url;
   try {
-    const res = await fetch(
+    const res = await resilientFetch(
       `${base}/api/v1/merchant/payments/status?payment_reference=${encodeURIComponent(paymentReference)}`,
       {
         method: "GET",
@@ -174,7 +174,7 @@ export async function testPaystackConnection(cfg: {
   const secretKey = cfg.secretKey.trim();
   if (!secretKey) return { ok: false, error: "Enter your Paystack Secret Key (sk_test_... or sk_live_...)." };
   try {
-    const res = await fetch("https://api.paystack.co/transaction?perPage=1", {
+    const res = await resilientFetch("https://api.paystack.co/transaction?perPage=1", {
       method: "GET",
       headers: {
         Authorization: `Bearer ${secretKey}`,
@@ -219,7 +219,7 @@ export async function initializePaystackPayment(params: {
     return { ok: false, error: "Payment amount must be at least 1.00 in your billing currency." };
   }
   try {
-    const res = await fetch("https://api.paystack.co/transaction/initialize", {
+    const res = await resilientFetch("https://api.paystack.co/transaction/initialize", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${secretKey}`,
@@ -264,7 +264,7 @@ export async function verifyPaystackPayment(
   const secretKey = config.paystackSecretKey.trim();
   if (!secretKey) return { ok: false, error: "Paystack secret key is not configured." };
   try {
-    const res = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
+    const res = await resilientFetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${secretKey}`,
@@ -305,7 +305,7 @@ export async function testStripeConnection(cfg: {
   const secretKey = cfg.secretKey.trim();
   if (!secretKey) return { ok: false, error: "Enter your Stripe Secret Key (sk_test_... or sk_live_...)." };
   try {
-    const res = await fetch("https://api.stripe.com/v1/balance", {
+    const res = await resilientFetch("https://api.stripe.com/v1/balance", {
       method: "GET",
       headers: {
         Authorization: `Bearer ${secretKey}`,
@@ -367,7 +367,7 @@ export async function initializeStripePayment(params: {
   }
 
   try {
-    const res = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+    const res = await resilientFetch("https://api.stripe.com/v1/checkout/sessions", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${secretKey}`,
@@ -405,7 +405,7 @@ export async function verifyStripePayment(
   const secretKey = config.stripeSecretKey.trim();
   if (!secretKey) return { ok: false, error: "Stripe secret key is not configured." };
   try {
-    const res = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
+    const res = await resilientFetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${secretKey}`,
@@ -476,7 +476,7 @@ async function getPayPalAccessToken(cfg: {
   }
   try {
     const auth = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
-    const res = await fetch(`${paypalBase(cfg.mode)}/v1/oauth2/token`, {
+    const res = await resilientFetch(`${paypalBase(cfg.mode)}/v1/oauth2/token`, {
       method: "POST",
       headers: {
         Authorization: `Basic ${auth}`,
@@ -533,7 +533,7 @@ export async function initializePayPalPayment(params: {
   if (!auth.ok) return auth;
   const currency = (params.currency || params.config.paypalCurrency || "USD").toUpperCase();
   try {
-    const res = await fetch(`${paypalBase(params.config.paypalMode)}/v2/checkout/orders`, {
+    const res = await resilientFetch(`${paypalBase(params.config.paypalMode)}/v2/checkout/orders`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${auth.token}`,
@@ -594,7 +594,7 @@ export async function verifyPayPalPayment(
   if (!auth.ok) return auth;
   const base = paypalBase(config.paypalMode);
   try {
-    let res = await fetch(`${base}/v2/checkout/orders/${encodeURIComponent(orderId)}`, {
+    let res = await resilientFetch(`${base}/v2/checkout/orders/${encodeURIComponent(orderId)}`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${auth.token}`,
@@ -609,7 +609,7 @@ export async function verifyPayPalPayment(
     let status = String(payload?.status ?? "").toUpperCase();
     // If buyer approved on PayPal, automatically capture the order now
     if (status === "APPROVED") {
-      res = await fetch(`${base}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`, {
+      res = await resilientFetch(`${base}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${auth.token}`,
@@ -640,7 +640,7 @@ export async function testFlutterwaveConnection(cfg: {
   const secretKey = cfg.secretKey.trim();
   if (!secretKey) return { ok: false, error: "Enter your Flutterwave Secret Key (FLWSECK_TEST-... or FLWSECK-...)." };
   try {
-    const res = await fetch("https://api.flutterwave.com/v3/balances", {
+    const res = await resilientFetch("https://api.flutterwave.com/v3/balances", {
       method: "GET",
       headers: {
         Authorization: `Bearer ${secretKey}`,
@@ -684,7 +684,7 @@ export async function initializeFlutterwavePayment(params: {
   if (!secretKey) return { ok: false, error: "Flutterwave secret key is not configured yet." };
   const currency = (params.currency || params.config.flutterwaveCurrency || "USD").toUpperCase();
   try {
-    const res = await fetch("https://api.flutterwave.com/v3/payments", {
+    const res = await resilientFetch("https://api.flutterwave.com/v3/payments", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${secretKey}`,
@@ -736,7 +736,7 @@ export async function verifyFlutterwavePayment(
   const secretKey = config.flutterwaveSecretKey.trim();
   if (!secretKey) return { ok: false, error: "Flutterwave secret key is not configured." };
   try {
-    const res = await fetch(
+    const res = await resilientFetch(
       `https://api.flutterwave.com/v3/transactions/verify_by_reference?tx_ref=${encodeURIComponent(txRef)}`,
       {
         method: "GET",

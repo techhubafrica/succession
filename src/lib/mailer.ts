@@ -1,8 +1,7 @@
-import dns from "dns/promises";
 import nodemailer from "nodemailer";
 import { recordMailMessage } from "./mail-messages";
 import { readMailConfig } from "./mail-store";
-import { assertSafeExternalHost } from "./net-guard";
+import { assertSafeExternalHost, resolvePublicMx, resolvePublicTxt } from "./net-guard";
 import {
   emailDomainOf,
   evaluateMailReadiness,
@@ -61,10 +60,12 @@ function friendlySmtpError(err: unknown, host?: string): string {
   return raw;
 }
 
-function createTransport(input: SmtpConnectionInput) {
+function createTransport(input: SmtpConnectionInput & { resolvedIp?: string }) {
   const secure = input.encryption === "ssl" || (input.port === 465 && input.encryption !== "none");
+  const servername = input.host.trim();
+  const connectHost = input.resolvedIp?.trim() || servername;
   return nodemailer.createTransport({
-    host: input.host.trim(),
+    host: connectHost,
     port: Number(input.port) || (secure ? 465 : 587),
     secure,
     requireTLS: input.encryption === "tls",
@@ -73,6 +74,7 @@ function createTransport(input: SmtpConnectionInput) {
       input.encryption === "none"
         ? undefined
         : {
+            servername,
             minVersion: "TLSv1.2",
             rejectUnauthorized: true,
           },
@@ -97,7 +99,7 @@ export async function verifySmtpConnection(input: SmtpConnectionInput): Promise<
   const hostCheck = await assertSafeExternalHost(input.host, "SMTP host");
   if (!hostCheck.ok) return { ok: false, error: hostCheck.error };
 
-  const transport = createTransport({ ...input, host: hostCheck.host });
+  const transport = createTransport({ ...input, host: hostCheck.host, resolvedIp: hostCheck.resolvedIp });
   try {
     await transport.verify();
     return { ok: true };
@@ -171,6 +173,7 @@ export async function sendMailForScope(params: {
 
   const transport = createTransport({
     host: hostCheck.host,
+    resolvedIp: hostCheck.resolvedIp,
     port: smtpSource.smtpPort,
     encryption: smtpSource.smtpEncryption,
     username: smtpSource.smtpUsername,
@@ -321,7 +324,7 @@ export async function sendBatchMailForScope(params: {
     pool: true,
     maxConnections: 5,
     maxMessages: 250,
-    host: hostCheck.host,
+    host: hostCheck.resolvedIp,
     port: Number(config.smtpPort) || (secure ? 465 : 587),
     secure,
     requireTLS: config.smtpEncryption === "tls",
@@ -329,7 +332,7 @@ export async function sendBatchMailForScope(params: {
     tls:
       config.smtpEncryption === "none"
         ? undefined
-        : { minVersion: "TLSv1.2", rejectUnauthorized: true },
+        : { servername: hostCheck.host, minVersion: "TLSv1.2", rejectUnauthorized: true },
     auth: {
       user: config.smtpUsername.trim(),
       pass: config.smtpPassword,
@@ -651,7 +654,7 @@ export async function checkDomainDns(rawDomain: string, provider?: MailProviderI
   let mxHosts: string[] = [];
 
   try {
-    const txtRows = await dns.resolveTxt(domain);
+    const txtRows = await resolvePublicTxt(domain);
     const flat = txtRows.map((parts) => parts.join(""));
     spfRecord = flat.find((line) => /^v=spf1\b/i.test(line.trim())) ?? "";
   } catch {
@@ -659,7 +662,7 @@ export async function checkDomainDns(rawDomain: string, provider?: MailProviderI
   }
 
   try {
-    const dmarcRows = await dns.resolveTxt(`_dmarc.${domain}`);
+    const dmarcRows = await resolvePublicTxt(`_dmarc.${domain}`);
     const flat = dmarcRows.map((parts) => parts.join(""));
     dmarcRecord = flat.find((line) => /^v=DMARC1\b/i.test(line.trim())) ?? "";
   } catch {
@@ -667,7 +670,7 @@ export async function checkDomainDns(rawDomain: string, provider?: MailProviderI
   }
 
   try {
-    const mxRows = await dns.resolveMx(domain);
+    const mxRows = await resolvePublicMx(domain);
     mxHosts = mxRows.sort((a, b) => a.priority - b.priority).map((r) => r.exchange);
   } catch {
     mxHosts = [];
