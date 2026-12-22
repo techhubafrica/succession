@@ -13,13 +13,40 @@ const plex = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "
 const literata = Literata({ subsets: ["latin"], variable: "--font-literata" });
 
 export const metadata: Metadata = {
-  title: { default: "Aegis — succession, performance and leave", template: "%s · Aegis" },
-  description: "One platform for every institution. Succession planning, performance and leave, with a human always in the loop.",
+  metadataBase: new URL("https://succession.techhubafrica.org"),
+  title: {
+    default: "Aegis by TechHubAfrica — Succession, Performance & Leave",
+    template: "%s · TechHubAfrica",
+  },
+  description:
+    "One platform for every institution by TechHubAfrica. Succession planning, performance management, task tracking, and leave governance.",
   manifest: "/manifest.json",
-  applicationName: "Aegis",
+  applicationName: "Aegis by TechHubAfrica",
   icons: {
-    icon: "/brand/system-logo.jpg",
-    apple: "/brand/system-logo.jpg",
+    icon: "/brand/techhubafrica-icon.jpg",
+    apple: "/brand/techhubafrica-icon.jpg",
+  },
+  openGraph: {
+    type: "website",
+    siteName: "TechHubAfrica",
+    title: "Aegis by TechHubAfrica — Succession, Performance & Leave",
+    description:
+      "One platform for every institution by TechHubAfrica. Succession planning, performance management, task tracking, and leave governance.",
+    images: [
+      {
+        url: "/brand/og-techhubafrica.jpg",
+        width: 1200,
+        height: 630,
+        alt: "TechHubAfrica — Aegis Succession, Performance & Leave Platform",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Aegis by TechHubAfrica — Succession, Performance & Leave",
+    description:
+      "One platform for every institution by TechHubAfrica. Succession planning, performance management, task tracking, and leave governance.",
+    images: ["/brand/og-techhubafrica.jpg"],
   },
 };
 

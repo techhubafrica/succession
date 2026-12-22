@@ -1,13 +1,13 @@
 {
-  "name": "THE HUB — Aegis",
-  "short_name": "THE HUB",
+  "name": "TechHubAfrica — Aegis",
+  "short_name": "TechHubAfrica",
   "start_url": "/app",
   "display": "standalone",
   "background_color": "#07090f",
   "theme_color": "#07111c",
-  "description": "Succession, performance and leave for every institution.",
+  "description": "Succession planning, performance management, and leave governance by TechHubAfrica.",
   "icons": [
-    { "src": "/brand/system-logo.jpg", "sizes": "512x512", "type": "image/jpeg", "purpose": "any" },
+    { "src": "/brand/techhubafrica-icon.jpg", "sizes": "512x512", "type": "image/jpeg", "purpose": "any" },
     { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ]
 }

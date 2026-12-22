@@ -136,7 +136,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
               <ShieldMark className="h-8 w-8 sm:h-9 sm:w-9" />
               <div className="leading-none">
                 <span className="display block text-xl sm:text-2xl">Aegis</span>
-                <span className="hidden text-[0.6rem] font-semibold uppercase tracking-[0.18em] text-[var(--muted)] sm:block">THE HUB</span>
+                <span className="hidden text-[0.6rem] font-semibold uppercase tracking-[0.18em] text-[var(--muted)] sm:block">TechHubAfrica</span>
               </div>
             </Link>
 
@@ -280,7 +280,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
                   <ShieldMark className="h-11 w-11" />
                   <div>
                     <p className="display text-3xl leading-none">Aegis</p>
-                    <p className="mt-1 text-[0.65rem] font-bold uppercase tracking-[0.2em] text-[var(--primary)]">Powered by THE HUB</p>
+                    <p className="mt-1 text-[0.65rem] font-bold uppercase tracking-[0.2em] text-[var(--primary)]">Powered by TechHubAfrica</p>
                   </div>
                 </Link>
                 <p className="mt-4 max-w-sm text-sm leading-relaxed text-[var(--muted)]">{copy.t("footer.rights")}</p>
@@ -360,7 +360,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
             </div>
 
             <div className="mt-8 flex flex-wrap items-center justify-between gap-4 text-xs text-[var(--muted)]">
-              <p>© {new Date().getFullYear()} Aegis · THE HUB. All rights reserved.</p>
+              <p>© {new Date().getFullYear()} Aegis · TechHubAfrica. All rights reserved.</p>
               <div className="flex flex-wrap items-center gap-5">
                 <Link href="/security" className="footer-link">Security Posture</Link>
                 <Link href="/legal/privacy" className="footer-link">{copy.t("footer.privacy")}</Link>
@@ -424,7 +424,7 @@ function Guide({ onClose }: { onClose: () => void }) {
   );
 }
 
-export const SYSTEM_LOGO = "/brand/system-logo.jpg";
+export const SYSTEM_LOGO = "/brand/techhubafrica-icon.jpg";
 
 export function ShieldMark({ className }: { className?: string }) {
   return (
