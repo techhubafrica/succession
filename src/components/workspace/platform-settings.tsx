@@ -4,8 +4,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Database,
   Download,
@@ -51,6 +54,7 @@ import {
   platformUpdateStaffAction,
   verifyAuditChainAction,
 } from "@/lib/suite-actions";
+import { PLATFORM_POLICY_GUIDES } from "@/lib/config-guides";
 import type { DbHealth } from "@/lib/db";
 import {
   ALL_PLATFORM_PERMISSIONS,
@@ -1166,6 +1170,49 @@ function SystemHealthPanel({ canConfig, onRun }: { canConfig: boolean; onRun: Ru
         </Panel>
       </div>
 
+      <Panel title="CIA Triad Security, Integrity & Availability Posture" icon={<ShieldCheck size={15} />}>
+        <div className="grid gap-3 md:grid-cols-3 text-xs">
+          <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <strong className="text-sm text-[var(--ink)]">Confidentiality</strong>
+              <span className="pill ok">Enforced</span>
+            </div>
+            <ul className="space-y-1 text-[var(--muted)]">
+              <li>• AES-256-GCM encryption at rest for SMTP, IMAP &amp; payment keys</li>
+              <li>• Strict unique portal link isolation &amp; HttpOnly HMAC sessions</li>
+              <li>• Automatic inactivity logout ({resolvePlatformConfig(data.platformConfig).idleTimeoutMinutes} min)</li>
+              <li>• Client snapshot secret redaction &amp; no-store cache headers</li>
+            </ul>
+          </div>
+          <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <strong className="text-sm text-[var(--ink)]">Integrity</strong>
+              <span className="pill ok">Enforced</span>
+            </div>
+            <ul className="space-y-1 text-[var(--muted)]">
+              <li>• SHA-256 tamper-evident audit hash chain from GENESIS</li>
+              <li>• SSRF private-IP / loopback blocking on mail &amp; API hosts</li>
+              <li>• TLS 1.2+ certificate verification on SMTP &amp; IMAP</li>
+              <li>• Constant-time HMAC webhook verification &amp; CSV formula guard</li>
+            </ul>
+          </div>
+          <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <strong className="text-sm text-[var(--ink)]">Availability</strong>
+              <span className={`pill ${dbHealth?.ok || dbHealth?.engine === "json-fallback" ? "ok" : "wait"}`}>
+                {dbHealth?.ok ? "Operational" : "Checking"}
+              </span>
+            </div>
+            <ul className="space-y-1 text-[var(--muted)]">
+              <li>• Live readiness endpoint at <code className="font-mono">/api/health</code></li>
+              <li>• Sliding-window rate limiting on auth, mail &amp; contact APIs</li>
+              <li>• Transactional PostgreSQL storage with automatic rollback</li>
+              <li>• Graceful timeouts on all external SMTP, IMAP &amp; payment calls</li>
+            </ul>
+          </div>
+        </div>
+      </Panel>
+
       <Panel title="Locked & Flagged Accounts Monitor" icon={<Lock size={15} />}>
         {lockedOrBlocked.length === 0 ? (
           <p className="inline-flex items-center gap-2 text-sm text-[var(--success)]">
@@ -1263,6 +1310,7 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
         : "health";
 
   const [tab, setTab] = useState<SettingsTab>(defaultTab);
+  const [policyGuideOpen, setPolicyGuideOpen] = useState(false);
   const cfg = resolvePlatformConfig(data.platformConfig);
 
   useEffect(() => {
@@ -1356,14 +1404,40 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
               );
             }}
           >
-            <div className="md:col-span-2">
-              <h2 className="text-base font-bold text-[var(--ink)]">Global Platform Policies &amp; Security</h2>
-              <p className="text-xs text-[var(--muted)]">
-                {canConfig
-                  ? "Changes apply immediately across the control plane and all connected workspaces."
-                  : "You have read-only access to global configuration."}
-              </p>
+            <div className="md:col-span-2 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-[var(--ink)]">Global Platform Policies &amp; Security</h2>
+                <p className="text-xs text-[var(--muted)]">
+                  {canConfig
+                    ? "Changes apply immediately across the control plane and all connected workspaces."
+                    : "You have read-only access to global configuration."}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn ghost slim !text-xs"
+                onClick={() => setPolicyGuideOpen((v) => !v)}
+              >
+                <BookOpen size={13} />
+                {policyGuideOpen ? "Hide Recommended Values" : "Recommended Security Values"}
+                {policyGuideOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </button>
             </div>
+
+            {policyGuideOpen && (
+              <div className="md:col-span-2 grid gap-2.5 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+                {PLATFORM_POLICY_GUIDES.map((item) => (
+                  <div key={item.field} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5 space-y-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <strong className="text-[var(--ink)]">{item.field}</strong>
+                      <span className="pill ok !text-[0.62rem]">{item.pillar}</span>
+                    </div>
+                    <p className="font-semibold text-[var(--primary)]">Recommended: {item.recommended}</p>
+                    <p className="text-[0.7rem] text-[var(--muted)]">{item.guidance}</p>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <label className="field-label">
               Session length (minutes)

@@ -1,13 +1,9 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import type { StoredPaymentConfig } from "./payment-types";
+import { validateSafeHttpsBaseUrl } from "./net-guard";
 
 if (typeof window !== "undefined") {
   throw new Error("src/lib/payment-gateways.ts must never be imported in browser/client code.");
-}
-
-function cleanBaseUrl(url: string, fallback: string): string {
-  const raw = String(url || fallback).trim().replace(/\/+$/, "");
-  return /^https?:\/\//i.test(raw) ? raw : fallback;
 }
 
 /* ==================== RUSHPAY (https://core.rushpay.cash) ==================== */
@@ -18,7 +14,9 @@ export async function testRushPayConnection(cfg: {
 }): Promise<{ ok: true; message: string; mode: "sandbox" | "live" } | { ok: false; error: string }> {
   const apiKey = cfg.apiKey.trim();
   if (!apiKey) return { ok: false, error: "Enter your RushPay Merchant API key (rp_... or rp_test_...)." };
-  const base = cleanBaseUrl(cfg.apiBase, "https://core.rushpay.cash");
+  const safeBase = await validateSafeHttpsBaseUrl(cfg.apiBase, "https://core.rushpay.cash", "RushPay API Base URL");
+  if (!safeBase.ok) return { ok: false, error: safeBase.error };
+  const base = safeBase.url;
   try {
     const res = await fetch(`${base}/api/v1/merchant/transactions?limit=1`, {
       method: "GET",
@@ -63,7 +61,9 @@ export async function initializeRushPayPayment(params: {
   if (params.amount < 1) {
     return { ok: false, error: "RushPay requires a minimum payment amount of GH₵1.00." };
   }
-  const base = cleanBaseUrl(params.config.rushpayApiBase, "https://core.rushpay.cash");
+  const safeBase = await validateSafeHttpsBaseUrl(params.config.rushpayApiBase, "https://core.rushpay.cash", "RushPay API Base URL");
+  if (!safeBase.ok) return { ok: false, error: safeBase.error };
+  const base = safeBase.url;
   try {
     const res = await fetch(`${base}/api/v1/merchant/payments/create`, {
       method: "POST",
@@ -121,7 +121,9 @@ export async function verifyRushPayPayment(
 ): Promise<{ ok: true; paid: boolean; rawStatus: string; amount?: number } | { ok: false; error: string }> {
   const apiKey = config.rushpayApiKey.trim();
   if (!apiKey) return { ok: false, error: "RushPay API key is not configured." };
-  const base = cleanBaseUrl(config.rushpayApiBase, "https://core.rushpay.cash");
+  const safeBase = await validateSafeHttpsBaseUrl(config.rushpayApiBase, "https://core.rushpay.cash", "RushPay API Base URL");
+  if (!safeBase.ok) return { ok: false, error: safeBase.error };
+  const base = safeBase.url;
   try {
     const res = await fetch(
       `${base}/api/v1/merchant/payments/status?payment_reference=${encodeURIComponent(paymentReference)}`,

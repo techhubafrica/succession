@@ -64,6 +64,9 @@ import {
 } from "../src/lib/social";
 import { hashResetToken } from "../src/lib/password-reset-store";
 import { defaultPaymentConfig } from "../src/lib/payment-store";
+import { isPrivateOrReservedIp, validateExternalHostSyntax } from "../src/lib/net-guard";
+import { checkRateLimit } from "../src/lib/rate-limit";
+import { MAIL_SETUP_GUIDES, PAYMENT_GATEWAY_GUIDES, PLATFORM_POLICY_GUIDES } from "../src/lib/config-guides";
 import {
   DEFAULT_FX_SETTINGS,
   DEFAULT_SUBSCRIPTION_PLANS,
@@ -1504,4 +1507,60 @@ test("inactivity session timeout preserves lastActive in session cookie and clam
   assert.equal(resolvePlatformConfig({ ...defaultCfg, idleTimeoutMinutes: -5 }).idleTimeoutMinutes, 1);
   assert.equal(resolvePlatformConfig({ ...defaultCfg, idleTimeoutMinutes: 999 }).idleTimeoutMinutes, 240);
   assert.equal(resolvePlatformConfig({ ...defaultCfg, idleTimeoutMinutes: 10 }).idleTimeoutMinutes, 10);
+});
+
+test("SSRF network guard blocks internal/private/metadata targets and permits valid external mail/API hosts", () => {
+  // Private, loopback, link-local metadata, CGNAT, and IPv6 internal targets MUST be blocked
+  for (const badIp of [
+    "127.0.0.1",
+    "127.0.0.53",
+    "10.0.0.1",
+    "172.16.5.10",
+    "192.168.1.1",
+    "169.254.169.254",
+    "100.64.0.1",
+    "0.0.0.0",
+    "::1",
+    "::ffff:127.0.0.1",
+    "fe80::1",
+    "fd12:3456:789a::1",
+  ]) {
+    assert.equal(isPrivateOrReservedIp(badIp), true, `expected ${badIp} to be private/blocked`);
+  }
+  assert.equal(isPrivateOrReservedIp("8.8.8.8"), false);
+  assert.equal(isPrivateOrReservedIp("142.250.185.109"), false);
+
+  for (const badHost of ["localhost", "127.0.0.1", "169.254.169.254", "metadata.google.internal", "db.local", "https://smtp.gmail.com"]) {
+    assert.equal(validateExternalHostSyntax(badHost, "SMTP host").ok, false, `expected ${badHost} to be rejected`);
+  }
+  for (const goodHost of ["smtp.gmail.com", "mail.privateemail.com", "smtpout.secureserver.net", "smtp.office365.com", "smtp.zoho.com"]) {
+    assert.equal(validateExternalHostSyntax(goodHost, "SMTP host").ok, true, `expected ${goodHost} to be allowed`);
+  }
+});
+
+test("sliding-window rate limiter enforces thresholds and provider configuration guides cover own-domain, free mail, and all payment gateways", () => {
+  const key = `test-rl-${Date.now()}`;
+  assert.equal(checkRateLimit(key, { limit: 2, windowMs: 60_000 }).allowed, true);
+  assert.equal(checkRateLimit(key, { limit: 2, windowMs: 60_000 }).allowed, true);
+  const blocked = checkRateLimit(key, { limit: 2, windowMs: 60_000 });
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.retryAfterSec >= 1);
+
+  const domainGuides = MAIL_SETUP_GUIDES.filter((g) => g.category === "domain");
+  const freeGuides = MAIL_SETUP_GUIDES.filter((g) => g.category === "free");
+  assert.ok(domainGuides.some((g) => g.id.includes("godaddy")));
+  assert.ok(domainGuides.some((g) => g.id.includes("namecheap")));
+  assert.ok(domainGuides.some((g) => g.id.includes("cpanel")));
+  assert.ok(domainGuides.some((g) => g.id === "google-workspace"));
+  assert.ok(domainGuides.some((g) => g.id === "microsoft-365"));
+  assert.ok(domainGuides.some((g) => g.id === "zoho-mail"));
+  assert.ok(freeGuides.some((g) => g.id === "free-gmail"));
+  assert.ok(freeGuides.some((g) => g.id === "free-outlook"));
+  assert.ok(freeGuides.some((g) => g.id === "free-yahoo"));
+  assert.ok(freeGuides.some((g) => g.id === "free-icloud"));
+  for (const g of MAIL_SETUP_GUIDES) {
+    assert.ok(g.steps.length >= 4, `expected detailed steps for ${g.name}`);
+  }
+  assert.deepEqual(Object.keys(PAYMENT_GATEWAY_GUIDES).sort(), ["flutterwave", "paypal", "paystack", "rushpay", "stripe"]);
+  assert.ok(PLATFORM_POLICY_GUIDES.length >= 6);
 });

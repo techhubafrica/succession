@@ -4,11 +4,21 @@ import { resolvePlatformConfig } from "@/lib/suite";
 import { getPublicMailConfig } from "@/lib/mail-store";
 import { buildComposedEmailHtml, sendMailForScope } from "@/lib/mailer";
 import { isValidEmail } from "@/lib/mail-types";
+import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
+    const ip = clientIpFromRequest(request);
+    const rl = checkRateLimit(`public-contact:${ip}`, { limit: 10, windowMs: 15 * 60_000 });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: `Too many inquiries submitted recently. Please wait ${Math.ceil(rl.retryAfterSec / 60)} minute(s) before trying again.` },
+        { status: 429, headers: { "Cache-Control": "no-store, max-age=0", "Retry-After": String(rl.retryAfterSec) } },
+      );
+    }
+
     const body = await request.json().catch(() => ({}));
     const name = String(body?.name ?? "").trim();
     const email = String(body?.email ?? "").trim().toLowerCase();

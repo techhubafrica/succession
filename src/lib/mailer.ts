@@ -2,6 +2,7 @@ import dns from "dns/promises";
 import nodemailer from "nodemailer";
 import { recordMailMessage } from "./mail-messages";
 import { readMailConfig } from "./mail-store";
+import { assertSafeExternalHost } from "./net-guard";
 import {
   emailDomainOf,
   evaluateMailReadiness,
@@ -68,6 +69,13 @@ function createTransport(input: SmtpConnectionInput) {
     secure,
     requireTLS: input.encryption === "tls",
     ignoreTLS: input.encryption === "none",
+    tls:
+      input.encryption === "none"
+        ? undefined
+        : {
+            minVersion: "TLSv1.2",
+            rejectUnauthorized: true,
+          },
     auth: {
       user: input.username.trim(),
       pass: input.password,
@@ -86,7 +94,10 @@ export async function verifySmtpConnection(input: SmtpConnectionInput): Promise<
   if (!input.username.trim()) return { ok: false, error: "Enter your SMTP username or mailbox address." };
   if (!input.password) return { ok: false, error: "Enter your SMTP password or key." };
 
-  const transport = createTransport(input);
+  const hostCheck = await assertSafeExternalHost(input.host, "SMTP host");
+  if (!hostCheck.ok) return { ok: false, error: hostCheck.error };
+
+  const transport = createTransport({ ...input, host: hostCheck.host });
   try {
     await transport.verify();
     return { ok: true };
@@ -153,8 +164,13 @@ export async function sendMailForScope(params: {
   const domain = emailDomainOf(fromEmail) || "aegis.local";
   const generatedMessageId = `<aegis-${Date.now()}-${Math.random().toString(36).slice(2, 10)}@${domain}>`;
 
+  const hostCheck = await assertSafeExternalHost(smtpSource.smtpHost, "SMTP host");
+  if (!hostCheck.ok) {
+    return { ok: false, error: hostCheck.error };
+  }
+
   const transport = createTransport({
-    host: smtpSource.smtpHost,
+    host: hostCheck.host,
     port: smtpSource.smtpPort,
     encryption: smtpSource.smtpEncryption,
     username: smtpSource.smtpUsername,

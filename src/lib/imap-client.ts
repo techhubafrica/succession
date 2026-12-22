@@ -1,6 +1,7 @@
 import net from "net";
 import tls from "tls";
 import type { MailEncryption } from "./mail-types";
+import { assertSafeExternalHost } from "./net-guard";
 
 if (typeof window !== "undefined") {
   throw new Error("src/lib/imap-client.ts must never be imported in browser/client code.");
@@ -302,7 +303,11 @@ class SimpleImapSession {
   }
 
   static async connect(cfg: ImapConfig): Promise<SimpleImapSession> {
-    const host = cfg.host.trim();
+    const hostCheck = await assertSafeExternalHost(cfg.host, "IMAP host");
+    if (!hostCheck.ok) {
+      throw new Error(hostCheck.error);
+    }
+    const host = hostCheck.host;
     const port = Number(cfg.port) || (cfg.encryption === "ssl" ? 993 : 143);
     const useTls = cfg.encryption === "ssl";
 
@@ -321,7 +326,7 @@ class SimpleImapSession {
       };
 
       const sock = useTls
-        ? tls.connect({ host, port, servername: host, rejectUnauthorized: true }, onConnect)
+        ? tls.connect({ host, port, servername: host, minVersion: "TLSv1.2", rejectUnauthorized: true }, onConnect)
         : net.connect({ host, port }, onConnect);
       sock.once("error", onError);
     });
@@ -337,11 +342,14 @@ class SimpleImapSession {
           session.socket.destroy();
           reject(new Error("IMAP STARTTLS handshake timed out."));
         }, 10_000);
-        const tlsSock = tls.connect({ socket: session.socket, servername: host, rejectUnauthorized: true }, () => {
-          clearTimeout(timer);
-          session.socket = tlsSock;
-          resolve();
-        });
+        const tlsSock = tls.connect(
+          { socket: session.socket, servername: host, minVersion: "TLSv1.2", rejectUnauthorized: true },
+          () => {
+            clearTimeout(timer);
+            session.socket = tlsSock;
+            resolve();
+          },
+        );
         tlsSock.once("error", (err) => {
           clearTimeout(timer);
           session.socket.destroy();
@@ -448,6 +456,46 @@ class SimpleImapSession {
       await this.command("LOGOUT", 4000).catch(() => undefined);
     } finally {
       this.socket.destroy();
+    }
+  }
+}
+
+export async function verifyImapConnection(
+  cfg: ImapConfig,
+): Promise<{ ok: true; totalInMailbox: number; message: string } | { ok: false; error: string }> {
+  if (!cfg.host.trim()) {
+    return { ok: false, error: "Enter the IMAP server host (for example imap.gmail.com or mail.yourdomain.com)." };
+  }
+  if (!Number.isFinite(cfg.port) || cfg.port < 1 || cfg.port > 65535) {
+    return { ok: false, error: "Enter a valid IMAP port (usually 993 for SSL/TLS or 143 for STARTTLS)." };
+  }
+  if (!cfg.username.trim() || !cfg.password) {
+    return { ok: false, error: "IMAP username and password are required to test inbox receiving." };
+  }
+
+  let session: SimpleImapSession | null = null;
+  try {
+    session = await SimpleImapSession.connect(cfg);
+    const login = await session.command(`LOGIN ${quoteImapString(cfg.username.trim())} ${quoteImapString(cfg.password)}`);
+    if (!login.ok) {
+      return { ok: false, error: friendlyImapError(login.statusLine, cfg.host) };
+    }
+    const examine = await session.command("EXAMINE INBOX");
+    if (!examine.ok) {
+      return { ok: false, error: friendlyImapError(examine.statusLine, cfg.host) };
+    }
+    const existsMatch = examine.raw.toString("latin1").match(/\*\s+(\d+)\s+EXISTS/i);
+    const total = existsMatch ? Number(existsMatch[1]) : 0;
+    return {
+      ok: true,
+      totalInMailbox: total,
+      message: `IMAP receiving verified on ${cfg.host}:${cfg.port} (${total} message${total === 1 ? "" : "s"} in INBOX).`,
+    };
+  } catch (err) {
+    return { ok: false, error: friendlyImapError(err, cfg.host) };
+  } finally {
+    if (session) {
+      await session.close().catch(() => undefined);
     }
   }
 }

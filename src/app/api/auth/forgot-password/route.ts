@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requestPasswordResetAction } from "@/lib/actions";
+import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,15 @@ function resolveTrustedOrigin(request: Request): string {
 
 export async function POST(request: Request) {
   try {
+    const ip = clientIpFromRequest(request);
+    const rl = checkRateLimit(`forgot-password:${ip}`, { limit: 8, windowMs: 15 * 60_000 });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: `Too many password reset attempts. Please try again in ${Math.ceil(rl.retryAfterSec / 60)} minute(s).` },
+        { status: 429, headers: { "Cache-Control": "no-store, max-age=0", "Retry-After": String(rl.retryAfterSec) } },
+      );
+    }
+
     const body = await request.json().catch(() => ({}));
     const email = String(body?.email ?? "");
     const returnTo = typeof body?.returnTo === "string" ? body.returnTo : undefined;

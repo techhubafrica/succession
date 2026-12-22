@@ -11,6 +11,8 @@ import {
   testStripeConnection,
 } from "@/lib/payment-gateways";
 import { sanitizeFxSettings, sanitizeSubscriptionPlans, toPublicPaymentConfig } from "@/lib/payment-types";
+import { validateSafeHttpsBaseUrl } from "@/lib/net-guard";
+import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -59,6 +61,17 @@ export async function POST(request: Request) {
     const action = String(body?.action ?? "");
     const payload = body?.payload ?? {};
     const current = await readPaymentConfig();
+
+    if (action.startsWith("test") || action === "fetchLiveRates") {
+      const ip = clientIpFromRequest(request);
+      const rl = checkRateLimit(`billing:${action}:${ip}`, { limit: 20, windowMs: 60_000 });
+      if (!rl.allowed) {
+        return NextResponse.json(
+          { ok: false, error: `Too many gateway check requests. Please wait ${rl.retryAfterSec}s.` },
+          { status: 429, headers: { "Cache-Control": "no-store, max-age=0", "Retry-After": String(rl.retryAfterSec) } },
+        );
+      }
+    }
 
     if (action === "testRushpay") {
       const apiBase = String(payload?.rushpayApiBase ?? current.rushpayApiBase).trim() || "https://core.rushpay.cash";
@@ -173,11 +186,17 @@ export async function POST(request: Request) {
       const keepSecret = (incoming: unknown, existing: string) =>
         typeof incoming === "string" && incoming.trim().length > 0 ? incoming.trim() : existing;
 
+      const rawRushBase = String(payload?.rushpayApiBase ?? current.rushpayApiBase).trim() || "https://core.rushpay.cash";
+      const safeRushBase = await validateSafeHttpsBaseUrl(rawRushBase, "https://core.rushpay.cash", "RushPay API Base URL");
+      if (!safeRushBase.ok) {
+        return NextResponse.json({ ok: false, error: safeRushBase.error }, { status: 400 });
+      }
+
       const next = await writePaymentConfig({
         ...current,
         rushpayEnabled: payload?.rushpayEnabled !== undefined ? Boolean(payload.rushpayEnabled) : current.rushpayEnabled,
         rushpayMode: payload?.rushpayMode !== undefined ? (payload.rushpayMode === "live" ? "live" : "sandbox") : current.rushpayMode,
-        rushpayApiBase: String(payload?.rushpayApiBase ?? current.rushpayApiBase).trim() || "https://core.rushpay.cash",
+        rushpayApiBase: safeRushBase.url,
         rushpayApiKey: keepSecret(payload?.rushpayApiKey, current.rushpayApiKey),
         rushpayWebhookSecret: keepSecret(payload?.rushpayWebhookSecret, current.rushpayWebhookSecret),
         rushpayCurrency: String(payload?.rushpayCurrency ?? current.rushpayCurrency).trim().toUpperCase() || "GHS",

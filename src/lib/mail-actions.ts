@@ -4,7 +4,8 @@ import { appendAudit, readStore, updateStore } from "./store";
 import { getSession } from "./session";
 import { can } from "./permissions";
 import { hasPlatformPermission, isAccountExpired, resolvePlatformConfig } from "./suite";
-import { fetchRecentInboxMessages } from "./imap-client";
+import { fetchRecentInboxMessages, verifyImapConnection } from "./imap-client";
+import { assertSafeExternalHost } from "./net-guard";
 import {
   deleteMailMessage,
   getMailCounts,
@@ -261,6 +262,12 @@ export async function saveAndVerifySmtpAction(
       scope === "platform" ? "platform" : input.activateOwnMode !== false ? "own" : current.deliveryMode;
 
     const imapHost = input.imapHost !== undefined ? input.imapHost.trim() : current.imapHost;
+    if (imapHost) {
+      const imapHostCheck = await assertSafeExternalHost(imapHost, "IMAP host");
+      if (!imapHostCheck.ok) {
+        return { ok: false, error: imapHostCheck.error };
+      }
+    }
     const imapPort = input.imapPort ? Number(input.imapPort) : current.imapPort || 993;
     const imapEncryption: MailEncryption =
       input.imapEncryption === "tls" || input.imapEncryption === "none" || input.imapEncryption === "ssl"
@@ -419,7 +426,7 @@ export async function disconnectSmtpAction(
 
     await writeMailConfig({
       ...current,
-      deliveryMode: scope === "platform" ? "platform" : "shared",
+      deliveryMode: scope === "platform" ? "platform" : "own",
       smtpHost: "",
       smtpPort: 587,
       smtpEncryption: "tls",
@@ -441,7 +448,7 @@ export async function disconnectSmtpAction(
         actor: auth.session.displayName,
         action: scope === "platform" ? "PLATFORM_SMTP_DISCONNECTED" : "INSTITUTION_SMTP_DISCONNECTED",
         entity: "mail_config",
-        after: scope === "platform" ? "Platform relay cleared" : "Reverted to shared platform relay",
+        after: scope === "platform" ? "Platform relay cleared" : "Institution mail credentials cleared",
       });
     });
 
@@ -449,6 +456,63 @@ export async function disconnectSmtpAction(
     return { ok: true, config };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not disconnect SMTP server." };
+  }
+}
+
+export async function testImapConnectionAction(
+  scope: MailScope,
+  input?: {
+    provider?: MailProviderId;
+    smtpHost?: string;
+    smtpUsername?: string;
+    smtpPassword?: string;
+    imapHost?: string;
+    imapPort?: number;
+    imapEncryption?: MailEncryption;
+    imapUsername?: string;
+    imapPassword?: string;
+  },
+): Promise<{ ok: true; totalInMailbox: number; message: string } | { ok: false; error: string }> {
+  try {
+    const auth = await authorizeMailScope(scope, true);
+    const stored = await readMailConfig(auth.scopeKey, scope, auth.defaults);
+    const provider = input?.provider || stored.provider;
+    const smtpHost = input?.smtpHost?.trim() || stored.smtpHost;
+    const explicitImap = input?.imapHost !== undefined ? input.imapHost.trim() : stored.imapHost;
+    const imapHost = inferImapHost(provider, smtpHost, explicitImap);
+    const imapPort = Number(input?.imapPort || stored.imapPort || 993);
+    const imapEncryption: MailEncryption =
+      input?.imapEncryption === "tls" || input?.imapEncryption === "none" || input?.imapEncryption === "ssl"
+        ? input.imapEncryption
+        : stored.imapEncryption || "ssl";
+    const imapUsername =
+      input?.imapUsername?.trim() ||
+      input?.smtpUsername?.trim() ||
+      stored.imapUsername.trim() ||
+      stored.smtpUsername.trim();
+    const rawPass =
+      (input?.imapPassword && input.imapPassword.length > 0 ? input.imapPassword : "") ||
+      (input?.smtpPassword && input.smtpPassword.length > 0 ? input.smtpPassword : "") ||
+      stored.imapPassword ||
+      stored.smtpPassword;
+    const imapPassword = provider === "google" ? normalizeGmailAppPassword(rawPass) : rawPass;
+
+    if (!imapHost) {
+      return {
+        ok: false,
+        error: "Enter an IMAP host (for example imap.gmail.com, mail.privateemail.com, or mail.yourdomain.com) to test inbox receiving.",
+      };
+    }
+
+    return await verifyImapConnection({
+      host: imapHost,
+      port: imapPort,
+      encryption: imapEncryption,
+      username: imapUsername,
+      password: imapPassword,
+    });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "IMAP connection test failed." };
   }
 }
 

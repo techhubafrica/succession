@@ -10,10 +10,21 @@ import {
   saveMailIdentityAction,
   sendTestEmailAction,
   syncInboxAction,
+  testImapConnectionAction,
 } from "@/lib/mail-actions";
+import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
 import type { MailScope } from "@/lib/mail-types";
 
 export const dynamic = "force-dynamic";
+
+const RATE_LIMITED_MAIL_ACTIONS = new Set([
+  "connectSmtp",
+  "quickConnectGmail",
+  "testImap",
+  "sendTest",
+  "compose",
+  "syncInbox",
+]);
 
 export async function POST(request: Request) {
   try {
@@ -21,6 +32,17 @@ export async function POST(request: Request) {
     const scope: MailScope = body?.scope === "platform" ? "platform" : "institution";
     const action = String(body?.action ?? "");
     const payload = body?.payload ?? {};
+
+    if (RATE_LIMITED_MAIL_ACTIONS.has(action)) {
+      const ip = clientIpFromRequest(request);
+      const rl = checkRateLimit(`mail:${action}:${scope}:${ip}`, { limit: 20, windowMs: 60_000 });
+      if (!rl.allowed) {
+        return NextResponse.json(
+          { ok: false, error: `Too many mail requests. Please wait ${rl.retryAfterSec}s before trying again.` },
+          { status: 429, headers: { "Cache-Control": "no-store, max-age=0", "Retry-After": String(rl.retryAfterSec) } },
+        );
+      }
+    }
 
     let result: unknown;
     switch (action) {
@@ -32,6 +54,9 @@ export async function POST(request: Request) {
         break;
       case "quickConnectGmail":
         result = await quickConnectGmailAction(scope, payload);
+        break;
+      case "testImap":
+        result = await testImapConnectionAction(scope, payload);
         break;
       case "disconnectSmtp":
         result = await disconnectSmtpAction(scope);

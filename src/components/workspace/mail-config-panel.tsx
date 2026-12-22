@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -13,6 +14,7 @@ import {
   Eye,
   EyeOff,
   Globe,
+  HelpCircle,
   Inbox,
   KeyRound,
   Loader2,
@@ -30,6 +32,11 @@ import {
   Unplug,
   X,
 } from "lucide-react";
+import {
+  MAIL_SETUP_GUIDES,
+  type MailGuideCategory,
+  type MailSetupGuide,
+} from "@/lib/config-guides";
 import {
   SMTP_PROVIDERS,
   detectSmtpProvider,
@@ -116,7 +123,6 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
   const [replyToEmail, setReplyToEmail] = useState("");
   const [receiveEmail, setReceiveEmail] = useState("");
   const [noreplyEmail, setNoreplyEmail] = useState("");
-  const [deliveryMode, setDeliveryMode] = useState<MailDeliveryMode>(isPlatform ? "platform" : "shared");
   const [allowSharedRelay, setAllowSharedRelay] = useState(true);
   const [enabled, setEnabled] = useState(true);
   const [autoSendInvites, setAutoSendInvites] = useState(true);
@@ -141,8 +147,15 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
   const [imapPassword, setImapPassword] = useState("");
 
   const [verifyingSmtp, setVerifyingSmtp] = useState(false);
+  const [testingImap, setTestingImap] = useState(false);
+  const [imapTestMsg, setImapTestMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const [smtpMsg, setSmtpMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+
+  // Interactive Provider Setup Instructions state
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideCategory, setGuideCategory] = useState<MailGuideCategory>("domain");
+  const [selectedGuideId, setSelectedGuideId] = useState<string>("godaddy-m365");
 
   // Test email state
   const [testTo, setTestTo] = useState("");
@@ -188,7 +201,6 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       setReplyToEmail(cfg.replyToEmail || cfg.fromEmail || "");
       setReceiveEmail(cfg.receiveEmail || cfg.replyToEmail || cfg.fromEmail || "");
       setNoreplyEmail(cfg.noreplyEmail || "");
-      setDeliveryMode(isPlatform ? "platform" : cfg.deliveryMode === "own" ? "own" : "shared");
       setAllowSharedRelay(cfg.allowSharedRelay);
       setEnabled(cfg.enabled);
       setAutoSendInvites(cfg.autoSendInvites);
@@ -230,7 +242,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
         setDnsDomain((prev) => prev || candidateDomain);
       }
     },
-    [isPlatform],
+    [],
   );
 
   const loadConfig = useCallback(async () => {
@@ -320,11 +332,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
   const fromDomain = useMemo(() => emailDomainOf(fromEmail), [fromEmail]);
   const fromIsPublic = useMemo(() => Boolean(fromDomain) && isPublicMailboxDomain(fromDomain), [fromDomain]);
 
-  const effectiveUiMode: MailDeliveryMode = isPlatform
-    ? "platform"
-    : fromIsPublic || (config && !config.platformRelayAllowed)
-      ? "own"
-      : deliveryMode;
+  const effectiveUiMode: MailDeliveryMode = isPlatform ? "platform" : "own";
 
   const showSmtpCard = isPlatform || effectiveUiMode === "own" || Boolean(config?.ownReady);
   const showNoreplyField = isPlatform || (effectiveUiMode === "own" && Boolean(fromEmail.trim()) && !fromIsPublic);
@@ -334,12 +342,94 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
   const primaryPresets = useMemo(() => SMTP_PROVIDERS.filter((p) => p.primary), []);
   const secondaryPresets = useMemo(() => SMTP_PROVIDERS.filter((p) => !p.primary), []);
   const previewImapHost = useMemo(() => inferImapHost(provider, smtpHost, imapHost), [provider, smtpHost, imapHost]);
+  const guidesInCategory = useMemo(
+    () => MAIL_SETUP_GUIDES.filter((g) => g.category === guideCategory),
+    [guideCategory],
+  );
+  const activeGuide: MailSetupGuide = useMemo(
+    () =>
+      guidesInCategory.find((g) => g.id === selectedGuideId) ??
+      guidesInCategory[0] ??
+      MAIL_SETUP_GUIDES[0],
+    [guidesInCategory, selectedGuideId],
+  );
+
+  function applySetupGuide(guide: MailSetupGuide) {
+    setSmtpMsg(null);
+    setImapTestMsg(null);
+    if (guide.id === "free-gmail") {
+      setSetupMode("gmail");
+      setProvider("google");
+      setSmtpHost(guide.smtpHost);
+      setSmtpPort(String(guide.smtpPort));
+      setSmtpEncryption(guide.smtpEncryption);
+      setImapHost(guide.imapHost);
+      setImapPort(String(guide.imapPort));
+      setImapEncryption(guide.imapEncryption);
+      return;
+    }
+    setSetupMode("advanced");
+    setProvider(guide.providerId);
+    if (!SMTP_PROVIDERS.find((p) => p.id === guide.providerId)?.primary) {
+      setShowOtherProviders(true);
+    }
+    const domainGuess = fromDomain && !isPublicMailboxDomain(fromDomain) ? `mail.${fromDomain}` : "";
+    setSmtpHost(guide.smtpHost || domainGuess);
+    setSmtpPort(String(guide.smtpPort));
+    setSmtpEncryption(guide.smtpEncryption);
+    if (guide.imapHost) {
+      setImapHost(guide.imapHost);
+      setImapPort(String(guide.imapPort));
+      setImapEncryption(guide.imapEncryption);
+      setShowImapOverride(true);
+    } else if (domainGuess) {
+      setImapHost(domainGuess);
+      setImapPort(String(guide.imapPort));
+      setImapEncryption(guide.imapEncryption);
+    }
+    if (!smtpUsername.trim() && fromEmail.trim()) {
+      setSmtpUsername(fromEmail.trim());
+    }
+    setSmtpMsg({
+      tone: "ok",
+      text: `Applied ${guide.name} server defaults${guide.smtpHost ? ` (${guide.smtpHost}:${guide.smtpPort})` : ""}. Enter your mailbox login and password below, then click Check and Connect.`,
+    });
+  }
+
+  async function handleTestImap() {
+    if (!canEdit || testingImap) return;
+    setTestingImap(true);
+    setImapTestMsg(null);
+    try {
+      const res = await callMailApi<{ ok: true; totalInMailbox: number; message: string } | { ok: false; error: string }>(
+        scope,
+        "testImap",
+        {
+          provider,
+          smtpHost,
+          smtpUsername,
+          smtpPassword,
+          imapHost: showImapOverride ? imapHost : "",
+          imapPort: Number(imapPort) || 993,
+          imapEncryption,
+          imapUsername: showImapOverride ? imapUsername : "",
+          imapPassword: showImapOverride ? imapPassword : "",
+        },
+      );
+      if (!res.ok) {
+        setImapTestMsg({ tone: "err", text: res.error });
+      } else {
+        setImapTestMsg({ tone: "ok", text: res.message });
+      }
+    } catch (err) {
+      setImapTestMsg({ tone: "err", text: err instanceof Error ? err.message : "IMAP check failed." });
+    } finally {
+      setTestingImap(false);
+    }
+  }
 
   const previewName = senderName.trim() || orgName;
-  const previewFrom =
-    effectiveUiMode === "shared"
-      ? config?.platformRelayFrom || fromEmail.trim() || "mailer@platform-domain"
-      : fromEmail.trim() || smtpUsername.trim() || "you@yourdomain.com";
+  const previewFrom = fromEmail.trim() || smtpUsername.trim() || "you@yourdomain.com";
   const previewReply = sameReplyEmail
     ? fromEmail.trim() || replyToEmail.trim() || previewFrom
     : replyToEmail.trim() || receiveEmail.trim() || previewFrom;
@@ -531,7 +621,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       hydrateFromConfig(res.config);
       const okText = isPlatform
         ? "Platform SMTP relay credentials cleared."
-        : "Custom mail server disconnected. Switched back to shared platform relay.";
+        : "Institution mail server disconnected and credentials cleared.";
       setSmtpMsg({ tone: "ok", text: okText });
       setGmailMsg({ tone: "ok", text: okText });
     } catch (err) {
@@ -969,15 +1059,207 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center justify-between gap-1.5">
-                    <strong className="text-sm font-bold text-[var(--ink)]">cPanel / Domain / Other SMTP</strong>
-                    <span className="pill muted">Advanced</span>
+                    <strong className="text-sm font-bold text-[var(--ink)]">Own Domain / cPanel / GoDaddy / Namecheap / Other SMTP</strong>
+                    <span className="pill muted">Custom Domain &amp; Relays</span>
                   </span>
                   <span className="mt-1 block text-xs text-[var(--muted)]">
-                    Use cPanel webmail, Microsoft 365, Brevo, Mailgun, Zoho Mail, custom DNS (SPF/DKIM/DMARC), or the Shared Platform Relay.
+                    Use GoDaddy, Namecheap, cPanel/Hostinger, Google Workspace, Microsoft 365, Zoho, Yahoo, iCloud, Brevo, Mailgun, or SES with full SPF/DKIM/DMARC verification.
                   </span>
                 </span>
               </button>
             </div>
+          </section>
+
+          {/* ========== STEP-BY-STEP PROVIDER SETUP INSTRUCTIONS (OWN DOMAIN vs FREE EMAIL) ========== */}
+          <section className="panel space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[var(--primary)]/12 text-[var(--primary)]">
+                  <BookOpen size={15} />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--ink)] sm:text-base">
+                    Step-by-Step Instructions: How to Get Your SMTP &amp; IMAP Requirements
+                  </h3>
+                  <p className="text-xs text-[var(--muted)]">
+                    Select whether you have your own domain (GoDaddy, Namecheap, cPanel, Workspace, Microsoft 365, Zoho) or use a free email (Gmail, Outlook, Yahoo, iCloud) for exact instructions and one-click auto-fill.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn ghost slim shrink-0"
+                onClick={() => setGuideOpen((v) => !v)}
+              >
+                <HelpCircle size={14} />
+                <span>{guideOpen ? "Hide Setup Guide" : "Open Setup Guide"}</span>
+                {guideOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
+            </div>
+
+            {guideOpen && (
+              <div className="space-y-4 border-t border-[var(--line)] pt-4">
+                {/* Track switcher: Own Domain vs Free Email */}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGuideCategory("domain");
+                      setSelectedGuideId("godaddy-m365");
+                    }}
+                    className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                      guideCategory === "domain"
+                        ? "bg-[var(--primary)] text-white shadow-sm"
+                        : "border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    <Globe size={14} />
+                    <span>I Have My Own Domain (GoDaddy, Namecheap, cPanel, M365, Zoho)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGuideCategory("free");
+                      setSelectedGuideId("free-gmail");
+                    }}
+                    className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                      guideCategory === "free"
+                        ? "bg-[var(--primary)] text-white shadow-sm"
+                        : "border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    <Mail size={14} />
+                    <span>No Domain — Free Email (Gmail, Outlook, Yahoo, iCloud)</span>
+                  </button>
+                </div>
+
+                {/* Provider Selector Pills */}
+                <div className="flex flex-wrap gap-2">
+                  {guidesInCategory.map((g) => {
+                    const active = activeGuide.id === g.id;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => setSelectedGuideId(g.id)}
+                        className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                          active
+                            ? "border-[var(--primary)] bg-[var(--primary)]/12 text-[var(--primary)]"
+                            : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--primary)]/40"
+                        }`}
+                      >
+                        {g.name}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Selected Provider Instructions Card */}
+                <div className="space-y-4 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="text-sm font-bold text-[var(--ink)]">{activeGuide.name}</h4>
+                        <span className="pill ok">{activeGuide.badge}</span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-[var(--muted)]">{activeGuide.subtitle}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href={activeGuide.portalUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn ghost slim !text-xs"
+                      >
+                        {activeGuide.portalLabel} <ExternalLink size={12} />
+                      </a>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="btn slim !text-xs"
+                          onClick={() => applySetupGuide(activeGuide)}
+                        >
+                          <Sparkles size={12} /> Auto-Fill {activeGuide.name.split(" ")[0]} Settings
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Required Server Values Quick Reference */}
+                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5 text-xs">
+                      <span className="block text-[0.65rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                        SMTP Host (Outgoing)
+                      </span>
+                      <code className="mt-1 block break-all font-mono font-semibold text-[var(--ink)]">
+                        {activeGuide.smtpHost || "mail.yourdomain.com"}
+                      </code>
+                    </div>
+                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5 text-xs">
+                      <span className="block text-[0.65rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                        SMTP Port &amp; Security
+                      </span>
+                      <code className="mt-1 block font-mono font-semibold text-[var(--ink)]">
+                        {activeGuide.smtpPort} ({activeGuide.smtpEncryption === "ssl" ? "SSL/TLS" : "STARTTLS"})
+                      </code>
+                    </div>
+                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5 text-xs">
+                      <span className="block text-[0.65rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                        IMAP Host (Replies)
+                      </span>
+                      <code className="mt-1 block break-all font-mono font-semibold text-[var(--ink)]">
+                        {activeGuide.imapHost || "Your domain IMAP host"}
+                      </code>
+                    </div>
+                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5 text-xs">
+                      <span className="block text-[0.65rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                        IMAP Port &amp; Security
+                      </span>
+                      <code className="mt-1 block font-mono font-semibold text-[var(--ink)]">
+                        {activeGuide.imapPort} ({activeGuide.imapEncryption.toUpperCase()})
+                      </code>
+                    </div>
+                  </div>
+
+                  {/* Step-by-Step Instructions */}
+                  <div className="space-y-2">
+                    <p className="text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                      Exact Steps to Get Your Requirements
+                    </p>
+                    <ol className="space-y-2 text-xs text-[var(--ink)]">
+                      {activeGuide.steps.map((step, idx) => (
+                        <li key={idx} className="flex items-start gap-2.5">
+                          <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--primary)]/14 text-[0.68rem] font-bold text-[var(--primary)]">
+                            {idx + 1}
+                          </span>
+                          <span className="leading-relaxed">{step}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+
+                  {/* Credentials + DNS + Troubleshooting Hints */}
+                  <div className="grid gap-2.5 text-xs md:grid-cols-2">
+                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
+                      <strong className="block text-[var(--ink)]">Login &amp; Password Format</strong>
+                      <p className="mt-1 text-[var(--muted)]">
+                        <strong>Username:</strong> {activeGuide.usernameHint}
+                      </p>
+                      <p className="mt-0.5 text-[var(--muted)]">
+                        <strong>Password:</strong> {activeGuide.passwordHint}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
+                      <strong className="block text-[var(--ink)]">
+                        {activeGuide.dnsTip ? "DNS & Troubleshooting Tip" : "Common Troubleshooting"}
+                      </strong>
+                      {activeGuide.dnsTip && <p className="mt-1 text-[var(--muted)]">{activeGuide.dnsTip}</p>}
+                      <p className="mt-1 text-[var(--muted)]">{activeGuide.troubleshooting}</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
 
           {/* ========== QUICK GMAIL SETUP WIZARD (NO CPANEL NEEDED) ========== */}
@@ -1285,12 +1567,6 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                       ? "Aegis Platform Notification — Account & Workspace Update"
                       : `You're invited to join ${previewName} on Aegis`}
                   </p>
-                  {!isPlatform && effectiveUiMode === "shared" && (
-                    <p className="mt-1 text-[0.72rem] text-[var(--muted)]">
-                      Sent through the platform mailer on behalf of {previewName}
-                      {previewReply ? ` · replies go to ${previewReply}` : ""}
-                    </p>
-                  )}
                 </div>
               </div>
             </div>
@@ -1431,76 +1707,20 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                 )}
               </div>
 
-              {/* Delivery Mode Radio Cards (Institution Admin only) */}
+              {/* Dedicated Institution Isolation Banner */}
               {!isPlatform && (
-                <div className="space-y-2">
-                  <p className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
-                    Mail Delivery Mode
-                  </p>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label
-                      className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-3.5 transition ${
-                        effectiveUiMode === "own"
-                          ? "border-[var(--primary)] bg-[var(--primary)]/8 ring-1 ring-[var(--primary)]/25"
-                          : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--primary)]/40"
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="deliveryMode"
-                        className="mt-1 h-4 w-4 accent-[var(--primary)]"
-                        checked={effectiveUiMode === "own"}
-                        disabled={!canEdit}
-                        onChange={() => {
-                          setDeliveryMode("own");
-                          prefillSmtpFromAddress(fromEmail || replyToEmail);
-                        }}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-center justify-between gap-1.5">
-                          <strong className="text-sm font-bold text-[var(--ink)]">Your own mail server (Recommended)</strong>
-                          <span className={`pill ${config?.ownReady ? "ok" : "wait"}`}>
-                            {config?.ownReady ? "Connected" : "Not connected"}
-                          </span>
-                        </span>
-                        <span className="mt-1 block text-xs text-[var(--muted)]">
-                          Sends strictly from your configured email and syncs incoming replies into Received Emails via IMAP.
-                        </span>
-                      </span>
-                    </label>
-
-                    <label
-                      className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-3.5 transition ${
-                        effectiveUiMode === "shared"
-                          ? "border-[var(--primary)] bg-[var(--primary)]/8 ring-1 ring-[var(--primary)]/25"
-                          : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--primary)]/40"
-                      } ${fromIsPublic || !config?.platformRelayAllowed ? "opacity-60" : ""}`}
-                    >
-                      <input
-                        type="radio"
-                        name="deliveryMode"
-                        className="mt-1 h-4 w-4 accent-[var(--primary)]"
-                        checked={effectiveUiMode === "shared"}
-                        disabled={!canEdit || fromIsPublic || !config?.platformRelayAllowed}
-                        onChange={() => setDeliveryMode("shared")}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-center justify-between gap-1.5">
-                          <strong className="text-sm font-bold text-[var(--ink)]">Shared platform mailer</strong>
-                          <span className={`pill ${config?.platformRelayReady ? "ok" : "muted"}`}>
-                            {!config?.platformRelayAllowed
-                              ? "Disabled"
-                              : config?.platformRelayReady
-                                ? "Relay ready"
-                                : "Relay not set"}
-                          </span>
-                        </span>
-                        <span className="mt-1 block text-xs text-[var(--muted)]">
-                          Sends via the platform relay under your institution&apos;s name with Reply-To directed to your email.
-                        </span>
-                      </span>
-                    </label>
-                  </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--primary)]/25 bg-[var(--primary)]/8 px-3.5 py-2.5 text-xs">
+                  <span className="min-w-0">
+                    <strong className="block text-sm font-bold text-[var(--ink)]">
+                      Dedicated Institution Mail Server (Strictly Isolated)
+                    </strong>
+                    <span className="text-[var(--muted)]">
+                      Your SMTP &amp; IMAP credentials are encrypted with AES-256-GCM and used strictly by your organisation — never shared with other tenants or platform staff.
+                    </span>
+                  </span>
+                  <span className={`pill shrink-0 ${config?.ownReady ? "ok" : "wait"}`}>
+                    {config?.ownReady ? "Connected & Verified" : "Connect SMTP Below"}
+                  </span>
                 </div>
               )}
 
@@ -1884,6 +2104,19 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                   </div>
                 )}
 
+                {imapTestMsg && (
+                  <div
+                    className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm ${
+                      imapTestMsg.tone === "ok"
+                        ? "border-[var(--success)]/30 bg-[var(--success)]/10 text-[var(--success)]"
+                        : "border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]"
+                    }`}
+                  >
+                    {imapTestMsg.tone === "ok" ? <CheckCircle2 size={15} className="mt-0.5 shrink-0" /> : <AlertCircle size={15} className="mt-0.5 shrink-0" />}
+                    <span>{imapTestMsg.text}</span>
+                  </div>
+                )}
+
                 {canEdit && (
                   <div className="flex flex-wrap items-center gap-2.5">
                     <button type="submit" className="btn" disabled={verifyingSmtp}>
@@ -1893,6 +2126,15 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                         : isPlatform
                           ? "Check and Save Relay"
                           : "Check and Connect"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      disabled={testingImap}
+                      onClick={() => void handleTestImap()}
+                    >
+                      {testingImap ? <Loader2 size={15} className="animate-spin" /> : <Inbox size={15} />}
+                      {testingImap ? "Testing IMAP..." : "Test Receiving (IMAP)"}
                     </button>
                     {(config?.ownReady || config?.hasPassword || config?.smtpHost) && (
                       <button

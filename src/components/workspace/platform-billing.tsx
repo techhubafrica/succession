@@ -6,8 +6,11 @@ import { motion } from "framer-motion";
 import {
   AlertCircle,
   ArrowLeftRight,
+  BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   CreditCard,
   Edit3,
@@ -26,6 +29,7 @@ import {
   Trash2,
   Wallet,
 } from "lucide-react";
+import { PAYMENT_GATEWAY_GUIDES, type PaymentGatewayGuide } from "@/lib/config-guides";
 import { Face, PageHead, ProgressBar, StatTiles } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { platformOrgAction } from "@/lib/suite-actions";
@@ -75,6 +79,58 @@ function plusYear(iso: string) {
 function StatusPill({ status }: { status: PlatformAccount["status"] }) {
   const cls = status === "active" ? "ok" : status === "suspended" ? "bad" : "wait";
   return <span className={`pill ${cls}`}>{status}</span>;
+}
+
+function GatewayGuideAccordion({ gatewayId }: { gatewayId: PaymentGatewayGuide["id"] }) {
+  const [open, setOpen] = useState(false);
+  const guide = PAYMENT_GATEWAY_GUIDES[gatewayId];
+  return (
+    <div className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] text-xs">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left font-semibold text-[var(--primary)] hover:underline"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <BookOpen size={13} />
+          How to get your {guide.name} keys &amp; configure webhooks
+        </span>
+        {open ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+      </button>
+      {open && (
+        <div className="space-y-2.5 border-t border-[var(--line)] px-3 py-3 text-[0.74rem] text-[var(--ink)]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-[var(--muted)] uppercase tracking-[0.1em] text-[0.65rem]">
+              Step-by-Step Setup
+            </span>
+            <a
+              href={guide.portalUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-semibold text-[var(--primary)] hover:underline"
+            >
+              {guide.portalLabel} <ExternalLink size={11} />
+            </a>
+          </div>
+          <ol className="space-y-1.5">
+            {guide.steps.map((step, i) => (
+              <li key={i} className="flex items-start gap-2">
+                <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--primary)]/14 text-[0.64rem] font-bold text-[var(--primary)]">
+                  {i + 1}
+                </span>
+                <span className="leading-relaxed">{step}</span>
+              </li>
+            ))}
+          </ol>
+          <p className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-[0.7rem] text-[var(--muted)]">
+            <strong className="text-[var(--ink)]">Webhook events:</strong> {guide.webhookEvents}
+            <br />
+            <strong className="text-[var(--ink)]">Security:</strong> {guide.securityNote}
+          </p>
+        </div>
+      )}
+    </div>
+  );
 }
 
 type BillingTab = "plans" | "gateways" | "organisations" | "transactions";
@@ -1280,6 +1336,8 @@ export function PlatformBillingHub({
                 </div>
               </div>
 
+              <GatewayGuideAccordion gatewayId="rushpay" />
+
               <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-3.5 py-2.5 text-xs">
                 <span className="font-semibold text-[var(--ink)]">Enable RushPay on subscription checkout</span>
                 <input
@@ -1445,6 +1503,8 @@ export function PlatformBillingHub({
                 </div>
               </div>
 
+              <GatewayGuideAccordion gatewayId="paystack" />
+
               <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-3.5 py-2.5 text-xs">
                 <span className="font-semibold text-[var(--ink)]">Enable Paystack on subscription checkout</span>
                 <input
@@ -1481,8 +1541,6 @@ export function PlatformBillingHub({
                     <option value="GHS">GHS (Ghana Cedi)</option>
                     <option value="USD">USD (US Dollar)</option>
                     <option value="NGN">NGN (Nigerian Naira)</option>
-                    <option value="NGN">NGN (Nigerian Naira)</option>
-                    <option value="USD">USD (US Dollar)</option>
                     <option value="KES">KES (Kenyan Shilling)</option>
                     <option value="ZAR">ZAR (South African Rand)</option>
                   </select>
@@ -1616,6 +1674,8 @@ export function PlatformBillingHub({
                 </span>
               </div>
 
+              <GatewayGuideAccordion gatewayId="stripe" />
+
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-3.5 py-2.5 text-xs font-semibold">
                 <span>Enable Stripe for foreign checkout</span>
                 <input
@@ -1724,6 +1784,8 @@ export function PlatformBillingHub({
                 </span>
               </div>
 
+              <GatewayGuideAccordion gatewayId="paypal" />
+
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-3.5 py-2.5 text-xs font-semibold">
                 <span>Enable PayPal for foreign checkout</span>
                 <input
@@ -1818,6 +1880,8 @@ export function PlatformBillingHub({
                   {config?.flutterwaveReady ? `Active (${config.flutterwaveMode})` : "Not Active"}
                 </span>
               </div>
+
+              <GatewayGuideAccordion gatewayId="flutterwave" />
 
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-3.5 py-2.5 text-xs font-semibold">
                 <span>Enable Flutterwave</span>
