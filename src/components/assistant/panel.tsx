@@ -46,19 +46,24 @@ export function AssistantPanel({
 }) {
   const [q, setQ] = useState("");
   const [thread, setThread] = useState<ThreadItem[]>([]);
-  const [seenKick, setSeenKick] = useState<string | undefined>();
+  const seenKickRef = useRef<string | undefined>(undefined);
+  const replyRef = useRef(reply);
+  replyRef.current = reply;
   const threadEndRef = useRef<HTMLDivElement>(null);
 
-  if (kick && kick !== seenKick) {
-    setSeenKick(kick);
-    const question = kick.includes(":") ? kick.slice(kick.lastIndexOf(":") + 1) : kick;
-    const answer = normalizeReply(reply(question));
+  useEffect(() => {
+    if (!kick || kick === seenKickRef.current) return;
+    seenKickRef.current = kick;
+    const parts = kick.split(":");
+    const question = parts.length >= 3 ? parts.slice(2).join(":") : kick;
+    if (!question.trim()) return;
+    const answer = normalizeReply(replyRef.current(question));
     const stamp = Date.now();
     setThread([
       { id: `u-${stamp}`, role: "you", text: question },
       { id: `a-${stamp}`, role: "ai", text: answer.text, links: answer.links, followUps: answer.followUps },
     ]);
-  }
+  }, [kick]);
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });

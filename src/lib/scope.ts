@@ -131,11 +131,22 @@ export function messageRecipients(snapshot: Snapshot, session: SessionUser, audi
   const pool = session.role === "employee" ? employeeReach(snapshot, session) : peopleInScope(snapshot, session);
   const people = pool.filter((person) => person.status !== "separated" && (audience === "team" || person.role === audience));
   const ids = new Set(people.map((person) => person.id));
-  return snapshot.users.filter((user) => user.id !== session.id && !user.blocked && user.personId && ids.has(user.personId));
+  const orgWide = session.role === "institution_admin" || session.role === "hr";
+  return snapshot.users.filter((user) => {
+    if (user.id === session.id || user.blocked || user.platformRole) return false;
+    if (user.personId) return ids.has(user.personId);
+    // Include workspace accounts without a personId (e.g. institution admins / platform-provisioned accounts)
+    if (audience === "team") return orgWide || user.role === "institution_admin" || user.role === "hr";
+    return orgWide && user.role === audience;
+  });
 }
 
 export function accountForPerson(snapshot: Snapshot, person: Pick<Person, "id" | "email">) {
   return snapshot.users.find((user) => user.personId === person.id || user.email.toLowerCase() === person.email.toLowerCase());
+}
+
+export function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
 export const TODAY = "2026-12-07";

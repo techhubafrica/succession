@@ -181,6 +181,16 @@ export async function POST(request: Request) {
     const payload = body?.payload ?? {};
 
     if (action === "createAccount") {
+      if (
+        auth.actor.platformRole !== "super_admin" &&
+        !hasPlatformPermission(auth.actor, "platform.orgs.manage") &&
+        !hasPlatformPermission(auth.actor, "platform.staff.manage")
+      ) {
+        return NextResponse.json(
+          { ok: false, error: "Your platform role does not have permission to create accounts." },
+          { status: 403 },
+        );
+      }
       const displayName = String(payload?.displayName ?? "").trim();
       const email = String(payload?.email ?? "").trim().toLowerCase();
       const username = String(payload?.username ?? email).trim().toLowerCase();
@@ -374,6 +384,21 @@ export async function POST(request: Request) {
 
       const activeSuperAdmins = draft.users.filter((u) => u.platformRole === "super_admin" && !u.blocked);
 
+      // Protect platform staff accounts from lower-privilege support officers
+      for (const t of targets) {
+        if (t.platformRole) {
+          if (t.platformRole === "super_admin" && auth.actor.platformRole !== "super_admin") {
+            throw new Error("Only a Super Administrator can modify or remove another Super Administrator.");
+          }
+          if (
+            auth.actor.platformRole !== "super_admin" &&
+            !hasPlatformPermission(auth.actor, "platform.staff.manage")
+          ) {
+            throw new Error("Platform staff management permission is required to modify platform accounts.");
+          }
+        }
+      }
+
       if (action === "delete") {
         for (const t of targets) {
           if (t.id === auth.session.id) {
@@ -388,7 +413,12 @@ export async function POST(request: Request) {
         }
         const removeSet = new Set(targets.map((t) => t.id));
         const removedPersonIds = new Set(targets.map((t) => t.personId).filter((id): id is string => Boolean(id)));
-        const removedEmails = new Set(targets.map((t) => t.email.trim().toLowerCase()).filter(Boolean));
+        const deletedLinkedOrgCounts = new Map<string, number>();
+        for (const t of targets) {
+          if (t.linkedOrgId) {
+            deletedLinkedOrgCounts.set(t.linkedOrgId, (deletedLinkedOrgCounts.get(t.linkedOrgId) ?? 0) + 1);
+          }
+        }
         deletedIds.push(...removeSet);
         const labels = targets.map((t) => `${t.displayName} <${t.email}>`);
         draft.users = draft.users.filter((u) => !removeSet.has(u.id));
@@ -431,7 +461,7 @@ export async function POST(request: Request) {
           if (draft.readinessLog) draft.readinessLog = draft.readinessLog.filter((r) => !removedPersonIds.has(r.personId));
         }
 
-        // Clean up platform organisations that no longer have active workspace accounts
+        // Clean up seat counts ONLY on affected organisations (never clobber unrelated orgs)
         const remainingWorkspaceUsers = draft.users.filter((u) => !u.platformRole);
         const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
         draft.platformOrgs = (draft.platformOrgs ?? []).filter((org) => {
@@ -439,13 +469,15 @@ export async function POST(request: Request) {
           if (isPrimary && remainingWorkspaceUsers.length === 0) {
             return false;
           }
-          const contactDeleted = Boolean(org.contact && removedEmails.has(org.contact.trim().toLowerCase()));
-          if (contactDeleted && (!isPrimary || remainingWorkspaceUsers.length === 0)) {
-            return false;
-          }
-          if (removedPersonIds.size > 0 && Array.isArray(org.members)) {
+          if (removedPersonIds.size > 0 && Array.isArray(org.members) && org.members.length > 0) {
+            const beforeLen = org.members.length;
             org.members = org.members.filter((m) => !removedPersonIds.has(m.id));
-            org.usedSeats = Math.max(0, org.members.length);
+            const removedFromOrg = beforeLen - org.members.length;
+            if (removedFromOrg > 0) {
+              org.usedSeats = Math.max(0, org.usedSeats - removedFromOrg);
+            }
+          } else if (deletedLinkedOrgCounts.has(org.id)) {
+            org.usedSeats = Math.max(0, org.usedSeats - (deletedLinkedOrgCounts.get(org.id) ?? 0));
           }
           return true;
         });

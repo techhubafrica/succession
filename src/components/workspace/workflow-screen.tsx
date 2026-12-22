@@ -6,6 +6,7 @@ import { decideLeaveAction, decidePromotionAction, saveWorkflowAction } from "@/
 import { saveCycleAction } from "@/lib/suite-actions";
 import { Face, LineTabs, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { can } from "@/lib/permissions";
 import { fullName } from "@/lib/scope";
 import { canApprovePlan } from "@/lib/suite";
 import { useWorkspace } from "@/components/workspace/state";
@@ -31,7 +32,9 @@ export function WorkflowScreen() {
     }));
   }
 
-  const pendingLeave = data.requests.filter((request) => ["submitted", "in_review", "in_progress"].includes(request.status));
+  const canEditChains = can(user.role, "workflow.edit");
+  const canDecidePromotion = can(user.role, "appraisal.hr") || can(user.role, "appraisal.finalize");
+  const pendingLeave = data.requests.filter((request) => ["submitted", "in_review"].includes(request.status));
   const pendingPlans = data.cycles.filter((cycle) => cycle.status === "in_review" || cycle.status === "open");
   const pendingPromotions = data.promotions.filter((row) => row.status === "pending");
   const pendingCount = pendingLeave.length + pendingPlans.length + pendingPromotions.length;
@@ -97,6 +100,15 @@ export function WorkflowScreen() {
         <Panel title="Pending Decisions" icon={<Clock size={15} />}>
           {pendingLeave.map((request) => {
             const owner = data.people.find((person) => person.id === request.personId);
+            const activeStep = request.steps.find((s) => !s.decision && s.order < 90);
+            const canDecideThis =
+              can(user.role, "leave.approve") &&
+              Boolean(
+                activeStep &&
+                  (activeStep.assigneeId === user.personId ||
+                    (user.role === "hr" && (activeStep.role === "hr" || activeStep.role === "regional_hr")) ||
+                    (user.role === "institution_admin" && activeStep.role === "executive")),
+              );
             return (
               <article key={request.id} className="approval-card">
                 <Face name={fullName(owner)} size={40} />
@@ -104,11 +116,17 @@ export function WorkflowScreen() {
                   <p className="font-semibold capitalize">{request.typeKey} leave request</p>
                   <p className="text-sm text-[var(--muted)]">{fullName(owner)} · {request.days} days · {ago(request.start)}</p>
                 </div>
-                <button type="button" className="btn slim" onClick={() => decideLeaveAction(request.id, "approved", "Approved.").then(apply)}>Approve</button>
-                <button type="button" className="btn ghost slim" onClick={() => {
-                  const comment = window.prompt("Reason for rejection") ?? "";
-                  if (comment.trim().length >= 3) decideLeaveAction(request.id, "declined", comment).then(apply);
-                }}>Reject</button>
+                {canDecideThis ? (
+                  <>
+                    <button type="button" className="btn slim" onClick={() => decideLeaveAction(request.id, "approved", "Approved.").then(apply)}>Approve</button>
+                    <button type="button" className="btn ghost slim" onClick={() => {
+                      const comment = window.prompt("Reason for rejection") ?? "";
+                      if (comment.trim().length >= 3) decideLeaveAction(request.id, "declined", comment).then(apply);
+                    }}>Reject</button>
+                  </>
+                ) : (
+                  <span className="chip text-xs">Waiting on {activeStep?.role.replaceAll("_", " ") ?? "next step"}</span>
+                )}
               </article>
             );
           })}
@@ -131,8 +149,14 @@ export function WorkflowScreen() {
                 <p className="font-semibold">Promotion</p>
                 <p className="text-sm text-[var(--muted)]">{fullName(data.people.find((person) => person.id === row.personId))} · {row.fromTitle} → {row.toTitle}</p>
               </div>
-              <button type="button" className="btn slim" onClick={() => decidePromotionAction(row.id, "approved").then(apply)}>Approve</button>
-              <button type="button" className="btn ghost slim" onClick={() => decidePromotionAction(row.id, "declined").then(apply)}>Reject</button>
+              {canDecidePromotion ? (
+                <>
+                  <button type="button" className="btn slim" onClick={() => decidePromotionAction(row.id, "approved").then(apply)}>Approve</button>
+                  <button type="button" className="btn ghost slim" onClick={() => decidePromotionAction(row.id, "declined").then(apply)}>Reject</button>
+                </>
+              ) : (
+                <span className="chip text-xs">Awaiting HR / Executive</span>
+              )}
             </article>
           ))}
           {pendingCount === 0 && <p className="text-sm text-[var(--muted)]">Nothing is waiting.</p>}
@@ -186,37 +210,47 @@ export function WorkflowScreen() {
             {rule.steps.map((step, index) => (
               <li key={step + index} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="chip">{index + 1}</span>
-                <select className="field" value={step} aria-label={`Step ${index + 1}`} onChange={(e) => setRules(rules.map((item) => item.id === rule.id ? { ...item, steps: item.steps.map((s, i) => i === index ? e.target.value as ApproverRole : s) } : item))}>
+                <select className="field" disabled={!canEditChains} value={step} aria-label={`Step ${index + 1}`} onChange={(e) => setRules(rules.map((item) => item.id === rule.id ? { ...item, steps: item.steps.map((s, i) => i === index ? e.target.value as ApproverRole : s) } : item))}>
                   {ROLES.map((role) => <option key={role} value={role}>{role.replaceAll("_", " ")}</option>)}
                 </select>
-                <button className="chip cursor-pointer" type="button" onClick={() => move(rule.id, index, -1)}>Up</button>
-                <button className="chip cursor-pointer" type="button" onClick={() => move(rule.id, index, 1)}>Down</button>
-                {rule.steps.length > 1 && (
-                  <button
-                    className="chip cursor-pointer"
-                    type="button"
-                    onClick={() => setRules(rules.map((item) => item.id === rule.id ? { ...item, steps: item.steps.filter((_, i) => i !== index) } : item))}
-                  >
-                    {tx("Delete")}
-                  </button>
+                {canEditChains && (
+                  <>
+                    <button className="chip cursor-pointer" type="button" onClick={() => move(rule.id, index, -1)}>Up</button>
+                    <button className="chip cursor-pointer" type="button" onClick={() => move(rule.id, index, 1)}>Down</button>
+                    {rule.steps.length > 1 && (
+                      <button
+                        className="chip cursor-pointer"
+                        type="button"
+                        onClick={() => setRules(rules.map((item) => item.id === rule.id ? { ...item, steps: item.steps.filter((_, i) => i !== index) } : item))}
+                      >
+                        {tx("Delete")}
+                      </button>
+                    )}
+                  </>
                 )}
               </li>
             ))}
           </ol>
-          <button
-            type="button"
-            className="btn ghost slim mt-3"
-            onClick={() => setRules(rules.map((item) => item.id === rule.id ? { ...item, steps: [...item.steps, "hr"] } : item))}
-          >
-            + Add step
-          </button>
+          {canEditChains && (
+            <button
+              type="button"
+              className="btn ghost slim mt-3"
+              onClick={() => setRules(rules.map((item) => item.id === rule.id ? { ...item, steps: [...item.steps, "hr"] } : item))}
+            >
+              + Add step
+            </button>
+          )}
         </Panel>
       ))}
       {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
-      <button type="button" className="btn w-fit" onClick={async () => {
-        const result = await saveWorkflowAction(rules);
-        await apply(result, "Approval chain published.");
-      }}>{tx("Publish chain")}</button>
+      {canEditChains ? (
+        <button type="button" className="btn w-fit" onClick={async () => {
+          const result = await saveWorkflowAction(rules);
+          await apply(result, "Approval chain published.");
+        }}>{tx("Publish chain")}</button>
+      ) : (
+        <p className="text-xs text-[var(--muted)]">Workflow chains are read-only for your role. HR or Institution Admin can publish updates.</p>
+      )}
     </div>
     )}
     </div>

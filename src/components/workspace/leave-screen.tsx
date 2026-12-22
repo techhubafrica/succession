@@ -7,7 +7,8 @@ import { addDelegationAction, confirmReturnAction, decideLeaveAction, deleteEntr
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { closingBalance } from "@/lib/leave-engine";
 import { getPack } from "@/lib/packs";
-import { fullName, peopleInScope, TODAY } from "@/lib/scope";
+import { can } from "@/lib/permissions";
+import { fullName, peopleInScope, todayIso } from "@/lib/scope";
 import { CountUp, Face, LineTabs, PageHead, Panel } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { Stage } from "@/components/workspace/stage";
@@ -69,14 +70,32 @@ export function LeaveScreen() {
   const [deletingBulk, setDeletingBulk] = useState(false);
   const pack = getPack(data.tenant.packSlug);
   const prompt = pack.handoff[typeKey] ?? pack.handoff.default;
+  const asOfToday = todayIso();
+  const currentYear = Number(asOfToday.slice(0, 4));
+  const addDays = (baseIso: string, delta: number) => {
+    const d = new Date(`${baseIso}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + delta);
+    return d.toISOString().slice(0, 10);
+  };
+  const defaultLeaveStart = addDays(asOfToday, 3);
+  const defaultLeaveEnd = addDays(asOfToday, 5);
+  const defaultDelegationEnd = addDays(asOfToday, 14);
+  const [calMonth, setCalMonth] = useState(() => asOfToday.slice(0, 7));
+
+  function shiftMonth(delta: number) {
+    const [y, m] = calMonth.split("-").map(Number);
+    const next = new Date(Date.UTC(y, m - 1 + delta, 1));
+    setCalMonth(`${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, "0")}`);
+  }
+
   const balances = useMemo(() => {
     if (!me) return [];
     return data.leaveTypes.map((type) => {
-      const row = data.balances.find((balance) => balance.personId === me.id && balance.typeKey === type.key && balance.year === 2026);
-      const days = closingBalance({ type, hiredOn: me.hiredOn, year: 2026, asOf: TODAY, opening: row?.opening ?? 0, carried: row?.carried ?? 0, used: row?.used ?? 0, encashed: row?.encashed ?? 0 });
+      const row = data.balances.find((balance) => balance.personId === me.id && balance.typeKey === type.key && balance.year === currentYear);
+      const days = closingBalance({ type, hiredOn: me.hiredOn, year: currentYear, asOf: asOfToday, opening: row?.opening ?? 0, carried: row?.carried ?? 0, used: row?.used ?? 0, encashed: row?.encashed ?? 0 });
       return { type, days };
     });
-  }, [data.balances, data.leaveTypes, me]);
+  }, [asOfToday, currentYear, data.balances, data.leaveTypes, me]);
 
   async function apply(result: { ok: boolean; error?: string; snapshot?: typeof data }, okMessage?: string) {
     if (!result.ok || !result.snapshot) {
@@ -135,7 +154,7 @@ export function LeaveScreen() {
     };
   }
 
-  const month = TODAY.slice(0, 7);
+  const month = calMonth;
   const [year, monthIndex] = month.split("-").map(Number);
   const firstWeekday = new Date(Date.UTC(year, monthIndex - 1, 1)).getUTCDay();
   const daysInMonth = new Date(Date.UTC(year, monthIndex, 0)).getUTCDate();
@@ -162,10 +181,19 @@ export function LeaveScreen() {
           <p className="mt-1 text-4xl font-extrabold tracking-tight">
             {annual ? <><CountUp value={annual.days} /> <span className="text-lg font-semibold text-[var(--muted)]">{copy("ui.days")}</span></> : "—"}
           </p>
-          <p className="mt-1 text-sm text-[var(--muted)]">Available balance as at {TODAY}</p>
+          <p className="mt-1 text-sm text-[var(--muted)]">Available balance as at {asOfToday}</p>
           <button type="button" className="btn mt-4" onClick={() => setTab("Request")}><Plus size={15} /> {tx("Request Leave")}</button>
         </Panel>
-        <Panel title={monthLabel} icon={<CalendarDays size={15} />}>
+        <Panel
+          title={monthLabel}
+          icon={<CalendarDays size={15} />}
+          extra={(
+            <span className="inline-flex items-center gap-1">
+              <button type="button" className="btn ghost slim !px-2" aria-label="Previous month" onClick={() => shiftMonth(-1)}>←</button>
+              <button type="button" className="btn ghost slim !px-2" aria-label="Next month" onClick={() => shiftMonth(1)}>→</button>
+            </span>
+          )}
+        >
           <div className="mini-cal">
             {["S", "M", "T", "W", "T", "F", "S"].map((label, index) => <b key={label + index} className="dow">{label}</b>)}
             {cells.map((day, index) => {
@@ -192,6 +220,11 @@ export function LeaveScreen() {
         tabs={TABS.map(([id, key]) => ({ id, label: copy(key) }))}
       />
       <Stage tab={tab}>
+        {tab === "Request" && !me && (
+          <section className="form-card p-5 text-sm text-[var(--muted)]">
+            Your account is not linked to an employee directory profile yet, so you cannot submit personal leave requests. You can still review and manage team leave in the Tracker tab.
+          </section>
+        )}
         {tab === "Request" && me && (
           <form className="form-card grid gap-3 p-5 md:grid-cols-2" onSubmit={async (event) => {
             event.preventDefault();
@@ -224,8 +257,8 @@ export function LeaveScreen() {
                 {data.people.filter((person) => person.id !== me.id && person.status !== "separated").map((person) => <option key={person.id} value={person.id}>{fullName(person)}</option>)}
               </select>
             </label>
-            <label className="field-label">{copy("ui.start")}<input className="field" type="date" name="start" required defaultValue="2026-12-16" /></label>
-            <label className="field-label">{copy("ui.end")}<input className="field" type="date" name="end" required defaultValue="2026-12-18" /></label>
+            <label className="field-label">{copy("ui.start")}<input className="field" type="date" name="start" required defaultValue={defaultLeaveStart} /></label>
+            <label className="field-label">{copy("ui.end")}<input className="field" type="date" name="end" required defaultValue={defaultLeaveEnd} /></label>
             <label className="field-label md:col-span-2">{copy("ui.reason")}<textarea className="field" name="reason" required minLength={3} /></label>
             <label className="field-label md:col-span-2">{prompt}<textarea className="field" name="handoff" /></label>
             <label className="field-label">{copy("ui.optional")}<input className="field" name="attachmentName" placeholder="clinic-note.pdf" /></label>
@@ -284,7 +317,7 @@ export function LeaveScreen() {
                 );
               })}
             </ul>
-            {user.personId && (
+            {user.personId && can(user.role, "leave.approve") && (
               <form className="mt-4 grid gap-2 md:grid-cols-2" onSubmit={async (event) => {
                 event.preventDefault();
                 const formEl = event.currentTarget;
@@ -295,8 +328,8 @@ export function LeaveScreen() {
               }}>
                 <select name="toId" className="field" required>{data.people.filter((person) => person.id !== user.personId && person.status !== "separated").map((person) => <option key={person.id} value={person.id}>{fullName(person)}</option>)}</select>
                 <input name="scope" className="field" placeholder={copy("ui.delegateTitle")} required />
-                <input name="start" type="date" className="field" required defaultValue="2026-12-20" />
-                <input name="end" type="date" className="field" required defaultValue="2026-12-31" />
+                <input name="start" type="date" className="field" required defaultValue={asOfToday} />
+                <input name="end" type="date" className="field" required defaultValue={defaultDelegationEnd} />
                 <button className="btn md:col-span-2">{copy("ui.delegate")}</button>
               </form>
             )}
@@ -315,7 +348,14 @@ export function LeaveScreen() {
         )}
         {tab === "Calendar" && (
           <section className="glass p-4 sm:p-5">
-            <h2 className="font-semibold">{month}</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-semibold">{monthLabel}</h2>
+              <div className="flex items-center gap-1.5">
+                <button type="button" className="btn ghost slim" onClick={() => shiftMonth(-1)}>← Previous</button>
+                <button type="button" className="btn ghost slim" onClick={() => setCalMonth(asOfToday.slice(0, 7))}>Today</button>
+                <button type="button" className="btn ghost slim" onClick={() => shiftMonth(1)}>Next →</button>
+              </div>
+            </div>
             <div className="month-grid mt-4">
               {cells.map((day, index) => {
                 const iso = day ? `${month}-${String(day).padStart(2, "0")}` : "";
@@ -359,7 +399,17 @@ export function LeaveScreen() {
             {visible.map((request, index) => {
               const owner = data.people.find((person) => person.id === request.personId);
               const step = request.steps.find((item) => !item.decision && item.order < 90);
-              const mine = step?.assigneeId === user.personId || (user.role === "hr" && (step?.role === "hr" || step?.role === "regional_hr"));
+              const mine =
+                can(user.role, "leave.approve") &&
+                Boolean(
+                  step?.assigneeId === user.personId ||
+                    (user.role === "hr" && (step?.role === "hr" || step?.role === "regional_hr")) ||
+                    (user.role === "institution_admin" && step?.role === "executive"),
+                );
+              const canConfirmReturn =
+                request.personId === user.personId ||
+                owner?.supervisorId === user.personId ||
+                can(user.role, "leave.admin");
               const ownerCanWithdraw = (request.personId === user.personId && !["completed", "in_progress", "cancelled"].includes(request.status)) || ((user.role === "hr" || user.role === "institution_admin") && request.status !== "cancelled");
               return (
                 <motion.article key={request.id} className="glass p-4 sm:p-5" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index, 6) * 0.04 }}>
@@ -392,7 +442,7 @@ export function LeaveScreen() {
                       </>
                     )}
                     {request.personId === user.personId && step && <button className="btn ghost" onClick={() => nudgeLeaveAction(request.id).then(apply)}>{copy("ui.nudge")}</button>}
-                    {["approved", "in_progress"].includes(request.status) && <button className="btn ghost" onClick={() => confirmReturnAction(request.id).then(apply)}>{copy("ui.confirmReturn")}</button>}
+                    {["approved", "in_progress"].includes(request.status) && canConfirmReturn && <button className="btn ghost" onClick={() => confirmReturnAction(request.id).then(apply)}>{copy("ui.confirmReturn")}</button>}
                     {ownerCanWithdraw && <button className="btn ghost" onClick={() => deleteEntryAction("leave", request.id).then(apply)}>{copy("ui.withdraw")}</button>}
                   </div>
                 </motion.article>

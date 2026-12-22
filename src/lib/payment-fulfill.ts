@@ -13,6 +13,11 @@ if (typeof window !== "undefined") {
   throw new Error("src/lib/payment-fulfill.ts must never be imported in browser/client code.");
 }
 
+const inFlightVerifications = new Map<
+  string,
+  Promise<{ ok: true; paid: boolean; transaction: PaymentTransactionRecord } | { ok: false; error: string }>
+>();
+
 function addPeriodIso(cycle: "monthly" | "annual"): string {
   const d = new Date();
   if (cycle === "annual") d.setUTCFullYear(d.getUTCFullYear() + 1);
@@ -27,12 +32,14 @@ export async function applySubscriptionFulfillment(tx: PaymentTransactionRecord)
 
   await updateStore((draft) => {
     const list = draft.platformOrgs ?? [];
-    const targetOrg =
-      list.find((o) => o.id === tx.orgId) ??
-      list.find((o) => o.name.toLowerCase() === tx.orgName.toLowerCase()) ??
-      list.find((o) => o.contact.toLowerCase() === tx.customerEmail.toLowerCase());
-
     const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+    const normalizedTxOrgId = tx.orgId === "ten-meridian" ? "org-meridian" : tx.orgId;
+    const targetOrg =
+      list.find((o) => o.id === normalizedTxOrgId || o.id === tx.orgId) ??
+      list.find((o) => tx.orgName && o.name.toLowerCase() === tx.orgName.toLowerCase()) ??
+      list.find((o) => tx.customerEmail && o.contact.toLowerCase() === tx.customerEmail.toLowerCase()) ??
+      (normalizedTxOrgId === primaryOrgId || tx.orgId === draft.tenant.id ? list.find((o) => o.id === primaryOrgId) : undefined);
+
     if (targetOrg) {
       targetOrg.plan = tx.planId;
       targetOrg.status = "active";
@@ -54,7 +61,7 @@ export async function applySubscriptionFulfillment(tx: PaymentTransactionRecord)
   });
 }
 
-export async function verifyAndFulfillPayment(reference: string): Promise<
+async function verifyAndFulfillPaymentInternal(reference: string): Promise<
   | { ok: true; paid: boolean; transaction: PaymentTransactionRecord }
   | { ok: false; error: string }
 > {
@@ -85,6 +92,20 @@ export async function verifyAndFulfillPayment(reference: string): Promise<
 
   const now = new Date().toISOString();
   if (check.paid) {
+    // Verify paid amount matches expected transaction amount within rounding tolerance
+    if (typeof check.amount === "number" && Number.isFinite(check.amount) && check.amount + 0.01 < tx.amount) {
+      return {
+        ok: false,
+        error: `Verified payment amount (${check.amount}) does not cover expected invoice total (${tx.amount} ${tx.currency}).`,
+      };
+    }
+
+    // Re-read transaction right before writing to guard against concurrent completion
+    const latest = await findPaymentTransaction(tx.reference);
+    if (latest?.status === "completed") {
+      return { ok: true, paid: true, transaction: latest };
+    }
+
     const updated: PaymentTransactionRecord = {
       ...tx,
       status: "completed",
@@ -109,4 +130,18 @@ export async function verifyAndFulfillPayment(reference: string): Promise<
   };
   await savePaymentTransaction(updated);
   return { ok: true, paid: false, transaction: updated };
+}
+
+export async function verifyAndFulfillPayment(reference: string): Promise<
+  | { ok: true; paid: boolean; transaction: PaymentTransactionRecord }
+  | { ok: false; error: string }
+> {
+  const key = reference.trim();
+  const existing = inFlightVerifications.get(key);
+  if (existing) return existing;
+  const promise = verifyAndFulfillPaymentInternal(key).finally(() => {
+    inFlightVerifications.delete(key);
+  });
+  inFlightVerifications.set(key, promise);
+  return promise;
 }

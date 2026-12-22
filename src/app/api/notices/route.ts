@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { clearSession, getSession } from "@/lib/session";
 import { readStore, updateStore } from "@/lib/store";
-import { isAccountExpired, redactForPlatform } from "@/lib/suite";
+import { isAccountExpired, sanitizeSnapshotForClient } from "@/lib/suite";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +27,7 @@ export async function POST(request: Request) {
           if (notice.userId === session.id) notice.read = true;
         }
       });
-      const out = session.role === "super_admin" ? redactForPlatform(snapshot) : snapshot;
+      const out = sanitizeSnapshotForClient(snapshot, session);
       return NextResponse.json({ ok: true, snapshot: out }, { headers: { "Cache-Control": "no-store, max-age=0" } });
     }
 
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
         const target = draft.notices.find((n) => n.id === noticeId && n.userId === session.id);
         if (target) target.read = read;
       });
-      const out = session.role === "super_admin" ? redactForPlatform(snapshot) : snapshot;
+      const out = sanitizeSnapshotForClient(snapshot, session);
       return NextResponse.json({ ok: true, snapshot: out }, { headers: { "Cache-Control": "no-store, max-age=0" } });
     }
 
@@ -58,7 +58,7 @@ export async function POST(request: Request) {
       const snapshot = await updateStore((draft) => {
         draft.notices = draft.notices.filter((n) => !(n.userId === session.id && idSet.has(n.id)));
       });
-      const out = session.role === "super_admin" ? redactForPlatform(snapshot) : snapshot;
+      const out = sanitizeSnapshotForClient(snapshot, session);
       return NextResponse.json({ ok: true, snapshot: out }, { headers: { "Cache-Control": "no-store, max-age=0" } });
     }
 

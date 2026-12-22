@@ -61,11 +61,13 @@ export function JoinView({
   const branches = units.filter((unit) => unit.kind === "branch" && (!regionId || unit.parentId === regionId || ancestor(units, unit.id, "region") === regionId));
   const desks = useMemo(() => {
     const parent = branchId || regionId || countryId;
-    return units.filter((unit) => ["department", "team", "site"].includes(unit.kind) && (!parent || unit.parentId === parent || ancestor(units, unit.id, "branch") === branchId));
+    return units.filter((unit) => ["department", "division", "office", "team", "site"].includes(unit.kind) && (!parent || unit.parentId === parent || ancestor(units, unit.id, "branch") === branchId));
   }, [branchId, countryId, regionId, units]);
   const leaders = people.filter((person) => ["supervisor", "branch_manager", "hr", "institution_admin"].includes(person.role));
   const supervisors = leaders.filter((person) => !branchId || person.unitId === branchId || person.role === "institution_admin" || ancestor(units, person.unitId, "branch") === branchId);
-  const placement = desks.length > 0 ? unitId : (branchId || regionId || countryId);
+  const placement = desks.length > 0
+    ? (unitId || desks[0].id)
+    : (branchId || regionId || countryId || suggestedUnitId || units[0]?.id || "");
   const ready = first && last && username.trim().length >= 3 && password.length >= 8 && password === confirm && placement;
 
   async function submit() {

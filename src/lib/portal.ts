@@ -16,6 +16,8 @@ export type PortalProfile = {
   avatarDataUrl?: string;
   isPlatform?: boolean;
   isOrgPortal?: boolean;
+  boundUserId?: string;
+  boundOrgId?: string;
   blocked?: boolean;
   expired?: boolean;
   expiresAt?: string;
@@ -135,13 +137,18 @@ export function buildPortalProfile(snapshot: Snapshot, account: User): PortalPro
     orgSecondary: snapshot.tenant.brand.secondary,
     avatarDataUrl: account.avatarDataUrl || person?.avatarDataUrl,
     isPlatform,
+    boundUserId: account.id,
+    boundOrgId: isPlatform
+      ? undefined
+      : account.linkedOrgId || (snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id),
     blocked: Boolean(account.blocked || expired || person?.status === "separated"),
     expired,
     expiresAt: account.expiresAt,
   };
 }
 
-export function buildOrgPortalProfile(snapshot: Snapshot, matchedOrg?: { name: string; logoUrl?: string }): PortalProfile {
+export function buildOrgPortalProfile(snapshot: Snapshot, matchedOrg?: { id?: string; name: string; logoUrl?: string }): PortalProfile {
+  const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
   const isPrimary = !matchedOrg || matchedOrg.name.toLowerCase() === (snapshot.tenant.brand.brandName || snapshot.tenant.name || "").toLowerCase();
   const orgName = matchedOrg?.name || snapshot.tenant.brand.brandName || snapshot.tenant.name || "Organisation";
   const fallbackLogo = isPrimary && snapshot.tenant.id === "ten-meridian" ? "/brand/meridian-mark.jpg" : undefined;
@@ -157,6 +164,7 @@ export function buildOrgPortalProfile(snapshot: Snapshot, matchedOrg?: { name: s
     orgSecondary: isPrimary ? snapshot.tenant.brand.secondary : undefined,
     isPlatform: false,
     isOrgPortal: true,
+    boundOrgId: matchedOrg?.id || primaryOrgId,
     blocked: false,
   };
 }
@@ -181,8 +189,86 @@ export function findPortalProfile(snapshot: Snapshot, rawCode: string): PortalPr
     (item) => orgPortalCodeFor(item.name) === code,
   );
   if (org) {
-    return buildOrgPortalProfile(snapshot, { name: org.name, logoUrl: org.logoUrl });
+    return buildOrgPortalProfile(snapshot, { id: org.id, name: org.name, logoUrl: org.logoUrl });
   }
 
   return null;
+}
+
+/**
+ * Enforces strict unique portal link isolation during authentication:
+ * - A personal unique link (/portal/<user-code>) can ONLY sign in that exact user account.
+ * - An organisation unique link (/portal/<org-slug>) can ONLY sign in members of that exact organisation.
+ */
+export function validatePortalLoginBinding(
+  snapshot: Snapshot,
+  rawPortalCode: string | undefined,
+  user: User,
+): { ok: true } | { ok: false; error: string } {
+  const code = String(rawPortalCode ?? "").trim().toLowerCase();
+  if (!code) return { ok: true };
+
+  // 1. Check if this code is a personal user portal link
+  const owner = snapshot.users.find(
+    (row) =>
+      row.portalCode?.toLowerCase() === code ||
+      legacyPortalCodeFor(row.username).toLowerCase() === code,
+  );
+  if (owner) {
+    if (owner.id !== user.id) {
+      return {
+        ok: false,
+        error:
+          "This unique sign-in link belongs to another account. You cannot access your dashboard through someone else's link — please sign in using your own unique portal link or the main login page.",
+      };
+    }
+    return { ok: true };
+  }
+
+  // 2. Check if this code is an organisation/company unique portal link
+  const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
+  const primaryName = snapshot.tenant.brand.brandName || snapshot.tenant.name || "";
+  const matchedOrg =
+    primaryName && orgPortalCodeFor(primaryName) === code
+      ? { id: primaryOrgId, name: primaryName, isPrimary: true }
+      : (() => {
+          const org = (snapshot.platformOrgs ?? []).find((item) => orgPortalCodeFor(item.name) === code);
+          return org
+            ? { id: org.id, name: org.name, isPrimary: org.id === primaryOrgId || org.id === snapshot.tenant.id }
+            : null;
+        })();
+
+  if (!matchedOrg) {
+    return {
+      ok: false,
+      error: "This portal sign-in link is invalid or no longer active. Please use your own unique link or the main login page.",
+    };
+  }
+
+  if (user.platformRole || user.role === "super_admin") {
+    return {
+      ok: false,
+      error: `This portal link belongs exclusively to ${matchedOrg.name}. Platform staff must sign in via the Platform Admin portal.`,
+    };
+  }
+
+  // Determine whether the authenticating user belongs to matchedOrg
+  const userLinkedOrg = user.linkedOrgId === "ten-meridian" ? "org-meridian" : user.linkedOrgId;
+  const testInstMatches =
+    Boolean(user.testInstitutionName) &&
+    orgPortalCodeFor(user.testInstitutionName!) === orgPortalCodeFor(matchedOrg.name);
+  const belongsToOrg = userLinkedOrg
+    ? userLinkedOrg === matchedOrg.id
+    : user.testInstitutionName
+      ? testInstMatches
+      : matchedOrg.isPrimary && (!user.personalCategory || Boolean(user.personId));
+
+  if (!belongsToOrg) {
+    return {
+      ok: false,
+      error: `This sign-in link belongs exclusively to ${matchedOrg.name}. Your account is not linked to this institution — please use your own unique portal link.`,
+    };
+  }
+
+  return { ok: true };
 }

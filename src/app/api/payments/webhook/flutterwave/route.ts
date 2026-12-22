@@ -10,10 +10,11 @@ export async function POST(request: Request) {
     const rawBody = await request.text();
     const verifHash = request.headers.get("verif-hash") ?? "";
     const cfg = await readPaymentConfig();
-    if (cfg.flutterwaveWebhookHash) {
-      if (!verifyFlutterwaveWebhookHash(verifHash, cfg.flutterwaveWebhookHash)) {
-        return NextResponse.json({ ok: false, error: "Invalid Flutterwave webhook hash." }, { status: 401 });
-      }
+    if (!cfg.flutterwaveWebhookHash) {
+      return NextResponse.json({ ok: false, error: "Flutterwave webhook hash is not configured." }, { status: 503 });
+    }
+    if (!verifyFlutterwaveWebhookHash(verifHash, cfg.flutterwaveWebhookHash)) {
+      return NextResponse.json({ ok: false, error: "Invalid Flutterwave webhook hash." }, { status: 401 });
     }
     const payload = JSON.parse(rawBody || "{}");
     const txRef = String(payload?.data?.tx_ref ?? payload?.txRef ?? "").trim();

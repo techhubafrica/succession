@@ -9,7 +9,11 @@ export async function POST(request: Request) {
     if (!body || !Array.isArray(body.rows)) {
       return NextResponse.json({ ok: false, error: "Provide employee rows to import." }, { status: 400 });
     }
-    const result = await importPeopleAction(body.rows, { invite: Boolean(body.invite) });
+    const result = await importPeopleAction(body.rows, {
+      invite: Boolean(body.invite),
+      createMissingUnits: body.createMissingUnits !== false,
+      defaultUnitId: typeof body.defaultUnitId === "string" ? body.defaultUnitId : undefined,
+    });
     return NextResponse.json(result, {
       status: result.ok ? 200 : 400,
       headers: { "Cache-Control": "no-store, max-age=0" },

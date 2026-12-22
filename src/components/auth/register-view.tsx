@@ -351,7 +351,15 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
         return;
       }
       if (result.requiresSubscription) {
-        const nextUrl = destination === "/app/people" ? "/subscribe?next=/app/people" : "/subscribe";
+        const chosenPlan =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("plan")?.trim() ?? ""
+            : "";
+        const qp = new URLSearchParams();
+        if (chosenPlan) qp.set("plan", chosenPlan);
+        if (destination === "/app/people") qp.set("next", "/app/people");
+        const queryStr = qp.toString();
+        const nextUrl = queryStr ? `/subscribe?${queryStr}` : "/subscribe";
         window.location.assign(nextUrl);
         return;
       }

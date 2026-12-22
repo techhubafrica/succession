@@ -627,20 +627,20 @@ function TransferTaskList({ role, people, edit, onSave }: { role: CriticalRole; 
                 <span style={{ textDecoration: task.done ? "line-through" : undefined }}>{task.task} · {fullName(data.people.find((person) => person.id === task.personId))}</span>
               </span>
               <span className="flex gap-2">
-                <button className="btn ghost slim" onClick={() => toggleTransferAction(task.id).then(onSave)}>{task.done ? "Reopen" : "Done"}</button>
+                {edit && <button className="btn ghost slim" onClick={() => toggleTransferAction(task.id).then(onSave)}>{task.done ? "Reopen" : "Done"}</button>}
                 {edit && <button type="button" className="btn ghost slim" onClick={() => deleteEntryAction("transfer", task.id).then(onSave)}>{copy("ui.delete")}</button>}
               </span>
             </li>
           ))}
         </ul>
-        {edit && (
+        {edit && people.length > 0 && (
           <form className="stack-actions mt-3 grid gap-2 sm:grid-cols-[12rem_1fr_auto]" onSubmit={(event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
             addTransferAction(role.id, String(form.get("personId")), String(form.get("task"))).then(onSave);
             event.currentTarget.reset();
           }}>
-            <select name="personId" className="field" defaultValue={role.successors[0]?.personId}>{people.map((person) => <option key={person.id} value={person.id}>{fullName(person)}</option>)}</select>
+            <select name="personId" className="field" required defaultValue={role.successors[0]?.personId ?? people[0]?.id}>{people.map((person) => <option key={person.id} value={person.id}>{fullName(person)}</option>)}</select>
             <input name="task" className="field" placeholder="What must they be able to do alone?" required />
             <button className="btn">{copy("ui.addTask")}</button>
           </form>
@@ -687,6 +687,7 @@ function Monitor({ roles, onPick }: { roles: CriticalRole[]; onPick: (id: string
   const { data, user, copy, pack, setData } = useWorkspace();
   const ladder = visiblePulses(data, user);
   const [panel, setPanel] = useState("Horizon");
+  const [boxError, setBoxError] = useState("");
   const people = peopleInScope(data, user);
   const edit = can(user.role, "succession.edit") && user.role !== "auditor";
   return (
@@ -719,6 +720,7 @@ function Monitor({ roles, onPick }: { roles: CriticalRole[]; onPick: (id: string
       )}
       {panel === "9-box" && (
         <div className="glass overflow-auto p-4">
+          {boxError && <p className="mb-3 text-sm text-[var(--danger)]">{boxError}</p>}
           <div className="grid min-w-[640px] grid-cols-[80px_repeat(3,1fr)] gap-2">
             <div />
             {BANDS.map((band) => <div key={band} className="text-center text-xs uppercase tracking-wider text-[var(--muted)]">Potential {band}</div>)}
@@ -734,12 +736,22 @@ function Monitor({ roles, onPick }: { roles: CriticalRole[]; onPick: (id: string
                           <p className="font-semibold">{fullName(data.people.find((person) => person.id === box.personId))}</p>
                           <p className="text-xs text-[var(--muted)]">{box.note}</p>
                           {edit && (
-                            <button className="mt-1 text-xs underline" onClick={() => {
-                              const next = performance === "low" ? "medium" : performance === "medium" ? "high" : "low";
-                              moveNineBoxAction(box.personId, next, potential).then((result) => {
-                                if (result.ok && result.snapshot) setData(result.snapshot);
-                              });
-                            }}>Move performance</button>
+                            <div className="mt-1 flex flex-wrap gap-2 text-xs">
+                              <button type="button" className="underline" onClick={() => {
+                                const next = performance === "low" ? "medium" : performance === "medium" ? "high" : "low";
+                                moveNineBoxAction(box.personId, next, potential).then((result) => {
+                                  if (result.ok && result.snapshot) { setBoxError(""); setData(result.snapshot); }
+                                  else setBoxError(result.error ?? "Could not update 9-box placement.");
+                                });
+                              }}>Move perf</button>
+                              <button type="button" className="underline" onClick={() => {
+                                const nextPot = potential === "low" ? "medium" : potential === "medium" ? "high" : "low";
+                                moveNineBoxAction(box.personId, performance, nextPot).then((result) => {
+                                  if (result.ok && result.snapshot) { setBoxError(""); setData(result.snapshot); }
+                                  else setBoxError(result.error ?? "Could not update 9-box placement.");
+                                });
+                              }}>Move potential</button>
+                            </div>
                           )}
                         </div>
                       ))}

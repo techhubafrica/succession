@@ -163,8 +163,19 @@ export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "pl
       roleByName.set(u.displayName.toLowerCase(), label);
     }
 
+    const isPlatformAuditAction = (action: string) =>
+      action.startsWith("PLATFORM_") ||
+      action.startsWith("SUPPORT_") ||
+      action.startsWith("PUBLIC_") ||
+      action.startsWith("PAYMENT_") ||
+      action.startsWith("SUBSCRIPTION_");
+
     const fromAudit: NormalizedAuditRow[] = data.audit
-      .filter((entry) => (scope === "platform" ? entry.action.startsWith("PLATFORM_") || entry.action.startsWith("SUPPORT_") : true))
+      .filter((entry) =>
+        scope === "platform"
+          ? isPlatformAuditAction(entry.action)
+          : !entry.action.startsWith("PLATFORM_") && !entry.action.startsWith("PUBLIC_") && !entry.action.startsWith("PAYMENT_"),
+      )
       .map((entry) => {
         const actionCategory = classifyAction(entry.action);
         const mod = classifyModule(entry.action, entry.entity);

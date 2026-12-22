@@ -304,7 +304,7 @@ class SimpleImapSession {
   static async connect(cfg: ImapConfig): Promise<SimpleImapSession> {
     const host = cfg.host.trim();
     const port = Number(cfg.port) || (cfg.encryption === "ssl" ? 993 : 143);
-    const useTls = cfg.encryption === "ssl" || port === 993;
+    const useTls = cfg.encryption === "ssl";
 
     const socket = await new Promise<net.Socket | tls.TLSSocket>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -333,11 +333,20 @@ class SimpleImapSession {
     if (!useTls && cfg.encryption === "tls") {
       await session.command("STARTTLS");
       await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          session.socket.destroy();
+          reject(new Error("IMAP STARTTLS handshake timed out."));
+        }, 10_000);
         const tlsSock = tls.connect({ socket: session.socket, servername: host, rejectUnauthorized: true }, () => {
+          clearTimeout(timer);
           session.socket = tlsSock;
           resolve();
         });
-        tlsSock.once("error", reject);
+        tlsSock.once("error", (err) => {
+          clearTimeout(timer);
+          session.socket.destroy();
+          reject(err);
+        });
       });
     }
 

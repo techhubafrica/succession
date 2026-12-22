@@ -23,6 +23,10 @@ export function PerformanceScreen() {
   const [selectedFeedback, setSelectedFeedback] = useState<string[]>([]);
   const [selectedAssessments, setSelectedAssessments] = useState<string[]>([]);
   const [deletingBulk, setDeletingBulk] = useState(false);
+  const [kpiDrafts, setKpiDrafts] = useState<Record<string, number>>({});
+  const [activeAppraisalId, setActiveAppraisalId] = useState<string | null>(null);
+  const [appraisalScore, setAppraisalScore] = useState<string>("4");
+  const [appraisalNote, setAppraisalNote] = useState<string>("");
   const paused = data.requests.filter((r) => r.pauseKpi && ["approved", "in_progress", "completed"].includes(r.status)).reduce((sum, r) => sum + r.days, 0);
   const scored = people.map((person) => weightedScore(data.kpis.filter((kpi) => kpi.personId === person.id))).filter((score) => score > 0);
   const average = scored.length ? scored.reduce((sum, score) => sum + score, 0) / scored.length : 0;
@@ -230,17 +234,41 @@ export function PerformanceScreen() {
               <p className="text-sm">{score.toFixed(2)} · {gradeFromScore(score)} {weight !== 100 && <span className="text-[var(--warning)]">· weights {weight}</span>}</p>
             </div>
             <div className="mt-3 space-y-3">
-              {kpis.map((kpi) => (
+              {kpis.map((kpi) => {
+                const draftVal = kpiDrafts[kpi.id] ?? kpi.actual;
+                const commitKpi = (val: number) => {
+                  if (val === kpi.actual) return;
+                  void updateKpiAction(kpi.id, val).then((res) => {
+                    setKpiDrafts((prev) => {
+                      const next = { ...prev };
+                      delete next[kpi.id];
+                      return next;
+                    });
+                    apply(res);
+                  });
+                };
+                return (
                 <div key={kpi.id}>
                   <div className="flex justify-between text-sm">
                     <span>{kpi.name} · {kpi.weight}%</span>
-                    <span className={`rag-${rag(kpi)}`}>{kpi.actual} / {kpi.target} {kpi.unit}</span>
+                    <span className={`rag-${rag({ ...kpi, actual: draftVal })}`}>{draftVal} / {kpi.target} {kpi.unit}</span>
                   </div>
                   {(person.id === user.personId || can(user.role, "kpi.edit")) && (
-                    <input className="mt-1 w-full" type="range" min={0} max={Math.max(kpi.target * 1.5, kpi.actual, 1)} value={kpi.actual} aria-label={kpi.name} onChange={(e) => updateKpiAction(kpi.id, Number(e.target.value)).then(apply)} />
+                    <input
+                      className="mt-1 w-full"
+                      type="range"
+                      min={0}
+                      max={Math.max(kpi.target * 1.5, kpi.actual, 1)}
+                      value={draftVal}
+                      aria-label={kpi.name}
+                      onChange={(e) => setKpiDrafts((prev) => ({ ...prev, [kpi.id]: Number(e.target.value) }))}
+                      onPointerUp={(e) => commitKpi(Number(e.currentTarget.value))}
+                      onKeyUp={(e) => commitKpi(Number(e.currentTarget.value))}
+                    />
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         );
@@ -260,10 +288,74 @@ export function PerformanceScreen() {
               <p className="text-[var(--muted)]">Stage: {appraisal.stage}{appraisal.grade ? ` · ${appraisal.grade} (${appraisal.finalScore})` : ""}</p>
               {appraisal.selfComments && <p className="mt-2">{appraisal.selfComments}</p>}
               {mine && appraisal.stage !== "finalized" && (
-                <button className="btn mt-3" onClick={() => {
-                  const note = window.prompt("Comment for this stage") ?? "Recorded.";
-                  advanceAppraisalAction(appraisal.id, appraisal.stage === "self" ? 4 : null, note).then(apply);
-                }}>Advance stage</button>
+                activeAppraisalId === appraisal.id ? (
+                  <form
+                    className="mt-3 grid gap-2 rounded-xl border border-[var(--line)] bg-[var(--bg)]/50 p-3 sm:grid-cols-[8rem_1fr]"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      const needsScore = ["self", "supervisor", "reviewer"].includes(appraisal.stage);
+                      const numericScore = needsScore ? Math.min(5, Math.max(1, Number(appraisalScore) || 4)) : null;
+                      const res = await advanceAppraisalAction(appraisal.id, numericScore, appraisalNote.trim() || "Reviewed.");
+                      await apply(res, "Appraisal stage advanced.");
+                      if (res.ok) {
+                        setActiveAppraisalId(null);
+                        setAppraisalNote("");
+                      }
+                    }}
+                  >
+                    {["self", "supervisor", "reviewer"].includes(appraisal.stage) && (
+                      <label className="field-label text-xs">
+                        Score (1–5)
+                        <input
+                          type="number"
+                          min={1}
+                          max={5}
+                          step={0.1}
+                          required
+                          className="field"
+                          value={appraisalScore}
+                          onChange={(e) => setAppraisalScore(e.target.value)}
+                        />
+                      </label>
+                    )}
+                    <label className={`field-label text-xs ${["self", "supervisor", "reviewer"].includes(appraisal.stage) ? "" : "sm:col-span-2"}`}>
+                      Review comments
+                      <input
+                        className="field"
+                        required
+                        minLength={2}
+                        placeholder="Evidence and comments for this stage..."
+                        value={appraisalNote}
+                        onChange={(e) => setAppraisalNote(e.target.value)}
+                      />
+                    </label>
+                    <div className="flex flex-wrap gap-2 sm:col-span-2">
+                      <button type="submit" className="btn slim">Confirm &amp; advance</button>
+                      <button
+                        type="button"
+                        className="btn ghost slim"
+                        onClick={() => {
+                          setActiveAppraisalId(null);
+                          setAppraisalNote("");
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn mt-3"
+                    onClick={() => {
+                      setActiveAppraisalId(appraisal.id);
+                      setAppraisalScore(String(appraisal.reviewerScore ?? appraisal.managerScore ?? appraisal.selfScore ?? 4));
+                      setAppraisalNote("");
+                    }}
+                  >
+                    Advance stage
+                  </button>
+                )
               )}
             </article>
           );
@@ -393,22 +485,28 @@ export function PerformanceScreen() {
               </>
             );
           })()}
-          {user.personId && (
-            <form className="glass grid gap-2 p-4" onSubmit={async (event) => {
-              event.preventDefault();
-              const formEl = event.currentTarget;
-              const form = new FormData(formEl);
-              const res = await addFeedbackAction(String(form.get("subjectId")), Number(form.get("score")), String(form.get("comments")), String(form.get("relationship")));
-              await apply(res, "Feedback submitted.");
-              if (res.ok) formEl.reset();
-            }}>
-              <select name="subjectId" className="field">{people.filter((p) => p.id !== user.personId).map((p) => <option key={p.id} value={p.id}>{fullName(p)}</option>)}</select>
-              <select name="relationship" className="field"><option>peer</option><option>manager</option><option>subordinate</option></select>
-              <input name="score" type="number" min={1} max={5} step={0.1} className="field" defaultValue={4} />
-              <textarea name="comments" className="field" required placeholder="Evidence, not a trait." />
-              <button className="btn">{copy("ui.sendFeedback")}</button>
-            </form>
-          )}
+          {user.personId && (() => {
+            const colleagues = data.people.filter((p) => p.id !== user.personId && p.status !== "separated");
+            if (!colleagues.length) {
+              return <p className="text-sm text-[var(--muted)]">Add colleagues to the directory before submitting 360 feedback.</p>;
+            }
+            return (
+              <form className="glass grid gap-2 p-4" onSubmit={async (event) => {
+                event.preventDefault();
+                const formEl = event.currentTarget;
+                const form = new FormData(formEl);
+                const res = await addFeedbackAction(String(form.get("subjectId")), Number(form.get("score")), String(form.get("comments")), String(form.get("relationship")));
+                await apply(res, "Feedback submitted.");
+                if (res.ok) formEl.reset();
+              }}>
+                <select name="subjectId" className="field" required>{colleagues.map((p) => <option key={p.id} value={p.id}>{fullName(p)}</option>)}</select>
+                <select name="relationship" className="field"><option>peer</option><option>manager</option><option>subordinate</option></select>
+                <input name="score" type="number" min={1} max={5} step={0.1} className="field" defaultValue={4} />
+                <textarea name="comments" className="field" required placeholder="Evidence, not a trait." />
+                <button className="btn">{copy("ui.sendFeedback")}</button>
+              </form>
+            );
+          })()}
         </div>
       )}
       </Stage>

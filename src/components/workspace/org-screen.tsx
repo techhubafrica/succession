@@ -256,7 +256,14 @@ export function OrgScreen() {
                 <td className="text-[var(--muted)]">{head.title}</td>
                 <td>{unit.name}</td>
                 <td>
-                  <span className="status-dot ok"><i />Active</span>
+                  <span className={`status-dot ${head.status === "active" ? "ok" : head.status === "separated" ? "bad" : "wait"}`}>
+                    <i />
+                    {head.status === "leave"
+                      ? "On Leave"
+                      : head.status === "probation"
+                        ? "On Probation"
+                        : head.status[0].toUpperCase() + head.status.slice(1)}
+                  </span>
                 </td>
               </tr>
             ))}
@@ -310,6 +317,13 @@ export function OrgScreen() {
   }
 
   function renderNetworkStage(tall = false) {
+    if (!centre && leafUnits.length === 0) {
+      return (
+        <div className="grid min-h-[14rem] place-items-center p-6 text-center text-sm text-[var(--muted)]">
+          Add units and employees to visualize the organisation network.
+        </div>
+      );
+    }
     const orbit = leafUnits.slice(0, 4);
     const anchors = [
       { x: 20, y: 24 },
@@ -673,8 +687,9 @@ export function OrgScreen() {
           {tab === "tools" && canManage && (
             <form className="glass grid gap-3 p-4 md:grid-cols-2" onSubmit={async (event) => {
               event.preventDefault();
-              const form = new FormData(event.currentTarget);
-              const intent = String(form.get("intent"));
+              const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLElement | null;
+              const form = new FormData(event.currentTarget, submitter);
+              const intent = String(form.get("intent") ?? "");
               if (intent === "create") await apply(await createUnitAction(String(form.get("name")), String(form.get("parent")), String(form.get("kind"))));
               if (intent === "rename") await apply(await renameUnitAction(String(form.get("unit")), String(form.get("next"))));
               if (intent === "merge") await apply(await mergeUnitsAction(String(form.get("source")), String(form.get("target"))));

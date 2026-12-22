@@ -13,8 +13,15 @@ function sign(payload: string) {
   return `${payload}.${mac}`;
 }
 
-export function encodeSession(user: SessionUser) {
-  const body = Buffer.from(JSON.stringify({ ...user, exp: Date.now() + 1000 * 60 * 60 * 24 * 7 })).toString("base64url");
+export function encodeSession(user: SessionUser, ttlMinutes?: number) {
+  const maxAgeMs =
+    typeof ttlMinutes === "number" && Number.isFinite(ttlMinutes) && ttlMinutes >= 15
+      ? Math.round(ttlMinutes * 60 * 1000)
+      : 1000 * 60 * 60 * 24 * 7;
+  const now = Date.now();
+  const body = Buffer.from(
+    JSON.stringify({ ...user, lastActive: user.lastActive ?? now, exp: now + maxAgeMs }),
+  ).toString("base64url");
   return sign(body);
 }
 
@@ -39,6 +46,7 @@ export function decodeSession(token?: string): SessionUser | null {
       personId: data.personId,
       ...(data.loginOrigin ? { loginOrigin: data.loginOrigin } : {}),
       ...(data.impersonation ? { impersonation: data.impersonation } : {}),
+      ...(typeof data.lastActive === "number" ? { lastActive: data.lastActive } : {}),
     };
   } catch {
     return null;
@@ -50,14 +58,18 @@ export async function getSession() {
   return decodeSession(jar.get(COOKIE)?.value);
 }
 
-export async function setSession(user: SessionUser) {
+export async function setSession(user: SessionUser, ttlMinutes?: number) {
   const jar = await cookies();
-  jar.set(COOKIE, encodeSession(user), {
+  const maxAgeSec =
+    typeof ttlMinutes === "number" && Number.isFinite(ttlMinutes) && ttlMinutes >= 15
+      ? Math.round(ttlMinutes * 60)
+      : 60 * 60 * 24 * 7;
+  jar.set(COOKIE, encodeSession(user, ttlMinutes), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: maxAgeSec,
   });
 }
 

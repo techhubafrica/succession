@@ -58,11 +58,13 @@ export function LoginView({
   nextPath = "/app",
   closed = false,
   expired = false,
+  timedOut = false,
   portal,
 }: {
   nextPath?: string;
   closed?: boolean;
   expired?: boolean;
+  timedOut?: boolean;
   portal?: PortalProfile;
 }) {
   const router = useRouter();
@@ -91,6 +93,9 @@ export function LoginView({
     const formData = new FormData();
     formData.set("door", "workspace");
     formData.set("loginOrigin", portal ? `/portal/${portal.code}` : "/login");
+    if (portal?.code) {
+      formData.set("portalCode", portal.code);
+    }
     formData.set("username", username);
     formData.set("password", password);
     if (needsOtp) {
@@ -278,7 +283,19 @@ export function LoginView({
                   </p>
                   <p className="truncate text-sm font-semibold">{portal.displayName}</p>
                   {portal.title && <p className="truncate text-xs text-[var(--muted)]">{portal.title}</p>}
+                  <p className="mt-1 inline-flex items-center gap-1 text-[0.68rem] text-[var(--muted)]">
+                    <Lock size={10} /> Unique link bound exclusively to this account
+                  </p>
                 </div>
+              </div>
+            )}
+
+            {timedOut && !closed && !expired && (
+              <div
+                className="mb-5 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs font-medium text-amber-800 dark:text-amber-300"
+                role="status"
+              >
+                Your session expired after a period of inactivity. Please sign in again to continue.
               </div>
             )}
 

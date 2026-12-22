@@ -63,7 +63,7 @@ export function MessagesScreen() {
     const unread = messages.some((message) => message.toUserId === user.id && message.fromUserId === peerId && !message.read);
     if (!unread) return;
     void markMessagesReadAction(peerId).then((result) => {
-      if (result.snapshot) setData(result.snapshot);
+      if (result.ok && result.snapshot) setData(result.snapshot);
     });
   }, [messages, peerId, setData, user.id]);
 

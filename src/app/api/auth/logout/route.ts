@@ -5,9 +5,23 @@ export const dynamic = "force-dynamic";
 
 function safeRedirectTarget(raw?: string, role?: string): string {
   const value = String(raw ?? "").trim();
-  if (value === "/admin" || value === "/login") return value;
-  if (/^\/portal\/[a-zA-Z0-9_-]+$/.test(value)) return value;
+  if (
+    value === "/admin" ||
+    value === "/login" ||
+    value === "/login?expired=1" ||
+    value === "/login?closed=1" ||
+    value === "/login?timeout=1" ||
+    value === "/admin?timeout=1"
+  ) {
+    return value;
+  }
+  if (/^\/portal\/[a-zA-Z0-9_-]+(?:\?timeout=1)?$/.test(value)) return value;
   return role === "super_admin" ? "/admin" : "/login";
+}
+
+function appendTimeoutParam(target: string): string {
+  if (target.includes("timeout=1")) return target;
+  return target.includes("?") ? `${target}&timeout=1` : `${target}?timeout=1`;
 }
 
 function expireSessionCookie(res: NextResponse) {
@@ -22,9 +36,12 @@ function expireSessionCookie(res: NextResponse) {
   return res;
 }
 
-export async function POST() {
+export async function POST(request: Request) {
   const session = await getSession();
-  const redirectTo = safeRedirectTarget(session?.loginOrigin, session?.role);
+  const body = await request.json().catch(() => ({}));
+  const isTimeout = body?.reason === "timeout";
+  const baseTarget = safeRedirectTarget(session?.loginOrigin, session?.role);
+  const redirectTo = isTimeout ? appendTimeoutParam(baseTarget) : baseTarget;
   const res = NextResponse.json(
     { ok: true, redirectTo },
     { headers: { "Cache-Control": "no-store, max-age=0" } },
@@ -34,7 +51,11 @@ export async function POST() {
 
 export async function GET(request: Request) {
   const session = await getSession();
-  const redirectTo = safeRedirectTarget(session?.loginOrigin, session?.role);
+  const url = new URL(request.url);
+  const requestedNext = url.searchParams.get("next") ?? undefined;
+  const isTimeout = url.searchParams.get("timeout") === "1";
+  const baseTarget = safeRedirectTarget(requestedNext ?? session?.loginOrigin, session?.role);
+  const redirectTo = isTimeout ? appendTimeoutParam(baseTarget) : baseTarget;
   const res = NextResponse.redirect(new URL(redirectTo, request.url));
   return expireSessionCookie(res);
 }

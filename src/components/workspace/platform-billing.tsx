@@ -29,7 +29,7 @@ import {
 import { Face, PageHead, ProgressBar, StatTiles } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { platformOrgAction } from "@/lib/suite-actions";
-import { TODAY } from "@/lib/scope";
+import { todayIso } from "@/lib/scope";
 import {
   ALL_PLAN_ENTITLEMENTS,
   convertCurrencyAmount,
@@ -81,19 +81,19 @@ type BillingTab = "plans" | "gateways" | "organisations" | "transactions";
 
 export function PlatformBillingHub({
   orgs,
-  lapsed,
   due,
   canWrite,
   onRun,
   initialTab = "plans",
 }: {
   orgs: PlatformAccount[];
-  lapsed: PlatformAccount[];
+  lapsed?: PlatformAccount[];
   due: PlatformAccount[];
   canWrite: boolean;
   onRun: Runner;
   initialTab?: BillingTab;
 }) {
+  const today = todayIso();
   const [tab, setTab] = useState<BillingTab>(initialTab);
   const [annualPreview, setAnnualPreview] = useState(false);
   const [editingPlans, setEditingPlans] = useState(false);
@@ -648,8 +648,17 @@ export function PlatformBillingHub({
           { label: "Due in 60 Days", value: String(due.length), tone: due.length ? "amber" : "green" },
           {
             label: "Active Gateways",
-            value: `${(config?.rushpayReady ? 1 : 0) + (config?.paystackReady ? 1 : 0)} / 2`,
-            tone: config?.rushpayReady || config?.paystackReady ? "teal" : "amber",
+            value: `${
+              (config?.rushpayReady ? 1 : 0) +
+              (config?.paystackReady ? 1 : 0) +
+              (config?.stripeReady ? 1 : 0) +
+              (config?.paypalReady ? 1 : 0) +
+              (config?.flutterwaveReady ? 1 : 0)
+            } / 5`,
+            tone:
+              config?.rushpayReady || config?.paystackReady || config?.stripeReady || config?.paypalReady || config?.flutterwaveReady
+                ? "teal"
+                : "amber",
           },
           { label: "Verified Payments", value: String(paidTxCount), tone: "blue" },
         ]}
@@ -1134,6 +1143,8 @@ export function PlatformBillingHub({
                         >
                           <option value="GHS">GHS (GH₵)</option>
                           <option value="USD">USD ($)</option>
+                          <option value="EUR">EUR (€)</option>
+                          <option value="GBP">GBP (£)</option>
                           <option value="NGN">NGN (₦)</option>
                           <option value="KES">KES</option>
                           <option value="ZAR">ZAR</option>
@@ -1303,6 +1314,8 @@ export function PlatformBillingHub({
                     onChange={(e) => setRushpayCurrency(e.target.value)}
                   >
                     <option value="GHS">GHS (Ghana Cedi)</option>
+                    <option value="USD">USD (US Dollar)</option>
+                    <option value="NGN">NGN (Nigerian Naira)</option>
                   </select>
                 </label>
               </div>
@@ -1466,6 +1479,8 @@ export function PlatformBillingHub({
                     onChange={(e) => setPaystackCurrency(e.target.value)}
                   >
                     <option value="GHS">GHS (Ghana Cedi)</option>
+                    <option value="USD">USD (US Dollar)</option>
+                    <option value="NGN">NGN (Nigerian Naira)</option>
                     <option value="NGN">NGN (Nigerian Naira)</option>
                     <option value="USD">USD (US Dollar)</option>
                     <option value="KES">KES (Kenyan Shilling)</option>
@@ -1991,11 +2006,11 @@ export function PlatformBillingHub({
                     <td>
                       <span
                         className={
-                          org.renewsOn < TODAY ? "pill bad" : org.renewsOn <= addDays(TODAY, 60) ? "pill wait" : "text-sm"
+                          org.renewsOn < today ? "pill bad" : org.renewsOn <= addDays(today, 60) ? "pill wait" : "text-sm"
                         }
                       >
                         {org.renewsOn}
-                        {org.renewsOn < TODAY ? " · lapsed" : org.renewsOn <= addDays(TODAY, 60) ? " · due" : ""}
+                        {org.renewsOn < today ? " · lapsed" : org.renewsOn <= addDays(today, 60) ? " · due" : ""}
                       </span>
                     </td>
                     <td>
@@ -2007,7 +2022,7 @@ export function PlatformBillingHub({
                             void onRun(
                               platformOrgAction({
                                 id: org.id,
-                                renewsOn: plusYear(org.renewsOn < TODAY ? TODAY : org.renewsOn),
+                                renewsOn: plusYear(org.renewsOn < today ? today : org.renewsOn),
                               }),
                             )
                           }

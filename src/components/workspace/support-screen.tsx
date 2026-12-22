@@ -153,6 +153,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
   const [copiedPass, setCopiedPass] = useState(false);
   const threadEndRef = useRef<HTMLDivElement>(null);
   const chatPaneRef = useRef<HTMLElement>(null);
+  const consumedUrlTicketRef = useRef(false);
 
   const tickets = useMemo(() => {
     const base = isPlatform
@@ -161,12 +162,18 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
     return [...base].sort((a, b) => (b.updatedAt ?? b.at).localeCompare(a.updatedAt ?? a.at));
   }, [data.tickets, isPlatform, primaryOrgId, user.id]);
 
-  // Pick ticket from URL query (?ticket=...) or default to first conversation
+  // Consume ?ticket=... ONCE on initial load (never hijack user's manual selection on re-renders/polls)
   useEffect(() => {
-    const param = new URLSearchParams(window.location.search).get("ticket");
-    if (param && tickets.some((t) => t.id === param)) {
-      setActiveId(param);
-      return;
+    if (!consumedUrlTicketRef.current) {
+      const param = new URLSearchParams(window.location.search).get("ticket");
+      if (param && tickets.some((t) => t.id === param)) {
+        consumedUrlTicketRef.current = true;
+        setActiveId(param);
+        return;
+      }
+      if (tickets.length > 0) {
+        consumedUrlTicketRef.current = true;
+      }
     }
     if (!activeId && tickets.length > 0) {
       setActiveId(tickets[0].id);
@@ -316,7 +323,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
   );
 
   const ticketUser = useMemo(() => {
-    if (!activeTicket) return undefined;
+    if (!activeTicket || activeTicket.orgId === "public-visitor") return undefined;
     if (activeTicket.createdByUserId) {
       return workspaceUsers.find((u) => u.id === activeTicket.createdByUserId);
     }
@@ -1162,7 +1169,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
                 value={accessDuration}
                 onChange={(e) => setAccessDuration(Number(e.target.value))}
               >
-                {[15, 30, 45, 60]
+                {[5, 10, 15, 30, 45, 60]
                   .filter((m) => m <= cfg.maxImpersonationMinutes)
                   .map((mins) => (
                     <option key={mins} value={mins}>

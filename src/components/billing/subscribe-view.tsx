@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertCircle,
@@ -77,6 +77,15 @@ export function SubscribeView({ billing, userName, userEmail, orgName, orgId, ne
   const [buyerEmail, setBuyerEmail] = useState(userEmail);
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState("");
+
+  useEffect(() => {
+    const requestedPlan = new URLSearchParams(window.location.search).get("plan")?.trim().toLowerCase();
+    if (!requestedPlan) return;
+    const matched = billing.plans.find((p) => p.id.toLowerCase() === requestedPlan);
+    if (matched && hasLiveGateway && (matched.monthlyPrice > 0 || matched.annualPrice > 0)) {
+      setCheckoutPlan(matched);
+    }
+  }, [billing.plans, hasLiveGateway]);
 
   const safeNext = nextPath.startsWith("/app") ? nextPath : "/app";
   const checkoutRawAmount = checkoutPlan ? (annual ? checkoutPlan.annualPrice : checkoutPlan.monthlyPrice) : 0;

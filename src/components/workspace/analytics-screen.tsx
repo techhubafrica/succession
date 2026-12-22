@@ -4,7 +4,7 @@ import { Activity, AlertTriangle, BarChart3, Building2, PieChart, Target, Trophy
 import { branchLines, credentialFlags, establishment, measureMix, personScores, reviewStages, spans, waitingLeave } from "@/lib/briefing";
 import { visiblePulses } from "@/lib/cascade";
 import { formatScore, rag } from "@/lib/performance-engine";
-import { fullName, peopleInScope, TODAY } from "@/lib/scope";
+import { fullName, peopleInScope, todayIso } from "@/lib/scope";
 import { hasReadyNow } from "@/lib/succession-engine";
 import { Metrics } from "@/components/workspace/command";
 import { Bars, Donut, Face, PageHead, Panel, ProgressBar, SparkRing } from "@/components/workspace/console";
@@ -26,14 +26,15 @@ export function AnalyticsScreen() {
   const lines = branchLines(data, user);
   const posts = establishment(lines);
   const mix = measureMix(data, people);
-  const flags = credentialFlags(people);
+  const today = todayIso();
+  const flags = credentialFlags(people, today);
   const seen = new Set(visiblePulses(data, user).map((pulse) => pulse.id));
   const chairs = data.roles.filter((role) => role.impact >= 3 && seen.has(role.unitId));
   const ready = chairs.filter(hasReadyNow).length;
   const reviews = reviewStages(data, people);
   const bench = spans(people);
   const scores = personScores(data, people);
-  const queue = waitingLeave(data, people);
+  const queue = waitingLeave(data, people, today);
   const onTarget = mix.green;
   const probation = people.filter((person) => person.status === "probation");
   const targetPct = mix.total ? Math.round((onTarget / mix.total) * 100) : 0;
@@ -43,7 +44,7 @@ export function AnalyticsScreen() {
       <PageHead
         icon={<BarChart3 size={22} />}
         title="Workforce & Performance Analytics"
-        subtitle={`Quarter intelligence as of ${TODAY}. Establishment fill, KPI achievement, readiness coverage, and compliance flags.`}
+        subtitle={`Quarter intelligence as of ${today}. Establishment fill, KPI achievement, readiness coverage, and compliance flags.`}
         actions={(
           <ExportMenu
             getData={() => ({

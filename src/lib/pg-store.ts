@@ -266,6 +266,10 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     const pendingOrgName = typeof rawPrefs.__pendingOrgName === "string" ? rawPrefs.__pendingOrgName : undefined;
     const pendingJobTitle = typeof rawPrefs.__pendingJobTitle === "string" ? rawPrefs.__pendingJobTitle : undefined;
     const linkedOrgId = typeof rawPrefs.__linkedOrgId === "string" ? rawPrefs.__linkedOrgId : undefined;
+    const isTestAccount = rawPrefs.__isTestAccount === true ? true : undefined;
+    const testInstitutionName = typeof rawPrefs.__testInstitutionName === "string" ? rawPrefs.__testInstitutionName : undefined;
+    const expiresAt = typeof rawPrefs.__expiresAt === "string" ? rawPrefs.__expiresAt : undefined;
+    const testNotes = typeof rawPrefs.__testNotes === "string" ? rawPrefs.__testNotes : undefined;
     delete rawPrefs.__mfaSecret;
     delete rawPrefs.__mfaBackupCodes;
     delete rawPrefs.__platformPermissions;
@@ -273,6 +277,10 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     delete rawPrefs.__pendingOrgName;
     delete rawPrefs.__pendingJobTitle;
     delete rawPrefs.__linkedOrgId;
+    delete rawPrefs.__isTestAccount;
+    delete rawPrefs.__testInstitutionName;
+    delete rawPrefs.__expiresAt;
+    delete rawPrefs.__testNotes;
     if (Object.keys(rawPrefs).length > 0) prefs[u.id] = rawPrefs as Snapshot["prefs"][string];
     if (Array.isArray(u.hats) && u.hats.length > 0) hats.push({ userId: u.id, hats: u.hats });
     if (u.notice_prefs) noticePrefs.push({ userId: u.id, ...u.notice_prefs });
@@ -299,6 +307,10 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       ...(pendingOrgName ? { pendingOrgName } : {}),
       ...(pendingJobTitle ? { pendingJobTitle } : {}),
       ...(linkedOrgId ? { linkedOrgId } : {}),
+      ...(isTestAccount ? { isTestAccount } : {}),
+      ...(testInstitutionName ? { testInstitutionName } : {}),
+      ...(expiresAt ? { expiresAt } : {}),
+      ...(testNotes ? { testNotes } : {}),
     };
   });
 
@@ -708,7 +720,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     platformOrgs,
     tickets: ticketsRes.rows.map((r) => ({
       id: r.id,
-      orgId: r.organization_id,
+      orgId: r.organization_id || "public-visitor",
       createdByUserId: r.created_by_user_id ?? undefined,
       createdByName: r.created_by_name ?? undefined,
       category: r.category ?? undefined,
@@ -995,6 +1007,10 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
             ...(u.pendingOrgName ? { __pendingOrgName: u.pendingOrgName } : {}),
             ...(u.pendingJobTitle ? { __pendingJobTitle: u.pendingJobTitle } : {}),
             ...(u.linkedOrgId ? { __linkedOrgId: u.linkedOrgId } : {}),
+            ...(u.isTestAccount ? { __isTestAccount: true } : {}),
+            ...(u.testInstitutionName ? { __testInstitutionName: u.testInstitutionName } : {}),
+            ...(u.expiresAt ? { __expiresAt: u.expiresAt } : {}),
+            ...(u.testNotes ? { __testNotes: u.testNotes } : {}),
           }),
           JSON.stringify(hatsByUser.get(u.id) ?? []),
           noticePrefByUser.has(u.id) ? JSON.stringify(noticePrefByUser.get(u.id)) : null,
@@ -1416,8 +1432,10 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
       );
     }
 
+    const knownOrgIds = new Set<string>([primaryId, ...(snapshot.platformOrgs ?? []).map((o) => o.id)]);
     await deleteMissing(client, "support_tickets", snapshot.tickets.map((t) => t.id));
     for (const t of snapshot.tickets) {
+      const pgOrgId = t.orgId && t.orgId !== "public-visitor" && knownOrgIds.has(t.orgId) ? t.orgId : null;
       await client.query(
         `INSERT INTO support_tickets (id, organization_id, created_by_user_id, created_by_name, category, priority, subject, status, body, at, updated_at, messages, access_request, internal_notes)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
@@ -1433,7 +1451,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
            internal_notes=EXCLUDED.internal_notes`,
         [
           t.id,
-          t.orgId,
+          pgOrgId,
           t.createdByUserId ?? null,
           t.createdByName ?? null,
           t.category ?? "General",

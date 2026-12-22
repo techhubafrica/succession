@@ -11,11 +11,12 @@ export async function POST(request: Request) {
     const signature = request.headers.get("x-rushpay-signature") ?? "";
     const cfg = await readPaymentConfig();
 
-    if (cfg.rushpayWebhookSecret) {
-      const valid = verifyRushPayWebhookSignature(rawBody, signature, cfg.rushpayWebhookSecret);
-      if (!valid) {
-        return NextResponse.json({ ok: false, error: "Invalid RushPay webhook signature." }, { status: 401 });
-      }
+    if (!cfg.rushpayWebhookSecret) {
+      return NextResponse.json({ ok: false, error: "RushPay webhook secret is not configured." }, { status: 503 });
+    }
+    const valid = verifyRushPayWebhookSignature(rawBody, signature, cfg.rushpayWebhookSecret);
+    if (!valid) {
+      return NextResponse.json({ ok: false, error: "Invalid RushPay webhook signature." }, { status: 401 });
     }
 
     const payload = JSON.parse(rawBody || "{}");

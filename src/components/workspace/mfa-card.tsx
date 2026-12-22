@@ -33,8 +33,8 @@ type SetupPayload = {
 export function AuthenticatorCard({ id = "authenticator" }: { id?: string }) {
   const { data, setData, user } = useWorkspace();
   const account = data.users.find((row) => row.id === user.id);
-  const enabled = Boolean(account?.mfaEnabled && account?.mfaSecret);
-  const remainingCodes = account?.mfaBackupCodes?.length ?? 0;
+  const enabled = Boolean(account?.mfaEnabled && (account?.hasMfaSecret || account?.mfaSecret));
+  const remainingCodes = account?.mfaBackupCodeCount ?? account?.mfaBackupCodes?.length ?? 0;
   const isPlatform = user.role === "super_admin";
 
   const [setup, setSetup] = useState<SetupPayload | null>(null);

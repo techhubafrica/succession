@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
@@ -22,7 +22,6 @@ import {
   ListChecks,
   Megaphone,
   MoreHorizontal,
-  Network,
   PauseCircle,
   PieChart,
   Plus,
@@ -54,15 +53,13 @@ import {
   getDbHealthAction,
   platformDeleteNoticesAction,
   platformDeleteOrgsAction,
-  platformDeleteUnitsAction,
   platformNoticeAction,
   platformOrgAction,
-  platformUnitAction,
 } from "@/lib/suite-actions";
 import type { DbHealth } from "@/lib/db";
 import { PLATFORM_LABEL, hasPlatformPermission } from "@/lib/suite";
 import { orgPortalCodeFor } from "@/lib/portal";
-import { TODAY } from "@/lib/scope";
+import { todayIso } from "@/lib/scope";
 import type { Notice, PlatformAccount, PlatformMember, PlatformUnit, Snapshot, SupportTicket } from "@/lib/types";
 
 const PLAN_LABEL: Record<string, string> = { trial: "Trial", growth: "Growth", enterprise: "Enterprise" };
@@ -77,11 +74,6 @@ function addDays(iso: string, days: number) {
   const date = new Date(`${iso}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
-}
-
-function plusYear(iso: string) {
-  const [year, month, day] = iso.split("-");
-  return `${Number(year) + 1}-${month}-${day}`;
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -237,12 +229,6 @@ function descendants(units: PlatformUnit[], id: string): PlatformUnit[] {
   return kids.flatMap((unit) => [unit, ...descendants(units, unit.id)]);
 }
 
-function flatUnits(units: PlatformUnit[], parentId: string | null, depth = 0): { unit: PlatformUnit; depth: number }[] {
-  const kids = units.filter((unit) => unit.parentId === parentId);
-  const loose = depth === 0 ? units.filter((unit) => unit.parentId && !units.some((parent) => parent.id === unit.parentId)) : [];
-  return [...kids, ...loose].flatMap((unit) => [{ unit, depth }, ...flatUnits(units, unit.id, depth + 1)]);
-}
-
 function sectionFrom(path: string): Section | "missing" {
   const part = path.replace(/^\/app\/platform\/?/, "").split("/")[0];
   if (!part) return "operations";
@@ -268,11 +254,12 @@ export function PlatformScreen() {
     hasPlatformPermission(account, "platform.config") ||
     hasPlatformPermission(account, "platform.staff.manage") ||
     hasPlatformPermission(account, "platform.announcements");
+  const today = todayIso();
   const hasWorkspaceUsers = data.users.some((u) => !u.platformRole && !u.blocked);
   const orgs = data.platformOrgs.filter((org) => !(org.id === "ten-aegis" && !hasWorkspaceUsers && org.usedSeats === 0));
-  const horizon = addDays(TODAY, 60);
-  const lapsed = orgs.filter((org) => org.renewsOn < TODAY);
-  const due = orgs.filter((org) => org.renewsOn >= TODAY && org.renewsOn <= horizon);
+  const horizon = addDays(today, 60);
+  const lapsed = orgs.filter((org) => org.renewsOn < today);
+  const due = orgs.filter((org) => org.renewsOn >= today && org.renewsOn <= horizon);
   const pending = orgs.filter((org) => org.status === "pending");
   const active = orgs.filter((org) => org.status === "active").length;
   const openTickets = data.tickets.filter((ticket) => ticket.status !== "closed");
@@ -483,12 +470,13 @@ function Operations({
     return () => window.clearInterval(timer);
   }, [refreshDbHealth]);
 
+  const today = todayIso();
   const quiet = !note || /no maintenance/i.test(note);
   const systemHealthy = quiet && (dbHealth === null || dbHealth.ok);
   const userNotices = notices.filter((row) => row.userId === userId);
   const noticeItems = [
-    ...(!quiet ? [{ id: "maint", title: `Scheduled maintenance: ${note}`, body: note, at: feed[0]?.at || TODAY, deletable: false, raw: undefined as Notice | undefined }] : []),
-    ...(due.length ? [{ id: "due", title: `${due.length} renewal reminder${due.length === 1 ? "" : "s"} due within 60 days`, body: due.map((org) => org.name).join(", "), at: TODAY, deletable: false, raw: undefined as Notice | undefined }] : []),
+    ...(!quiet ? [{ id: "maint", title: `Scheduled maintenance: ${note}`, body: note, at: feed[0]?.at || today, deletable: false, raw: undefined as Notice | undefined }] : []),
+    ...(due.length ? [{ id: "due", title: `${due.length} renewal reminder${due.length === 1 ? "" : "s"} due within 60 days`, body: due.map((org) => org.name).join(", "), at: today, deletable: false, raw: undefined as Notice | undefined }] : []),
     ...userNotices.map((row) => ({ id: row.id, title: row.title, body: row.body, at: row.at, deletable: true, raw: row })),
   ];
   const visibleNotes = notesOpen ? noticeItems : noticeItems.slice(0, 4);
@@ -520,7 +508,7 @@ function Operations({
         <div className="plat-status-bar">
           <span className="plat-date-pill" suppressHydrationWarning>
             <CalendarDays size={14} className="text-[var(--primary)]" />
-            <span>{liveNow || formatStamp(feed[0]?.at || TODAY)}</span>
+            <span>{liveNow || formatStamp(feed[0]?.at || today)}</span>
           </span>
           <button
             type="button"
@@ -1129,7 +1117,7 @@ function OrgTable({ orgs, onOpen }: { orgs: PlatformAccount[]; onOpen?: (id: str
                   />
                 </div>
               </td>
-              <td className="whitespace-nowrap">{org.renewsOn}{org.renewsOn < TODAY ? " · lapsed" : ""}</td>
+              <td className="whitespace-nowrap">{org.renewsOn}{org.renewsOn < todayIso() ? " · lapsed" : ""}</td>
               <td onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
                 <details className="row-menu view-menu">
                   <summary>View <ChevronDown size={14} /></summary>
@@ -1154,9 +1142,16 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedOrgs, setSelectedOrgs] = useState<string[]>([]);
   const [deletingOrgs, setDeletingOrgs] = useState(false);
+  const consumedUrlOrgRef = useRef(false);
   useEffect(() => {
+    if (consumedUrlOrgRef.current) return;
     const id = new URLSearchParams(window.location.search).get("org");
-    if (id && orgs.some((org) => org.id === id)) setOpenId(id);
+    if (id && orgs.some((org) => org.id === id)) {
+      consumedUrlOrgRef.current = true;
+      setOpenId(id);
+    } else if (orgs.length > 0) {
+      consumedUrlOrgRef.current = true;
+    }
   }, [orgs]);
   const q = query.trim().toLowerCase();
   const filtered = orgs.filter((org) => {
@@ -1300,160 +1295,6 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
   );
 }
 
-function Structure({ orgs, canWrite, onRun }: { orgs: PlatformAccount[]; canWrite: boolean; onRun: Runner }) {
-  const [orgId, setOrgId] = useState(orgs[0]?.id ?? "");
-  const [unitId, setUnitId] = useState<string | null>(null);
-  const [selectedUnits, setSelectedUnits] = useState<string[]>([]);
-  const [deletingUnits, setDeletingUnits] = useState(false);
-  useEffect(() => {
-    const id = window.location.hash.slice(1);
-    if (orgs.some((item) => item.id === id)) setOrgId(id);
-    // Read the address once. Later clicks choose the organisation.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const org = orgs.find((item) => item.id === orgId) ?? orgs[0];
-  const units = org?.units ?? [];
-  const selected = units.find((unit) => unit.id === unitId) ?? null;
-  const children = selected ? units.filter((unit) => unit.parentId === selected.id) : [];
-  return (
-    <>
-      <PageHead icon={<Network size={22} />} title="Structure" subtitle="Organisation hierarchy management. Pick an organisation, then read its regions, branches, and the people named on each unit." />
-      <div className="structure-desk">
-        <aside className="org-rail" aria-label="Organisations">
-          {orgs.map((item) => (
-            <button key={item.id} type="button" className={item.id === org?.id ? "org-pick on" : "org-pick"} onClick={() => { setOrgId(item.id); setUnitId(null); }}>
-              {item.logoUrl ? <img className="org-mark" src={item.logoUrl} alt="" /> : <Face name={item.name} mark="place" size={36} />}
-              <b>{item.name}</b>
-              <span style={{ gridColumn: 2 }}>{item.country} · {planLabelOf(item.plan)}</span>
-              <small style={{ gridColumn: 2 }}>{structureSummary(item)}</small>
-              <Status org={item} />
-            </button>
-          ))}
-        </aside>
-        {org && (
-          <section className="structure-stage suite-card">
-            <OrgPortrait org={org} canWrite={canWrite} onRun={onRun} />
-            <StructureMap units={units} members={org.members ?? []} selectedId={unitId} onSelect={(id) => setUnitId((current) => current === id ? null : id)} />
-            {units.length === 0 && <p className="text-sm text-[var(--muted)]">This organisation has no units yet.</p>}
-            {canWrite && selected && (
-              <form key={selected.id} className="mt-4 grid gap-3 border-t border-[var(--line)] pt-4 md:grid-cols-4" onSubmit={async (event) => {
-                event.preventDefault();
-                const form = new FormData(event.currentTarget);
-                const saved = await onRun(platformUnitAction({
-                  orgId: org.id,
-                  unitId: selected.id,
-                  name: String(form.get("name") ?? ""),
-                  lead: String(form.get("lead") ?? ""),
-                  headcount: Number(form.get("headcount")),
-                }));
-                if (saved) setUnitId(null);
-              }}>
-                <h3 className="font-semibold md:col-span-4">Edit {selected.name}</h3>
-                <label className="field-label">Name<input className="field" name="name" required minLength={2} defaultValue={selected.name} /></label>
-                <label className="field-label">Unit lead<input className="field" name="lead" defaultValue={selected.lead} /></label>
-                <label className="field-label">Headcount<input className="field" name="headcount" type="number" min={0} defaultValue={selected.headcount} /></label>
-                <span className="flex items-end gap-2">
-                  <button className="btn">Save</button>
-                  {selected.parentId && children.length === 0 && (
-                    <button type="button" className="btn ghost" onClick={() => onRun(platformUnitAction({ orgId: org.id, unitId: selected.id, remove: true })).then((saved) => { if (saved) setUnitId(null); })}>Remove</button>
-                  )}
-                </span>
-              </form>
-            )}
-            {canWrite && units.length > 0 && (
-              <form className="mt-4 grid gap-3 border-t border-[var(--line)] pt-4 md:grid-cols-3" onSubmit={async (event) => {
-                event.preventDefault();
-                const formEl = event.currentTarget;
-                const form = new FormData(formEl);
-                const saved = await onRun(platformUnitAction({
-                  orgId: org.id,
-                  parentId: String(form.get("parentId") ?? ""),
-                  name: String(form.get("name") ?? ""),
-                  kind: String(form.get("kind") ?? "branch"),
-                  headcount: Number(form.get("headcount")),
-                  lead: String(form.get("lead") ?? ""),
-                }));
-                if (saved) formEl.reset();
-              }}>
-                <h3 className="font-semibold md:col-span-3">Add a unit</h3>
-                <label className="field-label">Inside
-                  <select className="field" name="parentId" defaultValue={units.find((unit) => !unit.parentId)?.id ?? units[0]?.id}>
-                    {flatUnits(units, null).map(({ unit, depth }) => (
-                      <option key={unit.id} value={unit.id}>{`${"· ".repeat(depth)}${unit.name}`}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field-label">Kind
-                  <select className="field" name="kind" defaultValue="branch">
-                    <option value="country">Country</option>
-                    <option value="region">Region</option>
-                    <option value="branch">Branch</option>
-                    <option value="office">Office</option>
-                    <option value="division">Division</option>
-                    <option value="department">Department</option>
-                    <option value="team">Team</option>
-                  </select>
-                </label>
-                <label className="field-label">Name<input className="field" name="name" required minLength={2} placeholder="Ashanti" /></label>
-                <label className="field-label">Unit lead<input className="field" name="lead" placeholder="Name on the tree" /></label>
-                <label className="field-label">Headcount<input className="field" name="headcount" type="number" min={0} defaultValue={0} /></label>
-                <button className="btn w-fit self-end">Add unit</button>
-              </form>
-            )}
-            {canWrite && units.filter((u) => Boolean(u.parentId)).length > 0 && (
-              <div className="mt-4 border-t border-[var(--line)] pt-4">
-                <h3 className="mb-2 text-sm font-semibold">Single or Multi-Select Delete Units</h3>
-                {(() => {
-                  const deletable = units.filter((u) => Boolean(u.parentId));
-                  const valid = selectedUnits.filter((id) => deletable.some((u) => u.id === id));
-                  return (
-                    <>
-                      <BulkActionBar
-                        selectedCount={valid.length}
-                        totalCount={deletable.length}
-                        allSelected={deletable.length > 0 && valid.length === deletable.length}
-                        onToggleAll={() => setSelectedUnits(valid.length === deletable.length ? [] : deletable.map((u) => u.id))}
-                        onClear={() => setSelectedUnits([])}
-                        deleting={deletingUnits}
-                        onDelete={async () => {
-                          if (!window.confirm(`Remove ${valid.length} unit(s) from ${org.name}?`)) return;
-                          setDeletingUnits(true);
-                          const saved = await onRun(platformDeleteUnitsAction(org.id, valid));
-                          setDeletingUnits(false);
-                          if (saved) {
-                            setSelectedUnits([]);
-                            setUnitId(null);
-                          }
-                        }}
-                      />
-                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                        {deletable.map((u) => (
-                          <label key={u.id} className="row-link cursor-pointer text-sm">
-                            <span className="inline-flex items-center gap-2">
-                              <input
-                                type="checkbox"
-                                className="h-4 w-4 rounded accent-[var(--primary)]"
-                                checked={valid.includes(u.id)}
-                                onChange={() => setSelectedUnits((prev) => prev.includes(u.id) ? prev.filter((id) => id !== u.id) : [...prev, u.id])}
-                              />
-                              <span className="font-medium">{u.name}</span>
-                            </span>
-                            <span className="text-xs text-[var(--muted)]">{KIND_LABEL[u.kind] ?? u.kind}</span>
-                          </label>
-                        ))}
-                      </div>
-                    </>
-                  );
-                })()}
-              </div>
-            )}
-          </section>
-        )}
-      </div>
-    </>
-  );
-}
-
 function OrgPortrait({ org, canWrite, onRun }: { org: PlatformAccount; canWrite: boolean; onRun: Runner }) {
   const named = org.members?.length ?? 0;
   return (
@@ -1559,79 +1400,6 @@ function UnitOutline({ units, members, parentId, selectedId, onSelect }: { units
         </li>
       ))}
     </ul>
-  );
-}
-
-function Subscriptions({ orgs, lapsed, due, canWrite, onRun }: { orgs: PlatformAccount[]; lapsed: PlatformAccount[]; due: PlatformAccount[]; canWrite: boolean; onRun: Runner }) {
-  const activeCount = orgs.filter((o) => o.status === "active").length;
-  return (
-    <>
-      <PageHead
-        icon={<CreditCard size={22} />}
-        title="Subscriptions"
-        subtitle={`Plans and renewals. ${lapsed.length} lapsed and ${due.length} due within 60 days. A renewal records the next date. It does not open the organisation's workspace.`}
-        actions={(
-          <ExportMenu
-            getData={() => ({
-              filename: "platform-subscriptions",
-              sheetName: "Subscriptions",
-              headers: ["Organisation", "Plan", "Status", "Used Seats", "Total Seats", "Renews On"],
-              rows: orgs.map((o) => [o.name, planLabelOf(o.plan), o.status, o.usedSeats, o.seats, o.renewsOn]),
-            })}
-          />
-        )}
-      />
-      <StatTiles items={[
-        { label: "Total Subscriptions", value: String(orgs.length), tone: "blue" },
-        { label: "Active Plans", value: String(activeCount), tone: "green" },
-        { label: "Due in 60 Days", value: String(due.length), tone: due.length ? "amber" : "green" },
-        { label: "Lapsed Renewals", value: String(lapsed.length), tone: lapsed.length ? "red" : "green" },
-      ]} />
-      <div className="suite-card overflow-auto">
-        <table className="data-table">
-          <thead><tr><th>Organisation</th><th>Plan</th><th>Status</th><th>Seat Utilisation</th><th>Renews</th><th>Action</th></tr></thead>
-          <tbody>
-            {orgs.map((org) => {
-              const pct = org.seats ? Math.round((org.usedSeats / org.seats) * 100) : 0;
-              return (
-              <tr key={org.id}>
-                <td>
-                  <span className="inline-flex items-center gap-2.5">
-                    {org.logoUrl ? <img className="org-logo" src={org.logoUrl} alt="" /> : <Face name={org.name} mark="place" size={32} />}
-                    <span className="font-semibold">{org.name}</span>
-                  </span>
-                </td>
-                <td>
-                  {canWrite ? (
-                    <select className="field" aria-label={`Plan for ${org.name}`} value={org.plan} onChange={(event) => onRun(platformOrgAction({ id: org.id, plan: event.target.value as PlatformAccount["plan"] }))}>
-                      <option value="trial">Trial</option>
-                      <option value="growth">Growth</option>
-                      <option value="enterprise">Enterprise</option>
-                    </select>
-                  ) : <span className="pill muted">{planLabelOf(org.plan)}</span>}
-                </td>
-                <td><Status org={org} /></td>
-                <td style={{ minWidth: 145 }}>
-                  <div className="text-xs font-semibold">{org.usedSeats} / {org.seats} ({pct}%)</div>
-                  <div className="mt-1"><ProgressBar value={pct} color={pct >= 85 ? "#F59E0B" : "#2563EB"} height={5} /></div>
-                </td>
-                <td>
-                  <span className={org.renewsOn < TODAY ? "pill bad" : org.renewsOn <= addDays(TODAY, 60) ? "pill wait" : "text-sm"}>
-                    {org.renewsOn}{org.renewsOn < TODAY ? " · lapsed" : org.renewsOn <= addDays(TODAY, 60) ? " · due" : ""}
-                  </span>
-                </td>
-                <td>
-                  {canWrite && (
-                    <button type="button" className="btn ghost slim" onClick={() => onRun(platformOrgAction({ id: org.id, renewsOn: plusYear(org.renewsOn < TODAY ? TODAY : org.renewsOn) }))}>Record renewal</button>
-                  )}
-                </td>
-              </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </>
   );
 }
 

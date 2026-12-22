@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
   BarChart3,
@@ -606,7 +606,10 @@ export function PlatformReportsView() {
     }),
   };
 
-  const stamp = formatNowStamp();
+  const [stamp, setStamp] = useState("Updated live");
+  useEffect(() => {
+    setStamp(formatNowStamp());
+  }, []);
   const recentReports = [
     {
       id: "organisations",

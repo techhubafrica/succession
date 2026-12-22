@@ -47,7 +47,7 @@ import {
   transferPersonAction,
 } from "@/lib/suite-actions";
 import { can, permissionsFor } from "@/lib/permissions";
-import { fullName, peopleInScope } from "@/lib/scope";
+import { fullName, peopleInScope, todayIso } from "@/lib/scope";
 import { rolesInScope } from "@/lib/cascade";
 import { HAT_LABEL, canApprovePlan, canEditSuite, canReviewPlan, competencyGaps, defaultNoticePref, hatsFor, successionConflicts } from "@/lib/suite";
 import { successionHealth } from "@/lib/succession-engine";
@@ -109,14 +109,19 @@ export function OrganisationScreen() {
   const [mediaError, setMediaError] = useState("");
   async function onMedia(file: File | undefined, kind: "logo" | "cover") {
     if (!file) return;
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result ?? ""));
-      reader.onerror = () => reject(new Error("Could not read that image."));
-      reader.readAsDataURL(file);
-    });
-    const saved = await run(saveOrgMediaAction(kind === "logo" ? { logoDataUrl: dataUrl } : { coverDataUrl: dataUrl }), kind === "logo" ? "Organisation logo updated." : "Cover photo updated.");
-    setMediaError(saved ? "" : "Could not save that image.");
+    setMediaError("");
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(new Error("Could not read that image."));
+        reader.readAsDataURL(file);
+      });
+      const saved = await run(saveOrgMediaAction(kind === "logo" ? { logoDataUrl: dataUrl } : { coverDataUrl: dataUrl }), kind === "logo" ? "Organisation logo updated." : "Cover photo updated.");
+      if (!saved) setMediaError("Could not save that image. Try a smaller PNG, JPEG, or WebP file.");
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : "Could not upload that image. Try a smaller PNG, JPEG, or WebP file.");
+    }
   }
   const staff = data.people.filter((person) => person.status !== "separated");
   const established = staff.map((person) => person.hiredOn).sort()[0]?.slice(0, 4) ?? "—";
@@ -939,8 +944,8 @@ export function ReadinessScreen() {
   const { error, run } = useSave();
   const roles = rolesInScope(data, user);
   const people = peopleInScope(data, user);
-  const [roleId, setRoleId] = useState(roles.find((role) => role.id === "cr-finance")?.id ?? roles[0]?.id ?? "");
-  const role = roles.find((item) => item.id === roleId);
+  const [roleId, setRoleId] = useState(roles[0]?.id ?? "");
+  const role = roles.find((item) => item.id === roleId) ?? roles[0];
   const counts = { ready_now: 0, ready_1_2: 0, ready_3_5: 0, not_ready: 0 };
   const seen = new Set<string>();
   for (const item of roles) {
@@ -1038,9 +1043,12 @@ export function ReadinessScreen() {
                   <td>{review && (
                     <span className="flex flex-wrap gap-1">
                       {(["ready_now", "ready_1_2", "ready_3_5", "not_ready"] as const).map((band) => (
-                        <button key={band} type="button" className="btn ghost slim" onClick={() => run(setReadinessAction(role.id, row.personId, band, row.note))}>{BAND[band]}</button>
+                        <button key={band} type="button" className="btn ghost slim" onClick={() => run(setReadinessAction(role.id, row.personId, band, row.note), "Readiness updated.")}>{BAND[band]}</button>
                       ))}
-                      <button type="button" className="btn ghost slim" onClick={() => run(rankSuccessorAction(role.id, row.personId, (row.rank ?? 1) + 1))}>Lower rank</button>
+                      {(row.rank ?? 1) > 1 && (
+                        <button type="button" className="btn ghost slim" onClick={() => run(rankSuccessorAction(role.id, row.personId, Math.max(1, (row.rank ?? 2) - 1)), "Rank updated.")}>Raise rank</button>
+                      )}
+                      <button type="button" className="btn ghost slim" onClick={() => run(rankSuccessorAction(role.id, row.personId, (row.rank ?? 1) + 1), "Rank updated.")}>Lower rank</button>
                     </span>
                   )}</td>
                 </tr>
@@ -1083,7 +1091,9 @@ export function DevelopmentScreen() {
   const { error, savedMsg, run } = useSave();
   const people = peopleInScope(data, user);
   const plans = data.developmentPlans.filter((plan) => people.some((person) => person.id === plan.personId) || plan.personId === user.personId);
-  const finance = plans.filter((plan) => plan.roleId === "cr-finance");
+  const featuredRoleId = plans[0]?.roleId;
+  const featuredRoleTitle = data.roles.find((r) => r.id === featuredRoleId)?.title;
+  const featuredRolePlans = featuredRoleId ? plans.filter((plan) => plan.roleId === featuredRoleId) : [];
   const edit = can(user.role, "succession.edit") || user.role === "supervisor";
   const [tab, setTab] = useState("team");
   const [selectedPlans, setSelectedPlans] = useState<string[]>([]);
@@ -1094,7 +1104,12 @@ export function DevelopmentScreen() {
     list.push(plan);
     grouped.set(plan.personId, list);
   }
-  const visiblePlans = tab === "mine" ? plans.filter((plan) => plan.personId === user.personId) : plans;
+  const visiblePlans =
+    tab === "mine"
+      ? plans.filter((plan) => plan.personId === user.personId)
+      : tab === "progress"
+        ? plans.filter((plan) => plan.progress > 0 || plan.status === "completed")
+        : plans;
   const validPlans = selectedPlans.filter((id) => visiblePlans.some((p) => p.id === id));
   const visibleGroups = [...grouped.entries()].filter(([personId]) => tab !== "mine" || personId === user.personId);
   return (
@@ -1169,23 +1184,25 @@ export function DevelopmentScreen() {
           );
         })}
       </div>
-      <section className="suite-card">
-        <h2 className="font-semibold">Finance Director preparation</h2>
-        <table className="data-table mt-3">
-          <thead><tr><th>Employee</th><th>Activity</th><th>Target</th><th>Progress</th><th>Supervisor note</th></tr></thead>
-          <tbody>
-            {finance.map((plan) => (
-              <tr key={plan.id}>
-                <td>{fullName(data.people.find((person) => person.id === plan.personId))}</td>
-                <td>{plan.title}</td>
-                <td>{plan.milestone ?? plan.status.replaceAll("_", " ")}</td>
-                <td>{plan.progress}%</td>
-                <td>{plan.feedback || "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
+      {featuredRolePlans.length > 0 && (
+        <section className="suite-card">
+          <h2 className="font-semibold">{featuredRoleTitle ? `${featuredRoleTitle} preparation` : "Role preparation"}</h2>
+          <table className="data-table mt-3">
+            <thead><tr><th>Employee</th><th>Activity</th><th>Target</th><th>Progress</th><th>Supervisor note</th></tr></thead>
+            <tbody>
+              {featuredRolePlans.map((plan) => (
+                <tr key={plan.id}>
+                  <td>{fullName(data.people.find((person) => person.id === plan.personId))}</td>
+                  <td>{plan.title}</td>
+                  <td>{plan.milestone ?? plan.status.replaceAll("_", " ")}</td>
+                  <td>{plan.progress}%</td>
+                  <td>{plan.feedback || "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
       {edit && visiblePlans.length > 0 && (
         <BulkActionBar
           selectedCount={validPlans.length}
@@ -1272,7 +1289,7 @@ export function TrainingScreen() {
   const spend = data.courses.reduce((sum, course) => sum + course.budget, 0);
   const done = data.courses.reduce((sum, course) => sum + course.enrolments.filter((row) => row.attendance === "completed").length, 0);
   const [tab, setTab] = useState("upcoming");
-  const today = "2026-12-09";
+  const today = todayIso();
   const listed = courses.filter((course) => tab === "all" || (tab === "completed" ? course.endsOn < today : course.endsOn >= today));
   const validCourses = selectedCourses.filter((id) => listed.some((c) => c.id === id));
   return (
@@ -1496,6 +1513,11 @@ export function CareerScreen() {
       />
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <LineTabs value={pathTab} onChange={setPathTab} tabs={[{ id: "mine", label: "My path" }, { id: "paths", label: "All paths" }, { id: "people", label: "Aspirations" }]} />
+      {pathTab === "mine" && !featured && (
+        <div className="panel text-sm text-[var(--muted)]">
+          No career paths have been published yet. HR or management can add structured progression tracks under All paths.
+        </div>
+      )}
       {pathTab === "mine" && featured && (
         <div className="grid gap-3 lg:grid-cols-2">
           <article className="panel">
@@ -1833,11 +1855,12 @@ export function AssessmentDesk() {
           }}
         />
       )}
+      {desk !== "templates" && (
       <div className="suite-card overflow-auto">
         <table className="data-table">
           <thead><tr>{canDel && <th style={{ width: 36 }} aria-label="Select" />}<th>Employee</th><th>Category</th><th>Method</th><th>Score</th><th>Assessor</th><th>Status</th><th>Evidence</th><th></th></tr></thead>
           <tbody>
-            {rows.map((row) => (
+            {shown.map((row) => (
               <tr key={row.id}>
                 {canDel && (
                   <td>
@@ -1881,6 +1904,7 @@ export function AssessmentDesk() {
           </tbody>
         </table>
       </div>
+      )}
       {user.role !== "auditor" && user.role !== "employee" && (
         <form id="new-assessment" className="suite-card grid gap-2 md:grid-cols-2" onSubmit={async (event) => {
           event.preventDefault();

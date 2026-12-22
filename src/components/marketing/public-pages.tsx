@@ -630,7 +630,6 @@ export function PricingPageView() {
                 const rawAmount = annual ? tier.annualPrice : tier.monthlyPrice;
                 const shownAmount = convertCurrencyAmount(rawAmount, tier.currency, activeCurrency, billing.fx);
                 const isConverted = rawAmount > 0 && tier.currency.toUpperCase() !== activeCurrency.toUpperCase();
-                const canPayNow = rawAmount > 0 && hasLiveGateway;
                 return (
                   <article
                     key={tier.id}
@@ -685,25 +684,12 @@ export function PricingPageView() {
                       </ul>
                     </div>
 
-                    {canPayNow ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCheckoutPlan(tier);
-                          setPayError("");
-                        }}
-                        className={tier.featured ? "btn mt-8 w-full" : "btn ghost mt-8 w-full"}
-                      >
-                        {tier.ctaLabel} <ArrowRight size={15} />
-                      </button>
-                    ) : (
-                      <Link
-                        href={`/register?plan=${encodeURIComponent(tier.id)}`}
-                        className={tier.featured ? "btn mt-8 w-full" : "btn ghost mt-8 w-full"}
-                      >
-                        {tier.ctaLabel} <ArrowRight size={15} />
-                      </Link>
-                    )}
+                    <Link
+                      href={`/register?plan=${encodeURIComponent(tier.id)}`}
+                      className={tier.featured ? "btn mt-8 w-full" : "btn ghost mt-8 w-full"}
+                    >
+                      {tier.ctaLabel} <ArrowRight size={15} />
+                    </Link>
                   </article>
                 );
               })}

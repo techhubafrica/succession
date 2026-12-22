@@ -13,6 +13,7 @@ import {
   buildDefaultRequirementsForPosition,
   commandChain,
   evaluateSuccessionCandidates,
+  filterCandidatesByCriteria,
   isSinglePoint,
   readinessHorizon,
   runRandomSuccessionSelector,
@@ -33,7 +34,7 @@ import {
 } from "../src/lib/suite";
 import { translate } from "../src/lib/i18n";
 import { translatePhrase } from "../src/lib/i18n-phrases";
-import { buildPortalProfile, findPortalProfile, orgPortalCodeFor, portalCodeFor } from "../src/lib/portal";
+import { buildPortalProfile, findPortalProfile, orgPortalCodeFor, portalCodeFor, validatePortalLoginBinding } from "../src/lib/portal";
 import { buildCsvString, buildXlsxBytes } from "../src/lib/export";
 import { decodeSession, encodeSession } from "../src/lib/session";
 import { DEMO_PASSWORD, PLATFORM_ADMIN_EMAIL, verifyPassword } from "../src/lib/password";
@@ -83,6 +84,15 @@ import {
   verifyStripeWebhookSignature,
 } from "../src/lib/payment-gateways";
 import { answerPublicVisitor, buildWelcomeMessage } from "../src/lib/public-assistant";
+import {
+  buildDraftsFromTable,
+  compareEmployeeAgainstDirectory,
+  parseDelimited,
+  parseEmployeeFileRaw,
+  rowsToPeople,
+  sheetXmlToRows,
+} from "../src/lib/sheets";
+import { sanitizeSnapshotForClient } from "../src/lib/suite";
 import { createHmac } from "node:crypto";
 
 test("weekends and holidays drop out of annual leave", () => {
@@ -1257,4 +1267,241 @@ test("institution testing accounts automatically expire on due date and block po
   const activeProfile = buildPortalProfile(snap, extendedTester);
   assert.equal(activeProfile.expired, false);
   assert.equal(activeProfile.blocked, false);
+});
+
+test("dynamic employee import handles arbitrary layouts, title banners, headerless rows, Excel self-closing cells, and JSON", async () => {
+  // 1. Non-template semicolon CSV with a title banner on row 1, single Full Name ("Last, First"), missing email & title
+  const messyCsv = [
+    "Meridian Bank Staff Roster - Q4 2026",
+    "Emp No;Full Name;Official Email;Designation;Department;Mobile;Date Joined",
+    "ST-901;Boateng, Kwesi;kwesi.boateng@acme.org;Credit Analyst;Corporate Credit;+233241112233;15/03/2025",
+    "ST-902;Amina Sule;;Operations Lead;Operations;0249998877;2024-08-01",
+    "Total: 2 employees",
+  ].join("\n");
+  const drafts = rowsToPeople(parseDelimited(messyCsv), { defaultUnit: "Head Office", orgDomain: "acme.org" });
+  assert.equal(drafts.length, 2);
+  assert.equal(drafts[0].firstName, "Kwesi");
+  assert.equal(drafts[0].lastName, "Boateng");
+  assert.equal(drafts[0].unitId, "Corporate Credit");
+  assert.equal(drafts[0].hiredOn, "2025-03-15");
+  assert.equal(drafts[1].firstName, "Amina");
+  assert.equal(drafts[1].lastName, "Sule");
+  assert.equal(drafts[1].emailAuto, true);
+  assert.equal(drafts[1].email, "amina.sule@acme.org");
+
+  // 2. Headerless CSV: columns inferred purely from cell contents
+  const headerless = [
+    "EMP-44,Akua Mansa,akua.mansa@corp.io,+233201234567,Finance",
+    "EMP-45,Yaw Osei,yaw.osei@corp.io,+233207654321,Finance",
+  ].join("\n");
+  const inferred = rowsToPeople(parseDelimited(headerless));
+  assert.equal(inferred.length, 2);
+  assert.equal(inferred[0].email, "akua.mansa@corp.io");
+  assert.equal(inferred[0].firstName, "Akua");
+  assert.equal(inferred[0].lastName, "Mansa");
+
+  // 3. Excel XML with self-closing blank cell (<c r="B2" s="1"/>) before populated shared-string cell (<c r="C2" t="s"><v>1</v></c>)
+  const sheetXml = `<worksheet><sheetData>
+    <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row>
+    <row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2" s="1"/><c r="C2" t="s"><v>4</v></c></row>
+  </sheetData></worksheet>`;
+  const rows = sheetXmlToRows(sheetXml, ["Full Name", "Phone", "Email", "Kofi Mensah", "kofi@example.com"]);
+  assert.deepEqual(rows[1], ["Kofi Mensah", "", "kofi@example.com"]);
+
+  // 4. JSON file upload via parseEmployeeFileRaw
+  const jsonBytes = new TextEncoder().encode(
+    JSON.stringify({ employees: [{ name: "Esi Quaye", email: "esi@firm.com", department: "Legal", jobTitle: "Counsel" }] }),
+  );
+  const jsonFile = {
+    name: "staff.json",
+    arrayBuffer: async () => jsonBytes.buffer.slice(jsonBytes.byteOffset, jsonBytes.byteOffset + jsonBytes.byteLength),
+  } as unknown as File;
+  const parsedJson = await parseEmployeeFileRaw(jsonFile);
+  const { drafts: jsonDrafts } = buildDraftsFromTable(parsedJson.dataRows, parsedJson.mapping);
+  assert.equal(jsonDrafts.length, 1);
+  assert.equal(jsonDrafts[0].firstName, "Esi");
+  assert.equal(jsonDrafts[0].lastName, "Quaye");
+  assert.equal(jsonDrafts[0].title, "Counsel");
+  assert.equal(jsonDrafts[0].unitId, "Legal");
+});
+
+test("smart duplicate comparison skips same person across varied fields and adds genuinely different people", () => {
+  const snap = createSeed();
+  const abena = snap.people.find((p) => p.id === "p-abena")!;
+  const abenaUnitName = snap.units.find((u) => u.id === abena.unitId)!.name;
+
+  // Same person by email
+  const byEmail = compareEmployeeAgainstDirectory(
+    { staffId: "NEW-99", firstName: abena.firstName, lastName: abena.lastName, email: abena.email, title: abena.title, unitId: abenaUnitName },
+    snap.people,
+    snap.units,
+  );
+  assert.equal(byEmail.matched, true);
+
+  // Same person without email (auto-generated) matching by name + title + department
+  const byDetails = compareEmployeeAgainstDirectory(
+    { staffId: "IMP-001", staffIdAuto: true, firstName: abena.firstName, lastName: abena.lastName, email: "abena.owusu@org.local", emailAuto: true, title: abena.title, unitId: abenaUnitName },
+    snap.people,
+    snap.units,
+  );
+  assert.equal(byDetails.matched, true);
+
+  // DIFFERENT person who happens to share the same Staff ID (e.g., reused row code) -> NOT matched, flagged staffIdConflict so import assigns unique ID
+  const diffPersonSameId = compareEmployeeAgainstDirectory(
+    { staffId: abena.staffId, firstName: "Daniel", lastName: "Tetteh", email: "daniel.tetteh@meridian.bank", title: "Credit Officer", unitId: "Retail Banking" },
+    snap.people,
+    snap.units,
+  );
+  assert.equal(diffPersonSameId.matched, false);
+  assert.equal(diffPersonSameId.staffIdConflict, true);
+
+  // DIFFERENT person with the same name but different email, staff ID, title, and department -> NOT matched (should be added!)
+  const sameNameDiffPerson = compareEmployeeAgainstDirectory(
+    { staffId: "MB-9999", firstName: abena.firstName, lastName: abena.lastName, email: "abena.owusu.kumasi@meridian.bank", title: "Regional Auditor", unitId: "Kumasi Branch" },
+    snap.people,
+    snap.units,
+  );
+  assert.equal(sameNameDiffPerson.matched, false);
+});
+
+test("security hardening: client snapshot strips secrets, CSV blocks formula injection, Stripe handles multiple v1 sigs, and Ask Aegis handles login issues", () => {
+  const snap = createSeed();
+  snap.users[0].mfaEnabled = true;
+  snap.users[0].mfaSecret = "JBSWY3DPEHPK3PXP";
+  snap.users[0].mfaBackupCodes = ["123456", "654321"];
+
+  const safe = sanitizeSnapshotForClient(snap, { id: snap.users[0].id, role: snap.users[0].role });
+  assert.equal(safe.users.every((u) => u.passwordHash === "" && u.mfaSecret === undefined && u.mfaBackupCodes === undefined), true);
+  assert.equal(safe.users[0].hasMfaSecret, true);
+  assert.equal(safe.users[0].mfaBackupCodeCount, 2);
+
+  // CSV formula injection neutralization
+  const csv = buildCsvString({ filename: "t", headers: ["Note"], rows: [["=SUM(A1:A2)"], ["+cmd"], ["@test"]] });
+  assert.ok(csv.includes(`"'=SUM(A1:A2)"`));
+  assert.ok(csv.includes(`"'+cmd"`));
+  assert.ok(csv.includes(`"'@test"`));
+
+  // Stripe multiple v1 signatures (key rotation)
+  const raw = JSON.stringify({ id: "evt_rot" });
+  const ts = "1765700000";
+  const goodSig = createHmac("sha256", "whsec_new").update(`${ts}.${raw}`).digest("hex");
+  const header = `t=${ts},v1=deadbeef00000000000000000000000000000000000000000000000000000000,v1=${goodSig}`;
+  assert.equal(verifyStripeWebhookSignature(raw, header, "whsec_new"), true);
+
+  // Public Ask Aegis should NOT mistake "I am locked out" for a visitor named "Locked Out"
+  const reply = answerPublicVisitor({ question: "I am locked out" });
+  assert.ok(!reply.text.includes("Locked Out"));
+});
+
+test("unique portal link binding rejects cross-user and cross-company logins", () => {
+  const snap = createSeed();
+  const selorm = snap.users.find((u) => u.username === "admin")!;
+  const auditor = snap.users.find((u) => u.role === "auditor")!;
+  const platformAdmin = snap.users.find((u) => u.role === "super_admin")!;
+
+  assert.ok(selorm.portalCode);
+  assert.ok(auditor.portalCode);
+  assert.notEqual(selorm.portalCode, auditor.portalCode);
+
+  // Own personal portal link succeeds
+  assert.equal(validatePortalLoginBinding(snap, selorm.portalCode!, selorm).ok, true);
+  assert.equal(validatePortalLoginBinding(snap, auditor.portalCode!, auditor).ok, true);
+
+  // Logging into own account via a friend's personal portal link is REJECTED
+  const crossUser = validatePortalLoginBinding(snap, auditor.portalCode!, selorm);
+  assert.equal(crossUser.ok, false);
+  assert.match(crossUser.error || "", /assigned exclusively|unique sign-in link/i);
+
+  // Platform admin cannot sign in on a company member's personal portal link
+  const platOnUser = validatePortalLoginBinding(snap, selorm.portalCode!, platformAdmin);
+  assert.equal(platOnUser.ok, false);
+
+  // Company portal link works for company members, rejects platform staff and other-org users
+  const meridianSlug = orgPortalCodeFor("Meridian Bank");
+  assert.equal(validatePortalLoginBinding(snap, meridianSlug, selorm).ok, true);
+  assert.equal(validatePortalLoginBinding(snap, meridianSlug, platformAdmin).ok, false);
+
+  const foreignUser = {
+    ...auditor,
+    id: "user-foreign",
+    username: "foreign.ceo",
+    linkedOrgId: "org-other-co",
+    testInstitutionName: "Other Company Ltd",
+  };
+  const crossOrg = validatePortalLoginBinding(snap, meridianSlug, foreignUser);
+  assert.equal(crossOrg.ok, false);
+
+  // Invalid / unknown portal code is REJECTED
+  const bogus = validatePortalLoginBinding(snap, "non-existent-portal-999", selorm);
+  assert.equal(bogus.ok, false);
+});
+
+test("succession random selector supports fair 1/N board tie-breaker, manual finalists, and criteria filtering", () => {
+  const snap = createSeed();
+  const role = snap.roles[0]!;
+  const evaluated = evaluateSuccessionCandidates(snap, role);
+  assert.ok(evaluated.length >= 2, "expected at least 2 evaluated candidates");
+
+  // Fair random (1/N equal odds) selects every finalist across deterministic RNG draws
+  const top3 = evaluated.slice(0, Math.min(3, evaluated.length));
+  const picks = new Set<string>();
+  for (let i = 0; i < top3.length; i++) {
+    const pick = runRandomSuccessionSelector(top3, {
+      mode: "fair_random",
+      rng: () => (i + 0.01) / top3.length,
+    });
+    assert.ok(pick);
+    assert.equal(pick!.mode, "fair_random");
+    assert.equal(pick!.poolSize, top3.length);
+    assert.equal(pick!.winner.person.id, top3[i].person.id);
+    picks.add(pick!.winner.person.id);
+  }
+  assert.equal(picks.size, top3.length);
+
+  // Manual finalist subset restricts draw strictly to board-picked people
+  const chosenTwo = [evaluated[0], evaluated[evaluated.length - 1]];
+  const manualPick = runRandomSuccessionSelector(chosenTwo, {
+    mode: "fair_random",
+    rng: () => 0.75,
+  });
+  assert.equal(manualPick?.winner.person.id, chosenTwo[1].person.id);
+
+  // Criteria filter narrows candidates by composite score, performance, readiness, and clean credentials
+  const minThreshold = evaluated[0].compositeScore;
+  const highComposite = filterCandidatesByCriteria(evaluated, { minCompositeScore: minThreshold });
+  assert.ok(highComposite.length >= 1);
+  assert.ok(highComposite.every((c) => c.compositeScore >= minThreshold));
+
+  const cleanOnly = filterCandidatesByCriteria(evaluated, { cleanCredentialsOnly: true });
+  assert.ok(cleanOnly.every((c) => !c.credentialBlocker));
+
+  const readyNowOnly = filterCandidatesByCriteria(evaluated, { readinessFilter: "ready_now" });
+  assert.ok(readyNowOnly.every((c) => c.readiness === "ready_now"));
+
+  // Top consensus always picks highest composite candidate
+  const consensus = runRandomSuccessionSelector(evaluated, { mode: "top_consensus" });
+  assert.equal(consensus?.winner.person.id, evaluated[0].person.id);
+});
+
+test("inactivity session timeout preserves lastActive in session cookie and clamps idleTimeoutMinutes", () => {
+  const now = 1_765_800_000_000;
+  const token = encodeSession({
+    id: "user-admin",
+    username: "admin",
+    displayName: "Selorm Adepa",
+    role: "institution_admin",
+    loginOrigin: "/portal/meridian-bank-selorm-adepa-1234",
+    lastActive: now,
+  });
+  const decoded = decodeSession(token);
+  assert.ok(decoded);
+  assert.equal(decoded?.lastActive, now);
+  assert.equal(decoded?.loginOrigin, "/portal/meridian-bank-selorm-adepa-1234");
+
+  const defaultCfg = resolvePlatformConfig(undefined);
+  assert.equal(defaultCfg.idleTimeoutMinutes, 15);
+  assert.equal(resolvePlatformConfig({ ...defaultCfg, idleTimeoutMinutes: 0 }).idleTimeoutMinutes, 15);
+  assert.equal(resolvePlatformConfig({ ...defaultCfg, idleTimeoutMinutes: -5 }).idleTimeoutMinutes, 1);
+  assert.equal(resolvePlatformConfig({ ...defaultCfg, idleTimeoutMinutes: 999 }).idleTimeoutMinutes, 240);
+  assert.equal(resolvePlatformConfig({ ...defaultCfg, idleTimeoutMinutes: 10 }).idleTimeoutMinutes, 10);
 });

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { clearSession, getSession } from "@/lib/session";
 import { can } from "@/lib/permissions";
 import { appendAudit, readStore, updateStore } from "@/lib/store";
-import { isAccountExpired } from "@/lib/suite";
+import { isAccountExpired, sanitizeSnapshotForClient } from "@/lib/suite";
 import { assessSuccessor, buildDefaultRequirementsForPosition } from "@/lib/succession-engine";
 import { fullName } from "@/lib/scope";
 import type { CriticalRole } from "@/lib/types";
@@ -124,7 +124,7 @@ export async function POST(request: Request) {
           message: alreadyExisted
             ? `${title} is already on your succession roster — opened it for AI analysis.`
             : `${title} added for succession planning with a default competency profile.`,
-          snapshot,
+          snapshot: sanitizeSnapshotForClient(snapshot, session),
         },
         { headers: { "Cache-Control": "no-store, max-age=0" } },
       );
@@ -133,9 +133,20 @@ export async function POST(request: Request) {
     if (action === "commitSelectorPick") {
       const roleId = String(body?.roleId ?? "").trim();
       const personId = String(body?.personId ?? "").trim();
-      const mode = body?.mode === "top_consensus" ? "top_consensus" : "ai_weighted";
+      const mode =
+        body?.mode === "fair_random"
+          ? "fair_random"
+          : body?.mode === "top_consensus"
+            ? "top_consensus"
+            : "ai_weighted";
       const compositeScore = Number(body?.compositeScore ?? 0);
       const rationale = String(body?.rationale ?? "").trim();
+      const modeLabel =
+        mode === "fair_random"
+          ? "Board Fair Tie-Breaker random draw"
+          : mode === "top_consensus"
+            ? "AI analysis top pick"
+            : "AI-weighted random draw";
 
       if (!roleId || !personId) {
         return NextResponse.json({ ok: false, error: "Position and selected candidate are required." }, { status: 400 });
@@ -160,7 +171,7 @@ export async function POST(request: Request) {
         const existing = role.successors.find((s) => s.personId === person.id);
         const noteText =
           rationale ||
-          `Chosen by AI Random Selector (${mode === "ai_weighted" ? "AI-weighted draw" : "top consensus"}, score ${compositeScore}/100).`;
+          `Chosen by Succession Selector Engine (${modeLabel}, score ${compositeScore}/100).`;
 
         if (existing) {
           existing.note = noteText;
@@ -205,7 +216,7 @@ export async function POST(request: Request) {
         {
           ok: true,
           message: `${winnerName} has been recorded as the #1 successor for ${positionTitle}.`,
-          snapshot,
+          snapshot: sanitizeSnapshotForClient(snapshot, session),
         },
         { headers: { "Cache-Control": "no-store, max-age=0" } },
       );

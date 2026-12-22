@@ -120,6 +120,7 @@ export const DEFAULT_PLATFORM_FEATURES: PlatformFeatureFlags = {
 export function resolvePlatformConfig(config?: Partial<PlatformConfig>): Required<PlatformConfig> {
   return {
     sessionMinutes: config?.sessionMinutes ?? 480,
+    idleTimeoutMinutes: Math.min(240, Math.max(1, Number(config?.idleTimeoutMinutes ?? 15) || 15)),
     retentionYears: config?.retentionYears ?? 7,
     exportRole: config?.exportRole ?? "HR and auditors may export. Platform staff may not.",
     maintenanceNote: config?.maintenanceNote ?? "",
@@ -241,10 +242,51 @@ export function defaultNoticePref(userId: string): NoticePref {
   };
 }
 
+/** Strips password hashes, TOTP secrets, and plaintext backup codes before sending users to the client. */
+export function sanitizeUsersForClient(users: Snapshot["users"], currentUserId?: string): Snapshot["users"] {
+  return users.map((u) => {
+    const isSelf = Boolean(currentUserId && u.id === currentUserId);
+    const hasMfaSecret = Boolean(u.hasMfaSecret || u.mfaSecret);
+    const mfaBackupCodeCount = typeof u.mfaBackupCodeCount === "number"
+      ? u.mfaBackupCodeCount
+      : u.mfaBackupCodes?.length ?? 0;
+    const { passwordHash: _ph, mfaSecret: _ms, mfaBackupCodes: _mb, ...rest } = u;
+    void _ph;
+    void _ms;
+    void _mb;
+    return {
+      ...rest,
+      passwordHash: "",
+      ...(isSelf ? { hasMfaSecret, mfaBackupCodeCount } : { hasMfaSecret }),
+    };
+  });
+}
+
+/** Strips sensitive secrets and internal platform notes from a Snapshot before returning to a client session. */
+export function sanitizeSnapshotForClient(
+  snapshot: Snapshot,
+  session?: { id?: string; role?: string } | null,
+): Snapshot {
+  const isPlatform = session?.role === "super_admin";
+  const base = isPlatform ? redactForPlatform(snapshot, session?.id) : snapshot;
+  return {
+    ...base,
+    users: sanitizeUsersForClient(base.users, session?.id),
+    tickets: isPlatform
+      ? base.tickets
+      : (base.tickets ?? []).map((t) => {
+          const { internalNotes: _in, ...rest } = t;
+          void _in;
+          return { ...rest, internalNotes: [] };
+        }),
+  };
+}
+
 /** Platform staff receive organisation names, plans, and counts. Not employee records. */
-export function redactForPlatform(snapshot: Snapshot): Snapshot {
+export function redactForPlatform(snapshot: Snapshot, currentUserId?: string): Snapshot {
   return {
     ...snapshot,
+    users: sanitizeUsersForClient(snapshot.users, currentUserId),
     people: [],
     roles: [],
     competencyRatings: [],

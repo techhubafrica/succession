@@ -324,7 +324,15 @@ export type SuccessionCandidateEvaluation = {
   summary: string;
 };
 
-export type SelectorMode = "ai_weighted" | "top_consensus";
+export type SelectorMode = "fair_random" | "ai_weighted" | "top_consensus";
+
+export type CandidateCriteriaFilter = {
+  minCompositeScore?: number;
+  minPerformanceScore?: number;
+  readinessFilter?: "all" | "ready_now" | "ready_soon";
+  cleanCredentialsOnly?: boolean;
+  slateOnly?: boolean;
+};
 
 export type RandomSelectorResult = {
   winner: SuccessionCandidateEvaluation;
@@ -334,6 +342,39 @@ export type RandomSelectorResult = {
   rationale: string;
   decidedAt: string;
 };
+
+function secureRandomUnit(): number {
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    const buf = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(buf);
+    return buf[0] / 0x100000000;
+  }
+  return Math.random();
+}
+
+export function filterCandidatesByCriteria(
+  candidates: SuccessionCandidateEvaluation[],
+  criteria: CandidateCriteriaFilter,
+): SuccessionCandidateEvaluation[] {
+  return candidates.filter((cand) => {
+    if (criteria.slateOnly && !cand.onSlate) return false;
+    if (criteria.cleanCredentialsOnly && cand.credentialBlocker) return false;
+    if (criteria.minCompositeScore && cand.compositeScore < criteria.minCompositeScore) return false;
+    if (criteria.minPerformanceScore && criteria.minPerformanceScore > 0) {
+      const perf = Math.max(cand.appraisalScore ?? 0, cand.kpiAttainment ?? 0);
+      if (perf < criteria.minPerformanceScore) return false;
+    }
+    if (criteria.readinessFilter === "ready_now" && cand.readiness !== "ready_now") return false;
+    if (
+      criteria.readinessFilter === "ready_soon" &&
+      cand.readiness !== "ready_now" &&
+      cand.readiness !== "ready_1_2"
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
 
 function computeWeightedProbabilities(items: { compositeScore: number; credentialBlocker: boolean }[]): number[] {
   if (items.length === 0) return [];
@@ -638,7 +679,11 @@ export function evaluateSuccessionCandidates(
 }
 
 /**
- * Runs the AI-Weighted Random Selector Engine over vetted succession candidates.
+ * Runs the Succession Random Selector Engine over vetted or board-shortlisted candidates.
+ * Supports:
+ * - "fair_random": Equal-chance (1/N) impartial board tie-breaker using cryptographic randomness.
+ * - "ai_weighted": Cryptographic random draw weighted by AI match, performance, readiness & personal checks.
+ * - "top_consensus": Deterministic #1 pick from AI + performance analysis.
  */
 export function runRandomSuccessionSelector(
   candidates: SuccessionCandidateEvaluation[],
@@ -646,17 +691,26 @@ export function runRandomSuccessionSelector(
     mode?: SelectorMode;
     rng?: () => number;
     personalNote?: string;
+    poolDescription?: string;
   },
 ): RandomSelectorResult | null {
   if (!candidates.length) return null;
   const mode: SelectorMode = options?.mode ?? "ai_weighted";
   const sorted = [...candidates].sort((a, b) => b.compositeScore - a.compositeScore);
-  const probs = computeWeightedProbabilities(sorted);
+  const equalPct = Math.round((100 / sorted.length) * 10) / 10;
+  const probs =
+    mode === "fair_random"
+      ? sorted.map(() => equalPct)
+      : computeWeightedProbabilities(sorted);
   const enriched = sorted.map((item, idx) => ({ ...item, selectionProbability: probs[idx] ?? 0 }));
+  const rng = options?.rng ?? secureRandomUnit;
 
   let winner = enriched[0];
-  if (mode === "ai_weighted" && enriched.length > 1) {
-    const roll = Math.min(0.999999, Math.max(0, (options?.rng ?? Math.random)())) * 100;
+  if (mode === "fair_random" && enriched.length > 1) {
+    const idx = Math.min(enriched.length - 1, Math.floor(Math.min(0.999999, Math.max(0, rng())) * enriched.length));
+    winner = enriched[idx];
+  } else if (mode === "ai_weighted" && enriched.length > 1) {
+    const roll = Math.min(0.999999, Math.max(0, rng())) * 100;
     let cumulative = 0;
     for (const item of enriched) {
       cumulative += item.selectionProbability;
@@ -668,12 +722,20 @@ export function runRandomSuccessionSelector(
   }
 
   const runnersUp = enriched.filter((item) => item.person.id !== winner.person.id).slice(0, 3);
-  const modeText = mode === "ai_weighted" ? "AI-weighted random draw" : "top-consensus AI selection";
+  const modeText =
+    mode === "fair_random"
+      ? "Board Fair Tie-Breaker random draw (equal 1/N chance)"
+      : mode === "ai_weighted"
+        ? "AI-Weighted random draw"
+        : "Top-Consensus AI analysis selection";
+  const poolLabel = options?.poolDescription?.trim()
+    ? `${enriched.length} candidate${enriched.length === 1 ? "" : "s"} (${options.poolDescription.trim()})`
+    : `${enriched.length} vetted candidate${enriched.length === 1 ? "" : "s"}`;
   const reasonParts = [
-    `Selected via ${modeText} from ${enriched.length} vetted candidate${enriched.length === 1 ? "" : "s"} (composite score ${winner.compositeScore}/100, ${winner.selectionProbability.toFixed(1)}% weight).`,
+    `Selected via ${modeText} from ${poolLabel} (composite score ${winner.compositeScore}/100, ${winner.selectionProbability.toFixed(1)}% draw chance).`,
     winner.summary ? `Key strengths: ${winner.summary}.` : "",
     winner.personalVerified ? "Backed by personal verification check." : "",
-    options?.personalNote?.trim() ? `Reviewer note: ${options.personalNote.trim()}` : "",
+    options?.personalNote?.trim() ? `Board / reviewer note: ${options.personalNote.trim()}` : "",
   ].filter(Boolean);
 
   return {

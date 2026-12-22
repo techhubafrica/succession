@@ -329,7 +329,7 @@ export function PeopleScreen() {
 
       {composer === "add" && <AddEmployee onClose={() => setComposer(null)} onError={setError} />}
       {composer === "import" && (
-        <Modal title="Import employees" onClose={() => setComposer(null)}>
+        <Modal title="Import employees" wide onClose={() => setComposer(null)}>
           <ImportPanel />
         </Modal>
       )}

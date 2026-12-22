@@ -50,6 +50,9 @@ export function WorkspaceProvider({
   children: ReactNode;
 }) {
   const [data, setData] = useState(snapshot);
+  useEffect(() => {
+    setData(snapshot);
+  }, [snapshot]);
   const prefs = data.prefs[user.id];
   const isPlatform = user.role === "super_admin";
   const resolvedPlan =

@@ -43,20 +43,26 @@ export function TalentScreen() {
   const { data, setData, user, copy, orgName } = useWorkspace();
   const openProfile = useProfile();
   const people = peopleInScope(data, user);
+  const scopeIds = new Set(people.map((p) => p.id));
+  const scopedKudos = data.kudos.filter((row) => scopeIds.has(row.toId) || scopeIds.has(row.fromId));
+  const scopedPool = data.talentPool.filter((row) => scopeIds.has(row.personId));
+  const scopedNineBox = data.nineBox.filter((row) => scopeIds.has(row.personId));
+  const scopedPlans = data.developmentPlans.filter((plan) => scopeIds.has(plan.personId));
+  const scopedPromotions = data.promotions.filter((row) => scopeIds.has(row.personId));
   const [error, setError] = useState("");
   const [desk, setDesk] = useState("pool");
   const [selectedKudos, setSelectedKudos] = useState<string[]>([]);
   const [deletingKudos, setDeletingKudos] = useState(false);
-  const points = data.kudos.reduce<Record<string, number>>((sum, row) => {
+  const points = scopedKudos.reduce<Record<string, number>>((sum, row) => {
     sum[row.toId] = (sum[row.toId] ?? 0) + row.points;
     return sum;
   }, {});
   const board = Object.entries(points).sort((a, b) => b[1] - a[1]);
   const hr = can(user.role, "appraisal.hr") || can(user.role, "appraisal.finalize");
 
-  const high = data.talentPool.filter((row) => /high|leader/i.test(row.pool)).length;
-  const ready = data.nineBox.filter((row) => row.potential === "high" && row.performance !== "low").length;
-  const developing = data.developmentPlans.filter((plan) => plan.status !== "completed").length;
+  const high = scopedPool.filter((row) => /high|leader/i.test(row.pool)).length;
+  const ready = scopedNineBox.filter((row) => row.potential === "high" && row.performance !== "low").length;
+  const developing = scopedPlans.filter((plan) => plan.status !== "completed").length;
   const dots = people.map((person) => {
     const score = weightedScore(data.kpis.filter((kpi) => kpi.personId === person.id));
     const performance = score ? performanceBand(score) : "medium";
@@ -120,7 +126,7 @@ export function TalentScreen() {
         { label: "High Potential", value: String(high || people.filter((person) => person.potential === 3).length), tone: "blue" },
         { label: "Leadership Ready", value: String(ready || people.filter((person) => person.potential === 3).length), tone: "green" },
         { label: "In Development", value: String(developing), tone: "amber" },
-        { label: "Total Kudos", value: String(data.kudos.length), tone: "teal" },
+        { label: "Total Kudos", value: String(scopedKudos.length), tone: "teal" },
       ]} />
       <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "pool", label: "Pool" }, { id: "recognition", label: "Recognition" }, { id: "promotions", label: "Promotions" }]} />
       {desk === "pool" && (
@@ -142,7 +148,7 @@ export function TalentScreen() {
       <div className="grid gap-4 lg:grid-cols-[1.4fr_0.8fr]">
         <section className="space-y-3">
           {(() => {
-            const deletable = data.kudos.filter((row) => row.fromId === user.personId || can(user.role, "people.edit"));
+            const deletable = scopedKudos.filter((row) => row.fromId === user.personId || can(user.role, "people.edit"));
             const validSelected = selectedKudos.filter((id) => deletable.some((row) => row.id === id));
             return deletable.length > 0 ? (
               <BulkActionBar
@@ -157,12 +163,13 @@ export function TalentScreen() {
                   setDeletingKudos(true);
                   const result = await deleteEntriesAction("kudo", validSelected);
                   setDeletingKudos(false);
-                  if (result.ok && result.snapshot) { setData(result.snapshot); setSelectedKudos([]); }
+                  if (result.ok && result.snapshot) { setError(""); setData(result.snapshot); setSelectedKudos([]); }
+                  else setError(result.error ?? "Could not delete selected notes.");
                 }}
               />
             ) : null;
           })()}
-          {data.kudos.map((row) => {
+          {scopedKudos.map((row) => {
             const canDel = row.fromId === user.personId || can(user.role, "people.edit");
             const checked = selectedKudos.includes(row.id);
             return (
@@ -186,7 +193,8 @@ export function TalentScreen() {
                 {canDel && (
                   <button type="button" className="btn ghost slim" onClick={async () => {
                     const result = await deleteEntryAction("kudo", row.id);
-                    if (result.ok && result.snapshot) setData(result.snapshot);
+                    if (result.ok && result.snapshot) { setError(""); setData(result.snapshot); }
+                    else setError(result.error ?? "Could not delete that recognition note.");
                   }}>{copy("ui.delete")}</button>
                 )}
               </div>
@@ -220,7 +228,7 @@ export function TalentScreen() {
           <article className="glass p-4">
             <h2 className="font-semibold">Talent pool</h2>
             <ul className="mt-3 space-y-2 text-sm">
-              {data.talentPool.map((row) => <li key={row.personId}><span className="font-semibold">{fullName(data.people.find((p) => p.id === row.personId))}</span> · {row.pool}. {row.reason}</li>)}
+              {scopedPool.map((row) => <li key={row.personId}><span className="font-semibold">{fullName(data.people.find((p) => p.id === row.personId))}</span> · {row.pool}. {row.reason}</li>)}
             </ul>
           </article>
         </aside>
@@ -229,15 +237,21 @@ export function TalentScreen() {
       {desk === "promotions" && (
       <section className="panel space-y-3">
         <h2 className="font-semibold">Promotions</h2>
-        {data.promotions.map((row) => (
+        {scopedPromotions.map((row) => (
           <article key={row.id} className="glass p-4 text-sm">
             <p className="font-semibold">{fullName(data.people.find((p) => p.id === row.personId))} · {row.fromTitle} → {row.toTitle}</p>
             <p className="mt-1 text-[var(--muted)]">Eligibility {row.eligibility} · {row.status}</p>
             <p className="mt-2">{row.notes}</p>
             {hr && row.status === "pending" && (
               <div className="mt-3 flex gap-2">
-                <button className="btn" onClick={() => decidePromotionAction(row.id, "approved").then((result) => result.snapshot && setData(result.snapshot))}>Approve</button>
-                <button className="btn ghost" onClick={() => decidePromotionAction(row.id, "declined").then((result) => result.snapshot && setData(result.snapshot))}>Decline</button>
+                <button className="btn" onClick={() => decidePromotionAction(row.id, "approved").then((result) => {
+                  if (result.ok && result.snapshot) { setError(""); setData(result.snapshot); }
+                  else setError(result.error ?? "Could not approve promotion.");
+                })}>Approve</button>
+                <button className="btn ghost" onClick={() => decidePromotionAction(row.id, "declined").then((result) => {
+                  if (result.ok && result.snapshot) { setError(""); setData(result.snapshot); }
+                  else setError(result.error ?? "Could not decline promotion.");
+                })}>Decline</button>
               </div>
             )}
           </article>
@@ -336,7 +350,9 @@ export function ReportsScreen() {
   const people = peopleInScope(data, user);
   const grades = ["Outstanding", "Exceeds", "Meets", "Developing", "Below"];
   const counts = grades.map((grade) => data.appraisals.filter((a) => a.grade === grade && people.some((p) => p.id === a.personId)).length);
-  const leaveDays = data.requests.filter((r) => r.status === "approved" || r.status === "completed" || r.status === "in_progress").reduce((s, r) => s + r.days, 0);
+  const leaveDays = data.requests
+    .filter((r) => people.some((p) => p.id === r.personId) && (r.status === "approved" || r.status === "completed" || r.status === "in_progress"))
+    .reduce((s, r) => s + r.days, 0);
   const rows = people.map((person) => {
     const kpis = data.kpis.filter((k) => k.personId === person.id);
     return { person, score: kpis.length ? weightedScore(kpis) : null };
@@ -412,12 +428,17 @@ export function ReportsScreen() {
 export { AnalyticsScreen };
 
 export function CalibrationScreen() {
-  const { data, copy, orgName } = useWorkspace();
+  const { data, user, copy, orgName } = useWorkspace();
   const [tab, setTab] = useState("bands");
+  const people = peopleInScope(data, user);
+  const scopedAppraisals = data.appraisals.filter((a) => people.some((p) => p.id === a.personId));
   const grades = ["A", "B", "C", "D", "E"];
-  const bands = data.appraisals.map((a) => a.finalScore ?? a.managerScore ?? a.selfScore ?? 0);
-  const buckets = grades.map((_, index) => bands.filter((score) => score >= 5 - index && score < 6 - index).length);
-  const open = data.appraisals.filter((row) => row.stage !== "finalized").length;
+  const gradeNames = ["Outstanding", "Exceeds", "Meets", "Developing", "Below"] as const;
+  const scored = scopedAppraisals
+    .map((a) => a.finalScore ?? a.reviewerScore ?? a.managerScore ?? a.selfScore)
+    .filter((score): score is number => typeof score === "number" && score > 0);
+  const buckets = gradeNames.map((name) => scored.filter((score) => gradeFromScore(score) === name).length);
+  const open = scopedAppraisals.filter((row) => row.stage !== "finalized").length;
   return (
     <div className="console-page">
       <PageHead
@@ -430,7 +451,7 @@ export function CalibrationScreen() {
               filename: `${orgName}-calibration`,
               sheetName: "Calibration",
               headers: ["Person", "Cycle", "Stage", "Score", "Grade"],
-              rows: data.appraisals.map((row) => [
+              rows: scopedAppraisals.map((row) => [
                 fullName(data.people.find((person) => person.id === row.personId)),
                 row.cycle,
                 row.stage,
@@ -442,7 +463,7 @@ export function CalibrationScreen() {
         )}
       />
       <StatTiles items={[
-        { label: "Reviews", value: String(data.appraisals.length), tone: "blue" },
+        { label: "Reviews", value: String(scopedAppraisals.length), tone: "blue" },
         { label: "Still open", value: String(open), tone: "amber" },
         { label: "Grade A", value: String(buckets[0]), tone: "green" },
         { label: "Grade E", value: String(buckets[4]), tone: "red" },
@@ -460,7 +481,7 @@ export function CalibrationScreen() {
             <table className="data-table">
               <thead><tr><th>Person</th><th>Cycle</th><th>Stage</th><th>Score</th><th>Grade</th></tr></thead>
               <tbody>
-                {data.appraisals.map((row) => {
+                {scopedAppraisals.map((row) => {
                   const score = row.finalScore ?? row.managerScore ?? row.selfScore;
                   const person = data.people.find((p) => p.id === row.personId);
                   return (
@@ -485,9 +506,11 @@ export function CalibrationScreen() {
 export function WellbeingScreen() {
   const { data, setData, user, copy, orgName } = useWorkspace();
   const [error, setError] = useState("");
+  const [savedMsg, setSavedMsg] = useState("");
   const [selectedNotes, setSelectedNotes] = useState<string[]>([]);
   const [deletingNotes, setDeletingNotes] = useState(false);
   const manager = can(user.role, "insights.view");
+  const canDeleteNotes = user.role !== "auditor" && (can(user.role, "people.edit") || user.role === "institution_admin");
   return (
     <div className="console-page studio-page">
       <PageHead
@@ -526,9 +549,11 @@ export function WellbeingScreen() {
             {user.personId && (
               <form className="mt-3 grid gap-2" onSubmit={async (event) => {
                 event.preventDefault();
-                const form = new FormData(event.currentTarget);
+                const formEl = event.currentTarget;
+                const form = new FormData(formEl);
                 const result = await respondSurveyAction(survey.id, Number(form.get("score")), String(form.get("comment")));
-                if (result.snapshot) setData(result.snapshot);
+                if (!result.ok || !result.snapshot) { setError(result.error ?? "Could not record survey response."); setSavedMsg(""); }
+                else { setError(""); setSavedMsg("Survey response saved."); setData(result.snapshot); formEl.reset(); }
               }}>
                 <input name="score" type="number" min={1} max={5} className="field" defaultValue={4} />
                 <input name="comment" className="field" placeholder="Optional note" />
@@ -538,13 +563,14 @@ export function WellbeingScreen() {
           </section>
         );
       })}
+      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <form className="glass grid gap-2 p-4" onSubmit={async (event) => {
         event.preventDefault();
         const formEl = event.currentTarget;
         const form = new FormData(formEl);
         const result = await addWellbeingAction(form.get("kind") === "anonymous" ? "anonymous" : "pulse", String(form.get("body")));
-        if (!result.ok || !result.snapshot) setError(result.error ?? "Could not save.");
-        else { setError(""); setData(result.snapshot); formEl.reset(); }
+        if (!result.ok || !result.snapshot) { setError(result.error ?? "Could not save."); setSavedMsg(""); }
+        else { setError(""); setSavedMsg("Note recorded."); setData(result.snapshot); formEl.reset(); }
       }}>
         <select name="kind" className="field"><option value="pulse">Named pulse</option><option value="anonymous">Anonymous</option></select>
         <textarea name="body" className="field" required placeholder="What should the institution hear?" />
@@ -553,44 +579,52 @@ export function WellbeingScreen() {
       </form>
       {manager && (
         <div>
-          <BulkActionBar
-            selectedCount={selectedNotes.filter((id) => data.wellbeing.some((n) => n.id === id)).length}
-            totalCount={data.wellbeing.length}
-            allSelected={data.wellbeing.length > 0 && selectedNotes.filter((id) => data.wellbeing.some((n) => n.id === id)).length === data.wellbeing.length}
-            onToggleAll={() => {
-              const allIds = data.wellbeing.map((n) => n.id);
-              setSelectedNotes(selectedNotes.length === allIds.length ? [] : allIds);
-            }}
-            onClear={() => setSelectedNotes([])}
-            deleting={deletingNotes}
-            onDelete={async () => {
-              const valid = selectedNotes.filter((id) => data.wellbeing.some((n) => n.id === id));
-              if (!valid.length || !window.confirm(`Delete ${valid.length} wellbeing note(s)?`)) return;
-              setDeletingNotes(true);
-              const result = await deleteEntriesAction("wellbeing", valid);
-              setDeletingNotes(false);
-              if (result.ok && result.snapshot) { setData(result.snapshot); setSelectedNotes([]); }
-            }}
-          />
+          {canDeleteNotes && (
+            <BulkActionBar
+              selectedCount={selectedNotes.filter((id) => data.wellbeing.some((n) => n.id === id)).length}
+              totalCount={data.wellbeing.length}
+              allSelected={data.wellbeing.length > 0 && selectedNotes.filter((id) => data.wellbeing.some((n) => n.id === id)).length === data.wellbeing.length}
+              onToggleAll={() => {
+                const allIds = data.wellbeing.map((n) => n.id);
+                setSelectedNotes(selectedNotes.length === allIds.length ? [] : allIds);
+              }}
+              onClear={() => setSelectedNotes([])}
+              deleting={deletingNotes}
+              onDelete={async () => {
+                const valid = selectedNotes.filter((id) => data.wellbeing.some((n) => n.id === id));
+                if (!valid.length || !window.confirm(`Delete ${valid.length} wellbeing note(s)?`)) return;
+                setDeletingNotes(true);
+                const result = await deleteEntriesAction("wellbeing", valid);
+                setDeletingNotes(false);
+                if (result.ok && result.snapshot) { setError(""); setData(result.snapshot); setSelectedNotes([]); }
+                else setError(result.error ?? "Could not delete selected notes.");
+              }}
+            />
+          )}
           <ul className="space-y-2">
             {data.wellbeing.map((note) => (
               <li key={note.id} className="glass flex items-start gap-3 p-4 text-sm">
-                <input
-                  type="checkbox"
-                  className="mt-1 h-4 w-4 rounded accent-[var(--primary)]"
-                  checked={selectedNotes.includes(note.id)}
-                  onChange={() => setSelectedNotes((prev) => prev.includes(note.id) ? prev.filter((id) => id !== note.id) : [...prev, note.id])}
-                  aria-label="Select wellbeing note"
-                />
+                {canDeleteNotes && (
+                  <input
+                    type="checkbox"
+                    className="mt-1 h-4 w-4 rounded accent-[var(--primary)]"
+                    checked={selectedNotes.includes(note.id)}
+                    onChange={() => setSelectedNotes((prev) => prev.includes(note.id) ? prev.filter((id) => id !== note.id) : [...prev, note.id])}
+                    aria-label="Select wellbeing note"
+                  />
+                )}
                 <div className="min-w-0 flex-1">
                   <span className="font-semibold">{note.kind}</span> · {note.at.slice(0, 10)}
                   <span className="mt-1 block">{note.body}</span>
                   {note.personId && <span className="mt-1 block text-[var(--muted)]">{fullName(data.people.find((p) => p.id === note.personId))}</span>}
                 </div>
-                <button type="button" className="btn ghost slim" onClick={async () => {
-                  const result = await deleteEntryAction("wellbeing", note.id);
-                  if (result.ok && result.snapshot) setData(result.snapshot);
-                }}>{copy("ui.delete")}</button>
+                {canDeleteNotes && (
+                  <button type="button" className="btn ghost slim" onClick={async () => {
+                    const result = await deleteEntryAction("wellbeing", note.id);
+                    if (result.ok && result.snapshot) { setError(""); setData(result.snapshot); }
+                    else setError(result.error ?? "Could not delete note.");
+                  }}>{copy("ui.delete")}</button>
+                )}
               </li>
             ))}
           </ul>

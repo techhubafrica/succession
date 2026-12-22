@@ -1337,6 +1337,7 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
               await onRun(
                 platformConfigAction({
                   sessionMinutes: Number(form.get("sessionMinutes")),
+                  idleTimeoutMinutes: Number(form.get("idleTimeoutMinutes")),
                   retentionYears: Number(form.get("retentionYears")),
                   exportRole: String(form.get("exportRole")),
                   maintenanceNote: String(form.get("maintenanceNote")),
@@ -1367,6 +1368,10 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
             <label className="field-label">
               Session length (minutes)
               <input className="field" name="sessionMinutes" type="number" min={15} max={1440} defaultValue={cfg.sessionMinutes} disabled={!canConfig} />
+            </label>
+            <label className="field-label">
+              Inactivity auto-logout (minutes)
+              <input className="field" name="idleTimeoutMinutes" type="number" min={1} max={240} defaultValue={cfg.idleTimeoutMinutes} disabled={!canConfig} />
             </label>
             <label className="field-label">
               Default audit retention (years)

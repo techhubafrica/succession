@@ -89,7 +89,10 @@ export async function POST(request: Request) {
     }
 
     if (action === "testPaypal") {
-      const mode = payload?.paypalMode === "live" ? "live" : current.paypalMode;
+      const mode =
+        payload?.paypalMode === "live" || payload?.paypalMode === "sandbox"
+          ? payload.paypalMode
+          : current.paypalMode;
       const clientId =
         typeof payload?.paypalClientId === "string" && payload.paypalClientId.trim().length > 0
           ? payload.paypalClientId.trim()

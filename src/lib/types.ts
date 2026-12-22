@@ -211,6 +211,9 @@ export type User = {
   mfaEnabled?: boolean;
   mfaSecret?: string;
   mfaBackupCodes?: string[];
+  /** Client-safe MFA status fields populated when secrets are stripped before transmission. */
+  hasMfaSecret?: boolean;
+  mfaBackupCodeCount?: number;
   /** Personal account classification when registered individually. */
   personalCategory?: PersonalAccountCategory;
   /** Company name typed manually by a personal user whose institution has not joined Aegis yet. */
@@ -766,6 +769,7 @@ import type { PublicContactInfo, SocialLink } from "./social";
 
 export type PlatformConfig = {
   sessionMinutes: number;
+  idleTimeoutMinutes?: number;
   retentionYears: number;
   exportRole: string;
   maintenanceNote: string;
@@ -857,5 +861,6 @@ export type SessionUser = {
   role: Role;
   personId?: string;
   loginOrigin?: string;
+  lastActive?: number;
   impersonation?: SupportImpersonation;
 };

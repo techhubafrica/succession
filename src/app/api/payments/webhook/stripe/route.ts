@@ -10,10 +10,11 @@ export async function POST(request: Request) {
     const rawBody = await request.text();
     const sig = request.headers.get("stripe-signature") ?? "";
     const cfg = await readPaymentConfig();
-    if (cfg.stripeWebhookSecret) {
-      if (!verifyStripeWebhookSignature(rawBody, sig, cfg.stripeWebhookSecret)) {
-        return NextResponse.json({ ok: false, error: "Invalid Stripe signature." }, { status: 401 });
-      }
+    if (!cfg.stripeWebhookSecret) {
+      return NextResponse.json({ ok: false, error: "Stripe webhook secret is not configured." }, { status: 503 });
+    }
+    if (!verifyStripeWebhookSignature(rawBody, sig, cfg.stripeWebhookSecret, { maxAgeSec: 300 })) {
+      return NextResponse.json({ ok: false, error: "Invalid Stripe signature." }, { status: 401 });
     }
     const payload = JSON.parse(rawBody || "{}");
     const eventType = String(payload?.type ?? "");

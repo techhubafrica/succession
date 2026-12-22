@@ -1,13 +1,11 @@
 import { NextResponse } from "next/server";
 import { clearSession, getSession, setSession } from "@/lib/session";
 import { appendAudit, readStore, updateStore } from "@/lib/store";
-import { isAccountExpired } from "@/lib/suite";
+import { isAccountExpired, sanitizeSnapshotForClient } from "@/lib/suite";
 import { portalCodeFor } from "@/lib/portal";
 import type { Role, User } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
-
-const ALLOWED_JOIN_ROLES: Role[] = ["employee", "supervisor", "branch_manager", "hr", "regional_director", "auditor"];
 
 export async function POST(request: Request) {
   try {
@@ -28,7 +26,6 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => ({}));
     const orgId = String(body?.orgId ?? "").trim();
     const jobTitleInput = String(body?.jobTitle ?? "").trim();
-    const roleInput = String(body?.role ?? "").trim() as Role;
 
     if (!orgId) {
       return NextResponse.json({ ok: false, error: "Select a registered institution to join." }, { status: 400 });
@@ -40,6 +37,9 @@ export async function POST(request: Request) {
     const snapshot = await updateStore((draft) => {
       const user = draft.users.find((u) => u.id === session.id && !u.blocked);
       if (!user) throw new Error("Your account could not be found.");
+      if (user.linkedOrgId && !user.pendingOrgName) {
+        throw new Error("Your account is already connected to an organisation.");
+      }
 
       const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
       const targetOrg = (draft.platformOrgs ?? []).find(
@@ -53,11 +53,8 @@ export async function POST(request: Request) {
       }
 
       joinedOrgName = targetOrg.name;
-      const effectiveRole: Role = ALLOWED_JOIN_ROLES.includes(roleInput)
-        ? roleInput
-        : ALLOWED_JOIN_ROLES.includes(user.role)
-          ? user.role
-          : "employee";
+      // Never trust client-supplied elevated roles on self-join; admins/HR elevate roles in People/Invites.
+      const effectiveRole: Role = "employee";
       const titleClean = jobTitleInput || user.pendingJobTitle || "Employee";
 
       const stamp = Date.now();
@@ -194,7 +191,7 @@ export async function POST(request: Request) {
         ok: true,
         orgName: joinedOrgName,
         message: `You are now connected to ${joinedOrgName}!`,
-        snapshot,
+        snapshot: sanitizeSnapshotForClient(snapshot, session),
       },
       { headers: { "Cache-Control": "no-store, max-age=0" } },
     );

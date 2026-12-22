@@ -9,6 +9,8 @@ import {
   Check,
   CheckCircle2,
   Dices,
+  Filter,
+  History,
   Loader2,
   Plus,
   RefreshCw,
@@ -25,7 +27,9 @@ import { useWorkspace } from "@/components/workspace/state";
 import { fullName, peopleInScope } from "@/lib/scope";
 import {
   evaluateSuccessionCandidates,
+  filterCandidatesByCriteria,
   runRandomSuccessionSelector,
+  type CandidateCriteriaFilter,
   type RandomSelectorResult,
   type SelectorMode,
   type SuccessionCandidateEvaluation,
@@ -411,13 +415,23 @@ export function SuccessionRandomSelector({
   const { data, user } = useWorkspace();
   const openProfile = useProfile();
 
-  const [mode, setMode] = useState<SelectorMode>("ai_weighted");
+  const [mode, setMode] = useState<SelectorMode>("fair_random");
+  const [poolSource, setPoolSource] = useState<"ai_all" | "board_pick" | "criteria">("ai_all");
+  const [boardPickedIds, setBoardPickedIds] = useState<string[]>([]);
+  const [criteria, setCriteria] = useState<CandidateCriteriaFilter>({
+    minCompositeScore: 0,
+    minPerformanceScore: 0,
+    readinessFilter: "all",
+    cleanCredentialsOnly: false,
+    slateOnly: false,
+  });
   const [verifiedIds, setVerifiedIds] = useState<string[]>([]);
   const [excludedIds, setExcludedIds] = useState<string[]>([]);
   const [personalNote, setPersonalNote] = useState("");
   const [spinning, setSpinning] = useState(false);
   const [spotlightId, setSpotlightId] = useState<string | null>(null);
   const [result, setResult] = useState<RandomSelectorResult | null>(null);
+  const [drawHistory, setDrawHistory] = useState<RandomSelectorResult[]>([]);
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState("");
   const [committedId, setCommittedId] = useState<string | null>(null);
@@ -431,10 +445,20 @@ export function SuccessionRandomSelector({
     setSpinning(false);
     setSpotlightId(null);
     setResult(null);
+    setDrawHistory([]);
     setCommitError("");
     setCommittedId(null);
     setVerifiedIds([]);
     setExcludedIds([]);
+    setBoardPickedIds([]);
+    setPoolSource("ai_all");
+    setCriteria({
+      minCompositeScore: 0,
+      minPerformanceScore: 0,
+      readinessFilter: "all",
+      cleanCredentialsOnly: false,
+      slateOnly: false,
+    });
   }, [role.id]);
 
   useEffect(() => {
@@ -451,24 +475,89 @@ export function SuccessionRandomSelector({
         verifiedIds,
         excludedIds,
         scopedPeopleIds: scopedIds,
-        maxCandidates: 10,
+        maxCandidates: 15,
       }),
     [data, excludedIds, role, scopedIds, verifiedIds],
   );
 
-  const eligiblePool = useMemo(
-    () => candidates.filter((c) => !excludedIds.includes(c.person.id)),
-    [candidates, excludedIds],
+  // Active draw pool depends on which workflow the Board chose:
+  // 1) All AI-Recommended Shortlist  2) Board-Picked Finalists  3) Analysis & Performance Criteria Filter
+  const eligiblePool = useMemo(() => {
+    const base =
+      poolSource === "board_pick"
+        ? candidates.filter((c) => boardPickedIds.includes(c.person.id))
+        : poolSource === "criteria"
+          ? filterCandidatesByCriteria(candidates, criteria).filter((c) => !excludedIds.includes(c.person.id))
+          : candidates.filter((c) => !excludedIds.includes(c.person.id));
+
+    if (!base.length) return [];
+    const equalPct = Math.round((100 / base.length) * 10) / 10;
+    if (mode === "fair_random") {
+      return base.map((c) => ({ ...c, selectionProbability: equalPct }));
+    }
+    const maxScore = Math.max(...base.map((c) => c.compositeScore));
+    const weights = base.map((c) => {
+      const w = Math.exp((c.compositeScore - maxScore) / 5.5);
+      return c.credentialBlocker ? w * 0.2 : w;
+    });
+    const total = weights.reduce((s, w) => s + w, 0) || 1;
+    return base.map((c, idx) => ({
+      ...c,
+      selectionProbability: Math.round((weights[idx] / total) * 1000) / 10,
+    }));
+  }, [boardPickedIds, candidates, criteria, excludedIds, mode, poolSource]);
+
+  const poolProbMap = useMemo(
+    () => new Map(eligiblePool.map((c) => [c.person.id, c.selectionProbability])),
+    [eligiblePool],
   );
 
-  const topCandidate = eligiblePool[0];
+  const poolDescription =
+    poolSource === "board_pick"
+      ? "Board-picked finalists"
+      : poolSource === "criteria"
+        ? "Analysis & performance criteria shortlist"
+        : "AI-recommended succession pool";
+
+  const topCandidate = eligiblePool[0] ?? candidates[0];
   const spotlightCandidate = useMemo(
     () => eligiblePool.find((c) => c.person.id === spotlightId) ?? null,
     [eligiblePool, spotlightId],
   );
 
-  function toggleExcluded(personId: string) {
-    setExcludedIds((prev) => (prev.includes(personId) ? prev.filter((id) => id !== personId) : [...prev, personId]));
+  function togglePoolMembership(personId: string) {
+    if (poolSource === "board_pick") {
+      setBoardPickedIds((prev) =>
+        prev.includes(personId) ? prev.filter((id) => id !== personId) : [...prev, personId],
+      );
+    } else {
+      setExcludedIds((prev) =>
+        prev.includes(personId) ? prev.filter((id) => id !== personId) : [...prev, personId],
+      );
+    }
+    setResult(null);
+    setCommittedId(null);
+  }
+
+  function switchPoolSource(next: "ai_all" | "board_pick" | "criteria") {
+    setPoolSource(next);
+    if (next === "board_pick" && boardPickedIds.length === 0) {
+      // Seed Board Pick with the top 3 AI candidates (or slate members) so it's immediately ready
+      const slateIds = candidates.filter((c) => c.onSlate).map((c) => c.person.id);
+      const initial = slateIds.length >= 2 ? slateIds : candidates.slice(0, Math.min(3, candidates.length)).map((c) => c.person.id);
+      setBoardPickedIds(initial);
+    }
+    setResult(null);
+    setCommittedId(null);
+  }
+
+  function pickQuickFinalists(preset: "top2" | "top3" | "slate" | "all" | "clear") {
+    setPoolSource("board_pick");
+    if (preset === "top2") setBoardPickedIds(candidates.slice(0, 2).map((c) => c.person.id));
+    else if (preset === "top3") setBoardPickedIds(candidates.slice(0, 3).map((c) => c.person.id));
+    else if (preset === "slate") setBoardPickedIds(candidates.filter((c) => c.onSlate).map((c) => c.person.id));
+    else if (preset === "all") setBoardPickedIds(candidates.map((c) => c.person.id));
+    else setBoardPickedIds([]);
     setResult(null);
     setCommittedId(null);
   }
@@ -479,14 +568,16 @@ export function SuccessionRandomSelector({
     setCommittedId(null);
   }
 
-  function handleRunSelector() {
+  function handleRunSelector(overrideMode?: SelectorMode) {
+    const activeMode = overrideMode ?? mode;
     if (spinning || eligiblePool.length === 0) return;
     for (const id of timersRef.current) window.clearTimeout(id);
     timersRef.current = [];
 
     const outcome = runRandomSuccessionSelector(eligiblePool, {
-      mode,
+      mode: activeMode,
       personalNote,
+      poolDescription,
     });
     if (!outcome) return;
 
@@ -497,11 +588,11 @@ export function SuccessionRandomSelector({
 
     // Animated spotlight cycle that slows down gracefully before landing on the winner
     const poolIds = eligiblePool.map((c) => c.person.id);
-    const totalTicks = poolIds.length === 1 ? 4 : 16;
+    const totalTicks = poolIds.length === 1 ? 4 : 18;
     let elapsed = 0;
 
     for (let i = 0; i < totalTicks; i++) {
-      const delay = 65 + Math.round((i * i) * 4.5);
+      const delay = 60 + Math.round(i * i * 4.2);
       elapsed += delay;
       const tickTarget = i === totalTicks - 1 ? outcome.winner.person.id : poolIds[i % poolIds.length];
       const timer = window.setTimeout(() => {
@@ -509,6 +600,7 @@ export function SuccessionRandomSelector({
         if (i === totalTicks - 1) {
           setSpinning(false);
           setResult(outcome);
+          setDrawHistory((prev) => [outcome, ...prev].slice(0, 6));
         }
       }, elapsed);
       timersRef.current.push(timer);
@@ -563,17 +655,34 @@ export function SuccessionRandomSelector({
         <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1.5">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--primary)]/30 bg-[color-mix(in_oklab,var(--primary)_12%,var(--surface))] px-3 py-0.5 text-[0.7rem] font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
-              <Sparkles size={12} /> AI Succession Selector Engine
+              <Sparkles size={12} /> Board &amp; AI Random Selector Engine
             </span>
             <h2 className="display text-2xl sm:text-3xl">{role.title}</h2>
             <p className="max-w-2xl text-sm text-[var(--muted)]">
               {holder ? `Current holder: ${fullName(holder)}. ` : "This position is currently vacant. "}
-              Review the AI assistant&apos;s multi-factor analysis below, apply your personal check on each suggested employee, and launch the <strong className="text-[var(--ink)]">Random Selector Engine</strong> so Aegis chooses the best successor based on AI scoring, readiness, credentials, performance, and your verification.
+              When multiple qualified candidates emerge from AI analysis or board deliberation, use the{" "}
+              <strong className="text-[var(--ink)]">Random Selector Engine</strong> on the full AI shortlist, your{" "}
+              <strong className="text-[var(--ink)]">Board-picked finalists</strong>, or an{" "}
+              <strong className="text-[var(--ink)]">Analysis &amp; Performance filtered pool</strong> to break the tie fairly and transparently.
             </p>
           </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row lg:flex-col lg:items-end">
-            <div className="inline-flex rounded-xl border border-[var(--line)] bg-[var(--bg)] p-1 text-xs">
+          <div className="flex flex-col gap-2 lg:items-end">
+            <div className="inline-flex flex-wrap rounded-xl border border-[var(--line)] bg-[var(--bg)] p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("fair_random");
+                  setResult(null);
+                }}
+                className={`rounded-lg px-3 py-1.5 font-bold transition ${
+                  mode === "fair_random"
+                    ? "bg-[var(--primary)] text-white shadow-sm"
+                    : "text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                Fair Random (1/N)
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -586,7 +695,7 @@ export function SuccessionRandomSelector({
                     : "text-[var(--muted)] hover:text-[var(--ink)]"
                 }`}
               >
-                AI-Weighted Draw
+                AI-Weighted Random
               </button>
               <button
                 type="button"
@@ -600,59 +709,234 @@ export function SuccessionRandomSelector({
                     : "text-[var(--muted)] hover:text-[var(--ink)]"
                 }`}
               >
-                Top Consensus
+                AI Top Pick
               </button>
             </div>
             <p className="text-[0.72rem] text-[var(--muted)]">
-              {eligiblePool.length} vetted candidate{eligiblePool.length === 1 ? "" : "s"} in pool ·{" "}
-              {verifiedIds.length} personally verified
+              {mode === "fair_random"
+                ? `Impartial Board tie-breaker: equal ${eligiblePool.length ? (100 / eligiblePool.length).toFixed(1) : "0"}% chance for each of the ${eligiblePool.length} finalists.`
+                : mode === "ai_weighted"
+                  ? `Weighted random draw across ${eligiblePool.length} candidates based on AI, performance & personal checks.`
+                  : `Selects #1 highest-scoring candidate from ${eligiblePool.length} active candidates by analysis.`}
             </p>
+          </div>
+        </div>
+
+        {/* Step 1: Choose WHO enters the Random Selector Pool */}
+        <div className="relative mt-4 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+              Step 1 · Choose Shortlist Source for the Draw
+            </span>
+            <div className="flex flex-wrap gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => switchPoolSource("ai_all")}
+                className={`rounded-xl border px-3 py-1.5 font-semibold transition ${
+                  poolSource === "ai_all"
+                    ? "border-[var(--primary)] bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] text-[var(--primary)]"
+                    : "border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <Sparkles size={12} className="mr-1 inline" />
+                All AI Shortlist ({candidates.filter((c) => !excludedIds.includes(c.person.id)).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => switchPoolSource("board_pick")}
+                className={`rounded-xl border px-3 py-1.5 font-semibold transition ${
+                  poolSource === "board_pick"
+                    ? "border-[var(--primary)] bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] text-[var(--primary)]"
+                    : "border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <UserCheck size={12} className="mr-1 inline" />
+                Board Picked Finalists ({boardPickedIds.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => switchPoolSource("criteria")}
+                className={`rounded-xl border px-3 py-1.5 font-semibold transition ${
+                  poolSource === "criteria"
+                    ? "border-[var(--primary)] bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] text-[var(--primary)]"
+                    : "border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <Filter size={12} className="mr-1 inline" />
+                Performance &amp; Analysis Filter
+              </button>
+            </div>
+          </div>
+
+          {poolSource === "board_pick" && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2.5 text-xs">
+              <span className="text-[var(--muted)]">
+                Check the exact finalists below that the Board shortlisted after deliberation, then run the Random Selector.
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" className="chip cursor-pointer" onClick={() => pickQuickFinalists("top2")}>Pick Top 2</button>
+                <button type="button" className="chip cursor-pointer" onClick={() => pickQuickFinalists("top3")}>Pick Top 3</button>
+                {candidates.some((c) => c.onSlate) && (
+                  <button type="button" className="chip cursor-pointer" onClick={() => pickQuickFinalists("slate")}>On Slate Only</button>
+                )}
+                <button type="button" className="chip cursor-pointer" onClick={() => pickQuickFinalists("all")}>Select All</button>
+                <button type="button" className="chip cursor-pointer" onClick={() => pickQuickFinalists("clear")}>Clear</button>
+              </div>
+            </div>
+          )}
+
+          {poolSource === "criteria" && (
+            <div className="grid gap-2.5 border-t border-[var(--line)] pt-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+              <label className="field-label">
+                Min AI Composite Score
+                <select
+                  className="field !h-9 !py-1 text-xs"
+                  value={criteria.minCompositeScore ?? 0}
+                  onChange={(e) => {
+                    setCriteria((prev) => ({ ...prev, minCompositeScore: Number(e.target.value) }));
+                    setResult(null);
+                  }}
+                >
+                  <option value={0}>Any score</option>
+                  <option value={50}>50+ / 100</option>
+                  <option value={65}>65+ / 100</option>
+                  <option value={75}>75+ / 100 (Strong)</option>
+                  <option value={85}>85+ / 100 (Top Tier)</option>
+                </select>
+              </label>
+              <label className="field-label">
+                Min Performance / KPI
+                <select
+                  className="field !h-9 !py-1 text-xs"
+                  value={criteria.minPerformanceScore ?? 0}
+                  onChange={(e) => {
+                    setCriteria((prev) => ({ ...prev, minPerformanceScore: Number(e.target.value) }));
+                    setResult(null);
+                  }}
+                >
+                  <option value={0}>Any performance</option>
+                  <option value={60}>60%+ Appraisal/KPI</option>
+                  <option value={75}>75%+ Appraisal/KPI</option>
+                  <option value={85}>85%+ High Performers</option>
+                </select>
+              </label>
+              <label className="field-label">
+                Readiness Band
+                <select
+                  className="field !h-9 !py-1 text-xs"
+                  value={criteria.readinessFilter ?? "all"}
+                  onChange={(e) => {
+                    setCriteria((prev) => ({ ...prev, readinessFilter: e.target.value as CandidateCriteriaFilter["readinessFilter"] }));
+                    setResult(null);
+                  }}
+                >
+                  <option value="all">All readiness bands</option>
+                  <option value="ready_now">Ready Now only</option>
+                  <option value="ready_soon">Ready Now or 1–2 Years</option>
+                </select>
+              </label>
+              <div className="flex flex-col justify-end gap-1.5 pb-1">
+                <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(criteria.cleanCredentialsOnly)}
+                    onChange={(e) => {
+                      setCriteria((prev) => ({ ...prev, cleanCredentialsOnly: e.target.checked }));
+                      setResult(null);
+                    }}
+                  />
+                  Clean credentials only
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(criteria.slateOnly)}
+                    onChange={(e) => {
+                      setCriteria((prev) => ({ ...prev, slateOnly: e.target.checked }));
+                      setResult(null);
+                    }}
+                  />
+                  Nominated slate only
+                </label>
+              </div>
+            </div>
+          )}
+
+          {/* Active Draw Pool Preview Strip */}
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--line)] pt-2.5 text-xs">
+            <span className="font-bold text-[var(--ink)]">Entering Draw ({eligiblePool.length}):</span>
+            {eligiblePool.length === 0 ? (
+              <span className="text-[var(--danger)]">
+                No candidates match the current selection. Pick at least 1 finalist or relax the criteria filter.
+              </span>
+            ) : (
+              eligiblePool.map((cand) => (
+                <span
+                  key={cand.person.id}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-2.5 py-0.5 font-medium"
+                >
+                  <span>{fullName(cand.person)}</span>
+                  <span className="text-[0.68rem] font-bold text-[var(--primary)]">
+                    {mode === "top_consensus" ? `${cand.compositeScore} pts` : `${cand.selectionProbability.toFixed(1)}%`}
+                  </span>
+                </span>
+              ))
+            )}
           </div>
         </div>
 
         {/* AI Assistant Quick Insight Strip */}
         {topCandidate && (
-          <div className="relative mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_65%,var(--surface))] px-4 py-3 text-xs">
+          <div className="relative mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_65%,var(--surface))] px-4 py-3 text-xs">
             <div className="flex items-start gap-2.5">
               <Sparkles size={15} className="mt-0.5 shrink-0 text-[var(--primary)]" />
               <p className="leading-relaxed text-[var(--muted)]">
-                <strong className="text-[var(--ink)]">AI Assistant Hint:</strong>{" "}
-                <strong className="text-[var(--ink)]">{fullName(topCandidate.person)}</strong> currently leads for{" "}
-                <strong className="text-[var(--ink)]">{role.title}</strong> with a{" "}
-                <strong className="text-[var(--primary)]">{topCandidate.compositeScore}/100</strong> composite score
-                {topCandidate.selectionProbability > 0 ? ` (${topCandidate.selectionProbability.toFixed(1)}% weighted draw share)` : ""}.
+                <strong className="text-[var(--ink)]">AI Analysis Summary:</strong>{" "}
+                <strong className="text-[var(--ink)]">{fullName(topCandidate.person)}</strong> leads the current pool for{" "}
+                <strong className="text-[var(--ink)]">{role.title}</strong> with{" "}
+                <strong className="text-[var(--primary)]">{topCandidate.compositeScore}/100</strong>.
                 {topCandidate.summary ? ` ${topCandidate.summary}.` : ""}
               </p>
             </div>
           </div>
         )}
 
-        {/* Personal Check Note + Launch Button */}
+        {/* Board / Reviewer Note + Launch Button */}
         <div className="relative mt-4 grid gap-3 lg:grid-cols-[1fr_auto] lg:items-end">
           <label className="field-label">
-            Personal Check &amp; Reviewer Note (optional — saved with selection rationale)
+            Board Deliberation / Personal Check Note (optional — saved with selection audit trail)
             <input
               className="field"
               value={personalNote}
-              placeholder="e.g., Confirmed availability, handover readiness, and supervisor endorsement..."
+              placeholder="e.g., Board shortlisted 3 finalists after interview; used Fair Random Selector to break tie..."
               onChange={(e) => setPersonalNote(e.target.value)}
             />
           </label>
           <button
             type="button"
             disabled={spinning || eligiblePool.length === 0}
-            onClick={handleRunSelector}
+            onClick={() => handleRunSelector()}
             className="btn !min-h-[46px] !rounded-xl !px-6 font-semibold shadow-md"
           >
             {spinning ? (
               <>
                 <Loader2 size={16} className="animate-spin" />
-                <span>Evaluating &amp; Selecting…</span>
+                <span>Selecting from {eligiblePool.length} Finalist{eligiblePool.length === 1 ? "" : "s"}…</span>
               </>
             ) : (
               <>
                 <Dices size={16} />
-                <span>{result ? "Re-run Random Selector Engine" : "Run AI Random Selector Engine"}</span>
+                <span>
+                  {mode === "fair_random"
+                    ? result
+                      ? `Re-run Fair Random Draw (${eligiblePool.length})`
+                      : `Run Fair Random Selector (${eligiblePool.length})`
+                    : mode === "ai_weighted"
+                      ? result
+                        ? `Re-run AI-Weighted Random (${eligiblePool.length})`
+                        : `Run AI-Weighted Random Selector (${eligiblePool.length})`
+                      : `Select Top Candidate by Analysis`}
+                </span>
               </>
             )}
           </button>
@@ -760,7 +1044,7 @@ export function SuccessionRandomSelector({
                     )}
                     <button
                       type="button"
-                      onClick={handleRunSelector}
+                      onClick={() => handleRunSelector()}
                       className="btn ghost slim !min-h-[44px] !rounded-xl"
                     >
                       <RefreshCw size={14} /> Re-draw
@@ -834,19 +1118,44 @@ export function SuccessionRandomSelector({
         )}
       </AnimatePresence>
 
+      {/* Session Draw History */}
+      {drawHistory.length > 1 && (
+        <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-xs">
+          <p className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-[var(--muted)]">
+            <History size={13} /> Session Draw Log ({drawHistory.length} draws)
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {drawHistory.map((item, idx) => (
+              <span
+                key={`${item.decidedAt}-${idx}`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--bg)] px-2.5 py-1"
+              >
+                <strong className="text-[var(--muted)]">#{drawHistory.length - idx}</strong>
+                <span className="font-semibold text-[var(--ink)]">{fullName(item.winner.person)}</span>
+                <span className="text-[var(--muted)]">
+                  ({item.mode === "fair_random" ? "Fair 1/N" : item.mode === "ai_weighted" ? "AI-Weighted" : "Top Pick"} · pool {item.poolSize})
+                </span>
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Candidate Pool for AI Review & Personal Check */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="flex items-center gap-2 text-base font-bold">
               <Users size={16} className="text-[var(--primary)]" />
-              AI-Suggested &amp; Nominated Candidate Pool ({candidates.length})
+              AI-Suggested &amp; Shortlisted Candidate Pool ({candidates.length})
             </h3>
             <p className="text-xs text-[var(--muted)]">
-              Verify candidates you have personally checked (+8 confidence boost) or uncheck anyone you want excluded from the random draw.
+              {poolSource === "board_pick"
+                ? "Select the specific finalists below to include in the Board Random Draw, and optionally mark Personal Checks."
+                : "Verify candidates you have personally checked (+8 confidence boost) or uncheck anyone you want excluded from the random draw."}
             </p>
           </div>
-          {excludedIds.length > 0 && (
+          {poolSource !== "board_pick" && excludedIds.length > 0 && (
             <button
               type="button"
               className="text-xs font-semibold text-[var(--primary)] hover:underline"
@@ -864,7 +1173,9 @@ export function SuccessionRandomSelector({
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
             {candidates.map((cand: SuccessionCandidateEvaluation, index: number) => {
-              const excluded = excludedIds.includes(cand.person.id);
+              const inPool = poolProbMap.has(cand.person.id);
+              const excluded = !inPool;
+              const liveChance = poolProbMap.get(cand.person.id) ?? 0;
               const isSpotlight = spotlightId === cand.person.id;
               const isWinner = !spinning && result?.winner.person.id === cand.person.id;
 
@@ -914,7 +1225,13 @@ export function SuccessionRandomSelector({
                     <div className="shrink-0 text-right">
                       <p className="text-lg font-extrabold leading-none text-[var(--ink)]">{cand.compositeScore}</p>
                       <p className="mt-0.5 text-[0.65rem] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                        {excluded ? "Excluded" : `${cand.selectionProbability.toFixed(1)}% chance`}
+                        {excluded
+                          ? poolSource === "criteria"
+                            ? "Filtered out"
+                            : "Not in draw"
+                          : mode === "top_consensus"
+                            ? "In pool"
+                            : `${liveChance.toFixed(1)}% chance`}
                       </p>
                     </div>
                   </div>
@@ -949,6 +1266,11 @@ export function SuccessionRandomSelector({
                         Appraisal <strong>{cand.appraisalScore}%</strong>
                       </span>
                     )}
+                    {cand.kpiAttainment !== null && (
+                      <span className="rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2 py-0.5">
+                        KPIs <strong>{cand.kpiAttainment}%</strong>
+                      </span>
+                    )}
                     {cand.credentialBlocker && (
                       <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-2 py-0.5 font-semibold text-[var(--danger)]">
                         <AlertTriangle size={11} /> Credential gap
@@ -964,10 +1286,10 @@ export function SuccessionRandomSelector({
                       <input
                         type="checkbox"
                         className="h-4 w-4 rounded accent-[var(--primary)]"
-                        checked={!excluded}
-                        onChange={() => toggleExcluded(cand.person.id)}
+                        checked={inPool}
+                        onChange={() => togglePoolMembership(cand.person.id)}
                       />
-                      Include in Draw
+                      {poolSource === "board_pick" ? "Select for Board Draw" : "Include in Draw"}
                     </label>
 
                     <button

@@ -35,7 +35,7 @@ import { Bars, Donut, Face, HqArt, KpiCardGrid, PageHead, Panel, ago } from "@/c
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { can } from "@/lib/permissions";
-import { fullName, monitoredPeople, peopleInScope, TODAY } from "@/lib/scope";
+import { fullName, monitoredPeople, peopleInScope, todayIso, unitChoices } from "@/lib/scope";
 import { successionHealth } from "@/lib/succession-engine";
 import { useWorkspace } from "@/components/workspace/state";
 
@@ -68,7 +68,9 @@ export function Dashboard() {
   }, []);
 
   const allPeople = peopleInScope(data, user);
-  const activeUnits = data.units.filter((u) => !u.archived);
+  const activeUnits = unitChoices(data, user);
+  const asOfToday = todayIso();
+  const currentYear = Number(asOfToday.slice(0, 4));
   const unitSet = useMemo(
     () => (unitFilter === "all" ? null : descendantUnitIds(activeUnits, unitFilter)),
     [activeUnits, unitFilter],
@@ -103,14 +105,14 @@ export function Dashboard() {
 
   const balances = me
     ? data.leaveTypes.slice(0, 3).map((type) => {
-        const row = data.balances.find((balance) => balance.personId === me.id && balance.typeKey === type.key && balance.year === 2026);
+        const row = data.balances.find((balance) => balance.personId === me.id && balance.typeKey === type.key && balance.year === currentYear);
         return [
           type.name,
           closingBalance({
             type,
             hiredOn: me.hiredOn,
-            year: 2026,
-            asOf: TODAY,
+            year: currentYear,
+            asOf: asOfToday,
             opening: row?.opening ?? 0,
             carried: row?.carried ?? 0,
             used: row?.used ?? 0,
@@ -432,6 +434,7 @@ export function Dashboard() {
       )}
 
       <div className="console-main">
+        {can(user.role, "succession.view") && (
         <Panel title="Succession Readiness" icon={<PieChart size={15} />}>
           <Donut
             center={headcount.toLocaleString()}
@@ -445,6 +448,7 @@ export function Dashboard() {
             ]}
           />
         </Panel>
+        )}
         <Panel title="Performance Distribution" icon={<BarChart3 size={15} />} extra={<span className="text-xs font-semibold text-[var(--muted)]">{settings?.planningPeriod ?? "Current period"}</span>}>
           <Bars rows={[
             { label: "A", value: gradeBuckets.A, color: "#1D4ED8" },
@@ -547,16 +551,26 @@ export function Dashboard() {
       <Panel title="From headquarters down" icon={<Network size={15} />} extra={(can(user.role, "org.manage") || can(user.role, "people.view")) ? <Link href="/app/org">{copy("app.org")} →</Link> : undefined}>
         <p className="text-sm text-[var(--muted)]">Each card is a live unit synchronized directly from organisation and employee records.</p>
         <div className="pulse-row">
-          {ladder.map((pulse, idx) => (
-            <motion.div key={pulse.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(idx, 8) * 0.04 }}>
-              <Link href="/app/org" className="pulse-card">
+          {ladder.map((pulse, idx) => {
+            const canOpenOrg = can(user.role, "org.manage") || can(user.role, "people.view");
+            const cardInner = (
+              <>
                 <Face name={pulse.head === "No lead" ? pulse.name : pulse.head} mark={pulse.head === "No lead" ? "place" : "person"} size={42} />
                 <b>{pulse.name}</b>
                 <span>{pulse.head}</span>
                 <small>{pulse.people} people · {pulse.openLeave} leave · {pulse.coverage}% covered</small>
-              </Link>
-            </motion.div>
-          ))}
+              </>
+            );
+            return (
+              <motion.div key={pulse.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(idx, 8) * 0.04 }}>
+                {canOpenOrg ? (
+                  <Link href="/app/org" className="pulse-card">{cardInner}</Link>
+                ) : (
+                  <div className="pulse-card">{cardInner}</div>
+                )}
+              </motion.div>
+            );
+          })}
         </div>
       </Panel>
 

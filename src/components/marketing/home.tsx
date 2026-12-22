@@ -56,6 +56,7 @@ const HERO_SLIDES = [
 const MORPH_SECTORS = [
   {
     slug: "banking",
+    sectorSlug: "banking",
     title: "Finance & Insurance",
     subtitle: "Branches, tellers, and a licence to lose if a key manager walks.",
     orgTitle: "Meridian Commercial Bank",
@@ -78,6 +79,7 @@ const MORPH_SECTORS = [
   },
   {
     slug: "universities",
+    sectorSlug: "universities",
     title: "Education (Universities)",
     subtitle: "Chairs, grants and sabbaticals on different clocks.",
     orgTitle: "The Scholar's Quadrangle",
@@ -100,6 +102,7 @@ const MORPH_SECTORS = [
   },
   {
     slug: "healthcare",
+    sectorSlug: "hospitals",
     title: "Healthcare & Hospitals",
     subtitle: "Wards, shifts, and clinical continuity that can never go dark.",
     orgTitle: "Korle Metro Medical Centre",
@@ -122,6 +125,7 @@ const MORPH_SECTORS = [
   },
   {
     slug: "corporate",
+    sectorSlug: "software",
     title: "Corporate & Multi-Site Groups",
     subtitle: "Divisions, regional directors, and executive bench visibility.",
     orgTitle: "Volta Holdings Group",
@@ -144,6 +148,7 @@ const MORPH_SECTORS = [
   },
   {
     slug: "agriculture",
+    sectorSlug: "farms",
     title: "Agribusiness & Field Operations",
     subtitle: "Estates, harvest cycles, and district supervisors on the move.",
     orgTitle: "Savannah Agro Estates",
@@ -689,7 +694,7 @@ export function Home() {
                   Configure your institution <ArrowRight size={15} />
                 </Link>
                 <Link
-                  href={`/industries/${activeMorph.slug}`}
+                  href={`/industries/${activeMorph.sectorSlug}`}
                   className="inline-flex items-center gap-1.5 text-sm font-semibold !text-slate-300 transition hover:!text-white"
                 >
                   Explore {activeMorph.title} pack <ArrowUpRight size={15} />

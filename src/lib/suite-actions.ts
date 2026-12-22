@@ -3,7 +3,7 @@
 import { createHash, randomBytes } from "crypto";
 import { appendAudit, readStore, updateStore } from "./store";
 import { checkDbHealth, type DbHealth } from "./db";
-import { getSession, setSession } from "./session";
+import { clearSession, getSession, setSession } from "./session";
 import { can } from "./permissions";
 import { hashPassword } from "./password";
 import { portalCodeFor } from "./portal";
@@ -17,11 +17,14 @@ import {
   canEditSuite,
   canReviewPlan,
   defaultNoticePref,
+  formatAccountExpiry,
   hasPlatformPermission,
+  isAccountExpired,
   redactForPlatform,
   resolvePlatformConfig,
+  sanitizeSnapshotForClient,
 } from "./suite";
-import { TODAY } from "./scope";
+import { todayIso } from "./scope";
 import type {
   AnnouncementAudience,
   AnnouncementSeverity,
@@ -43,6 +46,18 @@ import type {
 async function gate() {
   const session = await getSession();
   if (!session) throw new Error("Sign in required.");
+  const snapshot = await readStore();
+  const account = snapshot.users.find((row) => row.id === session.id);
+  const linked = session.personId ? snapshot.people.find((row) => row.id === session.personId) : undefined;
+  if (!account || account.blocked || isAccountExpired(account) || linked?.status === "separated") {
+    await clearSession();
+    if (isAccountExpired(account)) {
+      throw new Error(
+        `This testing account expired on ${formatAccountExpiry(account?.expiresAt)} and has been automatically disabled.`,
+      );
+    }
+    throw new Error("This account is closed. Access has been suspended.");
+  }
   return session;
 }
 
@@ -540,7 +555,7 @@ export async function platformOrgAction(input: {
       status: "pending",
       seats: seatCount(input.seats ?? 25, 0),
       usedSeats: 0,
-      renewsOn: input.renewsOn && /^\d{4}-\d{2}-\d{2}$/.test(input.renewsOn) ? input.renewsOn : plusOneYear(TODAY),
+      renewsOn: input.renewsOn && /^\d{4}-\d{2}-\d{2}$/.test(input.renewsOn) ? input.renewsOn : plusOneYear(todayIso()),
       contact: cleanLine(input.contact, "pending", 120),
       locations: (input.locations ?? "").split(",").map((item) => item.trim()).filter(Boolean).slice(0, 8),
       units: [{ id: `${id}-root`, parentId: null, name: cleanLine(name, name, 80), kind: "organisation", headcount: seatCount(input.seats ?? 25, 0), lead: "" }],
@@ -590,9 +605,29 @@ export async function platformConfigAction(input: Partial<PlatformConfig>) {
   return updateStore((draft) => {
     platformActor(draft, session.id, "platform.config");
     const current = resolvePlatformConfig(draft.platformConfig);
+    const mergedFeatures = {
+      ...current.features,
+      ...(input.features ?? {}),
+    };
+    const allowSelfRegistration =
+      input.allowSelfRegistration !== undefined
+        ? Boolean(input.allowSelfRegistration)
+        : input.features?.selfRegistration !== undefined
+          ? Boolean(input.features.selfRegistration)
+          : current.allowSelfRegistration;
+    const allowSupportImpersonation =
+      input.allowSupportImpersonation !== undefined
+        ? Boolean(input.allowSupportImpersonation)
+        : input.features?.supportAssistedAccess !== undefined
+          ? Boolean(input.features.supportAssistedAccess)
+          : current.allowSupportImpersonation;
+    mergedFeatures.selfRegistration = allowSelfRegistration;
+    mergedFeatures.supportAssistedAccess = allowSupportImpersonation;
+
     draft.platformConfig = {
       ...current,
       sessionMinutes: Math.min(1440, Math.max(15, Number(input.sessionMinutes ?? current.sessionMinutes) || 480)),
+      idleTimeoutMinutes: Math.min(240, Math.max(1, Number(input.idleTimeoutMinutes ?? current.idleTimeoutMinutes) || 15)),
       retentionYears: Math.min(25, Math.max(1, Number(input.retentionYears ?? current.retentionYears) || 7)),
       exportRole: (input.exportRole ?? current.exportRole).trim() || current.exportRole,
       maintenanceNote: (input.maintenanceNote ?? current.maintenanceNote).trim(),
@@ -601,16 +636,13 @@ export async function platformConfigAction(input: Partial<PlatformConfig>) {
       maxFailedLoginAttempts: Math.min(20, Math.max(3, Number(input.maxFailedLoginAttempts ?? current.maxFailedLoginAttempts) || 5)),
       lockoutMinutes: Math.min(120, Math.max(1, Number(input.lockoutMinutes ?? current.lockoutMinutes) || 10)),
       passwordMinLength: Math.min(24, Math.max(6, Number(input.passwordMinLength ?? current.passwordMinLength) || 8)),
-      allowSelfRegistration: input.allowSelfRegistration !== undefined ? Boolean(input.allowSelfRegistration) : current.allowSelfRegistration,
-      allowSupportImpersonation: input.allowSupportImpersonation !== undefined ? Boolean(input.allowSupportImpersonation) : current.allowSupportImpersonation,
+      allowSelfRegistration,
+      allowSupportImpersonation,
       maxImpersonationMinutes: Math.min(180, Math.max(5, Number(input.maxImpersonationMinutes ?? current.maxImpersonationMinutes) || 60)),
       defaultTrialDays: Math.min(365, Math.max(7, Number(input.defaultTrialDays ?? current.defaultTrialDays) || 30)),
       defaultTrialSeats: Math.min(10000, Math.max(5, Number(input.defaultTrialSeats ?? current.defaultTrialSeats) || 25)),
       supportEmail: (input.supportEmail ?? current.supportEmail).trim() || current.supportEmail,
-      features: {
-        ...current.features,
-        ...(input.features ?? {}),
-      },
+      features: mergedFeatures,
       publicContact: input.publicContact !== undefined ? sanitizePublicContact(input.publicContact) : current.publicContact,
       socialLinks: input.socialLinks !== undefined ? sanitizeSocialLinks(input.socialLinks) : current.socialLinks,
     };
@@ -869,23 +901,26 @@ export async function replySupportTicketAction(input: { ticketId: string; body: 
 
     if (isPlatform) {
       if (ticket.status === "open") ticket.status = "waiting";
-      const recipients = new Set<string>();
-      if (ticket.createdByUserId) recipients.add(ticket.createdByUserId);
-      if (recipients.size === 0) {
-        for (const u of draft.users) {
-          if (!u.platformRole && (u.role === "institution_admin" || u.role === "hr")) {
-            recipients.add(u.id);
+      // Never notify primary tenant admins/HR on public website visitor tickets!
+      if (ticket.orgId !== "public-visitor") {
+        const recipients = new Set<string>();
+        if (ticket.createdByUserId) recipients.add(ticket.createdByUserId);
+        if (recipients.size === 0) {
+          for (const u of draft.users) {
+            if (!u.platformRole && (u.role === "institution_admin" || u.role === "hr")) {
+              recipients.add(u.id);
+            }
           }
         }
-      }
-      for (const uid of recipients) {
-        notice(
-          draft,
-          uid,
-          `Support reply · ${ticket.subject}`,
-          `${session.displayName}: ${preview}`,
-          `/app/support?ticket=${ticket.id}`,
-        );
+        for (const uid of recipients) {
+          notice(
+            draft,
+            uid,
+            `Support reply · ${ticket.subject}`,
+            `${session.displayName}: ${preview}`,
+            `/app/support?ticket=${ticket.id}`,
+          );
+        }
       }
       appendAudit(draft, {
         actor: session.displayName,
@@ -923,8 +958,19 @@ export async function replySupportTicketAction(input: { ticketId: string; body: 
             const pCfg = resolvePlatformConfig(snapshot.platformConfig);
             const defaults = { senderName: "Aegis Platform", contactEmail: pCfg.supportEmail };
             const mail = await getPublicMailConfig("platform", "platform", defaults);
-            const requester = snapshot.users.find((u) => u.id === ticket.createdByUserId);
-            const toEmail = requester?.email || snapshot.tenant.settings?.contactEmail || "";
+            let toEmail = "";
+            if (ticket.orgId === "public-visitor") {
+              const firstPublicMsg = (ticket.messages ?? []).find((m) => m.senderId?.startsWith("public:"));
+              const extracted = firstPublicMsg?.senderId?.slice("public:".length).trim() ?? "";
+              if (extracted.includes("@")) toEmail = extracted;
+              else {
+                const emailInBody = ticket.body.match(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/)?.[0] ?? "";
+                toEmail = emailInBody;
+              }
+            } else {
+              const requester = snapshot.users.find((u) => u.id === ticket.createdByUserId);
+              toEmail = requester?.email || snapshot.tenant.settings?.contactEmail || "";
+            }
             if (mail.ready && toEmail) {
               const subject = `Re: ${ticket.subject} [Support]`;
               void sendMailForScope({
@@ -1033,7 +1079,7 @@ export async function syncWorkspaceSnapshotAction() {
   }
   return {
     ok: true as const,
-    snapshot: session.role === "super_admin" ? redactForPlatform(stored) : stored,
+    snapshot: sanitizeSnapshotForClient(stored, session),
     impersonationEnded: false as const,
   };
 }

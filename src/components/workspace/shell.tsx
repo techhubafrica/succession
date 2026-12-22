@@ -21,6 +21,7 @@ import {
   syncWorkspaceSnapshotAction,
 } from "@/lib/suite-actions";
 import { NoticeModal } from "@/components/workspace/bulk-bar";
+import { IdleSessionGuard } from "@/components/workspace/idle-session-guard";
 import type { Notice, PlatformPermission, SystemAnnouncement } from "@/lib/types";
 import { can, type Permission } from "@/lib/permissions";
 import { PLATFORM_LABEL, hasPlatformPermission, resolvePlatformConfig, visibleAnnouncementsForUser } from "@/lib/suite";
@@ -153,6 +154,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [assistKick, setAssistKick] = useState<string | undefined>();
   const [accountOpen, setAccountOpen] = useState(false);
   const [copiedPortal, setCopiedPortal] = useState(false);
+  const [shellError, setShellError] = useState("");
   const [railClock, setRailClock] = useState("");
   const [impersonationLeft, setImpersonationLeft] = useState("");
   const [exitModalOpen, setExitModalOpen] = useState(false);
@@ -248,8 +250,8 @@ export function Shell({ children }: { children: ReactNode }) {
 
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return [];
     const pages = nav.flatMap((group) => group.items.map((item) => ({ href: item.href, label: copy(item.key) })));
+    if (!q) return pages.slice(0, 8);
     if (user.role === "super_admin") {
       const places = data.platformOrgs.flatMap((org) => [
         { href: `/app/platform/organisations?org=${org.id}`, label: org.name },
@@ -278,6 +280,7 @@ export function Shell({ children }: { children: ReactNode }) {
         setNotes(false);
         setAccountOpen(false);
         setAssist(false);
+        setAssistKick(undefined);
       }
     }
     function onOpenAi(event: Event) {
@@ -300,6 +303,8 @@ export function Shell({ children }: { children: ReactNode }) {
     setAccountOpen(false);
     setNotes(false);
     setAssist(false);
+    setAssistKick(undefined);
+    setShellError("");
   }, [path]);
 
   useEffect(() => {
@@ -399,6 +404,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className={`${collapsed ? "app-frame is-collapsed" : "app-frame"}${user.role === "super_admin" ? " is-platform" : ""}`}>
+      <IdleSessionGuard />
       {menu && <button type="button" className="nav-scrim" aria-label="Close menu" onClick={() => setMenu(false)} />}
       <aside className={menu ? "rail open" : "rail"}>
         <div className="brand-row">
@@ -854,9 +860,11 @@ export function Shell({ children }: { children: ReactNode }) {
                       className="btn slim !rounded-xl"
                       onClick={async () => {
                         setAccessBusyId(ticket.id);
+                        setShellError("");
                         const res = await respondSupportAccessAction({ ticketId: ticket.id, decision: "approved" });
                         setAccessBusyId(null);
                         if (res.ok && res.snapshot) setData(res.snapshot);
+                        else if (!res.ok) setShellError(res.error ?? "Could not approve access request.");
                       }}
                     >
                       <CheckCircle2 size={14} /> {busy ? "Saving…" : "Approve Access"}
@@ -867,9 +875,11 @@ export function Shell({ children }: { children: ReactNode }) {
                       className="btn ghost slim !rounded-xl"
                       onClick={async () => {
                         setAccessBusyId(ticket.id);
+                        setShellError("");
                         const res = await respondSupportAccessAction({ ticketId: ticket.id, decision: "declined" });
                         setAccessBusyId(null);
                         if (res.ok && res.snapshot) setData(res.snapshot);
+                        else if (!res.ok) setShellError(res.error ?? "Could not decline access request.");
                       }}
                     >
                       Decline
@@ -991,8 +1001,42 @@ export function Shell({ children }: { children: ReactNode }) {
         )}
 
         <div className="page-enter px-4 py-6 md:px-8">
+          {shellError && (
+            <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2.5 text-sm text-[var(--danger)]" role="alert">
+              <span>{shellError}</span>
+              <button type="button" onClick={() => setShellError("")} aria-label="Dismiss error"><X size={14} /></button>
+            </div>
+          )}
           <ProfileHost>
             {(() => {
+              // Enforce route-level RBAC centrally so direct URL navigation cannot bypass sidebar permissions
+              if (user.role !== "super_admin") {
+                const routeItem = GROUPS.flatMap((g) => g.items).find(
+                  (item) => item.href !== "/app" && (path === item.href || path.startsWith(`${item.href}/`)),
+                );
+                const auditBlocked = (path === "/app/audit" || path.startsWith("/app/audit/")) && !can(user.role, "audit.view");
+                if ((routeItem && !allowed(user.role, routeItem)) || auditBlocked) {
+                  return (
+                    <section className="mx-auto max-w-xl rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-7 text-center shadow-lg sm:p-10">
+                      <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[color-mix(in_oklab,var(--danger)_14%,var(--surface))] text-[var(--danger)]">
+                        <Lock size={24} />
+                      </div>
+                      <p className="mt-4 text-xs font-bold uppercase tracking-[0.16em] text-[var(--danger)]">
+                        Access Restricted
+                      </p>
+                      <h1 className="display mt-2 text-2xl">You do not have permission to view this page</h1>
+                      <p className="mx-auto mt-2.5 max-w-md text-sm text-[var(--muted)]">
+                        Your current workspace role ({user.role.replaceAll("_", " ")}) does not include access to this module.
+                      </p>
+                      <div className="mt-6 flex justify-center">
+                        <Link href="/app" className="btn">
+                          Return to Dashboard
+                        </Link>
+                      </div>
+                    </section>
+                  );
+                }
+              }
               const requiredEnt = user.role !== "super_admin" ? requiredEntitlementForPath(path) : null;
               if (requiredEnt && !hasPlanFeature(requiredEnt.key)) {
                 return (
@@ -1053,7 +1097,10 @@ export function Shell({ children }: { children: ReactNode }) {
               prompts={aiPrompts}
               kick={assistKick}
               reply={assistReply}
-              onClose={() => setAssist(false)}
+              onClose={() => {
+                setAssist(false);
+                setAssistKick(undefined);
+              }}
             />
           </motion.div>
         )}
@@ -1129,6 +1176,8 @@ export function Shell({ children }: { children: ReactNode }) {
                     setExitModalOpen(false);
                     router.push(res.redirectTo);
                     router.refresh();
+                  } else if (!res.ok) {
+                    setShellError(res.error ?? "Could not exit assisted support session.");
                   }
                 }}
               >

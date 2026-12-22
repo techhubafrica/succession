@@ -50,11 +50,13 @@ export function PlatformLoginView({
   welcomeName,
   welcomeRole,
   portalCode,
+  timedOut = false,
 }: {
   nextPath?: string;
   welcomeName?: string;
   welcomeRole?: string;
   portalCode?: string;
+  timedOut?: boolean;
 }) {
   const router = useRouter();
   const { mode, toggle } = useColorMode();
@@ -74,6 +76,9 @@ export function PlatformLoginView({
     const formData = new FormData();
     formData.set("door", "platform");
     formData.set("loginOrigin", portalCode ? `/portal/${portalCode}` : "/admin");
+    if (portalCode) {
+      formData.set("portalCode", portalCode);
+    }
     formData.set("username", username);
     formData.set("password", password);
     if (needsOtp) {
@@ -216,7 +221,21 @@ export function PlatformLoginView({
                     {welcomeRole ?? "System Administrator"}
                   </p>
                   <p className="truncate text-sm font-semibold">{welcomeName}</p>
+                  {portalCode && (
+                    <p className="mt-0.5 inline-flex items-center gap-1 text-[0.68rem] text-[var(--muted)]">
+                      <Lock size={10} /> Unique link bound exclusively to this account
+                    </p>
+                  )}
                 </div>
+              </div>
+            )}
+
+            {timedOut && (
+              <div
+                className="mb-5 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs font-medium text-amber-800 dark:text-amber-300"
+                role="status"
+              >
+                Your session expired after a period of inactivity. Please sign in again to continue.
               </div>
             )}
 

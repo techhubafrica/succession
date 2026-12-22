@@ -4,6 +4,7 @@ import { LoginView } from "@/components/auth/login-view";
 import { PlatformLoginView } from "@/components/auth/platform-login-view";
 import { findPortalProfile } from "@/lib/portal";
 import { readStore } from "@/lib/store";
+import { resolvePlatformConfig } from "@/lib/suite";
 
 export const dynamic = "force-dynamic";
 
@@ -21,11 +22,22 @@ export async function generateMetadata({ params }: { params: Promise<{ code: str
   };
 }
 
-export default async function PortalPage({ params }: { params: Promise<{ code: string }> }) {
-  const { code } = await params;
+export default async function PortalPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ code: string }>;
+  searchParams: Promise<{ timeout?: string }>;
+}) {
+  const [{ code }, qp] = await Promise.all([params, searchParams]);
+  const timedOut = qp.timeout === "1";
   const snapshot = await readStore();
   const profile = findPortalProfile(snapshot, code);
   if (!profile) redirect("/login");
+  const cfg = resolvePlatformConfig(snapshot.platformConfig);
+  if (!profile.isPlatform && !cfg.features.publicPortalLinks) {
+    redirect("/login");
+  }
   if (profile.isPlatform) {
     return (
       <PlatformLoginView
@@ -33,6 +45,7 @@ export default async function PortalPage({ params }: { params: Promise<{ code: s
         welcomeName={profile.displayName}
         welcomeRole={profile.roleLabel}
         portalCode={profile.code}
+        timedOut={timedOut}
       />
     );
   }
@@ -41,6 +54,7 @@ export default async function PortalPage({ params }: { params: Promise<{ code: s
       nextPath="/app"
       closed={Boolean(profile.blocked)}
       expired={Boolean(profile.expired)}
+      timedOut={timedOut}
       portal={profile}
     />
   );

@@ -153,11 +153,11 @@ export async function consumePasswordReset(rawToken: string, userId: string): Pr
   if (isDatabaseConfigured()) {
     try {
       await ensurePgReady();
-      await getPool().query(
+      const res = await getPool().query(
         `UPDATE password_resets SET used_at = $3 WHERE token_hash = $1 OR (user_id = $2 AND used_at IS NULL)`,
         [tokenHash, userId, now],
       );
-      return;
+      if ((res.rowCount ?? 0) > 0) return;
     } catch {
       // fallback
     }

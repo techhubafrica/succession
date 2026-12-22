@@ -6,6 +6,7 @@ import { appendAudit, readStore, resetStore, updateStore } from "./store";
 import { clearSession, getSession, setSession } from "./session";
 import { hashPassword, verifyPassword } from "./password";
 import { autoLinkPersonalAccountsOnImport } from "./org-sync";
+import { compareEmployeeAgainstDirectory } from "./sheets";
 import { readPaymentConfig } from "./payment-store";
 import { resolvePlanForTenant } from "./payment-types";
 import { can } from "./permissions";
@@ -22,9 +23,9 @@ import { gradeFromScore, nextStage, weightedScore } from "./performance-engine";
 import { assessSuccessor } from "./succession-engine";
 import { generateAutopilotDrafts } from "./ai-engine";
 import type { CompetencyLevel, DevelopmentPlan } from "./types";
-import { portalCodeFor } from "./portal";
+import { portalCodeFor, validatePortalLoginBinding } from "./portal";
 import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
-import { formatAccountExpiry, isAccountExpired, redactForPlatform, resolvePlatformConfig } from "./suite";
+import { formatAccountExpiry, isAccountExpired, redactForPlatform, resolvePlatformConfig, sanitizeSnapshotForClient } from "./suite";
 import { getPublicMailConfig, institutionMailScopeKey } from "./mail-store";
 import { buildInviteEmail, buildPasswordResetEmail, sendMailForScope } from "./mailer";
 import { isValidEmail } from "./mail-types";
@@ -101,7 +102,7 @@ export async function loginAction(formData: FormData) {
   const snapshot = await readStore();
   const cfg = resolvePlatformConfig(snapshot.platformConfig);
   const maxAttempts = Math.max(3, cfg.maxFailedLoginAttempts || 5);
-  const lockMinutes = Math.max(15, cfg.lockoutMinutes || 15);
+  const lockMinutes = Math.max(1, cfg.lockoutMinutes || 10);
   const user = snapshot.users.find(
     (u) => u.username.toLowerCase() === username || u.email.toLowerCase() === username,
   );
@@ -196,6 +197,27 @@ export async function loginAction(formData: FormData) {
   if (door !== "platform" && isPlatformStaff) {
     return { ok: false, error: "Those credentials do not match a workspace account. Use the Platform Admin portal." };
   }
+  // Enforce strict unique portal link isolation: a user cannot sign into their dashboard via another user's or company's unique link
+  const rawLoginOrigin = sanitizeLoginOrigin(formData.get("loginOrigin"));
+  const portalCodeFromOrigin = rawLoginOrigin?.startsWith("/portal/") ? rawLoginOrigin.slice("/portal/".length) : "";
+  const effectivePortalCode = String(formData.get("portalCode") ?? "").trim() || portalCodeFromOrigin;
+  if (effectivePortalCode) {
+    const binding = validatePortalLoginBinding(snapshot, effectivePortalCode, user);
+    if (!binding.ok) {
+      await updateStore((draft) => {
+        draft.sessions = draft.sessions ?? [];
+        draft.sessions.unshift({
+          id: `ses-${Date.now()}`,
+          userId: user.id,
+          at: new Date().toISOString(),
+          result: "failed",
+          note: `Sign-in refused: attempted login via non-matching portal link (/portal/${effectivePortalCode}).`,
+        });
+        draft.sessions = draft.sessions.slice(0, 40);
+      });
+      return { ok: false, error: binding.error };
+    }
+  }
   const otp = normalizeOtpInput(String(formData.get("otp") ?? ""));
   let usedBackupCode: string | undefined;
   const mfaActive = Boolean(user.mfaEnabled && user.mfaSecret);
@@ -206,11 +228,34 @@ export async function loginAction(formData: FormData) {
     const validTotp = verifyTotpCode(user.mfaSecret!, otp);
     const backupMatch = !validTotp ? (user.mfaBackupCodes ?? []).find((code) => code === otp) : undefined;
     if (!validTotp && !backupMatch) {
+      const priorMfaAttempts = dbUntil && dbUntil <= Date.now() ? 0 : user.failedAttempts ?? 0;
+      const mfaCount = priorMfaAttempts + 1;
+      const lockedNow = mfaCount >= maxAttempts;
+      const lockUntilMs = lockedNow ? Date.now() + lockMinutes * 60_000 : undefined;
+      attempts.set(username, { count: mfaCount, until: lockUntilMs });
       await updateStore((draft) => {
+        const target = draft.users.find((row) => row.id === user.id);
+        if (target) {
+          target.failedAttempts = mfaCount;
+          target.lockedUntil = lockUntilMs ? new Date(lockUntilMs).toISOString() : undefined;
+        }
         draft.sessions = draft.sessions ?? [];
-        draft.sessions.unshift({ id: `ses-${Date.now()}`, userId: user.id, at: new Date().toISOString(), result: "failed", note: "Authenticator code refused." });
+        draft.sessions.unshift({
+          id: `ses-${Date.now()}`,
+          userId: user.id,
+          at: new Date().toISOString(),
+          result: lockedNow ? "locked" : "failed",
+          note: lockedNow ? `Locked for ${lockMinutes} minutes after ${mfaCount} refused authenticator codes.` : "Authenticator code refused.",
+        });
         draft.sessions = draft.sessions.slice(0, 40);
       });
+      if (lockedNow) {
+        return {
+          ok: false,
+          mfa: false,
+          error: `Too many invalid verification codes. Your sign-in is locked for ${lockMinutes} minutes.`,
+        };
+      }
       return { ok: false, mfa: true, error: "Invalid or expired verification code. Check your authenticator app and try again." };
     }
     usedBackupCode = backupMatch;
@@ -232,7 +277,7 @@ export async function loginAction(formData: FormData) {
     draft.sessions = draft.sessions.slice(0, 40);
   });
   const loginOrigin = sanitizeLoginOrigin(formData.get("loginOrigin"));
-  await setSession(sessionUser(user, loginOrigin));
+  await setSession(sessionUser(user, loginOrigin), cfg.sessionMinutes);
   return { ok: true, role: user.role };
 }
 
@@ -266,10 +311,10 @@ export async function requestPasswordResetAction(input: {
     };
   }
   const linked = snapshot.people.find((row) => row.id === user.personId);
-  if (user.blocked || linked?.status === "separated") {
+  if (user.blocked || isAccountExpired(user) || linked?.status === "separated") {
     return {
       ok: false,
-      error: "This account has been suspended or closed. Contact your administrator for assistance.",
+      error: "This account has been suspended, expired, or closed. Contact your administrator for assistance.",
     };
   }
 
@@ -397,6 +442,10 @@ export async function completePasswordResetAction(input: {
   await updateStore((draft) => {
     const target = draft.users.find((u) => u.id === checked.record.userId);
     if (!target) throw new Error("Account could not be found.");
+    const linked = draft.people.find((p) => p.id === target.personId);
+    if (target.blocked || isAccountExpired(target) || linked?.status === "separated") {
+      throw new Error("This account has been suspended, expired, or closed.");
+    }
     target.passwordHash = hashPassword(nextPass);
     target.failedAttempts = 0;
     target.lockedUntil = undefined;
@@ -428,11 +477,14 @@ export async function completePasswordResetAction(input: {
 
 export async function resetDemoAction() {
   const session = await actor();
+  if (process.env.NODE_ENV === "production") {
+    return { ok: false, error: "Demo reset is disabled in production." };
+  }
   if (!can(session.role, "tenant.manage") && session.role !== "institution_admin") {
     return { ok: false, error: "Only an administrator can reset the demo." };
   }
   const snapshot = await resetStore();
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 const leaveSchema = z.object({
@@ -835,7 +887,7 @@ export async function savePrefsAction(prefs: { mode?: "light" | "dark"; locale?:
   const snapshot = await updateStore((draft) => {
     draft.prefs[session.id] = { ...draft.prefs[session.id], ...prefs };
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 const STAFF_ROLES: Role[] = ["employee", "supervisor", "branch_manager", "regional_director", "hr"];
@@ -1065,27 +1117,145 @@ export async function mergeUnitsAction(sourceId: string, targetId: string) {
 }
 
 const importRow = z.object({
-  staffId: z.string().min(2),
+  staffId: z.string().optional(),
+  staffIdAuto: z.boolean().optional(),
   firstName: z.string().min(1),
-  lastName: z.string().min(1),
+  lastName: z.string().optional().default(""),
   email: z.string().email(),
-  title: z.string().min(2),
-  unitId: z.string().min(1),
+  emailAuto: z.boolean().optional(),
+  title: z.string().optional().default("Team Member"),
+  unitId: z.string().optional().default(""),
   role: z.string().optional(),
   supervisorId: z.string().optional(),
+  supervisorName: z.string().optional(),
+  phone: z.string().optional(),
+  hiredOn: z.string().optional(),
+  status: z.enum(["active", "probation", "leave"]).optional(),
+  skills: z.array(z.string()).optional(),
 });
 
 const IMPORT_ROLES = new Set<Role>(["employee", "supervisor", "branch_manager", "regional_director", "hr"]);
 
-function resolveUnit(snapshot: Snapshot, token: string, allowed: Set<string> | null) {
-  const query = token.trim().toLowerCase();
-  const unit = snapshot.units.find((item) => !item.archived && (item.id.toLowerCase() === query || item.name.toLowerCase() === query));
-  if (!unit) return { error: `No unit named “${token.trim()}”. Use a branch, department, or team that already exists.` };
-  if (allowed && !allowed.has(unit.id)) return { error: `${unit.name} is outside your branch.` };
-  return { unit };
+function normalizeUnitQuery(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\b(department|dept|branch|unit|team|division|office|section)\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-export async function importPeopleAction(rows: z.infer<typeof importRow>[], options?: { invite?: boolean }) {
+function defaultImportUnit(snapshot: Snapshot, allowed: Set<string> | null, preferredId?: string) {
+  const active = snapshot.units.filter((u) => !u.archived && (!allowed || allowed.has(u.id)));
+  if (preferredId) {
+    const exact = active.find((u) => u.id === preferredId);
+    if (exact) return exact;
+  }
+  return (
+    active.find((u) => u.kind === "department") ??
+    active.find((u) => u.kind === "branch") ??
+    active.find((u) => !u.parentId) ??
+    active[0]
+  );
+}
+
+function resolveUnitDynamic(
+  snapshot: Snapshot,
+  token: string,
+  allowed: Set<string> | null,
+  options: { createMissingUnits?: boolean; defaultUnitId?: string; createdUnits: string[] },
+) {
+  const active = snapshot.units.filter((item) => !item.archived);
+  const raw = token.trim();
+  const query = raw.toLowerCase();
+
+  // Blank or generic placeholder -> assign default unit
+  if (!query || query === "general" || query === "unassigned" || query === "default") {
+    const fallback = defaultImportUnit(snapshot, allowed, options.defaultUnitId);
+    if (fallback) return { unit: fallback };
+    return { error: "No active department or branch exists in this workspace yet." };
+  }
+
+  // 1. Exact ID or exact name match
+  let unit = active.find((item) => item.id.toLowerCase() === query || item.name.toLowerCase() === query);
+
+  // 2. Normalized fuzzy match (e.g. "Airport City" -> "Airport City Branch", "Retail" -> "Retail Banking")
+  if (!unit) {
+    const normQ = normalizeUnitQuery(raw);
+    if (normQ.length >= 2) {
+      unit =
+        active.find((item) => normalizeUnitQuery(item.name) === normQ) ??
+        active.find((item) => {
+          const normName = normalizeUnitQuery(item.name);
+          return normName.length >= 3 && (normName.includes(normQ) || normQ.includes(normName));
+        });
+    }
+  }
+
+  if (unit) {
+    if (allowed && !allowed.has(unit.id)) return { error: `${unit.name} is outside your branch.` };
+    return { unit };
+  }
+
+  // 3. Dynamically create missing department/branch when allowed (org-wide admin/HR or explicitly permitted)
+  const canCreate = options.createMissingUnits !== false && (!allowed || allowed.size > 0);
+  if (canCreate) {
+    const parent =
+      (options.defaultUnitId ? active.find((u) => u.id === options.defaultUnitId) : undefined) ??
+      active.find((u) => u.kind === "branch" && (!allowed || allowed.has(u.id))) ??
+      active.find((u) => u.kind === "region" && (!allowed || allowed.has(u.id))) ??
+      active.find((u) => !u.parentId && (!allowed || allowed.has(u.id))) ??
+      active.find((u) => !allowed || allowed.has(u.id));
+    if (parent) {
+      const lower = raw.toLowerCase();
+      const kind = lower.includes("branch") || lower.includes("office") || lower.includes("store") || lower.includes("clinic")
+        ? "branch"
+        : lower.includes("region") || lower.includes("zone")
+          ? "region"
+          : lower.includes("team") || lower.includes("desk")
+            ? "team"
+            : "department";
+      const slug = raw.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "unit";
+      const createdId = `u-imp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}-${slug}`;
+      const created = { id: createdId, parentId: parent.id, name: raw, kind };
+      snapshot.units.push(created);
+      if (allowed) allowed.add(createdId);
+      options.createdUnits.push(raw);
+      return { unit: created };
+    }
+  }
+
+  // 4. Fallback to default unit if user chose not to auto-create
+  const fallback = defaultImportUnit(snapshot, allowed, options.defaultUnitId);
+  if (fallback) return { unit: fallback };
+  return { error: `No unit named “${raw}”. Use a branch, department, or team that already exists.` };
+}
+
+function makeUniqueStaffId(draft: Snapshot, preferred: string, fallbackPrefix: string): string {
+  const taken = new Set(draft.people.map((p) => p.staffId.trim().toLowerCase()));
+  const base = preferred.trim() || `${fallbackPrefix}-${draft.people.length + 1}`;
+  if (!taken.has(base.toLowerCase())) return base;
+  let seq = 2;
+  while (taken.has(`${base}-${seq}`.toLowerCase())) seq += 1;
+  return `${base}-${seq}`;
+}
+
+function makeUniqueAutoEmail(draft: Snapshot, email: string): string {
+  const taken = new Set(draft.people.map((p) => p.email.trim().toLowerCase()));
+  const lower = email.trim().toLowerCase();
+  if (!taken.has(lower)) return lower;
+  const [local, domain = "directory.local"] = lower.split("@");
+  let seq = 2;
+  while (taken.has(`${local}.${seq}@${domain}`)) seq += 1;
+  return `${local}.${seq}@${domain}`;
+}
+
+export async function importPeopleAction(
+  rows: z.input<typeof importRow>[],
+  options?: { invite?: boolean; createMissingUnits?: boolean; defaultUnitId?: string },
+) {
   const session = await actor();
   if (!can(session.role, "people.import") && !can(session.role, "people.edit")) {
     return { ok: false, error: "Import is for a platform admin, HR, or a branch manager." };
@@ -1094,25 +1264,34 @@ export async function importPeopleAction(rows: z.infer<typeof importRow>[], opti
   const errors: string[] = [];
   const parsedRows: z.infer<typeof importRow>[] = [];
   rows.forEach((row, index) => {
+    const cleanRole = row.role?.trim().toLowerCase().replace(/\s+/g, "_") || undefined;
+    const normalizedRole = cleanRole && IMPORT_ROLES.has(cleanRole as Role) ? cleanRole : undefined;
     const parsed = importRow.safeParse({
       ...row,
       email: row.email?.trim().toLowerCase(),
-      staffId: row.staffId?.trim(),
+      staffId: row.staffId?.trim() || undefined,
       firstName: row.firstName?.trim(),
-      lastName: row.lastName?.trim(),
-      title: row.title?.trim(),
-      unitId: row.unitId?.trim(),
-      role: row.role?.trim().toLowerCase() || undefined,
+      lastName: row.lastName?.trim() ?? "",
+      title: row.title?.trim() || "Team Member",
+      unitId: row.unitId?.trim() ?? "",
+      role: normalizedRole,
+      phone: row.phone?.trim() || undefined,
+      hiredOn: row.hiredOn?.trim() || undefined,
+      supervisorName: row.supervisorName?.trim() || undefined,
     });
-    if (!parsed.success) errors.push(`Row ${index + 2} is incomplete. It needs a staff id, name, email, title, and unit.`);
-    else if (parsed.data.role && !IMPORT_ROLES.has(parsed.data.role as Role)) errors.push(`Row ${index + 2} has a role Aegis does not import. Use employee, supervisor, branch_manager, regional_director, or hr.`);
-    else parsedRows.push(parsed.data);
+    if (!parsed.success) {
+      errors.push(`Row ${index + 2} is incomplete. It needs at least a name and valid email.`);
+    } else {
+      parsedRows.push(parsed.data);
+    }
   });
   if (!parsedRows.length) return { ok: false, error: errors[0] ?? "Nothing in that file could be read." };
   let imported = 0;
   let skipped = 0;
   let invited = 0;
   let linked = 0;
+  const createdUnits: string[] = [];
+  const skippedDetails: { name: string; email: string; reason: string }[] = [];
   const paymentCfg = await readPaymentConfig();
   try {
     const snapshot = await updateStore((draft) => {
@@ -1122,52 +1301,113 @@ export async function importPeopleAction(rows: z.infer<typeof importRow>[], opti
       const primaryOrgCheck = draft.platformOrgs?.find((o) => o.id === primaryOrgIdCheck || o.id === draft.tenant.id);
       const seatLimit = Math.max(activePlan.seats, primaryOrgCheck?.seats ?? activePlan.seats);
       const currentActiveCount = draft.people.filter((p) => p.status !== "separated").length;
-      const netNewRows = parsedRows.filter(
-        (r) => !draft.people.some((p) => p.email.toLowerCase() === r.email.toLowerCase() || p.staffId.toLowerCase() === r.staffId.toLowerCase()),
-      ).length;
+
+      // Pre-count net new unique people using the same smart person-info comparison
+      const simulatedPeople = [...draft.people];
+      let netNewRows = 0;
+      for (const r of parsedRows) {
+        const cmp = compareEmployeeAgainstDirectory(r, simulatedPeople, draft.units);
+        if (!cmp.matched) {
+          netNewRows += 1;
+          simulatedPeople.push({
+            id: `sim-${netNewRows}`,
+            staffId: r.staffId || `SIM-${netNewRows}`,
+            firstName: r.firstName,
+            lastName: r.lastName,
+            email: r.email,
+            title: r.title,
+            unitId: r.unitId,
+            role: "employee",
+            hiredOn: new Date().toISOString().slice(0, 10),
+            status: "active",
+            potential: 2,
+            skills: [],
+            credentials: [],
+            phone: r.phone,
+          });
+        }
+      }
       if (currentActiveCount + netNewRows > seatLimit) {
         const remaining = Math.max(0, seatLimit - currentActiveCount);
         throw new Error(
           `Your ${activePlan.name} plan allows up to ${seatLimit.toLocaleString()} seats (${remaining} remaining). Upgrade your subscription plan to import ${netNewRows} more employees.`,
         );
       }
+
       const newlyAddedPeople: Snapshot["people"] = [];
+      const pendingSupervisors: { person: Snapshot["people"][number]; supervisorName: string }[] = [];
+      const today = new Date().toISOString().slice(0, 10);
+
       parsedRows.forEach((row, index) => {
-        const found = resolveUnit(draft, row.unitId, allowed);
+        // Smart comparison against existing directory + rows already added in this batch
+        const match = compareEmployeeAgainstDirectory(row, draft.people, draft.units);
+        if (match.matched) {
+          skipped += 1;
+          skippedDetails.push({
+            name: `${row.firstName} ${row.lastName}`.trim(),
+            email: row.email,
+            reason: match.reason,
+          });
+          return;
+        }
+
+        const found = resolveUnitDynamic(draft, row.unitId, allowed, {
+          createMissingUnits: options?.createMissingUnits ?? true,
+          defaultUnitId: options?.defaultUnitId,
+          createdUnits,
+        });
         if (!found.unit) {
           errors.push(`Row ${index + 2}: ${found.error}`);
           return;
         }
-        const email = row.email.toLowerCase();
-        if (draft.people.some((person) => person.email.toLowerCase() === email || person.staffId.toLowerCase() === row.staffId.toLowerCase())) {
-          skipped += 1;
-          return;
+
+        let email = row.email.toLowerCase();
+        if (match.emailConflict) {
+          email = makeUniqueAutoEmail(draft, email);
         }
+        const preferredStaffId =
+          row.staffId?.trim() ||
+          `EMP-${String(draft.people.length + 1001).padStart(4, "0")}`;
+        const staffId = match.staffIdConflict || !row.staffId?.trim()
+          ? makeUniqueStaffId(draft, preferredStaffId, "EMP")
+          : preferredStaffId;
+
         const role = (row.role && IMPORT_ROLES.has(row.role as Role) ? row.role : "employee") as Role;
-        const id = `p-${Date.now()}-${index}-${row.staffId.replace(/\s+/g, "")}`;
-        const supervisor = row.supervisorId && draft.people.some((person) => person.id === row.supervisorId && person.status !== "separated") ? row.supervisorId : undefined;
+        const id = `p-${Date.now()}-${index}-${staffId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+        const supervisor =
+          row.supervisorId && draft.people.some((person) => person.id === row.supervisorId && person.status !== "separated")
+            ? row.supervisorId
+            : undefined;
+        const hiredOn = row.hiredOn && /^\d{4}-\d{2}-\d{2}$/.test(row.hiredOn) ? row.hiredOn : today;
+        const status = row.status ?? "active";
         const createdPerson: Snapshot["people"][number] = {
           id,
-          staffId: row.staffId,
+          staffId,
           firstName: row.firstName,
           lastName: row.lastName,
           email,
-          title: row.title,
+          title: row.title || "Team Member",
           unitId: found.unit.id,
           role,
           supervisorId: supervisor,
           reviewerId: supervisor,
-          hiredOn: new Date().toISOString().slice(0, 10),
-          status: "active",
+          hiredOn,
+          status,
           potential: 2,
-          skills: [],
+          skills: row.skills ?? [],
           credentials: [],
-          history: [{ title: row.title, unit: found.unit.name, from: new Date().toISOString().slice(0, 10) }],
+          ...(row.phone ? { phone: row.phone } : {}),
+          history: [{ title: row.title || "Team Member", unit: found.unit.name, from: hiredOn }],
         };
         draft.people.push(createdPerson);
         newlyAddedPeople.push(createdPerson);
+        if (!supervisor && row.supervisorName) {
+          pendingSupervisors.push({ person: createdPerson, supervisorName: row.supervisorName });
+        }
         imported += 1;
-        if (options?.invite && !draft.users.some((user) => user.email.toLowerCase() === email)) {
+
+        const isPlaceholder = Boolean(row.emailAuto) || email.endsWith(".local");
+        if (options?.invite && !isPlaceholder && !draft.users.some((user) => user.email.toLowerCase() === email)) {
           draft.invites ??= [];
           if (!draft.invites.some((invite) => invite.email === email && invite.status === "pending")) {
             draft.invites.unshift({
@@ -1176,7 +1416,7 @@ export async function importPeopleAction(rows: z.infer<typeof importRow>[], opti
               email,
               role,
               unitId: found.unit.id,
-              title: row.title,
+              title: row.title || "Team Member",
               status: "pending",
               createdAt: new Date().toISOString(),
               sentAt: new Date().toISOString(),
@@ -1185,7 +1425,25 @@ export async function importPeopleAction(rows: z.infer<typeof importRow>[], opti
           }
         }
       });
-      if (!imported && errors.length) throw new Error(errors[0]);
+
+      // Second pass: wire up supervisor names/emails if the file included a "Reports To / Supervisor" column
+      for (const item of pendingSupervisors) {
+        const needle = item.supervisorName.trim().toLowerCase();
+        const sup = draft.people.find(
+          (p) =>
+            p.id !== item.person.id &&
+            p.status !== "separated" &&
+            (p.email.toLowerCase() === needle ||
+              `${p.firstName} ${p.lastName}`.trim().toLowerCase() === needle ||
+              p.staffId.toLowerCase() === needle),
+        );
+        if (sup) {
+          item.person.supervisorId = sup.id;
+          item.person.reviewerId = sup.id;
+        }
+      }
+
+      if (!imported && !skipped && errors.length) throw new Error(errors[0]);
 
       // Automatically link any pre-registered personal accounts whose details match the imported employees
       const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
@@ -1226,11 +1484,21 @@ export async function importPeopleAction(rows: z.infer<typeof importRow>[], opti
         actor: session.displayName,
         action: "PEOPLE_IMPORTED",
         entity: "people",
-        after: `${imported} added, ${skipped} already present${linked ? `, ${linked} auto-linked` : ""}`,
+        after: `${imported} added, ${skipped} already present${createdUnits.length ? `, ${createdUnits.length} unit${createdUnits.length === 1 ? "" : "s"} created` : ""}${linked ? `, ${linked} auto-linked` : ""}`,
       });
     });
     const note = errors[0];
-    return { ok: true, snapshot, imported, skipped, invited, linked, error: note };
+    return {
+      ok: true,
+      snapshot: sanitizeSnapshotForClient(snapshot, session),
+      imported,
+      skipped,
+      invited,
+      linked,
+      createdUnits,
+      skippedDetails,
+      error: note,
+    };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Import failed." };
   }
@@ -1303,7 +1571,15 @@ export async function registerAction(input: {
   size?: string;
   logoDataUrl?: string;
 }) {
-  if (input.password.length < 8) return { ok: false, error: "Use at least 8 characters." };
+  const currentStore = await readStore();
+  const platCfg = resolvePlatformConfig(currentStore.platformConfig);
+  if (!platCfg.allowSelfRegistration || !platCfg.features.selfRegistration) {
+    return { ok: false, error: "Self-registration is currently disabled by the platform administrator." };
+  }
+  const minPasswordLen = Math.max(6, platCfg.passwordMinLength || 8);
+  if (input.password.length < minPasswordLen) {
+    return { ok: false, error: `Use at least ${minPasswordLen} characters.` };
+  }
   if (input.logoDataUrl && (!input.logoDataUrl.startsWith("data:image/") || input.logoDataUrl.includes("svg"))) {
     return { ok: false, error: "Logo must be a PNG, JPEG or WebP." };
   }
@@ -1314,9 +1590,8 @@ export async function registerAction(input: {
     input.personalCategory === "individual"
       ? input.personalCategory
       : "employee";
-  const ALLOWED_PERSONAL_ROLES: Role[] = ["employee", "supervisor", "branch_manager", "hr", "regional_director", "auditor"];
-  const chosenPersonalRole: Role =
-    input.personalRole && ALLOWED_PERSONAL_ROLES.includes(input.personalRole) ? input.personalRole : "employee";
+  // Public self-registration for personal accounts always starts as employee; admins/HR elevate roles via directory/invites.
+  const chosenPersonalRole: Role = "employee";
   const importLater = input.importLater ?? (accountType === "institution");
   const normalizedUser = input.username.trim().toLowerCase();
   if (normalizedUser.length < 3) {
@@ -1436,7 +1711,7 @@ export async function registerAction(input: {
           linkedOrgId: matchedOrg?.id ?? primaryOrgId,
         };
         draft.users.push(newUser);
-        draft.hats.push({ userId: newUser.id, hats: [chosenPersonalRole === "hr" ? "hr_officer" : "employee"] });
+        draft.hats.push({ userId: newUser.id, hats: ["employee"] });
 
         // Keep platform org seat counts & member directory in sync
         if (matchedOrg) {
@@ -1519,7 +1794,7 @@ export async function registerAction(input: {
       return { ok: false, error: "Enter a valid work email address." };
     }
     const pendingOrgClean = input.org.trim().slice(0, 100);
-    const titleClean = input.jobTitle?.trim() || (chosenPersonalRole === "employee" ? "Employee" : chosenPersonalRole.replaceAll("_", " "));
+    const titleClean = input.jobTitle?.trim() || "Employee";
 
     try {
       const snapshot = await updateStore((draft) => {
@@ -1606,7 +1881,7 @@ export async function registerAction(input: {
           ...(titleClean ? { pendingJobTitle: titleClean } : {}),
         };
         draft.users.push(newUser);
-        draft.hats.push({ userId: newUser.id, hats: [chosenPersonalRole === "hr" ? "hr_officer" : "employee"] });
+        draft.hats.push({ userId: newUser.id, hats: ["employee"] });
 
         notice(
           draft,
@@ -1857,7 +2132,7 @@ export async function markNoticesReadAction() {
       if (n.userId === session.id) n.read = true;
     });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 export async function markNoticeReadAction(id: string, read = true) {
@@ -1866,7 +2141,7 @@ export async function markNoticeReadAction(id: string, read = true) {
     const item = draft.notices.find((n) => n.id === id && n.userId === session.id);
     if (item) item.read = read;
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 export async function saveWorkflowAction(rules: WorkflowRule[]) {
@@ -2099,13 +2374,20 @@ export async function addTransferAction(roleId: string, personId: string, task: 
 
 export async function toggleTransferAction(id: string) {
   const session = await actor();
-  const snapshot = await updateStore((draft) => {
-    const task = draft.transfers.find((t) => t.id === id);
-    if (!task) throw new Error("Task missing.");
-    task.done = !task.done;
-    appendAudit(draft, { actor: session.displayName, action: "TRANSFER_UPDATED", entity: `task:${id}`, after: task.done ? "done" : "open" });
-  });
-  return { ok: true, snapshot };
+  if (!can(session.role, "succession.edit")) {
+    return { ok: false, error: "Knowledge transfer tasks are updated by managers and HR." };
+  }
+  try {
+    const snapshot = await updateStore((draft) => {
+      const task = draft.transfers.find((t) => t.id === id);
+      if (!task) throw new Error("Task missing.");
+      task.done = !task.done;
+      appendAudit(draft, { actor: session.displayName, action: "TRANSFER_UPDATED", entity: `task:${id}`, after: task.done ? "done" : "open" });
+    });
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
 }
 
 export async function giveKudoAction(toId: string, badge: string, message: string, points: number) {
@@ -2298,8 +2580,17 @@ export async function updateProfileAction(input: { displayName?: string; avatarD
   const session = await actor();
   const name = input.displayName?.trim();
   if (name && name.length < 2) return { ok: false, error: "Use the name people should see." };
-  if (input.avatarDataUrl && input.avatarDataUrl.length > 380_000) return { ok: false, error: "Choose a smaller photo." };
-  if (input.nextPassword && input.nextPassword.length < 8) return { ok: false, error: "The new password needs 8 characters." };
+  if (input.avatarDataUrl) {
+    if (input.avatarDataUrl.length > 380_000) return { ok: false, error: "Choose a smaller photo." };
+    if (!input.avatarDataUrl.startsWith("data:image/") || input.avatarDataUrl.includes("svg")) {
+      return { ok: false, error: "Profile photo must be a PNG, JPEG, or WebP image." };
+    }
+  }
+  const currentStore = await readStore();
+  const minPass = Math.max(6, resolvePlatformConfig(currentStore.platformConfig).passwordMinLength || 8);
+  if (input.nextPassword && input.nextPassword.length < minPass) {
+    return { ok: false, error: `The new password needs at least ${minPass} characters.` };
+  }
   try {
     const snapshot = await updateStore((draft) => {
       const account = draft.users.find((user) => user.id === session.id);
@@ -2324,7 +2615,7 @@ export async function updateProfileAction(input: { displayName?: string; avatarD
       }
       appendAudit(draft, { actor: account.displayName, action: "PROFILE_UPDATED", entity: `user:${account.id}` });
     });
-    return { ok: true, snapshot: session.role === "super_admin" ? redactForPlatform(snapshot) : snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {
     return fail(error);
   }
@@ -2520,26 +2811,34 @@ export async function sendMessageAction(input: { audience: MessageAudience; body
 }
 
 export async function markMessagesReadAction(peerId: string) {
-  const session = await actor();
-  const snapshot = await updateStore((draft) => {
-    for (const message of draft.messages ?? []) {
-      if (message.toUserId === session.id && message.fromUserId === peerId) message.read = true;
-    }
-  });
-  return { ok: true, snapshot };
+  try {
+    const session = await actor();
+    const snapshot = await updateStore((draft) => {
+      for (const message of draft.messages ?? []) {
+        if (message.toUserId === session.id && message.fromUserId === peerId) message.read = true;
+      }
+    });
+    return { ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
 }
 
 export async function markAllMessagesReadAction() {
-  const session = await actor();
-  const snapshot = await updateStore((draft) => {
-    for (const message of draft.messages ?? []) {
-      if (message.toUserId === session.id) message.read = true;
-    }
-    for (const item of draft.notices ?? []) {
-      if (item.userId === session.id && item.href === "/app/messages") item.read = true;
-    }
-  });
-  return { ok: true, snapshot };
+  try {
+    const session = await actor();
+    const snapshot = await updateStore((draft) => {
+      for (const message of draft.messages ?? []) {
+        if (message.toUserId === session.id) message.read = true;
+      }
+      for (const item of draft.notices ?? []) {
+        if (item.userId === session.id && item.href === "/app/messages") item.read = true;
+      }
+    });
+    return { ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
 }
 
 export type DeletableKind =
@@ -2610,7 +2909,8 @@ function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKi
     const row = draft.wellbeing.find((item) => item.id === id);
     if (!row) throw new Error("That note is already gone.");
     const mine = row.personId && row.personId === session.personId;
-    if (!mine && !can(session.role, "people.edit") && !can(session.role, "insights.view")) throw new Error("You can delete your own note.");
+    const canDeleteOthers = session.role !== "auditor" && (can(session.role, "people.edit") || session.role === "institution_admin");
+    if (!mine && !canDeleteOthers) throw new Error("You can delete your own note.");
     draft.wellbeing = draft.wellbeing.filter((item) => item.id !== id);
   } else if (kind === "invite") {
     if (!canInvite(session.role)) throw new Error("You cannot delete invitations.");
@@ -2636,6 +2936,14 @@ function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKi
     const owner = row.personId === session.personId;
     if (!owner && !can(session.role, "leave.admin")) throw new Error("You can withdraw your own request.");
     if (["completed", "in_progress"].includes(row.status) && !can(session.role, "leave.admin")) throw new Error("Leave that has started stays on the record.");
+    if (row.balancePosted) {
+      const year = Number(row.start.slice(0, 4));
+      const balance = draft.balances.find((b) => b.personId === row.personId && b.typeKey === row.typeKey && b.year === year);
+      if (balance) {
+        balance.used = Math.max(0, Math.round((balance.used - row.days) * 100) / 100);
+      }
+      row.balancePosted = false;
+    }
     row.status = "cancelled";
   } else if (kind === "feedback") {
     const row = draft.feedback360.find((item) => item.id === id);
@@ -2723,9 +3031,28 @@ export async function deleteEntriesAction(kind: DeletableKind, ids: string[]) {
 export async function addFeedbackAction(subjectId: string, score: number, comments: string, relationship: string) {
   const session = await actor();
   if (!session.personId) return { ok: false, error: "Feedback comes from a person." };
-  const snapshot = await updateStore((draft) => {
-    draft.feedback360.unshift({ id: `f-${Date.now()}`, subjectId, raterId: session.personId!, relationship, score, comments });
-    appendAudit(draft, { actor: session.displayName, action: "FEEDBACK_360", entity: `person:${subjectId}` });
-  });
-  return { ok: true, snapshot };
+  const cleanSubject = subjectId.trim();
+  const cleanComments = comments.trim();
+  if (!cleanSubject) return { ok: false, error: "Choose a colleague before sending feedback." };
+  if (cleanSubject === session.personId) return { ok: false, error: "Choose a colleague other than yourself." };
+  if (cleanComments.length < 3) return { ok: false, error: "Write a short feedback note." };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const target = draft.people.find((p) => p.id === cleanSubject && p.status !== "separated");
+      if (!target) throw new Error("Choose an active colleague in your organisation.");
+      const safeScore = Math.min(5, Math.max(1, Number(score) || 3));
+      draft.feedback360.unshift({
+        id: `f-${Date.now()}`,
+        subjectId: target.id,
+        raterId: session.personId!,
+        relationship,
+        score: safeScore,
+        comments: cleanComments,
+      });
+      appendAudit(draft, { actor: session.displayName, action: "FEEDBACK_360", entity: `person:${target.id}` });
+    });
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
 }

@@ -3,7 +3,7 @@
 import { appendAudit, readStore, updateStore } from "./store";
 import { getSession } from "./session";
 import { can } from "./permissions";
-import { hasPlatformPermission, resolvePlatformConfig } from "./suite";
+import { hasPlatformPermission, isAccountExpired, resolvePlatformConfig } from "./suite";
 import { fetchRecentInboxMessages } from "./imap-client";
 import {
   deleteMailMessage,
@@ -43,7 +43,7 @@ async function authorizeMailScope(scope: MailScope, requireWrite = false) {
   if (!session) throw new Error("Sign in required.");
   const snapshot = await readStore();
   const user = snapshot.users.find((row) => row.id === session.id);
-  if (!user || user.blocked) throw new Error("Account is unavailable.");
+  if (!user || user.blocked || isAccountExpired(user)) throw new Error("Account is unavailable.");
 
   if (scope === "platform") {
     if (user.role !== "super_admin" || !user.platformRole) {
@@ -188,10 +188,6 @@ export async function saveMailIdentityAction(
         draft.platformConfig = {
           ...currentCfg,
           supportEmail: receiveEmail,
-          publicContact: {
-            ...currentCfg.publicContact,
-            email: receiveEmail,
-          },
         };
       }
       if (scope === "institution" && receiveEmail && draft.tenant.settings) {
@@ -395,10 +391,6 @@ export async function quickConnectGmailAction(
         draft.platformConfig = {
           ...currentCfg,
           supportEmail: gmailEmail,
-          publicContact: {
-            ...currentCfg.publicContact,
-            email: gmailEmail,
-          },
         };
       } else if (draft.tenant.settings) {
         draft.tenant.settings.contactEmail = gmailEmail;
@@ -639,7 +631,7 @@ export async function syncInboxAction(scope: MailScope): Promise<
   | { ok: false; error: string }
 > {
   try {
-    const auth = await authorizeMailScope(scope, false);
+    const auth = await authorizeMailScope(scope, true);
     const stored = await readMailConfig(auth.scopeKey, scope, auth.defaults);
 
     const imapHost = inferImapHost(stored.provider, stored.smtpHost, stored.imapHost);

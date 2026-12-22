@@ -23,20 +23,76 @@ export async function POST(request: Request) {
     }
 
     await updateStore((draft) => {
+      const now = new Date().toISOString();
+      const stamp = Date.now();
+      const subjectLabel =
+        mode === "contact"
+          ? `Contact inquiry · ${name}${organisation ? ` (${organisation})` : ""}`
+          : `Walkthrough booking · ${name}${organisation ? ` (${organisation})` : ""}`;
+      const bodyText = [
+        `Name: ${name}`,
+        `Email: ${email}`,
+        `Organisation: ${organisation || "Not specified"}`,
+        `Sector: ${sector || "Not specified"}`,
+        `Team Size: ${size}`,
+        "",
+        note || "(No additional note)",
+      ].join("\n");
+
       draft.leads.unshift({
-        id: `lead-${Date.now()}`,
+        id: `lead-${stamp}`,
         name,
         email,
         organisation: organisation || "Not specified",
         sector: sector || "General",
         size,
         note,
-        at: new Date().toISOString(),
+        at: now,
       });
+
+      const ticketId = `tk-pub-${stamp}`;
+      draft.tickets = draft.tickets ?? [];
+      draft.tickets.unshift({
+        id: ticketId,
+        orgId: "public-visitor",
+        createdByName: `${name} (${email})`,
+        category: mode === "contact" ? "Public Inquiry" : "Demo Request",
+        priority: "normal",
+        subject: subjectLabel,
+        status: "open",
+        body: bodyText,
+        at: now,
+        updatedAt: now,
+        messages: [
+          {
+            id: `sm-${stamp}`,
+            senderId: `public:${email}`,
+            senderName: name,
+            senderRole: "user",
+            body: bodyText,
+            at: now,
+            read: false,
+          },
+        ],
+      });
+
+      const platformStaff = draft.users.filter((u) => Boolean(u.platformRole) && !u.blocked);
+      for (const staff of platformStaff) {
+        draft.notices.unshift({
+          id: `nt-${stamp}-${Math.random().toString(36).slice(2, 6)}`,
+          userId: staff.id,
+          title: subjectLabel,
+          body: `${name} (${email}) submitted a ${mode === "contact" ? "contact inquiry" : "walkthrough booking"}.`,
+          at: now,
+          read: false,
+          href: `/app/platform/support?ticket=${ticketId}`,
+        });
+      }
+
       appendAudit(draft, {
         actor: name,
         action: mode === "contact" ? "PUBLIC_CONTACT_SUBMITTED" : "PUBLIC_DEMO_BOOKED",
-        entity: "lead",
+        entity: ticketId,
         after: `${name} <${email}> · ${organisation || "Public inquiry"}`,
       });
     });

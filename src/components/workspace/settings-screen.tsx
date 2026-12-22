@@ -56,24 +56,33 @@ export function SettingsScreen() {
 
   async function onPhoto(file: File | undefined) {
     if (!file) return;
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result ?? ""));
-      reader.onerror = () => reject(new Error("Could not read that photo."));
-      reader.readAsDataURL(file);
-    });
-    const result = await updateProfileAction({ avatarDataUrl: dataUrl });
-    if (!result.ok || !result.snapshot) setError(result.error ?? "Could not save the photo.");
-    else {
-      setData(result.snapshot);
-      setSaved(copy("ui.saved"));
-      setError("");
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(new Error("Could not read that photo."));
+        reader.readAsDataURL(file);
+      });
+      const result = await updateProfileAction({ avatarDataUrl: dataUrl });
+      if (!result.ok || !result.snapshot) {
+        setError(result.error ?? "Could not save the photo.");
+        setSaved("");
+      } else {
+        setData(result.snapshot);
+        setSaved(copy("ui.saved"));
+        setError("");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not read that photo.");
+      setSaved("");
     }
   }
 
   return (
     <div className="console-page studio-page">
       <PageHead icon={<SlidersHorizontal size={22} />} title={copy("ui.settingsTitle")} subtitle={copy("ui.settingsLead")} />
+      {saved && <p className="rounded-xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{saved}</p>}
+      {error && <p className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2 text-sm text-[var(--danger)]" role="alert">{error}</p>}
       <LineTabs
         value={desk}
         onChange={setDesk}
@@ -123,7 +132,7 @@ export function SettingsScreen() {
             <Face name={displayName} src={photo} size={72} />
             <label className="btn ghost slim">
               {copy("ui.photo")}
-              <input className="sr-only" type="file" accept="image/*" onChange={(event) => void onPhoto(event.target.files?.[0])} />
+              <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void onPhoto(event.target.files?.[0])} />
             </label>
           </div>
           <p className="text-xs text-[var(--muted)]">{copy("ui.photoHint")}</p>

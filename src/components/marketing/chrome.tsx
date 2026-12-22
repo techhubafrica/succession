@@ -38,7 +38,11 @@ export function useLocale() {
   const [locale, setLocale] = useState<Locale>("en");
   useEffect(() => {
     const saved = window.localStorage.getItem("aegis-locale");
-    if (saved === "fr" || saved === "en" || saved === "es" || saved === "pt" || saved === "de" || saved === "ar" || saved === "sw" || saved === "ha" || saved === "yo" || saved === "zh") setLocale(saved);
+    if (saved === "fr" || saved === "en" || saved === "es" || saved === "pt" || saved === "de" || saved === "ar" || saved === "sw" || saved === "ha" || saved === "yo" || saved === "zh") {
+      setLocale(saved);
+      document.documentElement.lang = saved;
+      document.documentElement.dir = saved === "ar" ? "rtl" : "ltr";
+    }
   }, []);
   function update(next: Locale) {
     setLocale(next);

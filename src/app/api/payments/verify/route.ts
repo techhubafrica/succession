@@ -6,7 +6,13 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
-    const ref = url.searchParams.get("ref") || url.searchParams.get("reference") || url.searchParams.get("trxref") || "";
+    const ref =
+      url.searchParams.get("ref") ||
+      url.searchParams.get("reference") ||
+      url.searchParams.get("trxref") ||
+      url.searchParams.get("tx_ref") ||
+      url.searchParams.get("payment_reference") ||
+      "";
     if (!ref.trim()) {
       return NextResponse.json({ ok: false, error: "Missing payment reference." }, { status: 400 });
     }

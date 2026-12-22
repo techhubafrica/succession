@@ -26,8 +26,8 @@ export default async function Page({ params }: { params: Promise<{ token: string
       role={invite.role}
       suggestedUnitId={invite.unitId}
       suggestedSupervisorId={invite.supervisorId}
-      units={snapshot.units.filter((unit) => !unit.archived).map((unit) => ({ id: unit.id, parentId: unit.parentId, name: unit.name, kind: unit.kind }))}
-      people={snapshot.people.map((person) => ({ id: person.id, name: `${person.firstName} ${person.lastName}`, title: person.title, unitId: person.unitId, role: person.role }))}
+      units={invite.status === "pending" ? snapshot.units.filter((unit) => !unit.archived).map((unit) => ({ id: unit.id, parentId: unit.parentId, name: unit.name, kind: unit.kind })) : []}
+      people={invite.status === "pending" ? snapshot.people.filter((person) => person.status !== "separated").map((person) => ({ id: person.id, name: `${person.firstName} ${person.lastName}`, title: person.title, unitId: person.unitId, role: person.role })) : []}
     />
   );
 }

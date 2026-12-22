@@ -17,12 +17,18 @@ function sanitizeBase(name: string) {
 }
 
 function escapeCsvCell(value: ExportCell) {
-  const str = value == null ? "" : String(value);
+  let str = value == null ? "" : String(value);
+  // Neutralize CSV formula injection (CWE-1236) when opened in Excel/Sheets
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   return `"${str.replaceAll('"', '""')}"`;
 }
 
 function escapeXml(value: string) {
   return value
+    // Strip XML 1.0 illegal control characters so Excel never reports a corrupted workbook
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")

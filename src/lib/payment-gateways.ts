@@ -424,21 +424,36 @@ export async function verifyStripePayment(
   }
 }
 
-export function verifyStripeWebhookSignature(rawBody: string, signatureHeader: string, webhookSecret: string): boolean {
+export function verifyStripeWebhookSignature(
+  rawBody: string,
+  signatureHeader: string,
+  webhookSecret: string,
+  options?: { maxAgeSec?: number },
+): boolean {
   if (!signatureHeader || !webhookSecret) return false;
-  const parts = Object.fromEntries(
-    signatureHeader
-      .split(",")
-      .map((kv) => kv.trim().split("="))
-      .filter((pair) => pair.length === 2),
-  );
-  const t = parts.t;
-  const v1 = parts.v1;
-  if (!t || !v1) return false;
+  let t = "";
+  const v1List: string[] = [];
+  for (const item of signatureHeader.split(",")) {
+    const idx = item.indexOf("=");
+    if (idx < 0) continue;
+    const key = item.slice(0, idx).trim();
+    const val = item.slice(idx + 1).trim();
+    if (key === "t" && val) t = val;
+    else if (key === "v1" && val) v1List.push(val.toLowerCase());
+  }
+  if (!t || !v1List.length) return false;
+  if (options?.maxAgeSec && options.maxAgeSec > 0) {
+    const tsSec = Number(t);
+    if (!Number.isFinite(tsSec) || Math.abs(Date.now() / 1000 - tsSec) > options.maxAgeSec) {
+      return false;
+    }
+  }
   const expected = createHmac("sha256", webhookSecret).update(`${t}.${rawBody}`, "utf8").digest("hex").toLowerCase();
-  const a = Buffer.from(v1.toLowerCase());
   const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return v1List.some((sig) => {
+    const a = Buffer.from(sig);
+    return a.length === b.length && timingSafeEqual(a, b);
+  });
 }
 
 /* ==================== PAYPAL (REST v2 Orders API) ==================== */

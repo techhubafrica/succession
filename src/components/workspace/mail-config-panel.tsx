@@ -1833,7 +1833,12 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                           className="field"
                           disabled={!canEdit}
                           value={imapEncryption}
-                          onChange={(e) => setImapEncryption(e.target.value as MailEncryption)}
+                          onChange={(e) => {
+                            const next = e.target.value as MailEncryption;
+                            setImapEncryption(next);
+                            if (next === "ssl" && (!imapPort || imapPort === "143")) setImapPort("993");
+                            if ((next === "tls" || next === "none") && (!imapPort || imapPort === "993")) setImapPort("143");
+                          }}
                         >
                           <option value="ssl">SSL/TLS (993)</option>
                           <option value="tls">STARTTLS (143)</option>

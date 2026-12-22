@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
-import { appendAudit, updateStore } from "@/lib/store";
+import { clearSession, getSession } from "@/lib/session";
+import { appendAudit, readStore, updateStore } from "@/lib/store";
+import { isAccountExpired, resolvePlatformConfig } from "@/lib/suite";
 import { readPaymentConfig } from "@/lib/payment-store";
 import { toPublicPaymentConfig, type BillingCycle, type PlanTierId } from "@/lib/payment-types";
 
@@ -18,17 +19,29 @@ export async function POST(request: Request) {
     if (!session) {
       return NextResponse.json({ ok: false, error: "Sign in required." }, { status: 401 });
     }
+    const stored = await readStore();
+    const account = stored.users.find((u) => u.id === session.id);
+    if (!account || account.blocked || isAccountExpired(account)) {
+      await clearSession();
+      return NextResponse.json({ ok: false, error: "This account is disabled or has expired." }, { status: 403 });
+    }
     if (session.role === "super_admin") {
       return NextResponse.json({ ok: true, redirectTo: "/app/platform" });
     }
+    if (session.role !== "institution_admin") {
+      return NextResponse.json(
+        { ok: false, error: "Only an Institution Administrator can change or activate the organisation's subscription plan." },
+        { status: 403 },
+      );
+    }
 
     const body = await request.json().catch(() => ({}));
-    const planId: PlanTierId = String(body?.planId ?? "trial").trim().toLowerCase() || "trial";
+    const planId: PlanTierId = String(body?.planId ?? "trial").trim().toLowerCase();
     const billingCycle: BillingCycle = body?.billingCycle === "monthly" ? "monthly" : "annual";
 
     const cfg = await readPaymentConfig();
     const pub = toPublicPaymentConfig(cfg);
-    const plan = cfg.plans.find((p) => p.id.toLowerCase() === planId) ?? cfg.plans[0];
+    const plan = cfg.plans.find((p) => p.id.toLowerCase() === planId);
     if (!plan) {
       return NextResponse.json({ ok: false, error: "Selected subscription plan was not found." }, { status: 400 });
     }
@@ -47,7 +60,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const renewalDate = amount > 0 ? addDaysIso(14) : addDaysIso(30);
+    const platCfg = resolvePlatformConfig(stored.platformConfig);
+    const trialDays = Math.max(7, Math.min(90, platCfg.defaultTrialDays || 14));
+    const renewalDate = amount > 0 ? addDaysIso(trialDays) : addDaysIso(Math.max(30, trialDays));
 
     await updateStore((draft) => {
       const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
@@ -69,7 +84,7 @@ export async function POST(request: Request) {
         entity: targetOrg?.id ?? draft.tenant.id,
         after:
           amount > 0
-            ? `${plan.name} (14-day trial · awaiting payment gateway setup)`
+            ? `${plan.name} (${trialDays}-day trial · awaiting payment gateway setup)`
             : `${plan.name} (${billingCycle}) activated`,
       });
     });

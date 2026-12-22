@@ -12,11 +12,12 @@ export async function POST(request: Request) {
     const cfg = await readPaymentConfig();
     const secret = cfg.paystackWebhookSecret || cfg.paystackSecretKey;
 
-    if (secret) {
-      const valid = verifyPaystackWebhookSignature(rawBody, signature, secret);
-      if (!valid) {
-        return NextResponse.json({ ok: false, error: "Invalid Paystack webhook signature." }, { status: 401 });
-      }
+    if (!secret) {
+      return NextResponse.json({ ok: false, error: "Paystack webhook secret is not configured." }, { status: 503 });
+    }
+    const valid = verifyPaystackWebhookSignature(rawBody, signature, secret);
+    if (!valid) {
+      return NextResponse.json({ ok: false, error: "Invalid Paystack webhook signature." }, { status: 401 });
     }
 
     const payload = JSON.parse(rawBody || "{}");

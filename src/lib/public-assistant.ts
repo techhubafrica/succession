@@ -31,24 +31,30 @@ function extractEmail(input: string): string | undefined {
 
 function extractName(input: string): string | undefined {
   const patterns = [
-    /\b(?:[Mm]y name is|[Ii] am|[Ii]'m|[Ii]m|[Cc]all me|[Tt]his is)\s+([A-Z][a-z]{1,20}(?:\s+[A-Z][a-z]{1,20})?)/,
-    /\b(?:my name is|i am|i'm|im|call me)\s+([a-z]{2,20}(?:\s+[a-z]{2,20})?)\b/i,
-    /\b(?:je m'appelle|je suis)\s+([a-zA-ZÀ-ÿ]{2,20}(?:\s+[a-zA-ZÀ-ÿ]{2,20})?)\b/i,
+    /\b(?:[Mm]y name is|[Cc]all me|[Tt]his is)\s+([A-Z][a-z]{1,20}(?:\s+[A-Z][a-z]{1,20})?)/,
+    /\b(?:[Ii] am|[Ii]'m|[Ii]m)\s+([A-Z][a-z]{1,20}(?:\s+[A-Z][a-z]{1,20})?)/,
+    /\b(?:my name is|call me)\s+([a-z]{2,20}(?:\s+[a-z]{2,20})?)\b/i,
+    /\b(?:je m'appelle)\s+([a-zA-ZÀ-ÿ]{2,20}(?:\s+[a-zA-ZÀ-ÿ]{2,20})?)\b/i,
   ];
   const stopWords = new Set([
     "fine", "good", "well", "great", "okay", "ok", "happy", "here", "looking",
     "interested", "trying", "asking", "ready", "new", "from", "just", "doing",
-    "not", "very", "really", "super", "doing", "a", "an", "the", "an", "in", "at",
-    "having", "having", "confused", "curious", "wondering", "checking", "visiting",
+    "not", "very", "really", "super", "a", "an", "the", "in", "at", "on", "to",
+    "having", "confused", "curious", "wondering", "checking", "visiting",
+    "locked", "unable", "getting", "blocked", "stuck", "experiencing", "facing",
+    "seeing", "using", "running", "testing", "needing", "wanting", "hoping",
+    "searching", "exploring", "logged", "signed", "resetting", "importing",
+    "uploading", "struggling", "sorry", "still", "also", "already", "currently",
+    "actually", "based", "working", "calling", "writing", "reaching", "contacting",
+    "about", "back", "out", "for", "with", "of", "up", "off", "into",
   ]);
   for (const re of patterns) {
     const m = input.match(re);
     if (!m?.[1]) continue;
     const raw = m[1].trim();
-    const first = raw.split(/\s+/)[0].toLowerCase();
-    if (stopWords.has(first)) continue;
-    return raw
-      .split(/\s+/)
+    const words = raw.split(/\s+/);
+    if (words.some((w) => stopWords.has(w.toLowerCase()))) continue;
+    return words
       .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
       .join(" ");
   }
@@ -189,9 +195,16 @@ export function answerPublicVisitor(params: {
     };
   }
 
-  // 5. Visitor replying that they're doing well / introducing themselves
+  // 5. Visitor replying that they're doing well / explicitly introducing themselves
+  const isExplicitIntro = /\b(my name is|call me|i am called|name's)\b/i.test(raw);
+  const looksLikeSupportOrProduct = hasAny(q, [
+    "login", "log in", "sign in", "locked", "password", "error", "bug", "broken",
+    "help", "issue", "problem", "unable", "cant", "can't", "failed", "reset",
+    "price", "pricing", "cost", "plan", "trial", "demo", "security", "feature",
+    "import", "leave", "succession", "support", "contact", "account",
+  ]);
   if (
-    (detectedName && raw.split(/\s+/).length <= 8) ||
+    (detectedName && isExplicitIntro && raw.split(/\s+/).length <= 8 && !looksLikeSupportOrProduct) ||
     hasAny(q, [
       "i'm good", "im good", "i am good", "i'm fine", "im fine", "i am fine",
       "doing well", "doing great", "i'm great", "all good", "not bad", "pretty good",

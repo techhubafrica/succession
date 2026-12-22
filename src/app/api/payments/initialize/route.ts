@@ -70,17 +70,21 @@ export async function POST(request: Request) {
 
     const session = await getSession();
     const snapshot = await readStore();
-    const orgId = session && session.role !== "super_admin" ? snapshot.tenant.id : String(body?.orgId ?? "");
+    const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
+    const orgId = session && session.role !== "super_admin" ? primaryOrgId : String(body?.orgId ?? "");
     const orgName =
       orgNameInput ||
       (session && session.role !== "super_admin" ? snapshot.tenant.brand.brandName || snapshot.tenant.name : "");
 
-    const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-    const host = forwardedHost || request.headers.get("host");
-    const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
-    const origin =
-      (typeof body?.origin === "string" && body.origin.trim().replace(/\/+$/, "")) ||
-      (host ? `${proto}://${host}` : "https://succession.techhubafrica.org");
+    const configuredOrigin = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || "").trim().replace(/\/+$/, "");
+    let origin = configuredOrigin;
+    if (!origin) {
+      try {
+        origin = new URL(request.url).origin;
+      } catch {
+        origin = "https://succession.techhubafrica.org";
+      }
+    }
 
     const reference = `AEG-${provider.slice(0, 2).toUpperCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
@@ -89,7 +93,7 @@ export async function POST(request: Request) {
     const amount = convertCurrencyAmount(rawAmount, plan.currency, currency, cfg.fxSettings);
 
     const returnUrl = `${origin}/billing/callback?provider=${provider}&ref=${encodeURIComponent(reference)}`;
-    const cancelUrl = `${origin}/pricing?cancelled=1`;
+    const cancelUrl = session ? `${origin}/subscribe?cancelled=1` : `${origin}/pricing?cancelled=1`;
     const description = `Aegis ${plan.name} Plan (${billingCycle === "annual" ? "Annual" : "Monthly"})`;
 
     const init =
