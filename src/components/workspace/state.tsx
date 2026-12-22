@@ -1,7 +1,6 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { savePrefsAction } from "@/lib/actions";
 import { translate, type Locale } from "@/lib/i18n";
 import { translatePhrase } from "@/lib/i18n-phrases";
 import { contrastRatio, cssVars, getPack, resolveTheme, term } from "@/lib/packs";
@@ -114,10 +113,13 @@ export function WorkspaceProvider({
         window.localStorage.setItem("aegis-mode", next);
       }
       try {
-        const result = await savePrefsAction({ mode: next });
-        if (result.ok && result.snapshot) {
-          setDataRaw(result.snapshot);
-        }
+        await fetch("/api/workspace/prefs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          cache: "no-store",
+          body: JSON.stringify({ mode: next }),
+        });
       } catch {
         // Local mode stays active even if network write is transient
       }
@@ -157,12 +159,19 @@ export function WorkspaceProvider({
       if (typeof window !== "undefined") {
         window.localStorage.setItem("aegis-locale", next);
       }
-      const result = await savePrefsAction({ locale: next });
-      if (result.ok && result.snapshot) {
-        setData(result.snapshot);
+      try {
+        await fetch("/api/workspace/prefs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          cache: "no-store",
+          body: JSON.stringify({ locale: next }),
+        });
+      } catch {
+        // Local locale stays active
       }
     },
-    [setData, user.id],
+    [user.id],
   );
 
   const account = data.users.find((row) => row.id === user.id);

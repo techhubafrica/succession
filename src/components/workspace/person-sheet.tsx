@@ -33,7 +33,6 @@ import { Face } from "@/components/workspace/console";
 import { TransferForm } from "@/components/workspace/suite-screens";
 import {
   assignTaskAction,
-  createInvitesAction,
   giveKudoAction,
   sendMessageAction,
   separatePersonAction,
@@ -206,26 +205,37 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
     setInviting(true);
     setActionMsg(null);
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const res = await createInvitesAction({
-      emails: [person.email],
-      role: person.role === "super_admin" ? "employee" : person.role,
-      unitId: person.unitId,
-      supervisorId: person.supervisorId,
-      title: person.title,
-      origin,
-      sendEmails: true,
-    });
-    setInviting(false);
-    if (!res.ok || !res.snapshot) {
-      setActionMsg({ tone: "err", text: res.error ?? "Could not prepare invitation." });
-    } else {
-      setData(res.snapshot);
-      setActionMsg({
-        tone: "ok",
-        text: res.emailed
-          ? `Invitation link prepared and emailed directly to ${person.email}!`
-          : `Invitation link prepared for ${person.email}. Click Copy Invite Link below or connect SMTP to auto-email.`,
+    try {
+      const response = await fetch("/api/invites/dispatch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({
+          action: "singlePerson",
+          personId: person.id,
+          origin,
+        }),
       });
+      const res = await response.json().catch(() => null);
+      setInviting(false);
+      if (!res?.ok) {
+        setActionMsg({ tone: "err", text: res?.error ?? "Could not prepare invitation." });
+      } else {
+        if (res.invites) setData({ ...data, invites: res.invites });
+        const sec = res.durationMs ? ` in ${(res.durationMs / 1000).toFixed(1)}s` : "";
+        setActionMsg({
+          tone: res.failed > 0 && !res.emailed ? "err" : "ok",
+          text: res.emailed
+            ? `Invitation link emailed directly to ${person.email}${res.fromEmail ? ` from ${res.fromEmail}` : ""}${sec}!`
+            : res.failures?.[0]?.reason
+              ? `Delivery failed: ${res.failures[0].reason}`
+              : `Invitation link prepared for ${person.email}. Copy Invite Link below or connect SMTP to auto-email.`,
+        });
+      }
+    } catch {
+      setInviting(false);
+      setActionMsg({ tone: "err", text: "Network error while sending invitation." });
     }
   }
 

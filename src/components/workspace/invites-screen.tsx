@@ -14,12 +14,8 @@ import {
   Zap,
 } from "lucide-react";
 import {
-  createInvitesAction,
   deleteEntriesAction,
   deleteEntryAction,
-  inviteDirectoryAction,
-  resendPendingInvitesAction,
-  sendSinglePersonInviteAction,
 } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { Face, LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
@@ -157,40 +153,75 @@ export function InvitesScreen() {
     [visibleInvites],
   );
 
+  type DispatchApiResult = {
+    ok: boolean;
+    error?: string;
+    total?: number;
+    prepared?: number;
+    skipped?: number;
+    emailed?: number;
+    failed?: number;
+    sentEmails?: string[];
+    failedEmails?: string[];
+    failures?: { email: string; reason: string }[];
+    fromEmail?: string;
+    durationMs?: number;
+    mailReady?: boolean;
+    invites?: typeof invites;
+  };
+
+  async function callDispatchApi(payload: Record<string, unknown>): Promise<DispatchApiResult> {
+    try {
+      const response = await fetch("/api/invites/dispatch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({
+          ...payload,
+          origin: typeof window !== "undefined" ? window.location.origin : "",
+        }),
+      });
+      const json = (await response.json().catch(() => null)) as DispatchApiResult | null;
+      if (!json) {
+        return { ok: false, error: `Server returned HTTP ${response.status}.` };
+      }
+      if (json.invites) {
+        setData({ ...data, invites: json.invites });
+      }
+      return json;
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Network error while sending invitation." };
+    }
+  }
+
   async function sendDirectoryInvites() {
     setPending(true);
     setError("");
     setNote("");
     setDispatchReport(null);
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const result = await inviteDirectoryAction({ unitId: unitId || undefined, audience, origin });
+    const result = await callDispatchApi({
+      action: "directory",
+      unitId: unitId || undefined,
+      audience,
+    });
     setPending(false);
-    if (!result.ok || !result.snapshot) {
+    if (!result.ok) {
       setError(result.error ?? "Could not prepare the invitations.");
       return;
     }
-    setData(result.snapshot);
-    const emailedCount = "emailed" in result && typeof result.emailed === "number" ? result.emailed : 0;
-    const failedCount = "failed" in result && typeof result.failed === "number" ? result.failed : 0;
-    const skippedCount = "skipped" in result && typeof result.skipped === "number" ? result.skipped : 0;
-    const totalCount = result.total ?? 0;
-    const ms = "durationMs" in result && typeof result.durationMs === "number" ? result.durationMs : 0;
-    const fromEmail = "fromEmail" in result && typeof result.fromEmail === "string" ? result.fromEmail : "";
-    const sentEmails = "sentEmails" in result && Array.isArray(result.sentEmails) ? result.sentEmails : [];
-    const failures = "failures" in result && Array.isArray(result.failures) ? result.failures : [];
-    const mailReady = "mailReady" in result ? Boolean(result.mailReady) : false;
-
-    if (mailReady) {
+    const totalCount = result.total ?? result.prepared ?? 0;
+    if (result.mailReady) {
       setDispatchReport({
         title: "Invitation Dispatch Summary",
         total: totalCount,
-        sent: emailedCount,
-        failed: failedCount,
-        skipped: skippedCount,
-        fromEmail,
-        durationMs: ms,
-        sentEmails,
-        failures,
+        sent: result.emailed ?? 0,
+        failed: result.failed ?? 0,
+        skipped: result.skipped ?? 0,
+        fromEmail: result.fromEmail ?? "",
+        durationMs: result.durationMs ?? 0,
+        sentEmails: result.sentEmails ?? [],
+        failures: result.failures ?? [],
       });
     } else {
       setNote(
@@ -203,25 +234,25 @@ export function InvitesScreen() {
     setBusyRowId(person.id);
     setError("");
     setNote("");
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const res = await sendSinglePersonInviteAction({ personId: person.id, origin });
+    const res = await callDispatchApi({
+      action: "singlePerson",
+      personId: person.id,
+    });
     setBusyRowId(null);
-    if (!res.ok || !res.snapshot) {
+    if (!res.ok) {
       setError(res.error ?? `Could not send invitation to ${person.email}.`);
       return;
     }
-    setData(res.snapshot);
-    const mailReady = "mailReady" in res ? Boolean(res.mailReady) : false;
-    if (mailReady) {
+    if (res.mailReady) {
       setDispatchReport({
         title: `Single Invitation — ${fullName(person)}`,
         total: 1,
-        sent: "emailed" in res && typeof res.emailed === "number" ? res.emailed : 0,
-        failed: "failed" in res && typeof res.failed === "number" ? res.failed : 0,
-        fromEmail: "fromEmail" in res && typeof res.fromEmail === "string" ? res.fromEmail : "",
-        durationMs: "durationMs" in res && typeof res.durationMs === "number" ? res.durationMs : 0,
-        sentEmails: "sentEmails" in res && Array.isArray(res.sentEmails) ? res.sentEmails : [],
-        failures: "failures" in res && Array.isArray(res.failures) ? res.failures : [],
+        sent: res.emailed ?? 0,
+        failed: res.failed ?? 0,
+        fromEmail: res.fromEmail ?? "",
+        durationMs: res.durationMs ?? 0,
+        sentEmails: res.sentEmails ?? [],
+        failures: res.failures ?? [],
       });
     } else {
       setNote(`Prepared personal link for ${fullName(person)} (${person.email}). Connect Email & SMTP in Settings to auto-send.`);
@@ -232,14 +263,16 @@ export function InvitesScreen() {
     setBusyRowId(inviteId);
     setError("");
     setNote("");
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const res = await resendPendingInvitesAction({ inviteIds: [inviteId], sendAll: false, origin });
+    const res = await callDispatchApi({
+      action: "resend",
+      inviteIds: [inviteId],
+      sendAll: false,
+    });
     setBusyRowId(null);
-    if (!res.ok || !res.snapshot) {
+    if (!res.ok) {
       setError(res.error ?? `Could not resend invitation to ${label}.`);
       return;
     }
-    setData(res.snapshot);
     setDispatchReport({
       title: `Resend Invitation — ${label}`,
       total: res.total ?? 1,
@@ -258,14 +291,16 @@ export function InvitesScreen() {
     setError("");
     setNote("");
     setDispatchReport(null);
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const res = await resendPendingInvitesAction({ inviteIds: targetIds, sendAll: false, origin });
+    const res = await callDispatchApi({
+      action: "resend",
+      inviteIds: targetIds,
+      sendAll: false,
+    });
     setBatchSending(false);
-    if (!res.ok || !res.snapshot) {
+    if (!res.ok) {
       setError(res.error ?? "Batch email dispatch failed.");
       return;
     }
-    setData(res.snapshot);
     setDispatchReport({
       title: "Batch Invitation Dispatch Summary",
       total: res.total ?? targetIds.length,
@@ -292,21 +327,18 @@ export function InvitesScreen() {
     setError("");
     setNote("");
     setDispatchReport(null);
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const res = await createInvitesAction({
+    const res = await callDispatchApi({
+      action: "direct",
       emails: parsedEmails,
       role: directRole,
       unitId: directUnitId || unitId || undefined,
       title: directTitle.trim() || undefined,
-      origin,
-      sendEmails: true,
     });
     setSendingDirect(false);
-    if (!res.ok || !res.snapshot) {
+    if (!res.ok) {
       setError(res.error ?? "Could not create invitations.");
       return;
     }
-    setData(res.snapshot);
     setDirectEmails("");
     setDirectTitle("");
     setDirectOpen(false);
@@ -322,7 +354,7 @@ export function InvitesScreen() {
         failures: res.failures ?? [],
       });
     } else {
-      setNote(`Created ${res.prepared} invitation link(s) — ready under Prepared Invites (connect Email & SMTP in Settings to auto-send).`);
+      setNote(`Created ${res.prepared ?? parsedEmails.length} invitation link(s) — ready under Prepared Invites (connect Email & SMTP in Settings to auto-send).`);
     }
   }
 

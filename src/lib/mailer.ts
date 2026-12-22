@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import nodemailer from "nodemailer";
 import { recordMailMessage } from "./mail-messages";
 import { readMailConfig } from "./mail-store";
@@ -58,6 +59,111 @@ function friendlySmtpError(err: unknown, host?: string): string {
     return "TLS/SSL handshake mismatch. Use STARTTLS for port 587, or SSL/TLS for port 465.";
   }
   return raw;
+}
+
+type CachedTransportEntry = {
+  key: string;
+  transport: nodemailer.Transporter;
+  expiresAt: number;
+};
+
+const WARM_POOL_TTL_MS = 90_000;
+const warmTransportCache = new Map<string, CachedTransportEntry>();
+
+function transportFingerprint(input: {
+  resolvedIp: string;
+  host: string;
+  port: number;
+  encryption: MailEncryption;
+  username: string;
+  password: string;
+  maxConnections: number;
+}): string {
+  const passHash = createHash("sha256").update(input.password).digest("hex").slice(0, 16);
+  return `${input.resolvedIp}|${input.host}|${input.port}|${input.encryption}|${input.username}|${passHash}|${input.maxConnections}`;
+}
+
+function getWarmTransport(input: {
+  scopeKey: string;
+  resolvedIp: string;
+  host: string;
+  port: number;
+  encryption: MailEncryption;
+  username: string;
+  password: string;
+  maxConnections: number;
+}) {
+  const now = Date.now();
+  const fp = transportFingerprint(input);
+  const existing = warmTransportCache.get(input.scopeKey);
+  if (existing && existing.key === fp && existing.expiresAt > now) {
+    existing.expiresAt = now + WARM_POOL_TTL_MS;
+    return existing.transport;
+  }
+  if (existing) {
+    try {
+      existing.transport.close();
+    } catch {
+      // ignore close errors
+    }
+    warmTransportCache.delete(input.scopeKey);
+  }
+
+  const secure = input.encryption === "ssl" || (input.port === 465 && input.encryption !== "none");
+  const transport = nodemailer.createTransport({
+    pool: true,
+    maxConnections: input.maxConnections,
+    maxMessages: 250,
+    host: input.resolvedIp,
+    port: Number(input.port) || (secure ? 465 : 587),
+    secure,
+    requireTLS: input.encryption === "tls",
+    ignoreTLS: input.encryption === "none",
+    tls:
+      input.encryption === "none"
+        ? undefined
+        : { servername: input.host, minVersion: "TLSv1.2", rejectUnauthorized: true },
+    auth: {
+      user: input.username.trim(),
+      pass: input.password,
+    },
+    connectionTimeout: 8_000,
+    greetingTimeout: 7_000,
+    socketTimeout: 12_000,
+  });
+
+  warmTransportCache.set(input.scopeKey, {
+    key: fp,
+    transport,
+    expiresAt: now + WARM_POOL_TTL_MS,
+  });
+  return transport;
+}
+
+function evictWarmTransport(scopeKey: string) {
+  const existing = warmTransportCache.get(scopeKey);
+  if (existing) {
+    try {
+      existing.transport.close();
+    } catch {
+      // ignore
+    }
+    warmTransportCache.delete(scopeKey);
+  }
+}
+
+function isTransientSocketError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err ?? "").toLowerCase();
+  const code = typeof err === "object" && err && "code" in err ? String((err as { code?: unknown }).code ?? "") : "";
+  return (
+    code === "ECONNRESET" ||
+    code === "EPIPE" ||
+    code === "ESOCKET" ||
+    code === "ETIMEDOUT" ||
+    msg.includes("socket close") ||
+    msg.includes("connection closed") ||
+    msg.includes("econnreset")
+  );
 }
 
 function createTransport(input: SmtpConnectionInput & { resolvedIp?: string }) {
@@ -174,31 +280,52 @@ export async function sendMailForScope(params: {
     return { ok: false, error: hostCheck.error };
   }
 
-  const transport = createTransport({
-    host: hostCheck.host,
+  let transport = getWarmTransport({
+    scopeKey: params.scopeKey,
     resolvedIp: hostCheck.resolvedIp,
-    port: smtpSource.smtpPort,
+    host: hostCheck.host,
+    port: Number(smtpSource.smtpPort) || 587,
     encryption: smtpSource.smtpEncryption,
-    username: smtpSource.smtpUsername,
+    username: smtpSource.smtpUsername.trim(),
     password: smtpSource.smtpPassword,
+    maxConnections: 5,
   });
 
+  const mailPayload = {
+    from: formatAddress(fromName, fromEmail),
+    to: recipients.join(", "),
+    replyTo: replyTo && isValidEmail(replyTo) ? formatAddress(fromName, replyTo) : undefined,
+    subject: params.subject,
+    text: params.text,
+    html: params.html,
+    messageId: generatedMessageId,
+    inReplyTo: params.inReplyTo?.trim() || undefined,
+    references: params.references?.trim() || params.inReplyTo?.trim() || undefined,
+  };
+
   try {
-    const info = await transport.sendMail({
-      from: formatAddress(fromName, fromEmail),
-      to: recipients.join(", "),
-      replyTo: replyTo && isValidEmail(replyTo) ? formatAddress(fromName, replyTo) : undefined,
-      subject: params.subject,
-      text: params.text,
-      html: params.html,
-      messageId: generatedMessageId,
-      inReplyTo: params.inReplyTo?.trim() || undefined,
-      references: params.references?.trim() || params.inReplyTo?.trim() || undefined,
-    });
+    let info;
+    try {
+      info = await transport.sendMail(mailPayload);
+    } catch (firstErr) {
+      if (!isTransientSocketError(firstErr)) throw firstErr;
+      evictWarmTransport(params.scopeKey);
+      transport = getWarmTransport({
+        scopeKey: params.scopeKey,
+        resolvedIp: hostCheck.resolvedIp,
+        host: hostCheck.host,
+        port: Number(smtpSource.smtpPort) || 587,
+        encryption: smtpSource.smtpEncryption,
+        username: smtpSource.smtpUsername.trim(),
+        password: smtpSource.smtpPassword,
+        maxConnections: 5,
+      });
+      info = await transport.sendMail(mailPayload);
+    }
 
     const finalMessageId = info.messageId || generatedMessageId;
 
-    await recordMailMessage({
+    void recordMailMessage({
       id: `ml-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       scopeKey: params.scopeKey,
       direction: "sent",
@@ -227,7 +354,7 @@ export async function sendMailForScope(params: {
     };
   } catch (err) {
     const errorText = friendlySmtpError(err, smtpSource.smtpHost);
-    await recordMailMessage({
+    void recordMailMessage({
       id: `ml-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       scopeKey: params.scopeKey,
       direction: "sent",
@@ -248,8 +375,6 @@ export async function sendMailForScope(params: {
       createdAt: new Date().toISOString(),
     });
     return { ok: false, error: errorText };
-  } finally {
-    transport.close();
   }
 }
 
@@ -347,28 +472,17 @@ export async function sendBatchMailForScope(params: {
     (params.scope === "platform" ? "Aegis Platform" : "Institution Workspace");
   const replyTo = readiness.effectiveReplyTo || fromEmail;
   const domain = emailDomainOf(fromEmail) || "aegis.local";
-  const secure = config.smtpEncryption === "ssl" || (config.smtpPort === 465 && config.smtpEncryption !== "none");
-  const usePool = validItems.length > 2;
-  const maxConns = Math.min(8, Math.max(1, validItems.length));
+  const maxConns = Math.min(8, Math.max(2, validItems.length));
 
-  const transport = nodemailer.createTransport({
-    ...(usePool ? { pool: true, maxConnections: maxConns, maxMessages: 250 } : {}),
-    host: hostCheck.resolvedIp,
-    port: Number(config.smtpPort) || (secure ? 465 : 587),
-    secure,
-    requireTLS: config.smtpEncryption === "tls",
-    ignoreTLS: config.smtpEncryption === "none",
-    tls:
-      config.smtpEncryption === "none"
-        ? undefined
-        : { servername: hostCheck.host, minVersion: "TLSv1.2", rejectUnauthorized: true },
-    auth: {
-      user: config.smtpUsername.trim(),
-      pass: config.smtpPassword,
-    },
-    connectionTimeout: 10_000,
-    greetingTimeout: 8_000,
-    socketTimeout: 15_000,
+  let transport = getWarmTransport({
+    scopeKey: params.scopeKey,
+    resolvedIp: hostCheck.resolvedIp,
+    host: hostCheck.host,
+    port: Number(config.smtpPort) || 587,
+    encryption: config.smtpEncryption,
+    username: config.smtpUsername.trim(),
+    password: config.smtpPassword,
+    maxConnections: maxConns,
   });
 
   let sent = 0;
@@ -377,100 +491,116 @@ export async function sendBatchMailForScope(params: {
   const failedEmails: string[] = [];
   const failures: BatchMailFailure[] = [];
   const logQueue: Parameters<typeof recordMailMessage>[0][] = [];
-  const CONCURRENCY = usePool ? maxConns : validItems.length;
+  const CONCURRENCY = Math.min(8, validItems.length);
 
-  try {
-    for (let i = 0; i < validItems.length; i += CONCURRENCY) {
-      const chunk = validItems.slice(i, i + CONCURRENCY);
-      const settled = await Promise.allSettled(
-        chunk.map(async (item) => {
-          const generatedMessageId = `<aegis-${Date.now()}-${Math.random().toString(36).slice(2, 10)}@${domain}>`;
+  for (let i = 0; i < validItems.length; i += CONCURRENCY) {
+    const chunk = validItems.slice(i, i + CONCURRENCY);
+    const settled = await Promise.allSettled(
+      chunk.map(async (item) => {
+        const generatedMessageId = `<aegis-${Date.now()}-${Math.random().toString(36).slice(2, 10)}@${domain}>`;
+        const mailPayload = {
+          from: formatAddress(fromName, fromEmail),
+          to: item.to,
+          replyTo: replyTo && isValidEmail(replyTo) ? formatAddress(fromName, replyTo) : undefined,
+          subject: item.subject,
+          text: item.text,
+          html: item.html,
+          messageId: generatedMessageId,
+        };
+        try {
+          let info;
           try {
-            const info = await transport.sendMail({
-              from: formatAddress(fromName, fromEmail),
-              to: item.to,
-              replyTo: replyTo && isValidEmail(replyTo) ? formatAddress(fromName, replyTo) : undefined,
-              subject: item.subject,
-              text: item.text,
-              html: item.html,
-              messageId: generatedMessageId,
-            });
-            logQueue.push({
-              id: `ml-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            info = await transport.sendMail(mailPayload);
+          } catch (firstErr) {
+            if (!isTransientSocketError(firstErr)) throw firstErr;
+            evictWarmTransport(params.scopeKey);
+            transport = getWarmTransport({
               scopeKey: params.scopeKey,
-              direction: "sent",
-              status: "sent",
-              fromName,
-              fromEmail,
-              toEmails: item.to,
-              replyTo,
-              subject: item.subject,
-              bodyText: item.text,
-              bodyHtml: item.html,
-              messageId: info.messageId || generatedMessageId,
-              inReplyTo: "",
-              providerUid: "",
-              deliveryMode: readiness.effectiveMode,
-              sentBy: params.sentBy || fromName,
-              createdAt: new Date().toISOString(),
+              resolvedIp: hostCheck.resolvedIp,
+              host: hostCheck.host,
+              port: Number(config.smtpPort) || 587,
+              encryption: config.smtpEncryption,
+              username: config.smtpUsername.trim(),
+              password: config.smtpPassword,
+              maxConnections: maxConns,
             });
-            return { ok: true as const, to: item.to };
-          } catch (err) {
-            const errorText = friendlySmtpError(err, config.smtpHost);
-            logQueue.push({
-              id: `ml-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-              scopeKey: params.scopeKey,
-              direction: "sent",
-              status: "failed",
-              fromName,
-              fromEmail,
-              toEmails: item.to,
-              replyTo,
-              subject: item.subject,
-              bodyText: item.text,
-              bodyHtml: item.html,
-              messageId: generatedMessageId,
-              inReplyTo: "",
-              providerUid: "",
-              deliveryMode: readiness.effectiveMode,
-              errorMessage: errorText,
-              sentBy: params.sentBy || fromName,
-              createdAt: new Date().toISOString(),
-            });
-            return { ok: false as const, to: item.to, reason: errorText };
+            info = await transport.sendMail(mailPayload);
           }
-        }),
-      );
-      for (const r of settled) {
-        if (r.status === "fulfilled" && r.value.ok) {
-          sent += 1;
-          sentEmails.push(r.value.to);
-        } else {
-          failed += 1;
-          if (r.status === "fulfilled" && !r.value.ok) {
-            failedEmails.push(r.value.to);
-            failures.push({ email: r.value.to, reason: r.value.reason });
-          }
+          logQueue.push({
+            id: `ml-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            scopeKey: params.scopeKey,
+            direction: "sent",
+            status: "sent",
+            fromName,
+            fromEmail,
+            toEmails: item.to,
+            replyTo,
+            subject: item.subject,
+            bodyText: item.text,
+            bodyHtml: item.html,
+            messageId: info.messageId || generatedMessageId,
+            inReplyTo: "",
+            providerUid: "",
+            deliveryMode: readiness.effectiveMode,
+            sentBy: params.sentBy || fromName,
+            createdAt: new Date().toISOString(),
+          });
+          return { ok: true as const, to: item.to };
+        } catch (err) {
+          const errorText = friendlySmtpError(err, config.smtpHost);
+          logQueue.push({
+            id: `ml-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            scopeKey: params.scopeKey,
+            direction: "sent",
+            status: "failed",
+            fromName,
+            fromEmail,
+            toEmails: item.to,
+            replyTo,
+            subject: item.subject,
+            bodyText: item.text,
+            bodyHtml: item.html,
+            messageId: generatedMessageId,
+            inReplyTo: "",
+            providerUid: "",
+            deliveryMode: readiness.effectiveMode,
+            errorMessage: errorText,
+            sentBy: params.sentBy || fromName,
+            createdAt: new Date().toISOString(),
+          });
+          return { ok: false as const, to: item.to, reason: errorText };
+        }
+      }),
+    );
+    for (const r of settled) {
+      if (r.status === "fulfilled" && r.value.ok) {
+        sent += 1;
+        sentEmails.push(r.value.to);
+      } else {
+        failed += 1;
+        if (r.status === "fulfilled" && !r.value.ok) {
+          failedEmails.push(r.value.to);
+          failures.push({ email: r.value.to, reason: r.value.reason });
         }
       }
     }
-    // Persist mail logs concurrently after SMTP dispatch completes
-    if (logQueue.length > 0) {
-      await Promise.allSettled(logQueue.map((rec) => recordMailMessage(rec)));
-    }
-    return {
-      ok: sent > 0 || failed === 0,
-      sent,
-      failed,
-      sentEmails,
-      failedEmails,
-      failures,
-      fromEmail,
-      durationMs: Date.now() - started,
-    };
-  } finally {
-    transport.close();
   }
+
+  // Persist mail history logs asynchronously so DB logging never delays the user response
+  if (logQueue.length > 0) {
+    void Promise.allSettled(logQueue.map((rec) => recordMailMessage(rec)));
+  }
+
+  return {
+    ok: sent > 0 || failed === 0,
+    sent,
+    failed,
+    sentEmails,
+    failedEmails,
+    failures,
+    fromEmail,
+    durationMs: Date.now() - started,
+  };
 }
 
 function escapeHtml(value: string): string {

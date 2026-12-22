@@ -374,8 +374,10 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [user.impersonation]);
 
   useEffect(() => {
+    let inFlight = false;
     const sync = () => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || inFlight) return;
+      inFlight = true;
       void syncWorkspaceSnapshotAction()
         .then((res) => {
           if (res.ok && "impersonationEnded" in res && res.impersonationEnded) {
@@ -385,9 +387,12 @@ export function Shell({ children }: { children: ReactNode }) {
           }
           if (res.ok && res.snapshot) setData(res.snapshot);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false;
+        });
     };
-    const interval = window.setInterval(sync, 7000);
+    const interval = window.setInterval(sync, 20000);
     window.addEventListener("focus", sync);
     document.addEventListener("visibilitychange", sync);
     return () => {
