@@ -445,6 +445,27 @@ export type Appointment = {
 };
 
 export type TransferTask = { id: string; roleId: string; personId: string; task: string; done: boolean };
+export type TaskPriority = "low" | "normal" | "high" | "critical";
+export type TaskStatus = "pending" | "in_progress" | "completed";
+export type TaskCategory = "operations" | "leadership" | "project" | "compliance" | "client" | "development";
+export type AssignedTask = {
+  id: string;
+  title: string;
+  description: string;
+  assigneePersonId: string;
+  assignedByUserId: string;
+  assignedByName: string;
+  unitId?: string;
+  category: TaskCategory;
+  priority: TaskPriority;
+  status: TaskStatus;
+  dueDate?: string;
+  createdAt: string;
+  startedAt?: string;
+  completedAt?: string;
+  completionNote?: string;
+  onTime?: boolean;
+};
 export type Delegation = { id: string; fromId: string; toId: string; start: string; end: string; scope: string };
 export type Pip = { id: string; personId: string; managerId: string; start: string; end: string; reason: string; targets: string; outcome: string };
 export type Assessment = {
@@ -812,6 +833,7 @@ export type Snapshot = {
   nineBox: NineBox[];
   kudos: Kudo[];
   transfers: TransferTask[];
+  tasks?: AssignedTask[];
   delegations: Delegation[];
   pips: Pip[];
   assessments: Assessment[];

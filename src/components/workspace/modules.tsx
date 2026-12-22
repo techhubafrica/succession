@@ -63,15 +63,84 @@ export function TalentScreen() {
   const high = scopedPool.filter((row) => /high|leader/i.test(row.pool)).length;
   const ready = scopedNineBox.filter((row) => row.potential === "high" && row.performance !== "low").length;
   const developing = scopedPlans.filter((plan) => plan.status !== "completed").length;
-  const dots = people.map((person) => {
-    const score = weightedScore(data.kpis.filter((kpi) => kpi.personId === person.id));
-    const performance = score ? performanceBand(score) : "medium";
-    const potential = person.potential === 3 ? "high" : person.potential === 2 ? "medium" : "low";
-    const x = performance === "high" ? 78 : performance === "medium" ? 48 : 18;
-    const y = potential === "high" ? 78 : potential === "medium" ? 48 : 18;
+  const [poolSearch, setPoolSearch] = useState("");
+
+  // Compute real activity-driven placement (KPIs, appraisals, completed tasks, or explicit 9-box review)
+  const activePeople = people.filter((p) => p.status !== "separated");
+  const talentCards = activePeople.map((person) => {
+    const unitName = data.units.find((u) => u.id === person.unitId)?.name ?? "";
+    const pKpis = data.kpis.filter((kpi) => kpi.personId === person.id);
+    const kpiScore = pKpis.length ? weightedScore(pKpis) : 0;
+    const pTasks = (data.tasks ?? []).filter((t) => t.assigneePersonId === person.id);
+    const tasksDone = pTasks.filter((t) => t.status === "completed").length;
+    const taskRate = pTasks.length > 0 ? Math.round((tasksDone / pTasks.length) * 100) : null;
+    const pAppraisals = data.appraisals.filter((a) => a.personId === person.id && (a.finalScore ?? a.managerScore ?? a.selfScore) !== undefined);
+    const appraisalVal = pAppraisals[0] ? (pAppraisals[0].finalScore ?? pAppraisals[0].managerScore ?? pAppraisals[0].selfScore ?? 0) : 0;
+    const explicitBox = data.nineBox.find((b) => b.personId === person.id);
+    const poolTag = scopedPool.find((row) => row.personId === person.id);
+
+    let performance: "low" | "medium" | "high" | null = null;
+    if (explicitBox) {
+      performance = explicitBox.performance;
+    } else if (kpiScore > 0) {
+      performance = performanceBand(kpiScore);
+    } else if (appraisalVal > 0) {
+      const normalized = appraisalVal > 5 ? appraisalVal / 20 : appraisalVal;
+      performance = performanceBand(normalized);
+    } else if (tasksDone > 0 && taskRate !== null) {
+      performance = taskRate >= 80 ? "high" : taskRate >= 50 ? "medium" : "low";
+    }
+
+    const potential: "low" | "medium" | "high" =
+      explicitBox?.potential ??
+      (person.potential === 3 ? "high" : person.potential === 2 ? "medium" : "low");
     const color = potential === "high" ? "#2563EB" : potential === "medium" ? "#38BDF8" : "#F59E0B";
-    return { id: person.id, name: fullName(person), x, y, color };
+    const metricLabel =
+      kpiScore > 0
+        ? `KPI ${formatScore(kpiScore)}/5`
+        : tasksDone > 0
+          ? `${tasksDone}/${pTasks.length} tasks done`
+          : appraisalVal > 0
+            ? `Appraisal ${appraisalVal}`
+            : explicitBox
+              ? "Reviewed"
+              : "Awaiting activity";
+
+    return {
+      person,
+      id: person.id,
+      name: fullName(person),
+      title: person.title,
+      unitName,
+      avatar: person.avatarDataUrl,
+      performance,
+      potential,
+      color,
+      metricLabel,
+      kpiScore,
+      tasksDone,
+      tasksTotal: pTasks.length,
+      poolTag,
+      hasActivity: performance !== null,
+    };
   });
+
+  const qPool = poolSearch.trim().toLowerCase();
+  const filteredCards = qPool
+    ? talentCards.filter((c) => `${c.name} ${c.title} ${c.unitName} ${c.poolTag?.pool ?? ""}`.toLowerCase().includes(qPool))
+    : talentCards;
+  const placedCards = filteredCards.filter((c) => c.hasActivity);
+  const awaitingCards = filteredCards.filter((c) => !c.hasActivity);
+  const PERF_COLS = [
+    { key: "low" as const, label: "Developing Performance" },
+    { key: "medium" as const, label: "Solid Performance" },
+    { key: "high" as const, label: "High Performance" },
+  ];
+  const POT_ROWS = [
+    { key: "high" as const, label: "High Potential", accent: "#2563EB" },
+    { key: "medium" as const, label: "Medium Potential", accent: "#38BDF8" },
+    { key: "low" as const, label: "Monitor / Developing", accent: "#F59E0B" },
+  ];
   return (
     <div className="console-page studio-page">
       <PageHead
@@ -130,18 +199,165 @@ export function TalentScreen() {
       ]} />
       <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "pool", label: "Pool" }, { id: "recognition", label: "Recognition" }, { id: "promotions", label: "Promotions" }]} />
       {desk === "pool" && (
-      <section className="panel">
-        <div className="panel-head"><h2>Talent grid</h2><div className="talent-legend"><span><b style={{ background: "#2563EB" }} />High potential</span><span><b style={{ background: "#38BDF8" }} />Potential</span><span><b style={{ background: "#F59E0B" }} />Monitor</span></div></div>
-        <div className="nine" aria-label="Performance against potential">
-          {dots.map((dot) => (
-            <button key={dot.id} type="button" className="nine-dot" title={dot.name} style={{ left: `${dot.x}%`, bottom: `${dot.y}%`, background: dot.color }} onClick={() => openProfile(dot.id)}>
-              <Face name={dot.name} size={28} />
-            </button>
-          ))}
-          <span className="nine-axis nine-x">Performance</span>
-          <span className="nine-axis nine-y">Potential</span>
-        </div>
-      </section>
+      <div className="space-y-4">
+        <section className="panel space-y-4">
+          <div className="panel-head flex-wrap gap-3">
+            <div>
+              <h2>Talent grid (9-Box)</h2>
+              <p className="text-xs text-[var(--muted)]">
+                Placement updates automatically from real completed tasks, KPIs, appraisals, and approved reviews. Click any person to open their profile.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                type="search"
+                value={poolSearch}
+                onChange={(e) => setPoolSearch(e.target.value)}
+                placeholder="Filter talent by name, title, unit..."
+                className="field !min-h-[36px] !w-56 !text-xs"
+              />
+              <div className="talent-legend">
+                <span><b style={{ background: "#2563EB" }} />High potential</span>
+                <span><b style={{ background: "#38BDF8" }} />Potential</span>
+                <span><b style={{ background: "#F59E0B" }} />Monitor</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto pb-1">
+            <div className="grid min-w-[680px] grid-cols-[120px_repeat(3,minmax(0,1fr))] gap-2.5">
+              <div className="flex items-end pb-1 text-[0.68rem] font-bold uppercase tracking-wider text-[var(--muted)]">
+                Potential ↓ / Perf →
+              </div>
+              {PERF_COLS.map((col) => (
+                <div
+                  key={col.key}
+                  className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-3 py-2 text-center text-xs font-bold text-[var(--ink)]"
+                >
+                  {col.label}
+                </div>
+              ))}
+
+              {POT_ROWS.map((row) => (
+                <div key={row.key} className="contents">
+                  <div className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-2.5 py-3 text-xs font-bold text-[var(--ink)]">
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: row.accent }} />
+                    <span>{row.label}</span>
+                  </div>
+                  {PERF_COLS.map((col) => {
+                    const members = placedCards.filter(
+                      (c) => c.potential === row.key && c.performance === col.key,
+                    );
+                    return (
+                      <div
+                        key={`${row.key}-${col.key}`}
+                        className="min-h-[126px] rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_35%,var(--surface))] p-2.5"
+                      >
+                        {members.length > 0 ? (
+                          <div className="flex flex-col gap-2">
+                            {members.map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => openProfile(m.id)}
+                                className="flex w-full items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-2 text-left shadow-xs transition hover:border-[var(--primary)] hover:shadow-sm"
+                              >
+                                <span
+                                  className="relative shrink-0 rounded-full p-0.5"
+                                  style={{ background: m.color }}
+                                >
+                                  <Face name={m.name} src={m.avatar} size={30} />
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-xs font-bold text-[var(--ink)]">
+                                    {m.name}
+                                  </span>
+                                  <span className="block truncate text-[0.68rem] text-[var(--muted)]">
+                                    {m.title} · {m.metricLabel}
+                                  </span>
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="py-8 text-center text-[0.7rem] text-[var(--muted)]/70">No one placed here</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {awaitingCards.length > 0 && (
+          <section className="panel space-y-3">
+            <div className="panel-head flex-wrap gap-2">
+              <div>
+                <h2>Awaiting platform activity ({awaitingCards.length})</h2>
+                <p className="text-xs text-[var(--muted)]">
+                  These employees do not have completed tasks, KPIs, appraisals, or reviews yet. Assign tasks or KPIs so the system places them automatically from real data.
+                </p>
+              </div>
+              <Link href="/app/tasks" className="btn ghost slim">
+                Assign Tasks →
+              </Link>
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {awaitingCards.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => openProfile(m.id)}
+                  className="flex items-center gap-3 rounded-2xl border border-dashed border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-left transition hover:border-[var(--primary)]"
+                >
+                  <Face name={m.name} src={m.avatar} size={36} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-bold text-[var(--ink)]">{m.name}</p>
+                    <p className="truncate text-xs text-[var(--muted)]">
+                      {m.title}{m.unitName ? ` · ${m.unitName}` : ""}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {scopedPool.length > 0 && (
+          <section className="panel space-y-3">
+            <div className="panel-head">
+              <h2>Named Talent Pool Roster ({scopedPool.length})</h2>
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {scopedPool.map((row) => {
+                const card = talentCards.find((c) => c.id === row.personId);
+                if (!card) return null;
+                return (
+                  <button
+                    key={row.personId}
+                    type="button"
+                    onClick={() => openProfile(card.id)}
+                    className="flex items-start gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3.5 text-left transition hover:border-[var(--primary)]"
+                  >
+                    <Face name={card.name} src={card.avatar} size={40} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-[var(--ink)]">{card.name}</p>
+                      <p className="truncate text-xs text-[var(--muted)]">{card.title}{card.unitName ? ` · ${card.unitName}` : ""}</p>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        <span className="pill info">{row.pool}</span>
+                        <span className="pill muted">{card.metricLabel}</span>
+                      </div>
+                      {row.reason && <p className="mt-1.5 text-xs text-[var(--muted)]">{row.reason}</p>}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+      </div>
       )}
       {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
       {desk === "recognition" && (

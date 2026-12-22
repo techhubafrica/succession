@@ -1261,6 +1261,17 @@ export function SuccessionRandomSelector({
                       {READINESS_LABEL[cand.readiness] ?? cand.readiness}
                       {cand.assessmentFit !== null ? ` (${cand.assessmentFit}%)` : ""}
                     </span>
+                    {cand.tasksAssigned > 0 && (
+                      <span className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                        Tasks <strong>{cand.tasksCompleted}/{cand.tasksAssigned}</strong>
+                        {cand.taskOnTimeRate !== null ? ` (${cand.taskOnTimeRate}% on time)` : ""}
+                      </span>
+                    )}
+                    {!cand.hasRealActivity && (
+                      <span className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                        Awaiting platform activity
+                      </span>
+                    )}
                     {cand.appraisalScore !== null && (
                       <span className="rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2 py-0.5">
                         Appraisal <strong>{cand.appraisalScore}%</strong>

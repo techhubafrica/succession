@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   Clock,
   Filter,
+  ListChecks,
   Network,
   PieChart,
   ShieldAlert,
@@ -123,6 +124,7 @@ export function Dashboard() {
     : [];
 
   const actions = [
+    { href: "/app/tasks", label: "Tasks & assignments", icon: ListChecks },
     can(user.role, "leave.request") || can(user.role, "audit.view") ? { href: "/app/leave", label: `Request ${t("leave").toLowerCase()}`, icon: CalendarDays } : null,
     can(user.role, "people.view") ? { href: "/app/people", label: t("employees"), icon: Users } : null,
     { href: "/app/succession", label: t("successor"), icon: ShieldAlert },
@@ -175,6 +177,25 @@ export function Dashboard() {
   );
 
   const events = [
+    ...(data.tasks ?? [])
+      .filter((task) => people.some((person) => person.id === task.assigneePersonId))
+      .slice(0, 6)
+      .map((task) => {
+        const owner = data.people.find((person) => person.id === task.assigneePersonId);
+        return {
+          id: task.id,
+          who: fullName(owner),
+          title:
+            task.status === "completed"
+              ? `Task completed: ${task.title}`
+              : task.status === "in_progress"
+                ? `Task in progress: ${task.title}`
+                : `Task assigned: ${task.title}`,
+          detail: `${fullName(owner)} · ${task.priority} priority${task.dueDate ? ` · due ${task.dueDate}` : ""}`,
+          at: (task.completedAt ?? task.startedAt ?? task.createdAt).slice(0, 10),
+          href: "/app/tasks",
+        };
+      }),
     ...data.requests
       .filter((request) => people.some((person) => person.id === request.personId))
       .map((request) => {

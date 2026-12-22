@@ -115,6 +115,22 @@ export function matchSuccessor(snapshot: Snapshot, role: CriticalRole) {
       }
       const kudos = snapshot.kudos.filter((row) => row.toId === person.id).reduce((sum, row) => sum + row.points, 0);
       if (kudos >= 100) { score += 8; reasons.push(`${kudos} recognition points.`); }
+      const personTasks = (snapshot.tasks ?? []).filter((task) => task.assigneePersonId === person.id);
+      const completedTasks = personTasks.filter((task) => task.status === "completed");
+      if (completedTasks.length > 0) {
+        const rate = Math.round((completedTasks.length / personTasks.length) * 100);
+        const onTimeCount = completedTasks.filter((t) => t.onTime !== false).length;
+        const onTimePct = Math.round((onTimeCount / completedTasks.length) * 100);
+        score += Math.min(18, Math.round((rate / 100) * 12 + (onTimePct / 100) * 6));
+        reasons.push(`Completed ${completedTasks.length}/${personTasks.length} assigned tasks (${onTimePct}% on time).`);
+      }
+      const hasKpis = (snapshot.kpis ?? []).some((k) => k.personId === person.id);
+      const hasAppraisals = (snapshot.appraisals ?? []).some((a) => a.personId === person.id);
+      const hasActivity = Boolean(box || completedTasks.length > 0 || hasKpis || hasAppraisals || kudos > 0);
+      if (!hasActivity) {
+        score = Math.min(score, 32);
+        reasons.push("Awaiting recorded platform activity (tasks, KPIs, or assessments).");
+      }
       const mobility = person.mobility?.toLowerCase() ?? "";
       const unitName = snapshot.units.find((unit) => unit.id === role.unitId)?.name.toLowerCase() ?? "";
       if (mobility && unitName && mobility.split(/[^a-z]+/).some((word) => word.length > 3 && unitName.includes(word))) {
@@ -316,6 +332,12 @@ export type SuccessionCandidateEvaluation = {
   kpiAttainment: number | null;
   kudosPoints: number;
   feedbackScore: number | null;
+  tasksAssigned: number;
+  tasksCompleted: number;
+  taskCompletionRate: number | null;
+  taskOnTimeRate: number | null;
+  hasRealActivity: boolean;
+  activityCount: number;
   credentialBlocker: boolean;
   personalVerified: boolean;
   compositeScore: number;
@@ -568,7 +590,35 @@ export function evaluateSuccessionCandidates(
       });
     }
 
-    // 5. Recognition & 360 feedback
+    // 5. Assigned task execution & delivery (live platform activity)
+    const personTasks = (snapshot.tasks ?? []).filter((t) => t.assigneePersonId === person.id);
+    const tasksAssigned = personTasks.length;
+    const completedTasksList = personTasks.filter((t) => t.status === "completed");
+    const tasksCompleted = completedTasksList.length;
+    const tasksOnTime = completedTasksList.filter((t) => t.onTime !== false).length;
+    const taskCompletionRate = tasksAssigned > 0 ? Math.round((tasksCompleted / tasksAssigned) * 100) : null;
+    const taskOnTimeRate = tasksCompleted > 0 ? Math.round((tasksOnTime / tasksCompleted) * 100) : null;
+    const highImpactCompleted = completedTasksList.filter(
+      (t) => t.category === "leadership" || t.priority === "high" || t.priority === "critical",
+    ).length;
+    let taskExecutionScore: number | null = null;
+    if (tasksAssigned > 0) {
+      const ratePart = (taskCompletionRate ?? 0) * 0.62;
+      const timingPart = tasksCompleted > 0 ? (taskOnTimeRate ?? 100) * 0.28 : 10;
+      const impactBonus = Math.min(10, highImpactCompleted * 4);
+      taskExecutionScore = Math.max(15, Math.min(100, Math.round(ratePart + timingPart + impactBonus)));
+      factors.push({
+        label: "Task Execution & Delivery",
+        score: taskExecutionScore,
+        detail:
+          tasksCompleted > 0
+            ? `${tasksCompleted}/${tasksAssigned} task${tasksAssigned === 1 ? "" : "s"} completed (${taskCompletionRate}% · ${taskOnTimeRate}% on time${highImpactCompleted > 0 ? ` · ${highImpactCompleted} high-impact` : ""})`
+            : `${tasksAssigned} task${tasksAssigned === 1 ? "" : "s"} assigned — none completed yet`,
+        tone: taskExecutionScore >= 80 ? "strong" : taskExecutionScore >= 55 ? "good" : "watch",
+      });
+    }
+
+    // 6. Recognition & 360 feedback
     const kudosPoints = (snapshot.kudos ?? []).filter((k) => k.toId === person.id).reduce((sum, k) => sum + k.points, 0);
     const fbRows = (snapshot.feedback360 ?? []).filter((f) => f.subjectId === person.id);
     const feedbackScore = fbRows.length
@@ -587,7 +637,36 @@ export function evaluateSuccessionCandidates(
       });
     }
 
-    // 6. Personal manager check
+    // Real activity check: only employees with actual recorded platform usage generate full readiness scores
+    const approvedRatingsCount = (snapshot.competencyRatings ?? []).filter(
+      (r) => r.personId === person.id && r.status === "approved",
+    ).length;
+    const personAssessmentsCount = (snapshot.assessments ?? []).filter((a) => a.personId === person.id).length;
+    const activeDevPlansCount = (snapshot.developmentPlans ?? []).filter(
+      (d) => d.personId === person.id && d.progress > 0,
+    ).length;
+    const activityCount =
+      personKpis.length +
+      personAppraisals.length +
+      approvedRatingsCount +
+      tasksCompleted +
+      personAssessmentsCount +
+      fbRows.length +
+      activeDevPlansCount +
+      (kudosPoints > 0 ? 1 : 0) +
+      (box ? 1 : 0);
+    const hasRealActivity = activityCount > 0;
+
+    if (!hasRealActivity) {
+      factors.push({
+        label: "Platform Activity Evidence",
+        score: 0,
+        detail: "No completed tasks, KPIs, appraisals, or assessments yet — assign work to generate live readiness data",
+        tone: "watch",
+      });
+    }
+
+    // 7. Personal manager check
     if (personalVerified) {
       factors.push({
         label: "Personal Check Verified",
@@ -597,17 +676,22 @@ export function evaluateSuccessionCandidates(
       });
     }
 
-    // Composite weighted score (0-100)
-    let weightedSum = aiMatchScore * 0.42;
-    let totalWeight = 0.42;
+    // Composite weighted score (0-100) driven strictly by real data
+    let weightedSum = aiMatchScore * 0.36;
+    let totalWeight = 0.36;
 
     if (assessmentFit !== null) {
-      weightedSum += assessmentFit * 0.30;
-      totalWeight += 0.30;
-    } else {
-      const readinessBaseline = readiness === "ready_now" ? 90 : readiness === "ready_1_2" ? 74 : readiness === "ready_3_5" ? 56 : 58;
+      weightedSum += assessmentFit * 0.28;
+      totalWeight += 0.28;
+    } else if (readiness !== "not_assessed") {
+      const readinessBaseline = readiness === "ready_now" ? 90 : readiness === "ready_1_2" ? 74 : 56;
       weightedSum += readinessBaseline * 0.14;
       totalWeight += 0.14;
+    }
+
+    if (taskExecutionScore !== null) {
+      weightedSum += taskExecutionScore * 0.22;
+      totalWeight += 0.22;
     }
 
     if (appraisalScore !== null) {
@@ -629,9 +713,15 @@ export function evaluateSuccessionCandidates(
     if (onSlate && !provisional) composite += 4;
     else if (onSlate) composite += 2;
     if (kudosPoints >= 100) composite += 3;
+    if (tasksCompleted > 0 && taskCompletionRate !== null && taskCompletionRate >= 80) composite += 4;
     if (person.credentials.length > 0 && !credentialBlocker) composite += 4;
     if (credentialBlocker) composite -= 22;
     if (personalVerified) composite += 8;
+
+    // Never inflate candidates who have zero recorded platform activity
+    if (!hasRealActivity && !personalVerified) {
+      composite = Math.min(composite, 34);
+    }
 
     const compositeScore = Math.max(5, Math.min(99, Math.round(composite)));
     const topHighlights = factors
@@ -651,12 +741,20 @@ export function evaluateSuccessionCandidates(
       kpiAttainment,
       kudosPoints,
       feedbackScore,
+      tasksAssigned,
+      tasksCompleted,
+      taskCompletionRate,
+      taskOnTimeRate,
+      hasRealActivity,
+      activityCount,
       credentialBlocker,
       personalVerified,
       compositeScore,
       selectionProbability: 0,
       factors,
-      summary: topHighlights.join(" · ") || "Eligible candidate in organisational scope",
+      summary: hasRealActivity
+        ? topHighlights.join(" · ") || "Active employee with recorded performance evidence"
+        : "Awaiting real platform activity (assign tasks, KPIs, or assessments)",
     };
   });
 

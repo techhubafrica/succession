@@ -83,7 +83,7 @@ export function SuccessionScreen() {
   const approve = user.role === "hr" || user.role === "institution_admin" || user.role === "super_admin";
   const people = peopleInScope(data, user);
   const mine = data.goals.filter((goal) => goal.personId === user.personId && goal.readiness);
-  const [step, setStep] = useState<(typeof STEPS)[number]["id"]>("readiness");
+  const [step, setStep] = useState<(typeof STEPS)[number]["id"]>("register");
   useEffect(() => {
     if (typeof window === "undefined") return;
     const saved = new URLSearchParams(window.location.search).get("step");
@@ -166,6 +166,75 @@ export function SuccessionScreen() {
   const cycle = data.cycles[0];
   const successors = roles.flatMap((item) => item.successors.map((row) => ({ ...row, role: item.title }))).sort((a, b) => (a.rank ?? 9) - (b.rank ?? 9)).slice(0, 5);
   const stage = cycle?.status === "approved" ? 4 : cycle?.status === "in_review" ? 3 : cycle?.status === "open" ? 2 : 1;
+
+  // Live connection metrics across all 9 tabs for the selected position & workforce
+  const activePeople = people.filter((person) => person.status !== "separated");
+  const roleAssessments = role
+    ? role.successors
+        .map((s) => {
+          const p = data.people.find((item) => item.id === s.personId);
+          return p ? assessSuccessor(role, p, data.competencyRatings ?? []) : null;
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+    : [];
+  const completeAssessments = roleAssessments.filter((a) => a.complete).length;
+  const confirmedOnRole = role ? role.successors.filter((s) => !s.provisional).length : 0;
+  const readyNowOnRole = role
+    ? role.successors.filter((s) => !s.provisional && s.readiness === "ready_now").length
+    : 0;
+  const rolePlansCount = role
+    ? (data.developmentPlans ?? []).filter((plan) => plan.roleId === role.id).length
+    : 0;
+  const roleAppointment = role
+    ? (data.appointments ?? []).find((item) => item.roleId === role.id)
+    : undefined;
+  const activeWithActivity = activePeople.filter((p) => {
+    const hasTasks = (data.tasks ?? []).some((t) => t.assigneePersonId === p.id && t.status === "completed");
+    const hasKpis = data.kpis.some((k) => k.personId === p.id);
+    const hasAppraisals = data.appraisals.some((a) => a.personId === p.id);
+    return hasTasks || hasKpis || hasAppraisals;
+  }).length;
+
+  const stepMeta: Record<(typeof STEPS)[number]["id"], { status: string; done: boolean }> = {
+    register: { status: `${activePeople.length} staff`, done: activePeople.length > 0 },
+    critical: {
+      status: role ? `${(role.requirements ?? []).length} criteria` : `${roles.length} roles`,
+      done: Boolean(role && (role.requirements ?? []).length > 0),
+    },
+    nominate: {
+      status: role ? `${role.successors.length} on slate` : "0 on slate",
+      done: Boolean(role && role.successors.length > 0),
+    },
+    selector: {
+      status: `${activeWithActivity} with activity`,
+      done: Boolean(role && role.successors.length > 0),
+    },
+    assess: {
+      status: role ? `${completeAssessments}/${role.successors.length} rated` : "0 rated",
+      done: completeAssessments > 0,
+    },
+    readiness: {
+      status: role ? `${confirmedOnRole} recorded` : "0 recorded",
+      done: confirmedOnRole > 0,
+    },
+    develop: {
+      status: `${rolePlansCount} plan${rolePlansCount === 1 ? "" : "s"}`,
+      done: rolePlansCount > 0,
+    },
+    monitor: {
+      status: `${health.coverage}% covered`,
+      done: health.coverage >= 50 && roles.length > 0,
+    },
+    appoint: {
+      status: roleAppointment?.appointedId ? "Appointed" : `${readyNowOnRole} eligible`,
+      done: Boolean(roleAppointment?.appointedId),
+    },
+  };
+
+  const currentStepIdx = STEPS.findIndex((s) => s.id === step);
+  const prevStep = currentStepIdx > 0 ? STEPS[currentStepIdx - 1] : null;
+  const nextStep = currentStepIdx >= 0 && currentStepIdx < STEPS.length - 1 ? STEPS[currentStepIdx + 1] : null;
+
   return (
     <div className="console-page studio-page">
       <PageHead
@@ -218,13 +287,16 @@ export function SuccessionScreen() {
         { tone: "amber", label: "Names per chair", value: health.ratio.toFixed(2), note: "Confirmed successors, averaged" },
       ]} />
       <div className="process" role="tablist" aria-label="Succession process">
-        {STEPS.map((item) => (
-          <button key={item.id} type="button" role="tab" aria-selected={step === item.id} className={step === item.id ? "on" : ""} onClick={() => switchStep(item.id)}>
-            <small>{item.n}</small>
-            {item.title}
-            <em>{item.hint}</em>
-          </button>
-        ))}
+        {STEPS.map((item) => {
+          const meta = stepMeta[item.id];
+          return (
+            <button key={item.id} type="button" role="tab" aria-selected={step === item.id} className={step === item.id ? "on" : ""} onClick={() => switchStep(item.id)}>
+              <small>{meta.done ? "✓" : item.n} · {meta.status}</small>
+              {item.title}
+              <em>{item.hint}</em>
+            </button>
+          );
+        })}
       </div>
       {error && <p className="text-sm text-[var(--danger)]" role="alert">{error}</p>}
       <PositionSuccessionPicker
@@ -234,54 +306,143 @@ export function SuccessionScreen() {
         onPositionCreated={(newRoleId, snapshot, message) => {
           setData(snapshot);
           setRoleId(newRoleId);
-          setStep("selector");
+          switchStep("critical");
           setError("");
           setSavedMsg(message);
         }}
-        onOpenSelector={() => setStep("selector")}
+        onOpenSelector={() => switchStep("selector")}
         canEdit={edit}
       />
       <Stage tab={step}>
-        {step === "register" && <Register people={people} />}
-        {step === "critical" && role && <Critical role={role} edit={approve} onSave={apply} />}
-        {step === "nominate" && role && <Nominate role={role} edit={edit} onSave={apply} onOpenSelector={() => setStep("selector")} />}
-        {step === "selector" && role && (
-          <SuccessionRandomSelector
-            role={role}
-            edit={edit}
-            onCommitted={(snapshot, message) => {
-              setData(snapshot);
-              setError("");
-              setSavedMsg(message);
-            }}
-            onNavigateStep={(target) => setStep(target)}
-          />
+        {step === "register" && <Register people={people} onNext={() => switchStep("critical")} />}
+        {step === "critical" && (
+          role ? (
+            <Critical role={role} edit={approve} onSave={apply} onNext={() => switchStep("nominate")} />
+          ) : (
+            <EmptyRoleNotice />
+          )
         )}
-        {step === "assess" && role && <Assess role={role} edit={edit} approve={approve} onSave={apply} />}
-        {step === "readiness" && role && <Readiness role={role} approve={approve} onSave={apply} />}
-        {step === "develop" && role && <Develop role={role} edit={edit} onSave={apply} />}
-        {step === "monitor" && <Monitor roles={roles} onPick={setRoleId} />}
-        {step === "appoint" && role && <Appoint role={role} approve={approve} onSave={apply} />}
+        {step === "nominate" && (
+          role ? (
+            <Nominate role={role} edit={edit} onSave={apply} onOpenSelector={() => switchStep("selector")} onNext={() => switchStep("assess")} />
+          ) : (
+            <EmptyRoleNotice />
+          )
+        )}
+        {step === "selector" && (
+          role ? (
+            <SuccessionRandomSelector
+              role={role}
+              edit={edit}
+              onCommitted={(snapshot, message) => {
+                setData(snapshot);
+                setError("");
+                setSavedMsg(message);
+              }}
+              onNavigateStep={(target) => switchStep(target)}
+            />
+          ) : (
+            <EmptyRoleNotice />
+          )
+        )}
+        {step === "assess" && (
+          role ? (
+            <Assess role={role} edit={edit} approve={approve} onSave={apply} onNext={() => switchStep("readiness")} />
+          ) : (
+            <EmptyRoleNotice />
+          )
+        )}
+        {step === "readiness" && (
+          role ? (
+            <Readiness role={role} approve={approve} onSave={apply} onNext={() => switchStep("develop")} onAppoint={() => switchStep("appoint")} />
+          ) : (
+            <EmptyRoleNotice />
+          )
+        )}
+        {step === "develop" && (
+          role ? (
+            <Develop role={role} edit={edit} onSave={apply} onNext={() => switchStep("monitor")} />
+          ) : (
+            <EmptyRoleNotice />
+          )
+        )}
+        {step === "monitor" && <Monitor roles={roles} onPick={(id) => { setRoleId(id); }} onJumpStep={switchStep} />}
+        {step === "appoint" && (
+          role ? (
+            <Appoint role={role} approve={approve} onSave={apply} />
+          ) : (
+            <EmptyRoleNotice />
+          )
+        )}
       </Stage>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-xs">
+        <span className="text-[var(--muted)]">
+          Step <strong className="text-[var(--ink)]">{STEPS[currentStepIdx]?.n}</strong> of 09 ·{" "}
+          <strong className="text-[var(--ink)]">{STEPS[currentStepIdx]?.title}</strong>
+          {role ? ` · Linked to ${role.title}` : ""}
+        </span>
+        <div className="flex flex-wrap gap-2">
+          {prevStep && (
+            <button type="button" className="btn ghost slim" onClick={() => switchStep(prevStep.id)}>
+              ← {prevStep.n} {prevStep.title}
+            </button>
+          )}
+          {nextStep && (
+            <button type="button" className="btn slim" onClick={() => switchStep(nextStep.id)}>
+              Next: {nextStep.n} {nextStep.title} →
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
 
-function Register({ people }: { people: ReturnType<typeof peopleInScope> }) {
+function EmptyRoleNotice() {
+  return (
+    <div className="glass rounded-2xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">
+      No critical position is selected yet. Click <strong className="text-[var(--ink)]">Choose / Add Position</strong> above to designate a role — all succession tabs will connect to it automatically.
+    </div>
+  );
+}
+
+function Register({ people, onNext }: { people: ReturnType<typeof peopleInScope>; onNext?: () => void }) {
   const { data } = useWorkspace();
   const openProfile = useProfile();
   const active = people.filter((person) => person.status !== "separated");
   return (
     <div className="space-y-4">
-      <p className="text-sm text-[var(--muted)]">HR registers the person first: history, qualifications, skills, department and the job they hold now. Succession reads that record. It does not invent one.</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-[var(--muted)]">HR registers the person first: history, qualifications, skills, department, and live completed tasks. Succession reads that real record automatically — it does not invent scores.</p>
+        {onNext && (
+          <button type="button" className="btn slim shrink-0" onClick={onNext}>
+            Continue to 02 Critical Roles →
+          </button>
+        )}
+      </div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {active.slice(0, 6).map((person) => {
+        {active.slice(0, 9).map((person) => {
           const unit = data.units.find((item) => item.id === person.unitId);
+          const pTasks = (data.tasks ?? []).filter((t) => t.assigneePersonId === person.id);
+          const pTasksDone = pTasks.filter((t) => t.status === "completed").length;
+          const pKpis = data.kpis.filter((k) => k.personId === person.id).length;
           return (
-            <button key={person.id} type="button" className="person-card" onClick={() => openProfile(person.id)}>
-              <Face name={fullName(person)} src={person.avatarDataUrl} size={48} />
-              <p className="font-semibold">{fullName(person)}</p>
-              <p className="text-sm text-[var(--muted)]">{person.title} · {unit?.name}</p>
+            <button key={person.id} type="button" className="person-card text-left" onClick={() => openProfile(person.id)}>
+              <div className="flex items-center gap-3">
+                <Face name={fullName(person)} src={person.avatarDataUrl} size={46} />
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{fullName(person)}</p>
+                  <p className="truncate text-xs text-[var(--muted)]">{person.title} · {unit?.name}</p>
+                </div>
+              </div>
+              <div className="mt-2.5 flex flex-wrap gap-1.5 text-[0.7rem]">
+                <span className={`pill ${pTasksDone > 0 ? "ok" : "muted"}`}>
+                  Tasks: {pTasks.length > 0 ? `${pTasksDone}/${pTasks.length} done` : "None yet"}
+                </span>
+                <span className={`pill ${pKpis > 0 ? "info" : "muted"}`}>
+                  KPIs: {pKpis}
+                </span>
+              </div>
               <p className="mt-2 text-xs">Skills: {person.skills.join(", ") || "None recorded"}</p>
               <p className="mt-1 text-xs">Qualifications: {person.credentials.map((item) => `${item.label} (${item.status})`).join(", ") || "None"}</p>
               {person.history?.[0] && <p className="mt-1 text-xs text-[var(--muted)]">Since {person.history[0].from}: {person.history.map((stint) => stint.title).join(" → ")}</p>}
@@ -289,12 +450,18 @@ function Register({ people }: { people: ReturnType<typeof peopleInScope> }) {
           );
         })}
       </div>
-      <Link href="/app/people" className="btn slim">Open the employee register</Link>
+      {active.length === 0 && (
+        <p className="text-sm text-[var(--muted)]">No active employees in the register yet. Add or import staff to begin succession planning.</p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Link href="/app/people" className="btn ghost slim">Open the employee register</Link>
+        <Link href="/app/tasks" className="btn ghost slim">Assign &amp; track tasks</Link>
+      </div>
     </div>
   );
 }
 
-function Critical({ role, edit, onSave }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+function Critical({ role, edit, onSave, onNext }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onNext?: () => void }) {
   const { data } = useWorkspace();
   const holder = data.people.find((person) => person.id === role.holderId);
   return (
@@ -304,6 +471,11 @@ function Critical({ role, edit, onSave }: { role: CriticalRole; edit: boolean; o
         <h2 className="mt-1 text-xl font-semibold">{role.title}</h2>
         <p className="text-sm text-[var(--muted)]">{holder ? `Held by ${fullName(holder)}` : "Vacant"} · {data.units.find((unit) => unit.id === role.unitId)?.name}</p>
         <p className="mt-3 text-sm">A position is critical when operations or leadership fail if it is empty. The profile below is the approved bar. People are measured against it.</p>
+        {onNext && (
+          <button type="button" className="btn slim mt-3" onClick={onNext}>
+            Continue to 03 Nominate →
+          </button>
+        )}
       </article>
       <div className="glass overflow-auto p-4">
         <table className="stat-table">
@@ -344,7 +516,7 @@ function Critical({ role, edit, onSave }: { role: CriticalRole; edit: boolean; o
   );
 }
 
-function Nominate({ role, edit, onSave, onOpenSelector }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onOpenSelector?: () => void }) {
+function Nominate({ role, edit, onSave, onOpenSelector, onNext }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onOpenSelector?: () => void; onNext?: () => void }) {
   const { data } = useWorkspace();
   const matches = matchSuccessor(data, role);
   return (
@@ -352,11 +524,18 @@ function Nominate({ role, edit, onSave, onOpenSelector }: { role: CriticalRole; 
       <article className="glass p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold">On the slate</h2>
-          {onOpenSelector && (
-            <button type="button" className="btn ghost slim" onClick={onOpenSelector}>
-              Open AI Random Selector →
-            </button>
-          )}
+          <div className="flex flex-wrap gap-1.5">
+            {onOpenSelector && (
+              <button type="button" className="btn ghost slim" onClick={onOpenSelector}>
+                04 AI Selector →
+              </button>
+            )}
+            {onNext && role.successors.length > 0 && (
+              <button type="button" className="btn slim" onClick={onNext}>
+                05 Assess →
+              </button>
+            )}
+          </div>
         </div>
         <p className="mt-1 text-sm text-[var(--muted)]">A name here is a candidate. It is not a readiness class.</p>
         <ul className="mt-3 space-y-3 text-sm">
@@ -395,7 +574,7 @@ function Nominate({ role, edit, onSave, onOpenSelector }: { role: CriticalRole; 
   );
 }
 
-function Assess({ role, edit, approve, onSave }: { role: CriticalRole; edit: boolean; approve: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+function Assess({ role, edit, approve, onSave, onNext }: { role: CriticalRole; edit: boolean; approve: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onNext?: () => void }) {
   const { data } = useWorkspace();
   const nominees = role.successors.map((row) => data.people.find((person) => person.id === row.personId)).filter((person): person is NonNullable<typeof person> => Boolean(person));
   const [personId, setPersonId] = useState(nominees[0]?.id ?? "");
@@ -439,12 +618,15 @@ function Assess({ role, edit, approve, onSave }: { role: CriticalRole; edit: boo
           })}
         </ul>
       </article>
-      {approve && <button className="btn" onClick={() => approveAssessmentAction(role.id, person.id).then(onSave)}>Approve this assessment</button>}
+      <div className="flex flex-wrap items-center gap-2">
+        {approve && <button className="btn" onClick={() => approveAssessmentAction(role.id, person.id).then(onSave)}>Approve this assessment</button>}
+        {onNext && <button type="button" className="btn ghost slim" onClick={onNext}>Continue to 06 Readiness →</button>}
+      </div>
     </div>
   );
 }
 
-function Readiness({ role, approve, onSave }: { role: CriticalRole; approve: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+function Readiness({ role, approve, onSave, onNext, onAppoint }: { role: CriticalRole; approve: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onNext?: () => void; onAppoint?: () => void }) {
   const { data } = useWorkspace();
   const rows = useMemo(() => role.successors.map((successor) => {
     const person = data.people.find((item) => item.id === successor.personId);
@@ -503,11 +685,15 @@ function Readiness({ role, approve, onSave }: { role: CriticalRole; approve: boo
           ))}
         </div>
       )}
+      <div className="flex flex-wrap gap-2">
+        {onNext && <button type="button" className="btn slim" onClick={onNext}>Continue to 07 Develop →</button>}
+        {onAppoint && <button type="button" className="btn ghost slim" onClick={onAppoint}>Go to 09 Appoint →</button>}
+      </div>
     </div>
   );
 }
 
-function Develop({ role, edit, onSave }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+function Develop({ role, edit, onSave, onNext }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onNext?: () => void }) {
   const { data, copy } = useWorkspace();
   const [selectedPlans, setSelectedPlans] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
@@ -593,6 +779,11 @@ function Develop({ role, edit, onSave }: { role: CriticalRole; edit: boolean; on
         </form>
       )}
       <TransferTaskList role={role} people={people} edit={edit} onSave={onSave} />
+      {onNext && (
+        <div className="flex justify-end">
+          <button type="button" className="btn slim" onClick={onNext}>Continue to 08 Monitor →</button>
+        </div>
+      )}
     </div>
   );
 }
@@ -698,7 +889,7 @@ function Appoint({ role, approve, onSave }: { role: CriticalRole; approve: boole
   );
 }
 
-function Monitor({ roles, onPick }: { roles: CriticalRole[]; onPick: (id: string) => void }) {
+function Monitor({ roles, onPick, onJumpStep }: { roles: CriticalRole[]; onPick: (id: string) => void; onJumpStep?: (target: (typeof STEPS)[number]["id"]) => void }) {
   const { data, user, copy, pack, setData } = useWorkspace();
   const ladder = visiblePulses(data, user);
   const [panel, setPanel] = useState("Horizon");
@@ -713,7 +904,7 @@ function Monitor({ roles, onPick }: { roles: CriticalRole[]; onPick: (id: string
           <button key={name} className={panel === name ? "tab on" : "tab"} onClick={() => setPanel(name)}>{name === "9-box" ? copy("ui.tab.nine") : name === "Horizon" ? copy("ui.tab.horizon") : name === "Cascade" ? copy("ui.tab.cascade") : copy("ui.tab.pipeline")}</button>
         ))}
       </div>
-      {panel === "Horizon" && <Horizon roles={roles} onPick={onPick} />}
+      {panel === "Horizon" && <Horizon roles={roles} onPick={onPick} onJumpStep={onJumpStep} />}
       {panel === "Cascade" && (
         <div className="space-y-3">
           <p className="text-sm text-[var(--muted)]">A parent row is the sum of the units under it.</p>
@@ -782,7 +973,7 @@ function Monitor({ roles, onPick }: { roles: CriticalRole[]; onPick: (id: string
   );
 }
 
-function Horizon({ roles, onPick }: { roles: CriticalRole[]; onPick: (id: string) => void }) {
+function Horizon({ roles, onPick, onJumpStep }: { roles: CriticalRole[]; onPick: (id: string) => void; onJumpStep?: (target: (typeof STEPS)[number]["id"]) => void }) {
   const { data } = useWorkspace();
   const horizon = readinessHorizon(roles);
   const critical = roles.filter((role) => role.impact >= 3);
@@ -839,6 +1030,13 @@ function Horizon({ roles, onPick }: { roles: CriticalRole[]; onPick: (id: string
               return <li key={row.personId}><span className="chip">{LABELS[row.readiness]}</span> {fullName(person)}{gaps.length > 0 ? ` · ${gaps.map((gap) => gap.label).join(", ")}` : ""}</li>;
             })}
           </ul>
+          {onJumpStep && (
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" className="btn ghost slim" onClick={() => onJumpStep("nominate")}>Nominate for {picked.title}</button>
+              <button type="button" className="btn ghost slim" onClick={() => onJumpStep("assess")}>Assess</button>
+              <button type="button" className="btn slim" onClick={() => onJumpStep("appoint")}>Go to 09 Appoint →</button>
+            </div>
+          )}
         </article>
       )}
     </div>

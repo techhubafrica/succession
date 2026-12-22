@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion, useScroll, useSpring } from "framer-motion";
 import {
   AlertTriangle, Award, BarChart3, Bell, BookOpen, Briefcase, Building2, CalendarDays, Check, CheckCircle2, ClipboardCheck, Copy, ExternalLink, FileBarChart2, FileText, Flag, Gauge, GitBranch, GraduationCap, HeartPulse,
-  ChevronDown, CreditCard, Inbox, Info, KeyRound, LayoutDashboard, Library, LifeBuoy, Lock, LogOut, Mail, Megaphone, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, ShieldAlert, SlidersHorizontal, Sparkles, Sun, UserCheck, Users, Workflow, Wrench, X,
+  ChevronDown, CreditCard, Inbox, Info, KeyRound, LayoutDashboard, Library, LifeBuoy, ListChecks, Lock, LogOut, Mail, Megaphone, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, ShieldAlert, SlidersHorizontal, Sparkles, Sun, UserCheck, Users, Workflow, Wrench, X,
 } from "lucide-react";
 import { AssistantPanel } from "@/components/assistant/panel";
 import { ProfileHost } from "@/components/workspace/person-sheet";
@@ -35,6 +35,7 @@ type Item = { href: string; key: string; perm?: Permission; also?: Permission; p
 
 const ICONS: Record<string, typeof LayoutDashboard> = {
   "mod.dashboard": LayoutDashboard,
+  "mod.tasks": ListChecks,
   "mod.organisation": Building2,
   "mod.structure": Network,
   "mod.employees": Users,
@@ -80,6 +81,7 @@ const ICONS: Record<string, typeof LayoutDashboard> = {
 const GROUPS: { label: string; items: Item[] }[] = [
   { label: "nav.suite", items: [
     { href: "/app", key: "mod.dashboard" },
+    { href: "/app/tasks", key: "mod.tasks" },
     { href: "/app/organisation", key: "mod.organisation" },
     { href: "/app/org", key: "mod.structure", perm: "org.manage", also: "people.view" },
     { href: "/app/people", key: "mod.employees", perm: "people.view" },
@@ -192,6 +194,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const activeNotice: Notice | undefined = activeNoticeId ? mine.find((n) => n.id === activeNoticeId) : undefined;
   const unread = mine.filter((notice) => !notice.read).length;
   const unreadMail = (data.messages ?? []).filter((message) => message.toUserId === user.id && !message.read).length;
+  const openMyTasks = user.personId
+    ? (data.tasks ?? []).filter((task) => task.assigneePersonId === user.personId && task.status !== "completed").length
+    : 0;
   const primaryOrgId = data.tenant.id === "ten-meridian" ? "org-meridian" : data.tenant.id;
   const myTickets = user.role === "super_admin"
     ? data.tickets
@@ -491,6 +496,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     <Icon size={16} className="shrink-0" />
                     <span className="truncate">{copy(item.key)}</span>
                     {planLocked && <Lock size={12} className="ml-auto shrink-0 opacity-70" />}
+                    {!planLocked && item.key === "mod.tasks" && openMyTasks > 0 && <span className="badge ml-auto">{openMyTasks}</span>}
                     {!planLocked && item.key === "app.messages" && unreadMail > 0 && <span className="badge ml-auto">{unreadMail}</span>}
                     {!planLocked && item.key === "mod.support" && unreadSupportReplies > 0 && <span className="badge ml-auto">{unreadSupportReplies}</span>}
                     {item.key === "plat.support" && (unreadSupportReplies > 0 || openTickets > 0) && (

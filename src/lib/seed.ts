@@ -591,6 +591,7 @@ export function createCleanSnapshot(): Snapshot {
     appointments: [],
     nineBox: [],
     transfers: [],
+    tasks: [],
     delegations: [],
     pips: [],
     assessments: [],

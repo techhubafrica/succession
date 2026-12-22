@@ -1689,3 +1689,111 @@ test("imported employees appear immediately in Messages, receive auto-wired supe
     "expected branch/regional superior dashboards to be notified",
   );
 });
+
+test("real task completion feeds succession scoring automatically while zero-activity staff stay uninflated", () => {
+  const snap = createSeed();
+  const role = snap.roles[0]!;
+  const unitId = role.unitId;
+
+  // Add two otherwise-identical new employees with zero KPIs, zero appraisals, zero 9-box, zero kudos
+  const activeId = "p-task-star-01";
+  const idleId = "p-task-idle-02";
+  snap.people.push(
+    {
+      id: activeId,
+      staffId: "TSK-001",
+      firstName: "Ama",
+      lastName: "Deliverer",
+      email: "ama.deliverer@meridian.bank",
+      title: "Operations Officer",
+      unitId,
+      role: "employee",
+      hiredOn: "2026-01-10",
+      status: "active",
+      potential: 2,
+      skills: ["Operations"],
+      credentials: [],
+    },
+    {
+      id: idleId,
+      staffId: "TSK-002",
+      firstName: "Yaw",
+      lastName: "NoActivity",
+      email: "yaw.idle@meridian.bank",
+      title: "Operations Officer",
+      unitId,
+      role: "employee",
+      hiredOn: "2026-01-10",
+      status: "active",
+      potential: 2,
+      skills: ["Operations"],
+      credentials: [],
+    },
+  );
+
+  // Superior assigns 2 tasks to Ama, and Ama marks both done on time
+  snap.tasks = [
+    {
+      id: "tsk-test-1",
+      title: "Lead quarterly branch reconciliation",
+      description: "Reconcile accounts and sign off variance sheet.",
+      assigneePersonId: activeId,
+      assignedByUserId: "user-p-akosua",
+      assignedByName: "Akosua Mensah",
+      unitId,
+      category: "leadership",
+      priority: "high",
+      status: "completed",
+      dueDate: "2026-12-30",
+      createdAt: "2026-12-10T09:00:00Z",
+      startedAt: "2026-12-11T09:00:00Z",
+      completedAt: "2026-12-20T15:00:00Z",
+      completionNote: "Reconciled 100% with zero discrepancies.",
+      onTime: true,
+    },
+    {
+      id: "tsk-test-2",
+      title: "Prepare compliance handover checklist",
+      description: "Draft branch continuity checklist.",
+      assigneePersonId: activeId,
+      assignedByUserId: "user-p-akosua",
+      assignedByName: "Akosua Mensah",
+      unitId,
+      category: "compliance",
+      priority: "normal",
+      status: "completed",
+      dueDate: "2026-12-28",
+      createdAt: "2026-12-12T09:00:00Z",
+      startedAt: "2026-12-12T10:00:00Z",
+      completedAt: "2026-12-21T11:00:00Z",
+      onTime: true,
+    },
+  ];
+
+  const evals = evaluateSuccessionCandidates(snap, role, {
+    scopedPeopleIds: [activeId, idleId],
+    maxCandidates: 10,
+  });
+  const amaEval = evals.find((e) => e.person.id === activeId)!;
+  const yawEval = evals.find((e) => e.person.id === idleId)!;
+
+  assert.equal(amaEval.hasRealActivity, true);
+  assert.equal(amaEval.tasksCompleted, 2);
+  assert.equal(amaEval.taskCompletionRate, 100);
+  assert.equal(amaEval.taskOnTimeRate, 100);
+  assert.ok(amaEval.factors.some((f) => f.label === "Task Execution & Delivery"));
+
+  assert.equal(yawEval.hasRealActivity, false);
+  assert.equal(yawEval.tasksCompleted, 0);
+  assert.ok(yawEval.compositeScore <= 34, `expected zero-activity score <= 34, got ${yawEval.compositeScore}`);
+  assert.ok(
+    amaEval.compositeScore >= yawEval.compositeScore + 20,
+    `expected active task finisher (${amaEval.compositeScore}) to clearly outscore zero-activity peer (${yawEval.compositeScore})`,
+  );
+
+  // Ask Aegis AI answers scoped task questions accurately
+  const hrUser = { id: "user-p-akosua", username: "akosua", role: "hr" as const, personId: "p-akosua", displayName: "Akosua Mensah" };
+  const reply = answerAssistantQuery(snap, hrUser, "How are our assigned tasks doing?", "/app/tasks");
+  assert.equal(reply.topic, "tasks");
+  assert.match(reply.text, /Completed: \*\*2\*\*/);
+});

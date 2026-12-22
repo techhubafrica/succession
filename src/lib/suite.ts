@@ -312,6 +312,7 @@ export function redactForPlatform(snapshot: Snapshot, currentUserId?: string): S
     ai: [],
     surveys: [],
     transfers: [],
+    tasks: [],
     delegations: [],
     units: [],
     courses: snapshot.courses.map((course) => ({ ...course, enrolments: [] })),

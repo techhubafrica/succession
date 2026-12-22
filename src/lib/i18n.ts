@@ -45,6 +45,7 @@ const en: Record<string, string> = {
   "nav.suite": "Succession management",
   "nav.tools": "Workspace tools",
   "mod.dashboard": "Dashboard",
+  "mod.tasks": "Tasks & Assignments",
   "mod.organisation": "Organisation",
   "mod.structure": "Organisational structure",
   "mod.employees": "Employee management",

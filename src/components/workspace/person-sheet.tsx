@@ -16,6 +16,7 @@ import {
   Edit3,
   GitBranch,
   History,
+  ListChecks,
   Loader2,
   Mail,
   MessageSquare,
@@ -31,6 +32,7 @@ import {
 import { Face } from "@/components/workspace/console";
 import { TransferForm } from "@/components/workspace/suite-screens";
 import {
+  assignTaskAction,
   createInvitesAction,
   giveKudoAction,
   sendMessageAction,
@@ -90,6 +92,10 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
   const [kudoText, setKudoText] = useState("");
   const [kudoPoints, setKudoPoints] = useState(25);
   const [sendingKudo, setSendingKudo] = useState(false);
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskPriority, setTaskPriority] = useState<"low" | "normal" | "high" | "critical">("normal");
+  const [taskDue, setTaskDue] = useState("");
+  const [assigningTask, setAssigningTask] = useState(false);
   const [removing, setRemoving] = useState(false);
 
   // Edit profile states
@@ -153,12 +159,16 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
   );
   const personKpis = data.kpis.filter((k) => k.personId === person.id);
   const kpiScore = personKpis.length ? weightedScore(personKpis) : null;
+  const personTasks = (data.tasks ?? []).filter((t) => t.assigneePersonId === person.id);
+  const tasksDone = personTasks.filter((t) => t.status === "completed").length;
   const openLeaves = data.requests.filter(
     (r) => r.personId === person.id && ["submitted", "in_review", "in_progress"].includes(r.status),
   ).length;
   const benchRoles = data.roles.filter((r) => r.successors.some((s) => s.personId === person.id));
   const heldRoles = data.roles.filter((r) => r.holderId === person.id);
   const tone = person.status === "active" ? "ok" : person.status === "separated" ? "bad" : "wait";
+
+  const canAssignTask = ["institution_admin", "hr", "regional_director", "branch_manager", "supervisor"].includes(user.role) && person.status !== "separated";
 
   const canEdit = can(user.role, "people.edit") || can(user.role, "people.import") || can(user.role, "org.manage");
   const canInvite = can(user.role, "invites.manage") || can(user.role, "people.edit");
@@ -262,6 +272,28 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
     }
   }
 
+  async function handleAssignQuickTask(event: React.FormEvent) {
+    event.preventDefault();
+    if (!taskTitle.trim() || assigningTask || !person) return;
+    setAssigningTask(true);
+    setActionMsg(null);
+    const res = await assignTaskAction({
+      title: taskTitle.trim(),
+      assigneePersonIds: [person.id],
+      priority: taskPriority,
+      dueDate: taskDue || undefined,
+    });
+    setAssigningTask(false);
+    if (!res.ok || !res.snapshot) {
+      setActionMsg({ tone: "err", text: res.error ?? "Could not assign task." });
+    } else {
+      setData(res.snapshot);
+      setTaskTitle("");
+      setTaskDue("");
+      setActionMsg({ tone: "ok", text: `Task assigned to ${fullName(person)}. They have been notified.` });
+    }
+  }
+
   async function handleSeparate() {
     if (!person || removing) return;
     if (!window.confirm(`Remove ${fullName(person)} from active staff? Their login access will be revoked and reporting lines automatically repaired.`)) {
@@ -355,8 +387,10 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
               </strong>
             </div>
             <div className="rounded-2xl border border-[var(--line)]/80 bg-[var(--surface)]/85 px-3 py-2">
-              <span className="block text-[0.64rem] font-bold uppercase tracking-[0.1em] text-[var(--muted)]">Open Leave</span>
-              <strong className="mt-0.5 block text-sm font-bold text-[var(--ink)]">{openLeaves} active</strong>
+              <span className="block text-[0.64rem] font-bold uppercase tracking-[0.1em] text-[var(--muted)]">Tasks Completed</span>
+              <strong className="mt-0.5 block text-sm font-bold text-[var(--ink)]">
+                {personTasks.length > 0 ? `${tasksDone}/${personTasks.length}` : "No tasks yet"}
+              </strong>
             </div>
           </div>
 
@@ -570,7 +604,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
                   </Link>
                 )}
                 <Link href="/app/leave" onClick={onClose} className="btn ghost slim">
-                  <CalendarDays size={14} /> Leave Records
+                  <CalendarDays size={14} /> Leave Records{openLeaves > 0 ? ` (${openLeaves} open)` : ""}
                 </Link>
               </div>
 
@@ -606,6 +640,44 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
                     </div>
                   </div>
                 </div>
+              )}
+
+              {/* Action 2: Assign Task Directly */}
+              {canAssignTask && (
+                <form onSubmit={handleAssignQuickTask} className="rounded-2xl border border-[var(--line)] p-4 space-y-2.5">
+                  <h3 className="flex items-center gap-1.5 text-sm font-bold text-[var(--ink)]">
+                    <ListChecks size={15} className="text-[var(--primary)]" /> Assign a Task to {person.firstName}
+                  </h3>
+                  <input
+                    className="field text-sm"
+                    placeholder={`Task title for ${fullName(person)}…`}
+                    value={taskTitle}
+                    onChange={(e) => setTaskTitle(e.target.value)}
+                  />
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <select
+                      className="field text-sm"
+                      value={taskPriority}
+                      onChange={(e) => setTaskPriority(e.target.value as "low" | "normal" | "high" | "critical")}
+                    >
+                      <option value="low">Low Priority</option>
+                      <option value="normal">Normal Priority</option>
+                      <option value="high">High Priority</option>
+                      <option value="critical">Critical Priority</option>
+                    </select>
+                    <input
+                      type="date"
+                      className="field text-sm"
+                      value={taskDue}
+                      onChange={(e) => setTaskDue(e.target.value)}
+                      aria-label="Task due date"
+                    />
+                  </div>
+                  <button type="submit" className="btn slim" disabled={assigningTask || taskTitle.trim().length < 3}>
+                    {assigningTask ? <Loader2 size={14} className="animate-spin" /> : <ListChecks size={14} />}
+                    {assigningTask ? "Assigning…" : "Assign Task"}
+                  </button>
+                </form>
               )}
 
               {/* Action 2: Quick Direct Message */}

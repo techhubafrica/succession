@@ -22,7 +22,7 @@ import {
 import { gradeFromScore, nextStage, weightedScore } from "./performance-engine";
 import { assessSuccessor } from "./succession-engine";
 import { generateAutopilotDrafts } from "./ai-engine";
-import type { CompetencyLevel, DevelopmentPlan } from "./types";
+import type { AssignedTask, CompetencyLevel, DevelopmentPlan, TaskCategory, TaskPriority, TaskStatus } from "./types";
 import { portalCodeFor, validatePortalLoginBinding } from "./portal";
 import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
 import { formatAccountExpiry, isAccountExpired, redactForPlatform, resolvePlatformConfig, sanitizeSnapshotForClient } from "./suite";
@@ -3406,6 +3406,236 @@ export async function addFeedbackAction(subjectId: string, score: number, commen
         comments: cleanComments,
       });
       appendAudit(draft, { actor: session.displayName, action: "FEEDBACK_360", entity: `person:${target.id}` });
+    });
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+const SUPERIOR_TASK_ROLES: Role[] = [
+  "institution_admin",
+  "hr",
+  "regional_director",
+  "branch_manager",
+  "supervisor",
+];
+
+const VALID_TASK_CATEGORIES: TaskCategory[] = [
+  "operations",
+  "leadership",
+  "project",
+  "compliance",
+  "client",
+  "development",
+];
+
+const VALID_TASK_PRIORITIES: TaskPriority[] = ["low", "normal", "high", "critical"];
+
+export async function assignTaskAction(input: {
+  title: string;
+  description?: string;
+  assigneePersonIds: string[];
+  category?: TaskCategory;
+  priority?: TaskPriority;
+  dueDate?: string;
+}) {
+  const session = await actor();
+  if (!SUPERIOR_TASK_ROLES.includes(session.role)) {
+    return { ok: false, error: "Only superiors and managers can assign tasks to staff." };
+  }
+  const title = String(input.title ?? "").trim();
+  const description = String(input.description ?? "").trim();
+  const dueDate = String(input.dueDate ?? "").trim() || undefined;
+  const category: TaskCategory = VALID_TASK_CATEGORIES.includes(input.category as TaskCategory)
+    ? (input.category as TaskCategory)
+    : "operations";
+  const priority: TaskPriority = VALID_TASK_PRIORITIES.includes(input.priority as TaskPriority)
+    ? (input.priority as TaskPriority)
+    : "normal";
+  const requestedIds = [...new Set((input.assigneePersonIds ?? []).map((id) => String(id).trim()).filter(Boolean))];
+
+  if (title.length < 3) return { ok: false, error: "Enter a clear task title (at least 3 characters)." };
+  if (requestedIds.length === 0) return { ok: false, error: "Select at least one employee to assign this task to." };
+
+  try {
+    let createdCount = 0;
+    const snapshot = await updateStore((draft) => {
+      const scoped = peopleInScope(draft, session).filter((p) => p.status !== "separated");
+      const scopedMap = new Map(scoped.map((p) => [p.id, p]));
+      const targets = requestedIds
+        .map((id) => scopedMap.get(id))
+        .filter((p): p is NonNullable<typeof p> => Boolean(p));
+
+      if (targets.length === 0) {
+        throw new Error("Selected employee(s) are not active within your management scope.");
+      }
+
+      if (!Array.isArray(draft.tasks)) draft.tasks = [];
+      const now = new Date().toISOString();
+
+      for (const target of targets) {
+        const task: AssignedTask = {
+          id: `tsk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title,
+          description,
+          assigneePersonId: target.id,
+          assignedByUserId: session.id,
+          assignedByName: session.displayName,
+          unitId: target.unitId,
+          category,
+          priority,
+          status: "pending",
+          dueDate,
+          createdAt: now,
+        };
+        draft.tasks.unshift(task);
+        createdCount += 1;
+
+        const targetUser = draft.users.find(
+          (u) => !u.blocked && (u.personId === target.id || u.email.toLowerCase() === target.email.toLowerCase()),
+        );
+        if (targetUser && targetUser.id !== session.id) {
+          notice(
+            draft,
+            targetUser.id,
+            `New task assigned: ${title}`,
+            `${session.displayName} assigned you a ${priority} priority ${category} task${dueDate ? ` (due ${dueDate})` : ""}. Mark it done once completed.`,
+            "/app/tasks",
+          );
+        }
+      }
+
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "TASK_ASSIGNED",
+        entity: targets.length === 1 ? `person:${targets[0].id}` : `tasks:${targets.length}`,
+        after: `${title} (${priority}, ${category})`,
+      });
+    });
+    return {
+      ok: true,
+      created: createdCount,
+      snapshot: sanitizeSnapshotForClient(snapshot, session),
+    };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function updateTaskStatusAction(taskId: string, nextStatus: TaskStatus, completionNote?: string) {
+  const session = await actor();
+  if (!["pending", "in_progress", "completed"].includes(nextStatus)) {
+    return { ok: false, error: "Invalid task status." };
+  }
+  try {
+    const snapshot = await updateStore((draft) => {
+      if (!Array.isArray(draft.tasks)) draft.tasks = [];
+      const task = draft.tasks.find((t) => t.id === taskId);
+      if (!task) throw new Error("Task not found.");
+
+      const scopedIds = new Set(peopleInScope(draft, session).map((p) => p.id));
+      const isAssignee = Boolean(session.personId && session.personId === task.assigneePersonId);
+      const isAssigner = session.id === task.assignedByUserId;
+      const isSuperiorInScope =
+        SUPERIOR_TASK_ROLES.includes(session.role) && scopedIds.has(task.assigneePersonId);
+
+      if (!isAssignee && !isAssigner && !isSuperiorInScope) {
+        throw new Error("You do not have permission to update this task.");
+      }
+
+      const prevStatus = task.status;
+      const nowIso = new Date().toISOString();
+      const todayIso = nowIso.slice(0, 10);
+      task.status = nextStatus;
+
+      if (nextStatus === "in_progress") {
+        if (!task.startedAt) task.startedAt = nowIso;
+        task.completedAt = undefined;
+        task.onTime = undefined;
+      } else if (nextStatus === "completed") {
+        if (!task.startedAt) task.startedAt = nowIso;
+        task.completedAt = nowIso;
+        if (typeof completionNote === "string" && completionNote.trim()) {
+          task.completionNote = completionNote.trim();
+        }
+        task.onTime = task.dueDate ? todayIso <= task.dueDate : true;
+      } else {
+        task.completedAt = undefined;
+        task.onTime = undefined;
+      }
+
+      const assignee = draft.people.find((p) => p.id === task.assigneePersonId);
+      const assigneeName = assignee ? `${assignee.firstName} ${assignee.lastName}` : session.displayName;
+
+      // Notify the superior who assigned the task when the employee marks it done or starts it
+      if (nextStatus === "completed" && prevStatus !== "completed") {
+        const timingLabel = task.dueDate ? (task.onTime ? "on time" : `after due date (${task.dueDate})`) : "recorded";
+        const noteText = task.completionNote ? ` Note: "${task.completionNote}"` : "";
+        const notifyUserIds = new Set<string>();
+        if (task.assignedByUserId && task.assignedByUserId !== session.id) {
+          notifyUserIds.add(task.assignedByUserId);
+        }
+        if (assignee?.supervisorId) {
+          const supUser = draft.users.find((u) => !u.blocked && u.personId === assignee.supervisorId);
+          if (supUser && supUser.id !== session.id) notifyUserIds.add(supUser.id);
+        }
+        for (const uid of notifyUserIds) {
+          notice(
+            draft,
+            uid,
+            `Task completed: ${task.title}`,
+            `${assigneeName} marked "${task.title}" as done (${timingLabel}).${noteText} Activity data has been updated automatically.`,
+            "/app/tasks",
+          );
+        }
+      } else if (nextStatus === "in_progress" && prevStatus === "pending") {
+        if (task.assignedByUserId && task.assignedByUserId !== session.id) {
+          notice(
+            draft,
+            task.assignedByUserId,
+            `Task started: ${task.title}`,
+            `${assigneeName} started working on "${task.title}".`,
+            "/app/tasks",
+          );
+        }
+      }
+
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: nextStatus === "completed" ? "TASK_COMPLETED" : "TASK_STATUS_UPDATED",
+        entity: `task:${task.id}`,
+        before: prevStatus,
+        after: `${nextStatus}${task.completionNote ? ` (${task.completionNote.slice(0, 80)})` : ""}`,
+      });
+    });
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteTaskAction(taskId: string) {
+  const session = await actor();
+  if (!SUPERIOR_TASK_ROLES.includes(session.role)) {
+    return { ok: false, error: "Only managers or administrators can delete tasks." };
+  }
+  try {
+    const snapshot = await updateStore((draft) => {
+      if (!Array.isArray(draft.tasks)) draft.tasks = [];
+      const task = draft.tasks.find((t) => t.id === taskId);
+      if (!task) throw new Error("Task not found.");
+      const scopedIds = new Set(peopleInScope(draft, session).map((p) => p.id));
+      if (task.assignedByUserId !== session.id && !scopedIds.has(task.assigneePersonId) && session.role !== "institution_admin") {
+        throw new Error("That task is outside your scope.");
+      }
+      draft.tasks = draft.tasks.filter((t) => t.id !== taskId);
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "TASK_DELETED",
+        entity: `task:${task.id}`,
+        before: task.title,
+      });
     });
     return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {

@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import { getPool, withTransaction } from "./db";
 import { syncOrgRelationships } from "./org-sync";
 import type {
+  AssignedTask,
   OrgUnit,
   Person,
   PlatformAccount,
@@ -136,6 +137,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     sessionsRes,
     configRes,
     announcementsRes,
+    assignedTasksRes,
   ] = await Promise.all([
     pool.query(`SELECT * FROM org_units ORDER BY sort_order ASC, id ASC`),
     pool.query(`SELECT * FROM people WHERE organization_id = $1 ORDER BY id ASC`, [orgId]),
@@ -182,6 +184,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     pool.query(`SELECT * FROM session_logs ORDER BY at DESC`),
     pool.query(`SELECT * FROM platform_config WHERE id = 'default'`),
     pool.query(`SELECT * FROM platform_announcements ORDER BY COALESCE(published_at, created_at) DESC`),
+    pool.query(`SELECT * FROM assigned_tasks WHERE organization_id = $1 ORDER BY created_at DESC`, [orgId]).catch(() => ({ rows: [] })),
   ]);
 
   const tenant: Tenant = {
@@ -538,6 +541,24 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       personId: r.person_id,
       task: r.task,
       done: Boolean(r.done),
+    })),
+    tasks: assignedTasksRes.rows.map((r): AssignedTask => ({
+      id: r.id,
+      title: r.title,
+      description: r.description ?? "",
+      assigneePersonId: r.assignee_person_id,
+      assignedByUserId: r.assigned_by_user_id,
+      assignedByName: r.assigned_by_name ?? "",
+      unitId: r.unit_id ?? undefined,
+      category: (r.category ?? "operations") as AssignedTask["category"],
+      priority: (r.priority ?? "normal") as AssignedTask["priority"],
+      status: (r.status ?? "pending") as AssignedTask["status"],
+      dueDate: r.due_date ?? undefined,
+      createdAt: r.created_at,
+      startedAt: r.started_at ?? undefined,
+      completedAt: r.completed_at ?? undefined,
+      completionNote: r.completion_note ?? undefined,
+      onTime: typeof r.on_time === "boolean" ? r.on_time : undefined,
     })),
     delegations: delegationsRes.rows.map((r) => ({
       id: r.id,
@@ -1242,6 +1263,50 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
          VALUES ($1,$2,$3,$4,$5,$6)
          ON CONFLICT (id) DO UPDATE SET task=EXCLUDED.task, done=EXCLUDED.done`,
         [t.id, primaryId, t.roleId, t.personId, t.task, t.done],
+      );
+    }
+
+    const assignedTasks = snapshot.tasks ?? [];
+    await deleteMissing(client, "assigned_tasks", assignedTasks.map((t) => t.id), "organization_id = $1", [primaryId]);
+    for (const t of assignedTasks) {
+      await client.query(
+        `INSERT INTO assigned_tasks (
+           id, organization_id, title, description, assignee_person_id, assigned_by_user_id,
+           assigned_by_name, unit_id, category, priority, status, due_date, created_at,
+           started_at, completed_at, completion_note, on_time
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+         ON CONFLICT (id) DO UPDATE SET
+           title=EXCLUDED.title,
+           description=EXCLUDED.description,
+           assignee_person_id=EXCLUDED.assignee_person_id,
+           unit_id=EXCLUDED.unit_id,
+           category=EXCLUDED.category,
+           priority=EXCLUDED.priority,
+           status=EXCLUDED.status,
+           due_date=EXCLUDED.due_date,
+           started_at=EXCLUDED.started_at,
+           completed_at=EXCLUDED.completed_at,
+           completion_note=EXCLUDED.completion_note,
+           on_time=EXCLUDED.on_time`,
+        [
+          t.id,
+          primaryId,
+          t.title,
+          t.description ?? "",
+          t.assigneePersonId,
+          t.assignedByUserId,
+          t.assignedByName ?? "",
+          t.unitId ?? null,
+          t.category ?? "operations",
+          t.priority ?? "normal",
+          t.status ?? "pending",
+          t.dueDate ?? null,
+          t.createdAt,
+          t.startedAt ?? null,
+          t.completedAt ?? null,
+          t.completionNote ?? null,
+          typeof t.onTime === "boolean" ? t.onTime : null,
+        ],
       );
     }
 

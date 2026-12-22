@@ -1171,6 +1171,40 @@ export function answerAssistantQuery(
     }
   }
 
+  // Task activity lookup strictly scoped to this dashboard
+  if (/\btask|\bassignment|\bassigned|\bto-?do|\boverdue task|\bmark.*done/.test(q)) {
+    const scopedIds = new Set(people.map((p) => p.id));
+    const myTasks = user.personId
+      ? (snapshot.tasks ?? []).filter((t) => t.assigneePersonId === user.personId)
+      : [];
+    const scopedTasks = (snapshot.tasks ?? []).filter(
+      (t) => t.assignedByUserId === user.id || scopedIds.has(t.assigneePersonId),
+    );
+    const activeSet = user.role === "employee" || /\bmy task/.test(q) ? myTasks : scopedTasks;
+    const completed = activeSet.filter((t) => t.status === "completed");
+    const open = activeSet.filter((t) => t.status !== "completed");
+    const overdue = open.filter((t) => Boolean(t.dueDate && t.dueDate < TODAY));
+    const onTimeDone = completed.filter((t) => t.onTime !== false).length;
+    const rate = activeSet.length ? Math.round((completed.length / activeSet.length) * 100) : 0;
+    const topLines = open.slice(0, 4).map((t) => {
+      const who = snapshot.people.find((p) => p.id === t.assigneePersonId);
+      return `• **${t.title}** — ${fullName(who)} (${t.status.replace("_", " ")}${t.dueDate ? `, due ${t.dueDate}` : ""})`;
+    });
+    return {
+      topic: "tasks",
+      text: activeSet.length
+        ? [
+            `Here is the live task snapshot for **${orgName}**, ${first}:`,
+            `• Total tracked: **${activeSet.length}** · Open: **${open.length}** · Completed: **${completed.length}** (${rate}%)${overdue.length ? ` · Overdue: **${overdue.length}**` : ""}`,
+            completed.length ? `• On-time delivery: **${Math.round((onTimeDone / completed.length) * 100)}%** — automatically feeding AI succession & talent scoring.` : "",
+            topLines.length ? `\n**Open tasks:**\n${topLines.join("\n")}` : "\nAll tracked tasks are completed!",
+          ].filter(Boolean).join("\n")
+        : `No tasks have been assigned in your scope yet, ${first}. Superiors can assign tasks under **Tasks & Assignments**, and every completed task automatically builds real evidence for succession planning and talent reviews.`,
+      links: [{ label: "Open Tasks & Assignments", href: "/app/tasks" }],
+      followUps: ["Executive briefing", "Recommend top successors", "KPI performance summary"],
+    };
+  }
+
   // STRICT CONFIDENTIALITY GUARD 3: If user asks by name about a colleague OUTSIDE their authorized scope, refuse without leaking data!
   const outOfScopePerson = allActivePeople
     .filter((p) => !people.some((inScope) => inScope.id === p.id))
@@ -1206,6 +1240,8 @@ export function answerAssistantQuery(
     const supervisor = snapshot.people.find((p) => p.id === mentionedPerson.supervisorId);
     const pKpis = snapshot.kpis.filter((k) => k.personId === mentionedPerson.id);
     const pScore = pKpis.length ? `${formatScore(weightedScore(pKpis))}/5 (${gradeFromScore(weightedScore(pKpis))})` : "No KPIs recorded";
+    const pTasks = (snapshot.tasks ?? []).filter((t) => t.assigneePersonId === mentionedPerson.id);
+    const pTasksDone = pTasks.filter((t) => t.status === "completed").length;
     const gaps = credentialGaps(mentionedPerson);
     const pLeave = snapshot.requests.filter((r) => r.personId === mentionedPerson.id && OPEN_LEAVE_STATUSES.has(r.status));
     const reports = people.filter((p) => p.supervisorId === mentionedPerson.id);
@@ -1215,6 +1251,7 @@ export function answerAssistantQuery(
         `• Unit: ${unit?.name ?? orgName} · Status: ${mentionedPerson.status} · Hired: ${mentionedPerson.hiredOn}`,
         `• Email: ${mentionedPerson.email}${mentionedPerson.phone ? ` · Phone: ${mentionedPerson.phone}` : ""}`,
         `• Reports to: ${supervisor ? fullName(supervisor) : "Unassigned"} · Direct reports: ${reports.length}`,
+        `• Tasks: ${pTasks.length ? `${pTasksDone}/${pTasks.length} completed` : "No tasks assigned yet"}`,
         `• ${kpiWord} score: ${pScore} (${pKpis.length} KPIs)`,
         `• Credentials: ${gaps.length ? `${gaps.length} flagged (${gaps.map((g) => `${g.label}: ${g.status}`).join(", ")})` : "All valid / none flagged"}`,
         `• Active leave requests: ${pLeave.length}`,
