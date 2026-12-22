@@ -1,10 +1,15 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { PlatformLoginView } from "@/components/auth/platform-login-view";
+import { techHubMetadata } from "@/lib/seo";
 import { getSession } from "@/lib/session";
 import { readStore } from "@/lib/store";
 
-export const metadata: Metadata = { title: "Control Plane Sign-in" };
+export const metadata: Metadata = techHubMetadata({
+  title: "Control Plane Sign-in",
+  ogTitle: "TechHubAfrica — Control Plane Sign-in",
+  description: "Sign in to the TechHubAfrica Control Plane.",
+});
 export const dynamic = "force-dynamic";
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ next?: string; timeout?: string }> }) {

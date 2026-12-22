@@ -1,13 +1,21 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Shell } from "@/components/workspace/shell";
 import { WorkspaceProvider } from "@/components/workspace/state";
 import { isAccountExpired, redactForPlatform, resolvePlatformConfig, sanitizeSnapshotForClient } from "@/lib/suite";
+import { techHubMetadata } from "@/lib/seo";
 import { getSession } from "@/lib/session";
 import { readStore } from "@/lib/store";
 import { readPaymentConfig } from "@/lib/payment-store";
 import { resolvePlanForTenant } from "@/lib/payment-types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = techHubMetadata({
+  title: "Dashboard",
+  ogTitle: "TechHubAfrica — Workspace Dashboard",
+  description: "TechHubAfrica workspace dashboard for succession planning, performance management, task tracking, and leave governance.",
+});
 
 export default async function Layout({ children }: { children: React.ReactNode }) {
   const session = await getSession();

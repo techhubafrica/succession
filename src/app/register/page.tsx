@@ -1,9 +1,14 @@
 import type { Metadata } from "next";
 import { RegisterView } from "@/components/auth/register-view";
 import type { PublicOrgSummary } from "@/lib/actions";
+import { techHubMetadata } from "@/lib/seo";
 import { readStore } from "@/lib/store";
 
-export const metadata: Metadata = { title: "Create account" };
+export const metadata: Metadata = techHubMetadata({
+  title: "Create account",
+  ogTitle: "TechHubAfrica — Create Your Workspace Account",
+  description: "Start your institution workspace on TechHubAfrica for succession planning, performance, and leave governance.",
+});
 export const dynamic = "force-dynamic";
 
 export default async function Page() {

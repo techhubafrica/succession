@@ -592,6 +592,30 @@ export type Tenant = {
   settings?: OrgSettings;
 };
 
+export type OrgPolicyCategory =
+  | "hr_conduct"
+  | "leave_attendance"
+  | "succession_promotion"
+  | "performance_tasks"
+  | "security_confidentiality"
+  | "operations_governance";
+
+export type OrgPolicy = {
+  id: string;
+  title: string;
+  category: OrgPolicyCategory;
+  summary: string;
+  body: string;
+  version: string;
+  effectiveDate: string;
+  status: "draft" | "published" | "archived";
+  audience: "all" | "managers" | "hr_exec";
+  requiresAcknowledgement: boolean;
+  acknowledgedBy: { userId: string; name: string; at: string }[];
+  updatedAt: string;
+  updatedBy: string;
+};
+
 export type OrgSettings = {
   type: string;
   industry: string;
@@ -603,6 +627,7 @@ export type OrgSettings = {
   approvalOwner: "committee" | "executive";
   retentionYears: number;
   assessmentMethod: string;
+  policies?: OrgPolicy[];
 };
 
 export type OrgHat =

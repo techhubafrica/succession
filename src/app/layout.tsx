@@ -12,41 +12,45 @@ const grotesk = Space_Grotesk({ subsets: ["latin"], variable: "--font-grotesk" }
 const plex = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-plex" });
 const literata = Literata({ subsets: ["latin"], variable: "--font-literata" });
 
+import { BRAND_ICON_URL, OG_IMAGE_URL, SITE_URL } from "@/lib/seo";
+
 export const metadata: Metadata = {
-  metadataBase: new URL("https://succession.techhubafrica.org"),
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: "Aegis by TechHubAfrica — Succession, Performance & Leave",
+    default: "TechHubAfrica — Aegis Succession, Performance & Leave",
     template: "%s · TechHubAfrica",
   },
   description:
     "One platform for every institution by TechHubAfrica. Succession planning, performance management, task tracking, and leave governance.",
   manifest: "/manifest.json",
-  applicationName: "Aegis by TechHubAfrica",
+  applicationName: "TechHubAfrica",
   icons: {
-    icon: "/brand/techhubafrica-icon.jpg",
-    apple: "/brand/techhubafrica-icon.jpg",
+    icon: BRAND_ICON_URL,
+    apple: BRAND_ICON_URL,
   },
   openGraph: {
     type: "website",
     siteName: "TechHubAfrica",
-    title: "Aegis by TechHubAfrica — Succession, Performance & Leave",
+    title: "TechHubAfrica — Succession, Performance & Leave Platform",
     description:
       "One platform for every institution by TechHubAfrica. Succession planning, performance management, task tracking, and leave governance.",
     images: [
       {
-        url: "/brand/og-techhubafrica.jpg",
+        url: OG_IMAGE_URL,
+        secureUrl: OG_IMAGE_URL,
         width: 1200,
         height: 630,
-        alt: "TechHubAfrica — Aegis Succession, Performance & Leave Platform",
+        type: "image/jpeg",
+        alt: "TechHubAfrica — Succession, Performance & Leave Platform",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Aegis by TechHubAfrica — Succession, Performance & Leave",
+    title: "TechHubAfrica — Succession, Performance & Leave Platform",
     description:
       "One platform for every institution by TechHubAfrica. Succession planning, performance management, task tracking, and leave governance.",
-    images: ["/brand/og-techhubafrica.jpg"],
+    images: [OG_IMAGE_URL],
   },
 };
 

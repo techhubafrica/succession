@@ -1,9 +1,14 @@
 import type { Metadata } from "next";
 import { LoginView } from "@/components/auth/login-view";
 import { findPortalProfile, type PortalProfile } from "@/lib/portal";
+import { techHubMetadata } from "@/lib/seo";
 import { readStore } from "@/lib/store";
 
-export const metadata: Metadata = { title: "Sign in" };
+export const metadata: Metadata = techHubMetadata({
+  title: "Sign in",
+  ogTitle: "TechHubAfrica — Workspace Dashboard Sign-in",
+  description: "Sign in to your TechHubAfrica succession planning, performance, and leave management dashboard.",
+});
 export const dynamic = "force-dynamic";
 
 export default async function Page({

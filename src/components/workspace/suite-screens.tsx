@@ -12,11 +12,15 @@ import {
   Camera,
   CheckCircle2,
   ClipboardCheck,
+  FileText,
   Gauge,
   GraduationCap,
   Library,
+  Pencil,
   PieChart,
+  Plus,
   Route,
+  Search,
   Shield,
   ShieldCheck,
   Trash2,
@@ -24,13 +28,14 @@ import {
 } from "lucide-react";
 import { deleteEntriesAction, deleteEntryAction } from "@/lib/actions";
 import { AuthenticatorCard } from "@/components/workspace/mfa-card";
-import { MailConfigPanel } from "@/components/workspace/mail-config-panel";
 import {
+  acknowledgeOrgPolicyAction,
   addCompetencyAction,
   addDevelopmentFeedbackAction,
   addFamilyAction,
   addGradeAction,
   decideAssessmentAction,
+  deleteOrgPolicyAction,
   enrolTrainingAction,
   markAttendanceAction,
   rankSuccessorAction,
@@ -39,6 +44,7 @@ import {
   saveCycleAction,
   saveNoticePrefAction,
   saveOrgMediaAction,
+  saveOrgPolicyAction,
   saveOrgSettingsAction,
   savePathAction,
   savePositionAction,
@@ -57,7 +63,59 @@ import { Bars, Donut, Face, HBars, HqArt, LineTabs, Modal, PageHead, Panel, Prog
 import { useProfile } from "@/components/workspace/person-sheet";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
-import type { OrgHat, OrgSettings, Snapshot } from "@/lib/types";
+import type { OrgHat, OrgPolicy, OrgPolicyCategory, OrgSettings, Snapshot } from "@/lib/types";
+
+const POLICY_CATEGORY_LABEL: Record<OrgPolicyCategory, string> = {
+  hr_conduct: "HR & Conduct",
+  leave_attendance: "Leave & Attendance",
+  succession_promotion: "Succession & Promotion",
+  performance_tasks: "Performance & Tasks",
+  security_confidentiality: "Security & Confidentiality",
+  operations_governance: "Operations & Governance",
+};
+
+const POLICY_AUDIENCE_LABEL: Record<OrgPolicy["audience"], string> = {
+  all: "All Staff",
+  managers: "Managers & Superiors",
+  hr_exec: "HR & Executives",
+};
+
+const POLICY_TEMPLATES: Array<{
+  title: string;
+  category: OrgPolicyCategory;
+  summary: string;
+  body: string;
+  audience: OrgPolicy["audience"];
+}> = [
+  {
+    title: "Workplace Code of Conduct",
+    category: "hr_conduct",
+    summary: "Professional standards, ethics, respectful workplace behaviour, and conflict-of-interest disclosure.",
+    body: "1. Purpose\nThis policy defines expected standards of integrity, respect, and professional accountability across all branches and departments.\n\n2. Core Standards\n- Treat colleagues, clients, and partners with dignity and fairness.\n- Disclose any real or perceived conflict of interest to HR immediately.\n- Protect company assets and report safety or ethical concerns through approved channels.\n\n3. Compliance\nAll employees are expected to review and acknowledge this policy annually.",
+    audience: "all",
+  },
+  {
+    title: "Leave & Attendance Governance",
+    category: "leave_attendance",
+    summary: "Notice timelines, approval workflow, handover expectations, and absence documentation.",
+    body: "1. Leave Requests\nSubmit annual leave requests through the platform at least 7 working days in advance for supervisor approval.\n\n2. Handover & Continuity\nBefore departing on approved leave, assign an acting coverage contact and update pending tasks on the platform.\n\n3. Emergency & Sick Leave\nNotify your immediate supervisor as early as possible on the first day of absence and upload supporting records where required.",
+    audience: "all",
+  },
+  {
+    title: "Succession & Internal Mobility Policy",
+    category: "succession_promotion",
+    summary: "Transparent readiness criteria, task evidence, assessment calibration, and committee approval.",
+    body: "1. Evidence-Based Readiness\nSuccession nominations are grounded in documented platform activity: completed tasks, performance assessments, learning completions, and role readiness.\n\n2. Fair Selection\nFinal shortlists are reviewed by leadership or the Succession Committee before any formal appointment.\n\n3. Confidentiality\nSuccession deliberations and readiness scores are strictly confidential to authorised reviewers.",
+    audience: "managers",
+  },
+  {
+    title: "Information Security & Confidentiality",
+    category: "security_confidentiality",
+    summary: "Account security, workspace data isolation, credential handling, and breach reporting.",
+    body: "1. Account Protection\nNever share login credentials or personal portal links. Enable multi-factor authentication where available and lock unattended workstations.\n\n2. Data Confidentiality\nEmployee records, compensation, performance ratings, and succession plans must not be exported or shared with unauthorised third parties.\n\n3. Incident Reporting\nReport suspected unauthorised access or data exposure to the Organisation Administrator immediately.",
+    audience: "all",
+  },
+];
 
 const BAND: Record<string, string> = {
   ready_now: "Ready now",
@@ -105,8 +163,108 @@ export function OrganisationScreen() {
     assessmentMethod: "Each position keeps its own evidence.",
   };
   const edit = can(user.role, "org.manage") || user.role === "institution_admin";
+  const canManagePolicies = edit || user.role === "hr";
   const [tab, setTab] = useState("profile");
   const [mediaError, setMediaError] = useState("");
+  const [policyQuery, setPolicyQuery] = useState("");
+  const [policyCategoryFilter, setPolicyCategoryFilter] = useState<string>("all");
+  const [policyStatusFilter, setPolicyStatusFilter] = useState<string>("all");
+  const [policyModalOpen, setPolicyModalOpen] = useState(false);
+  const [editingPolicy, setEditingPolicy] = useState<OrgPolicy | null>(null);
+  const [policyDraft, setPolicyDraft] = useState<{
+    title: string;
+    category: OrgPolicyCategory;
+    summary: string;
+    body: string;
+    version: string;
+    effectiveDate: string;
+    status: OrgPolicy["status"];
+    audience: OrgPolicy["audience"];
+    requiresAcknowledgement: boolean;
+  }>({
+    title: "",
+    category: "hr_conduct",
+    summary: "",
+    body: "",
+    version: "v1.0",
+    effectiveDate: todayIso(),
+    status: "published",
+    audience: "all",
+    requiresAcknowledgement: true,
+  });
+  const [policyBusyId, setPolicyBusyId] = useState<string | null>(null);
+  const [policySaving, setPolicySaving] = useState(false);
+  const [expandedAckId, setExpandedAckId] = useState<string | null>(null);
+
+  const allPolicies = useMemo(() => settings.policies ?? [], [settings.policies]);
+  const activeOrgUsers = useMemo(
+    () => data.users.filter((u) => !u.platformRole && !u.blocked),
+    [data.users],
+  );
+  const visiblePolicies = useMemo(() => {
+    const isManager = ["institution_admin", "hr", "regional_director", "branch_manager", "supervisor"].includes(user.role);
+    const isHrExec = ["institution_admin", "hr", "auditor"].includes(user.role);
+    const q = policyQuery.trim().toLowerCase();
+    return allPolicies.filter((p) => {
+      if (!canManagePolicies) {
+        if (p.status !== "published") return false;
+        if (p.audience === "hr_exec" && !isHrExec) return false;
+        if (p.audience === "managers" && !isManager) return false;
+      } else if (policyStatusFilter !== "all" && p.status !== policyStatusFilter) {
+        return false;
+      }
+      if (policyCategoryFilter !== "all" && p.category !== policyCategoryFilter) return false;
+      if (q) {
+        const hay = `${p.title} ${p.summary} ${p.body} ${p.version} ${POLICY_CATEGORY_LABEL[p.category]}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allPolicies, canManagePolicies, policyCategoryFilter, policyQuery, policyStatusFilter, user.role]);
+
+  function openNewPolicyModal(template?: (typeof POLICY_TEMPLATES)[number]) {
+    setEditingPolicy(null);
+    setPolicyDraft({
+      title: template?.title ?? "",
+      category: template?.category ?? "hr_conduct",
+      summary: template?.summary ?? "",
+      body: template?.body ?? "",
+      version: "v1.0",
+      effectiveDate: todayIso(),
+      status: "published",
+      audience: template?.audience ?? "all",
+      requiresAcknowledgement: true,
+    });
+    setPolicyModalOpen(true);
+  }
+
+  function openEditPolicyModal(policy: OrgPolicy) {
+    setEditingPolicy(policy);
+    setPolicyDraft({
+      title: policy.title,
+      category: policy.category,
+      summary: policy.summary,
+      body: policy.body,
+      version: policy.version,
+      effectiveDate: policy.effectiveDate,
+      status: policy.status,
+      audience: policy.audience,
+      requiresAcknowledgement: policy.requiresAcknowledgement,
+    });
+    setPolicyModalOpen(true);
+  }
+
+  function audienceCount(audience: OrgPolicy["audience"]) {
+    if (audience === "hr_exec") {
+      return activeOrgUsers.filter((u) => ["institution_admin", "hr", "auditor"].includes(u.role)).length;
+    }
+    if (audience === "managers") {
+      return activeOrgUsers.filter((u) =>
+        ["institution_admin", "hr", "regional_director", "branch_manager", "supervisor"].includes(u.role),
+      ).length;
+    }
+    return activeOrgUsers.length;
+  }
   async function onMedia(file: File | undefined, kind: "logo" | "cover") {
     if (!file) return;
     setMediaError("");
@@ -145,7 +303,6 @@ export function OrganisationScreen() {
         tabs={[
           { id: "profile", label: "Profile" },
           { id: "settings", label: "Settings" },
-          ...(edit ? [{ id: "email", label: "Email & SMTP" }] : []),
           { id: "policies", label: "Policies" },
           { id: "branding", label: "Branding" },
         ]}
@@ -275,22 +432,410 @@ export function OrganisationScreen() {
           </motion.section>
         </div>
       )}
-      {tab === "email" && edit && (
-        <MailConfigPanel scope="institution" />
-      )}
       {tab === "policies" && (
-        <div className="policy-grid">
-          <Panel title="How decisions are made">
-            <p className="text-sm">{settings.assessmentMethod}</p>
+        <div className="space-y-5">
+          <div className="policy-grid">
+            <Panel title="How decisions are made">
+              <p className="text-sm">{settings.assessmentMethod}</p>
+            </Panel>
+            <Panel title="Who approves a plan">
+              <p className="text-2xl font-semibold">{settings.approvalOwner === "committee" ? "Succession committee" : "Executive management"}</p>
+              <p className="mt-2 text-sm text-[var(--muted)]">Approving a plan records the decision. It does not appoint the successor.</p>
+            </Panel>
+            <Panel title="How long records stay">
+              <p className="text-2xl font-semibold">{settings.retentionYears} years</p>
+              <p className="mt-2 text-sm text-[var(--muted)]">Leave, assessments, and succession history follow this retention.</p>
+            </Panel>
+          </div>
+
+          <Panel
+            title="Organisation Policies & Governance Handbook"
+            extra={
+              <div className="flex flex-wrap items-center gap-2">
+                {visiblePolicies.length > 0 && (
+                  <ExportMenu
+                    getData={() => ({
+                      filename: `${orgName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-policies`,
+                      sheetName: "Policies",
+                      title: `${orgName} — Organisation Policies`,
+                      headers: ["Policy", "Category", "Version", "Status", "Audience", "Effective Date", "Acknowledged"],
+                      rows: visiblePolicies.map((p) => [
+                        p.title,
+                        POLICY_CATEGORY_LABEL[p.category],
+                        p.version,
+                        p.status,
+                        POLICY_AUDIENCE_LABEL[p.audience],
+                        p.effectiveDate,
+                        `${(p.acknowledgedBy ?? []).length}/${Math.max(1, audienceCount(p.audience))}`,
+                      ]),
+                    })}
+                  />
+                )}
+                {canManagePolicies && (
+                  <button type="button" className="btn" onClick={() => openNewPolicyModal()}>
+                    <Plus size={15} /> Add Policy
+                  </button>
+                )}
+              </div>
+            }
+          >
+            <p className="mb-3 text-sm text-[var(--muted)]">
+              Published policies apply across the organisation and track staff acknowledgements in the audit ledger.
+            </p>
+            {error && <p className="mb-3 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3 py-2 text-sm text-[var(--danger)]">{error}</p>}
+
+            <div className="mb-4 flex flex-wrap items-center gap-2.5">
+              <div className="search-box min-w-[220px] flex-1">
+                <Search size={15} className="search-box-icon" />
+                <input
+                  type="search"
+                  value={policyQuery}
+                  onChange={(e) => setPolicyQuery(e.target.value)}
+                  placeholder="Search policies by title, clause, or category…"
+                />
+              </div>
+              <select
+                className="field w-auto min-w-[180px]"
+                value={policyCategoryFilter}
+                onChange={(e) => setPolicyCategoryFilter(e.target.value)}
+                aria-label="Filter by category"
+              >
+                <option value="all">All categories</option>
+                {(Object.keys(POLICY_CATEGORY_LABEL) as OrgPolicyCategory[]).map((cat) => (
+                  <option key={cat} value={cat}>{POLICY_CATEGORY_LABEL[cat]}</option>
+                ))}
+              </select>
+              {canManagePolicies && (
+                <select
+                  className="field w-auto min-w-[140px]"
+                  value={policyStatusFilter}
+                  onChange={(e) => setPolicyStatusFilter(e.target.value)}
+                  aria-label="Filter by status"
+                >
+                  <option value="all">All statuses</option>
+                  <option value="published">Published</option>
+                  <option value="draft">Draft</option>
+                  <option value="archived">Archived</option>
+                </select>
+              )}
+            </div>
+
+            {visiblePolicies.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[var(--line)] bg-[var(--surface-2)]/40 p-6 text-center">
+                <FileText size={28} className="mx-auto text-[var(--muted)]" />
+                <p className="mt-2 font-semibold">
+                  {allPolicies.length === 0 ? "No organisation policies have been published yet" : "No policies match your current filter"}
+                </p>
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  {canManagePolicies
+                    ? "Create a custom policy or start from one of the governance templates below."
+                    : "Published organisation policies from HR and leadership will appear here."}
+                </p>
+                {canManagePolicies && allPolicies.length === 0 && (
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    {POLICY_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.title}
+                        type="button"
+                        className="btn ghost slim text-xs"
+                        onClick={() => openNewPolicyModal(tpl)}
+                      >
+                        <Plus size={13} /> {tpl.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {visiblePolicies.map((policy) => {
+                  const acks = policy.acknowledgedBy ?? [];
+                  const myAck = acks.find((row) => row.userId === user.id);
+                  const targetCount = Math.max(1, audienceCount(policy.audience));
+                  const ackPct = Math.min(100, Math.round((acks.length / targetCount) * 100));
+                  const busy = policyBusyId === policy.id;
+                  return (
+                    <article
+                      key={policy.id}
+                      className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 transition hover:border-[var(--primary)]/40"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="pill muted">{POLICY_CATEGORY_LABEL[policy.category]}</span>
+                            <span className={policy.status === "published" ? "pill ok" : policy.status === "draft" ? "pill warn" : "pill muted"}>
+                              {policy.status === "published" ? "Published" : policy.status === "draft" ? "Draft" : "Archived"}
+                            </span>
+                            <span className="pill muted">{policy.version}</span>
+                            <span className="text-xs text-[var(--muted)]">· {POLICY_AUDIENCE_LABEL[policy.audience]}</span>
+                            <span className="text-xs text-[var(--muted)]">· Effective {policy.effectiveDate}</span>
+                          </div>
+                          <h3 className="mt-2 text-base font-bold">{policy.title}</h3>
+                          {policy.summary && <p className="mt-1 text-sm text-[var(--muted)]">{policy.summary}</p>}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {policy.status === "published" && policy.requiresAcknowledgement && (
+                            myAck ? (
+                              <span className="pill ok inline-flex items-center gap-1">
+                                <CheckCircle2 size={13} /> Acknowledged {myAck.at.slice(0, 10)}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn slim"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setPolicyBusyId(policy.id);
+                                  await run(acknowledgeOrgPolicyAction(policy.id), `Acknowledged "${policy.title}".`);
+                                  setPolicyBusyId(null);
+                                }}
+                              >
+                                <CheckCircle2 size={14} /> {busy ? "Recording…" : "Acknowledge Policy"}
+                              </button>
+                            )
+                          )}
+                          {canManagePolicies && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn ghost slim"
+                                onClick={() => openEditPolicyModal(policy)}
+                              >
+                                <Pencil size={13} /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="btn ghost slim text-[var(--danger)]"
+                                disabled={busy}
+                                onClick={async () => {
+                                  if (!window.confirm(`Delete policy "${policy.title}"? This removes it from the organisation handbook.`)) return;
+                                  setPolicyBusyId(policy.id);
+                                  await run(deleteOrgPolicyAction(policy.id), `Deleted "${policy.title}".`);
+                                  setPolicyBusyId(null);
+                                }}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="mt-3 rounded-xl border border-[var(--line)]/70 bg-[var(--surface-2)]/50 p-3.5 text-sm leading-relaxed whitespace-pre-line">
+                        {policy.body}
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--muted)]">
+                        <span>
+                          Last updated {policy.updatedAt.slice(0, 10)} by <b className="text-[var(--ink)]">{policy.updatedBy}</b>
+                        </span>
+                        {policy.requiresAcknowledgement && policy.status === "published" && (
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-28">
+                              <ProgressBar value={ackPct} />
+                            </div>
+                            <button
+                              type="button"
+                              className="font-semibold text-[var(--primary)] hover:underline"
+                              onClick={() => setExpandedAckId(expandedAckId === policy.id ? null : policy.id)}
+                            >
+                              {acks.length} / {targetCount} acknowledged ({ackPct}%)
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {expandedAckId === policy.id && (
+                        <div className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/30 p-3 text-xs">
+                          <p className="font-semibold text-[var(--ink)]">Acknowledgements ({acks.length})</p>
+                          {acks.length === 0 ? (
+                            <p className="mt-1 text-[var(--muted)]">No staff have acknowledged this policy yet.</p>
+                          ) : (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {acks.map((row) => (
+                                <span key={row.userId} className="pill ok">
+                                  {row.name} · {row.at.slice(0, 10)}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </Panel>
-          <Panel title="Who approves a plan">
-            <p className="text-2xl font-semibold">{settings.approvalOwner === "committee" ? "Succession committee" : "Executive management"}</p>
-            <p className="mt-2 text-sm text-[var(--muted)]">Approving a plan records the decision. It does not appoint the successor.</p>
-          </Panel>
-          <Panel title="How long records stay">
-            <p className="text-2xl font-semibold">{settings.retentionYears} years</p>
-            <p className="mt-2 text-sm text-[var(--muted)]">Leave, assessments, and succession history follow this retention.</p>
-          </Panel>
+
+          {policyModalOpen && canManagePolicies && (
+            <Modal
+              title={editingPolicy ? `Edit Policy — ${editingPolicy.title}` : "Create Organisation Policy"}
+              wide
+              onClose={() => !policySaving && setPolicyModalOpen(false)}
+            >
+              <form
+                className="grid gap-3 md:grid-cols-2"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  setPolicySaving(true);
+                  const ok = await run(
+                    saveOrgPolicyAction({
+                      id: editingPolicy?.id,
+                      ...policyDraft,
+                    }),
+                    editingPolicy ? `Updated "${policyDraft.title}".` : `Published "${policyDraft.title}".`,
+                  );
+                  setPolicySaving(false);
+                  if (ok) {
+                    setPolicyModalOpen(false);
+                    setEditingPolicy(null);
+                  }
+                }}
+              >
+                {!editingPolicy && (
+                  <div className="md:col-span-2">
+                    <p className="mb-1.5 text-xs font-semibold text-[var(--muted)]">Quick templates (optional)</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {POLICY_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.title}
+                          type="button"
+                          className="btn ghost slim text-xs"
+                          onClick={() =>
+                            setPolicyDraft((prev) => ({
+                              ...prev,
+                              title: tpl.title,
+                              category: tpl.category,
+                              summary: tpl.summary,
+                              body: tpl.body,
+                              audience: tpl.audience,
+                            }))
+                          }
+                        >
+                          {tpl.title}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <label className="field-label md:col-span-2">
+                  Policy title
+                  <input
+                    className="field"
+                    required
+                    minLength={3}
+                    placeholder="e.g. Leave & Attendance Governance"
+                    value={policyDraft.title}
+                    onChange={(e) => setPolicyDraft((prev) => ({ ...prev, title: e.target.value }))}
+                  />
+                </label>
+
+                <label className="field-label">
+                  Category
+                  <select
+                    className="field"
+                    value={policyDraft.category}
+                    onChange={(e) => setPolicyDraft((prev) => ({ ...prev, category: e.target.value as OrgPolicyCategory }))}
+                  >
+                    {(Object.keys(POLICY_CATEGORY_LABEL) as OrgPolicyCategory[]).map((cat) => (
+                      <option key={cat} value={cat}>{POLICY_CATEGORY_LABEL[cat]}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="field-label">
+                  Audience
+                  <select
+                    className="field"
+                    value={policyDraft.audience}
+                    onChange={(e) => setPolicyDraft((prev) => ({ ...prev, audience: e.target.value as OrgPolicy["audience"] }))}
+                  >
+                    <option value="all">All Staff</option>
+                    <option value="managers">Managers &amp; Superiors</option>
+                    <option value="hr_exec">HR &amp; Executives</option>
+                  </select>
+                </label>
+
+                <label className="field-label">
+                  Status
+                  <select
+                    className="field"
+                    value={policyDraft.status}
+                    onChange={(e) => setPolicyDraft((prev) => ({ ...prev, status: e.target.value as OrgPolicy["status"] }))}
+                  >
+                    <option value="published">Published (visible to target audience)</option>
+                    <option value="draft">Draft (only HR &amp; Admins)</option>
+                    <option value="archived">Archived</option>
+                  </select>
+                </label>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="field-label">
+                    Version
+                    <input
+                      className="field"
+                      value={policyDraft.version}
+                      onChange={(e) => setPolicyDraft((prev) => ({ ...prev, version: e.target.value }))}
+                      placeholder="v1.0"
+                    />
+                  </label>
+                  <label className="field-label">
+                    Effective date
+                    <input
+                      className="field"
+                      type="date"
+                      value={policyDraft.effectiveDate}
+                      onChange={(e) => setPolicyDraft((prev) => ({ ...prev, effectiveDate: e.target.value }))}
+                    />
+                  </label>
+                </div>
+
+                <label className="field-label md:col-span-2">
+                  Short summary
+                  <input
+                    className="field"
+                    placeholder="One-line overview of what this policy governs"
+                    value={policyDraft.summary}
+                    onChange={(e) => setPolicyDraft((prev) => ({ ...prev, summary: e.target.value }))}
+                  />
+                </label>
+
+                <label className="field-label md:col-span-2">
+                  Policy terms &amp; clauses
+                  <textarea
+                    className="field min-h-[180px]"
+                    required
+                    minLength={10}
+                    placeholder="Write the organisation policy sections, rules, and compliance expectations..."
+                    value={policyDraft.body}
+                    onChange={(e) => setPolicyDraft((prev) => ({ ...prev, body: e.target.value }))}
+                  />
+                </label>
+
+                <label className="md:col-span-2 flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={policyDraft.requiresAcknowledgement}
+                    onChange={(e) => setPolicyDraft((prev) => ({ ...prev, requiresAcknowledgement: e.target.checked }))}
+                  />
+                  Require staff in the target audience to acknowledge this policy
+                </label>
+
+                {error && <p className="md:col-span-2 text-sm text-[var(--danger)]">{error}</p>}
+
+                <div className="md:col-span-2 flex justify-end gap-2 pt-2">
+                  <button type="button" className="btn ghost" disabled={policySaving} onClick={() => setPolicyModalOpen(false)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn" disabled={policySaving}>
+                    {policySaving ? "Saving…" : editingPolicy ? "Save Policy Changes" : "Save & Publish Policy"}
+                  </button>
+                </div>
+              </form>
+            </Modal>
+          )}
         </div>
       )}
       {tab === "branding" && (

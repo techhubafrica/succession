@@ -32,6 +32,8 @@ import type {
   CriticalRole,
   NoticePref,
   OrgHat,
+  OrgPolicy,
+  OrgPolicyCategory,
   OrgSettings,
   PlatformAccount,
   PlatformConfig,
@@ -105,16 +107,188 @@ export async function saveOrgSettingsAction(input: OrgSettings) {
   const session = await gate();
   return updateStore((draft) => {
     if (!can(session.role, "org.manage") && session.role !== "institution_admin") throw new Error("Organisation settings are for the organisation administrator and HR.");
+    const existingPolicies = draft.tenant.settings?.policies ?? [];
     draft.tenant.settings = {
       ...input,
       locations: input.locations.map((item) => item.trim()).filter(Boolean),
       approvalOwner: input.approvalOwner === "committee" ? "committee" : "executive",
       retentionYears: Math.min(25, Math.max(1, Number(input.retentionYears) || 7)),
+      policies: input.policies ?? existingPolicies,
     };
     draft.tenant.sectorLabel = input.industry || draft.tenant.sectorLabel;
     draft.tenant.country = input.locations[0] || draft.tenant.country;
     appendAudit(draft, { actor: session.displayName, action: "ORG_SETTINGS_SAVED", entity: "tenant", after: input.approvalOwner });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+const VALID_POLICY_CATEGORIES: OrgPolicyCategory[] = [
+  "hr_conduct",
+  "leave_attendance",
+  "succession_promotion",
+  "performance_tasks",
+  "security_confidentiality",
+  "operations_governance",
+];
+
+function ensureTenantSettings(draft: Snapshot): OrgSettings {
+  if (!draft.tenant.settings) {
+    draft.tenant.settings = {
+      type: "Organisation",
+      industry: draft.tenant.sectorLabel || "General",
+      contactEmail: "",
+      contactPhone: "",
+      locations: [draft.tenant.country || "Headquarters"],
+      financialYearStart: "01-01",
+      planningPeriod: "FY2026",
+      approvalOwner: "executive",
+      retentionYears: 7,
+      assessmentMethod: "Evidence-based position readiness assessment.",
+      policies: [],
+    };
+  }
+  if (!Array.isArray(draft.tenant.settings.policies)) {
+    draft.tenant.settings.policies = [];
+  }
+  return draft.tenant.settings;
+}
+
+export async function saveOrgPolicyAction(input: {
+  id?: string;
+  title: string;
+  category: OrgPolicyCategory;
+  summary: string;
+  body: string;
+  version?: string;
+  effectiveDate?: string;
+  status: "draft" | "published" | "archived";
+  audience: "all" | "managers" | "hr_exec";
+  requiresAcknowledgement: boolean;
+}) {
+  const session = await gate();
+  if (!can(session.role, "org.manage") && session.role !== "institution_admin" && session.role !== "hr") {
+    return { ok: false as const, error: "Only administrators and HR can create or update organisation policies." };
+  }
+  const title = String(input.title ?? "").trim();
+  const summary = String(input.summary ?? "").trim();
+  const body = String(input.body ?? "").trim();
+  if (title.length < 3) return { ok: false as const, error: "Enter a clear policy title (at least 3 characters)." };
+  if (body.length < 10) return { ok: false as const, error: "Write the policy terms or guidelines (at least 10 characters)." };
+
+  const category: OrgPolicyCategory = VALID_POLICY_CATEGORIES.includes(input.category)
+    ? input.category
+    : "operations_governance";
+  const status = input.status === "draft" || input.status === "archived" ? input.status : "published";
+  const audience = input.audience === "managers" || input.audience === "hr_exec" ? input.audience : "all";
+  const version = String(input.version ?? "").trim() || "v1.0";
+  const effectiveDate = String(input.effectiveDate ?? "").trim() || todayIso();
+
+  return updateStore((draft) => {
+    const settings = ensureTenantSettings(draft);
+    const list = settings.policies ?? [];
+    const now = new Date().toISOString();
+    const existingIdx = input.id ? list.findIndex((p) => p.id === input.id) : -1;
+    const wasPublished = existingIdx >= 0 && list[existingIdx].status === "published";
+
+    const policy: OrgPolicy = {
+      id: existingIdx >= 0 ? list[existingIdx].id : `pol-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      category,
+      summary: summary || body.slice(0, 140),
+      body,
+      version,
+      effectiveDate,
+      status,
+      audience,
+      requiresAcknowledgement: Boolean(input.requiresAcknowledgement),
+      acknowledgedBy: existingIdx >= 0 ? (list[existingIdx].acknowledgedBy ?? []) : [],
+      updatedAt: now,
+      updatedBy: session.displayName,
+    };
+
+    if (existingIdx >= 0) {
+      list[existingIdx] = policy;
+    } else {
+      list.unshift(policy);
+    }
+    settings.policies = list;
+
+    // Notify staff when a policy is newly published
+    if (status === "published" && !wasPublished) {
+      const targetRoles =
+        audience === "hr_exec"
+          ? new Set(["institution_admin", "hr", "auditor"])
+          : audience === "managers"
+            ? new Set(["institution_admin", "hr", "regional_director", "branch_manager", "supervisor"])
+            : null;
+      for (const u of draft.users) {
+        if (u.platformRole || u.blocked || u.id === session.id) continue;
+        if (targetRoles && !targetRoles.has(u.role)) continue;
+        notice(
+          draft,
+          u.id,
+          `New organisation policy: ${title}`,
+          `${session.displayName} published "${title}" (${version}).${policy.requiresAcknowledgement ? " Please review and acknowledge it." : ""}`,
+          "/app/organisation?tab=policies",
+        );
+      }
+    }
+
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: existingIdx >= 0 ? "ORG_POLICY_UPDATED" : "ORG_POLICY_CREATED",
+      entity: `policy:${policy.id}`,
+      after: `${title} (${version}, ${status})`,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function deleteOrgPolicyAction(policyId: string) {
+  const session = await gate();
+  if (!can(session.role, "org.manage") && session.role !== "institution_admin" && session.role !== "hr") {
+    return { ok: false as const, error: "Only administrators and HR can delete organisation policies." };
+  }
+  return updateStore((draft) => {
+    const settings = ensureTenantSettings(draft);
+    const before = (settings.policies ?? []).find((p) => p.id === policyId);
+    if (!before) throw new Error("Policy not found.");
+    settings.policies = (settings.policies ?? []).filter((p) => p.id !== policyId);
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "ORG_POLICY_DELETED",
+      entity: `policy:${policyId}`,
+      before: before.title,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function acknowledgeOrgPolicyAction(policyId: string) {
+  const session = await gate();
+  return updateStore((draft) => {
+    const settings = ensureTenantSettings(draft);
+    const policy = (settings.policies ?? []).find((p) => p.id === policyId);
+    if (!policy) throw new Error("Policy not found.");
+    if (policy.status !== "published") throw new Error("Only published policies can be acknowledged.");
+    if (!Array.isArray(policy.acknowledgedBy)) policy.acknowledgedBy = [];
+    if (!policy.acknowledgedBy.some((row) => row.userId === session.id)) {
+      policy.acknowledgedBy.push({
+        userId: session.id,
+        name: session.displayName,
+        at: new Date().toISOString(),
+      });
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "ORG_POLICY_ACKNOWLEDGED",
+        entity: `policy:${policyId}`,
+        after: policy.title,
+      });
+    }
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function addFamilyAction(name: string, description: string) {

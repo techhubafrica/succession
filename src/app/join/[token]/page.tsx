@@ -1,9 +1,14 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { JoinView } from "@/components/auth/join-view";
+import { techHubMetadata } from "@/lib/seo";
 import { readStore } from "@/lib/store";
 
-export const metadata: Metadata = { title: "Join your institution" };
+export const metadata: Metadata = techHubMetadata({
+  title: "Join your institution",
+  ogTitle: "TechHubAfrica — Workspace Invitation",
+  description: "Accept your invitation and create your account on TechHubAfrica.",
+});
 export const dynamic = "force-dynamic";
 
 export default async function Page({ params }: { params: Promise<{ token: string }> }) {
