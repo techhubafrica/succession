@@ -6,7 +6,7 @@ Aegis uses **PostgreSQL 16+** as its primary relational store via the `pg` conne
 
 ## 1. Migration Timeline (`db/migrations/`)
 
-All 11 migrations are **non-destructive and idempotent** (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, guarded `ALTER TABLE`) and are tracked in `schema_migrations`.
+All **13 migrations** are **non-destructive and idempotent** (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, guarded `ALTER TABLE`) and are tracked in `schema_migrations`.
 
 | Migration | Purpose | Key Objects Created / Altered |
 | --- | --- | --- |
@@ -21,6 +21,8 @@ All 11 migrations are **non-destructive and idempotent** (`CREATE TABLE IF NOT E
 | `009_payments_and_plans.sql` | Billing configuration & transaction ledger | `payment_configs` and `payment_transactions` tables (RushPay + Paystack) |
 | `010_dynamic_plans_and_entitlements.sql` | Custom subscription plans & module gates | `subscription_plans` table; relaxes `organizations.plan` constraint for custom plan IDs |
 | `011_international_gateways_and_fx.sql` | Global payments & multi-currency FX | Adds `extra_gateways` (Stripe, PayPal, Flutterwave) & `fx_settings` to `payment_configs`; expands `payment_transactions.provider` constraint |
+| `012_public_visitor_tickets.sql` | Public visitor Ask Aegis / Contact / Book tickets | Drops `NOT NULL` on `support_tickets.organization_id` so unauthenticated visitor inquiries persist cleanly without violating organisation FKs |
+| `013_assigned_tasks.sql` | Superior task assignment & completion loop | Creates `assigned_tasks` table (`category`, `priority`, `status`, `due_date`, `started_at`, `completed_at`, `completion_note`, `on_time`) with org/assignee, org/status, and org/assigner indexes |
 
 ---
 
@@ -30,7 +32,7 @@ All 11 migrations are **non-destructive and idempotent** (`CREATE TABLE IF NOT E
 | --- | --- |
 | **Tenancy & Structure** | `organizations`, `org_units`, `people`, `users`, `invites`, `leads`, `password_resets` |
 | **Leave Governance** | `leave_types`, `holidays`, `blackouts`, `leave_balances`, `leave_requests`, `delegations` |
-| **Performance & OKRs** | `objectives`, `goals`, `kpis`, `appraisals`, `checkins`, `assessments`, `pips`, `feedback_360` |
+| **Performance, Tasks & OKRs** | `objectives`, `goals`, `kpis`, `appraisals`, `checkins`, `assessments`, `pips`, `feedback_360`, `assigned_tasks` |
 | **Succession & Talent** | `job_families`, `job_grades`, `competencies`, `critical_roles`, `competency_ratings`, `development_plans`, `appointments`, `nine_box`, `transfer_tasks`, `promotions`, `talent_pool`, `succession_cycles`, `training_courses`, `career_paths`, `readiness_log` |
 | **Culture, AI & Comms** | `kudos`, `surveys`, `wellbeing_notes`, `ai_items`, `notices`, `direct_messages`, `support_tickets` |
 | **Control Plane & Audit** | `platform_config`, `platform_announcements`, `session_logs`, `audit_entries`, `schema_migrations` |
@@ -57,7 +59,7 @@ cp .env.example .env.local
 # 2. Create least-privilege role (NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT) & database
 bash scripts/bootstrap-pg.sh
 
-# 3. Apply all 11 migrations (imports data/aegis.json if DB is empty, otherwise preserves data)
+# 3. Apply all 13 migrations (imports data/aegis.json if DB is empty, otherwise preserves data)
 npm run db:migrate
 
 # 4. Run live connectivity + non-destructive write/read round-trip check
@@ -73,25 +75,25 @@ npx tsx scripts/clear-mock-data.ts
 
 ---
 
-## 4. Connection Pooling & SSL Behavior (`src/lib/db.ts`)
+## 4. Connection Pooling, SSL & Health Probe (`src/lib/db.ts`, `/api/health`)
 
 - **Pool Sizing**: Defaults to `PG_POOL_MAX=10` (`5` automatically when `process.env.VERCEL` is detected) with `30s` idle timeout and `10s` connect timeout.
 - **SSL Auto-Detection**: Automatically enables TLS (`{ rejectUnauthorized: false }`) when `PG_SSL=true`, when running on Vercel, or when `DATABASE_URL` matches hosted Postgres providers (`neon.tech`, `supabase.co`, `supabase.com`, `vercel-storage.com`, `railway.app`, `render.com`, or `sslmode=require|verify|prefer`). Set `PG_SSL=false` explicitly for local non-TLS clusters.
-- **Server-Only Guard**: `src/lib/db.ts` throws immediately if accidentally imported in browser/client code.
+- **Readiness Endpoint (`GET /api/health`)**: Returns HTTP `200` (`operational`) or `503` (`degraded`) with storage engine (`postgresql` or `json-fallback`), connection state, and latency in ms—strictly redacting credentials, hostnames, and tenant data for safe load-balancer and uptime checks.
+- **Server-Only Guard**: `src/lib/db.ts`, `src/lib/net-guard.ts`, and `src/lib/rate-limit.ts` throw immediately if accidentally imported in browser/client code.
 
 ---
 
-## 5. Deployment Considerations
+## 5. Deployment & Hardening Configuration (`next.config.ts`)
 
-### Next.js Configuration (`next.config.ts`)
 - **Output File Tracing**: Bundles `./db/migrations/**/*` and `./data/aegis.json` into standalone/serverless outputs so migrations can run automatically at boot.
-- **Server Actions Body Limit**: Set to `6mb` to accommodate brand logo uploads and bulk CSV/Excel/Word employee imports.
-- **Allowed Origins**: Update `experimental.serverActions.allowedOrigins` in `next.config.ts` whenever deploying to a new custom domain or reverse proxy host.
-- **Reverse Proxy Headers**: `src/middleware.ts` and password-reset URL builders inspect `x-forwarded-host` and `x-forwarded-proto` so redirects and emailed links resolve to the public HTTPS domain.
+- **Hardened HTTP Response Headers**: Disables `X-Powered-By` (`poweredByHeader: false`) and applies `Strict-Transport-Security` (1-year + `includeSubDomains`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, `X-DNS-Prefetch-Control: off`, and `Cache-Control: no-store, private, max-age=0` on `/app/*`.
+- **Server Actions Body Limit & Origins**: Sets `serverActions.bodySizeLimit` to `6mb` for brand logos and bulk imports. Update `experimental.serverActions.allowedOrigins` whenever deploying to a new custom domain or reverse proxy host.
+- **Reverse Proxy Headers**: `src/middleware.ts`, rate limiter (`cf-connecting-ip`, `x-forwarded-for`, `x-real-ip`), and password-reset URL builders inspect proxy headers so redirects and emailed links resolve to the public HTTPS domain.
 
 ### Pre-Deployment Checklist
 1. Generate a unique 64-character `AEGIS_SESSION_SECRET` (`openssl rand -hex 32`).
 2. Provision PostgreSQL 16+ and set `DATABASE_URL` (and `PG_SSL=true` for managed cloud Postgres).
 3. Run `npm run db:migrate && npm run db:verify`.
-4. Run `npm test && npm run build` to confirm all 35 engine tests and the production bundle succeed.
-5. Sign into `/admin`, enable **Authenticator 2FA** under Platform Configuration, configure Platform SMTP, and configure active payment gateways under **Subscriptions**.
+4. Run `npm test && npm run build` to confirm all **46 automated tests** and the production bundle succeed.
+5. Verify `GET /api/health` returns `200 operational`, sign into `/admin`, enable **Authenticator 2FA**, configure **Idle Session Timeout**, set up Platform SMTP via the 24-provider guide, and activate payment gateways under **Subscriptions**.

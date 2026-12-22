@@ -1,14 +1,14 @@
 # Aegis Technical Architecture
 
-This document explains the internal design, codebase structure, domain engines, persistence model, security boundaries, and extension guidelines for **Aegis**.
+This document explains the internal design, codebase structure, domain engines, persistence model, CIA security boundaries, and extension guidelines for **Aegis**.
 
 ---
 
 ## 1. Architectural Principles
 
 1. **Data-Driven Industry Adaptation** — Industry differences live in data (`src/lib/packs.ts` and `src/lib/sectors.ts`), never in `if (sector === "...")` UI conditionals. Components read tokens, terminology, career ladders, credentials, and approval chains through `getPack()` and `term()`.
-2. **Human-in-the-Loop Governance** — AutoPilot and Aegis AI compute explainable drafts, coverage recommendations, and weighted succession candidate evaluations, but a human actor must approve or reject every state mutation. Every approval or rejection is hash-chained into the audit log.
-3. **Strict Control-Plane vs. Tenant Isolation** — Platform administrators operate on redacted control-plane metadata (`redactForPlatform()`). Tenant employee records, KPIs, and succession slates are never exposed to platform roles except via explicit, time-limited, user-consented support impersonation sessions.
+2. **Human-in-the-Loop Governance & Real Activity Evidence** — AutoPilot and Aegis AI compute explainable drafts, coverage recommendations, and succession candidate evaluations driven by real platform activity (completed tasks, KPIs, appraisals, credentials, and feedback), while capping inactive profiles so scores are never inflated. A human actor must explicitly approve or reject every state mutation.
+3. **Strict Control-Plane, Portal & Dashboard Isolation** — Platform administrators operate on redacted control-plane metadata (`redactForPlatform()`). Unique portal links bind strictly to their owning user or organisation (`validatePortalLoginBinding()`), and Ask Aegis AI enforces per-dashboard confidentiality guards preventing cross-tenant or secret disclosure.
 4. **Dual-Mode Storage** — All domain reads/writes pass through a unified store abstraction (`src/lib/store.ts`) that uses transactional PostgreSQL when configured and gracefully falls back to a local JSON snapshot (`data/aegis.json`, or `/tmp/aegis.json` on read-only serverless runtimes) for instant local development.
 
 ---
@@ -18,7 +18,7 @@ This document explains the internal design, codebase structure, domain engines, 
 ```text
 .
 ├── db/
-│   └── migrations/              # 11 idempotent PostgreSQL migrations (001_initial_schema.sql → 011_international_gateways_and_fx.sql)
+│   └── migrations/              # 13 idempotent PostgreSQL migrations (001_initial_schema.sql → 013_assigned_tasks.sql)
 ├── data/
 │   └── aegis.json               # Local fallback snapshot store
 ├── public/
@@ -34,17 +34,17 @@ This document explains the internal design, codebase structure, domain engines, 
 │   ├── app/                     # Next.js 15 App Router pages & REST API routes
 │   │   ├── (public pages)       # /, /features, /ai, /pricing, /security, /industries/[slug], /book, /contact, /legal/*
 │   │   ├── (auth & billing)     # /login, /login/platform, /admin, /register, /forgot-password, /reset-password/[token], /join/[token], /portal/[code], /subscribe, /billing/callback
-│   │   ├── app/                 # Authenticated Workspace (26+ module pages) & /app/platform/[section]
-│   │   └── api/                 # 26 REST API route handlers (auth, mail, notices, payments, people, platform, public, succession, workspace)
+│   │   ├── app/                 # Authenticated Workspace (27+ module pages incl. /app/tasks) & /app/platform/[section]
+│   │   └── api/                 # 29 REST API route handlers (auth, health, mail, notices, payments, people, platform, public, succession, workspace)
 │   ├── components/
-│   │   ├── assistant/           # Aegis AI floating panel & dashboard insight strips
+│   │   ├── assistant/           # ChatGPT-style Ask Aegis AI panel & dashboard insight strips
 │   │   ├── auth/                # Login, Platform Login, Register, Forgot/Reset Password, Join views
 │   │   ├── billing/             # Subscription checkout & plan switcher views
 │   │   ├── marketing/           # Homepage cinematic hero slider, Live Industry Morph, Public Ask Aegis guide
-│   │   └── workspace/           # Shell, Command Palette, Dashboard, Module screens, Platform Control Plane UI
-│   └── lib/                     # Pure domain engines, stores, crypto, mail, payments, i18n, and server actions
+│   │   └── workspace/           # Shell, IdleSessionGuard, Command Palette, Dashboard, Tasks, Enriched Person Modal, Module screens & Platform Control Plane UI
+│   └── lib/                     # Pure domain engines, stores, crypto, SSRF net-guard, rate-limit, config-guides, mail, payments, i18n, and server actions
 └── tests/
-    └── engines.test.ts          # 35 automated tests covering all engines, RBAC, QR/TOTP, mail, payments, and AI
+    └── engines.test.ts          # 46 automated tests covering engines, tasks, selector modes, portal isolation, idle timeout, SSRF, rate limits, AI confidentiality, mail & payments
 ```
 
 ---
@@ -55,29 +55,29 @@ This document explains the internal design, codebase structure, domain engines, 
 flowchart LR
   subgraph Presentation["Presentation Layer"]
     Pages["App Router Pages<br/>src/app/**/page.tsx"]
-    UI["Client & Server Components<br/>src/components/**"]
+    UI["Client & Server Components<br/>IdleSessionGuard · URL-Persisted LineTabs"]
     Theme["CSS Token Cascade<br/>User → Brand → Pack → Default"]
   end
 
-  subgraph Controllers["Controller & Boundary Layer"]
-    MW["src/middleware.ts"]
-    Actions["Server Actions<br/>src/lib/actions.ts<br/>src/lib/suite-actions.ts<br/>src/lib/mail-actions.ts"]
-    Routes["REST API Handlers<br/>src/app/api/**/route.ts"]
+  subgraph Controllers["Controller & Security Boundary"]
+    MW["src/middleware.ts & next.config.ts<br/>HSTS · DENY · nosniff · no-store"]
+    Guards["net-guard.ts (SSRF) · rate-limit.ts<br/>portal.ts (Link Binding) · session.ts"]
+    Actions["Server Actions & 29 REST Routes<br/>actions.ts · suite-actions.ts · /api/*"]
   end
 
   subgraph Domain["Domain Engines (src/lib/)"]
     Leave["leave-engine.ts"]
     Perf["performance-engine.ts"]
-    Succ["succession-engine.ts"]
-    AI["ai-engine.ts & public-assistant.ts"]
+    Succ["succession-engine.ts (7 Signals + 3 Modes)"]
+    AI["ai-engine.ts (Multi-Turn + Confidentiality)"]
     RBAC["permissions.ts · scope.ts · suite.ts"]
-    Sec["session.ts · password.ts · totp.ts · qr.ts"]
+    Guides["config-guides.ts (24 Mail + 5 Pay Guides)"]
   end
 
   subgraph Persistence["Persistence & Integrations"]
     Store["store.ts (Serialized Write Queue)"]
     PG["pg-store.ts · db.ts (PostgreSQL Pool)"]
-    MailStore["mail-store.ts · mailer.ts · imap-client.ts"]
+    MailStore["mail-store.ts · mailer.ts (Pooled TLS 1.2+) · imap-client.ts"]
     PayStore["payment-store.ts · payment-gateways.ts · payment-fulfill.ts"]
   end
 
@@ -107,17 +107,19 @@ flowchart LR
 
 ---
 
-## 5. Domain Engines (`src/lib/`)
+## 5. Domain Engines & Core Modules (`src/lib/`)
 
 | Module | Responsibility |
 | --- | --- |
 | `leave-engine.ts` | Business-day calculation (weekend/holiday exclusion), monthly/annual/none accrual, carry-over caps, full policy validation (notice, max days, probation, minimum service, reliever, attachment, overlap, balance, blackout min-staff), dynamic workflow step resolution along org tree, and ranked coverage suggestions. |
 | `performance-engine.ts` | Directional KPI achievement (`HIGHER_IS_BETTER`, `LOWER_IS_BETTER`, `EXACT_TARGET`), 125% stretch cap, RAG thresholds (`≥95%` green, `≥75%` amber, `<75%` red), weighted 5-point scoring, grade mapping, 6-state appraisal pipeline, and protected-leave clock-pause notes. |
-| `succession-engine.ts` | Risk index (`impact × vacancy`), bench strength (`ready_now=1.0`, `ready_1_2=0.6`, `ready_3_5=0.3`), single-point-of-failure detection (`impact ≥ 4` and no confirmed `ready_now`), competency-gap readiness classification (`assessSuccessor`), multi-factor candidate scoring (`evaluateSuccessionCandidates`), and softmax-calibrated **AI-Weighted Random Selector Engine** (`runRandomSuccessionSelector`). |
-| `ai-engine.ts` | Real-time scoped dashboard insights (`computeDashboardInsights`), deduplicated AutoPilot draft scanner (`generateAutopilotDrafts` for coverage, successors, coaching/reviews, and credential compliance), and context-aware Q&A (`answerAssistantQuery`) for both Workspace and Control Plane. |
-| `org-sync.ts` | Maintains referential alignment across units, heads, supervisors, separated employees, blocked accounts, seat counts, and auto-linking of personal accounts during workforce import. |
-| `cascade.ts` & `briefing.ts` | Scoped organisational rollups, branch establishment headcount, KPI measure mixes, and vacancy pulse ordering. |
-| `export.ts` & `sheets.ts` | UTF-8 BOM CSV builder, native zero-dependency Office Open XML (`.xlsx`) generator, JSON export, and CSV/Excel/Word table import parsing. |
+| `succession-engine.ts` | Risk index (`impact × vacancy`), bench strength (`ready_now=1.0`, `ready_1_2=0.6`, `ready_3_5=0.3`), SPOF detection (`impact ≥ 4` and no confirmed `ready_now`), competency-gap readiness (`assessSuccessor`), **7-factor real-activity candidate evaluator** (including **Task Execution & Delivery** completion/on-time/high-impact metrics plus zero-activity anti-inflation cap), criteria filter (`filterCandidatesByCriteria`), and cryptographic **Random Selector Engine** (`fair_random` 1/N tie-breaker, `ai_weighted`, `top_consensus`). |
+| `ai-engine.ts` | Real-time scoped dashboard insights (`computeDashboardInsights`), deduplicated AutoPilot draft scanner (`generateAutopilotDrafts`), and **ChatGPT-style multi-turn conversational Q&A** (`answerAssistantQuery` with `AiChatTurn` history and strict per-dashboard confidentiality guards blocking credentials, cross-tenant lookups, and platform-to-employee queries). |
+| `org-sync.ts` | Maintains referential alignment across units, heads, supervisors, separated employees, blocked accounts, seat counts, auto-linking of personal accounts, and immediate synchronization of imported staff across Messages, leave balances, and superior dashboards. |
+| `sheets.ts` & `export.ts` | Smart dynamic 14-field workforce import parser (CSV, `.xlsx`, Word tables) with auto-generated staff IDs/emails and role/unit matching; UTF-8 BOM CSV, native Office Open XML (`.xlsx`), and JSON exporters. |
+| `net-guard.ts` & `rate-limit.ts` | DNS-resolved SSRF network guard blocking loopback/RFC1918/link-local/cloud-metadata hosts and non-HTTPS API URLs; sliding-window per-IP rate limiter for sensitive auth, contact, mail, and billing endpoints. |
+| `config-guides.ts` | Structured step-by-step setup guides, DNS tips, and troubleshooting for **24 email providers** (18 own-domain + 6 free) and all **5 payment gateways**. |
+| `mailer.ts` & `imap-client.ts` | Scoped TLS 1.2+ SMTP sender, **pooled batch mail sender** (`sendBatchMailForScope` reusing up to 5 concurrent authenticated TLS connections, max 250/batch), and custom TLS 1.2+ IMAP reply sync client. |
 
 ---
 
@@ -125,7 +127,7 @@ flowchart LR
 
 `src/lib/store.ts` coordinates all workspace mutations through an in-process async queue (`updateStore`) that:
 1. Loads the current `Snapshot` from PostgreSQL (`pg-store.ts`) if `DATABASE_URL` or `PGDATABASE`+`PGUSER` is set, otherwise from `data/aegis.json`.
-2. Applies the mutation callback in memory.
+2. Applies the mutation callback in memory (including `assigned_tasks` sync).
 3. Refreshes unique descriptive user portal codes (`withPortalCodes`) and repairs cross-entity links (`syncOrgRelationships`).
 4. Persists atomically via a PostgreSQL transaction (`writeSnapshotToPg`) or writes the JSON snapshot.
 
@@ -138,45 +140,49 @@ See [docs/DATABASE_AND_DEPLOYMENT.md](docs/DATABASE_AND_DEPLOYMENT.md) for the f
 
 ---
 
-## 7. Security, Authentication & RBAC
+## 7. Security, CIA Hardening, Authentication & RBAC
 
-### Authentication & Session Management
-- **Session Cookie**: `aegis_session` — `httpOnly`, `sameSite: "lax"`, `secure` in production, 7-day expiry, signed with HMAC-SHA256 using `AEGIS_SESSION_SECRET` and verified via constant-time `timingSafeEqual`.
+### Authentication, Sessions & Portal Isolation
+- **Session Cookie**: `aegis_session` — `httpOnly`, `sameSite: "lax"`, `secure` in production, signed with HMAC-SHA256 using `AEGIS_SESSION_SECRET`, verified via constant-time `timingSafeEqual`, and carrying a sliding `lastActive` timestamp.
+- **Idle Session Auto-Logout (`IdleSessionGuard` + `/api/auth/keepalive`)**: Monitors real interaction across browser tabs (`localStorage` sync), enforces configurable `idleTimeoutMinutes` (`1–240` min, default `15` min), shows a countdown warning modal requiring explicit **Stay Signed In** confirmation, and clears the session automatically to the user's originating login portal (`?timeout=1`).
+- **Strict Unique Portal Link Isolation (`validatePortalLoginBinding()` in `src/lib/portal.ts`)**: Personal `/portal/[user-code]` links authenticate *only* their owning account; organisation `/portal/[org-slug]` links authenticate *only* members of that exact organisation, rejecting cross-user, cross-company, and platform-staff attempts.
 - **Middleware (`src/middleware.ts`)**: Intercepts `/app` and `/app/*`. Unauthenticated requests redirect to `/admin` (for `/app/platform*`) or `/login` with a `?next=` parameter, honoring `x-forwarded-host` and `x-forwarded-proto` behind reverse proxies.
-- **Passwords**: Salted `scrypt` hashes (`src/lib/password.ts`) with constant-time comparison and configurable lockout after repeated failed attempts.
-- **2FA / TOTP (`src/lib/totp.ts` & `src/lib/qr.ts`)**: Opt-in RFC 6238 6-digit TOTP (30-second window, ±1 skew tolerance), 6 backup codes, and a built-in pure TypeScript ISO/IEC 18004 QR code generator with Reed-Solomon ECC (zero external QR dependencies).
-- **Branded Sign-In Portals (`src/lib/portal.ts`)**: Every user receives a unique `/portal/[code]` URL (combining org slug, display name, and deterministic hash tag); institutions also resolve at `/portal/[org-slug]`. Sessions store `loginOrigin` so sign-out returns users to their portal.
-- **Testing Account Auto-Expiry**: Platform-created institution testing accounts enforce `expiresAt` checks across login, API routes, and portals—automatically blocking access once due.
+- **Passwords & 2FA**: Salted `scrypt` hashes (`src/lib/password.ts`) with constant-time comparison and configurable lockout (default 5 attempts / 15-minute lockout). Opt-in RFC 6238 6-digit TOTP (`src/lib/totp.ts`) with 6 backup codes and a pure TypeScript ISO/IEC 18004 QR generator (`src/lib/qr.ts`).
+- **Testing Account Auto-Expiry**: Platform-created institution testing accounts enforce `expiresAt` checks across login, keepalive, API routes, and portals—automatically blocking access once due.
+
+### CIA Security Hardening Controls
+- **Confidentiality**: Strict per-dashboard AI confidentiality guards; AES-256-GCM secret sealing (`enc:v1:...`); secret redaction on all public APIs; `Cache-Control: no-store, private, max-age=0` on `/app/*` and sensitive APIs; `poweredByHeader: false`; TLS 1.2+ (`minVersion: "TLSv1.2"`, `rejectUnauthorized: true`) on all outbound SMTP and IMAP sockets.
+- **Integrity**: SHA-256 hash-chained audit logs (`GENESIS → prevHash`); SSRF network guard (`src/lib/net-guard.ts`) validating both syntax and resolved DNS IPs (blocking loopback, RFC1918, CGNAT, link-local/cloud metadata `169.254.169.254`, IPv6 ULA, and HTTP downgrades); signed payment webhooks; strict HTTP headers (`HSTS`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `X-DNS-Prefetch-Control: off`); SVG logo upload rejection.
+- **Availability**: Sliding-window per-IP rate limiter (`src/lib/rate-limit.ts`) protecting `/api/auth/forgot-password`, `/api/public/contact`, `/api/mail/actions`, and `/api/payments/config`; pooled SMTP delivery (`max 5` concurrent connections); and confidentiality-safe `GET /api/health` readiness endpoint.
 
 ### Role-Based Access Control & Data Scoping
 
 #### Workspace Roles (`src/lib/permissions.ts` & `src/lib/scope.ts`)
 | Role | Data Visibility Scope | Key Capabilities |
 | --- | --- | --- |
-| `employee` | Self only | Request leave, view own KPIs, self-appraisal, scoped messaging |
-| `supervisor` | Direct/indirect reports + managed unit tree | Approve leave, view/remove team, review appraisals, edit team succession, invites |
+| `employee` | Self only | Request leave, complete assigned tasks, view own KPIs, self-appraisal, edit self-profile, scoped messaging |
+| `supervisor` | Direct/indirect reports + managed unit tree | Assign tasks, approve leave, view/remove team, review appraisals, edit team succession, invites |
 | `branch_manager` | Headed units + branch subtree | Supervisor rights + bulk import, KPI edits, org structure management |
 | `regional_director` | Headed units + region subtree | Branch manager rights scoped to region |
-| `hr` | Whole institution | Full HR operations, leave admin, workflows, AutoPilot inbox, calibration, audit |
-| `auditor` | Whole institution (**read-only**) | View people, KPIs, succession, insights, audit trail, governance; zero write rights |
+| `hr` | Whole institution | Full HR operations, tasks, leave admin, workflows, AutoPilot inbox, calibration, audit |
+| `auditor` | Whole institution (**read-only**) | View people, tasks, KPIs, succession, insights, audit trail, governance; zero write rights |
 | `institution_admin` | Whole institution | All workspace permissions including Brand Studio & final appraisal sign-off |
 | `super_admin` | **Zero tenant employee records** | Platform Control Plane (`tenant.manage`, `audit.view`) with strict redaction |
 
-Workspace users also carry **Organisational Hats** (`org_admin`, `hr_director`, `hr_manager`, `hr_officer`, `department_head`, `line_manager`, `assessment_officer`, `training_coordinator`, `succession_committee`, `executive`, `employee`, `auditor`) to govern configurable plan-approval ownership (`executive` vs `committee`).
+Workspace users also carry **12 Organisational Hats** (`org_admin`, `hr_director`, `hr_manager`, `hr_officer`, `department_head`, `line_manager`, `assessment_officer`, `training_coordinator`, `succession_committee`, `executive`, `employee`, `auditor`) to govern configurable plan-approval ownership (`executive` vs `committee`).
 
 #### Platform Control-Plane Roles (`src/lib/suite.ts`)
 4 platform roles (`super_admin`, `support`, `subscription_admin`, `platform_auditor`) backed by 11 granular `platform.*` permissions with per-user override support.
 
 ### Audit Integrity & Consent-Gated Support
 - **Hash-Chained Audit Log**: Every `appendAudit()` computes `SHA-256(prevHash + JSON.stringify(body))` starting from `"GENESIS"`. The Audit screen replays and verifies the full chain.
-- **Consent-Gated Impersonation**: Support officers cannot open tenant accounts silently. They create an access request on a support ticket; once the user grants consent, a time-boxed impersonation context (`impersonation: { adminId, ticketId, accessRequestId, expiresAt }`) is embedded in the session token and audited.
-- **Upload Safety**: Brand logo uploads accept PNG, JPEG, or WebP and explicitly reject SVG uploads to prevent stored XSS.
+- **Consent-Gated Impersonation & Safe Exit**: Support officers must request access on a ticket; once granted, a time-boxed impersonation context is embedded in the session and audited. Expired or revoked sessions exit cleanly via `GET /api/auth/end-impersonation`, restoring the Platform Admin session without mutating cookies in React Server Components.
 
 ---
 
-## 8. Internationalization (10 Locales)
+## 8. Internationalization & Workspace UX
 
-`src/lib/i18n.ts`, `src/lib/i18n-locales.ts`, and `src/lib/i18n-phrases.ts` provide full translations across **10 locales**:
+- **10 Full Locales** (`src/lib/i18n.ts`, `src/lib/i18n-locales.ts`, `src/lib/i18n-phrases.ts`):
 
 | Code | Language | Code | Language |
 | --- | --- | --- | --- |
@@ -185,3 +191,5 @@ Workspace users also carry **Organisational Hats** (`org_admin`, `hr_director`, 
 | `es` | Spanish | `ha` | Hausa |
 | `pt` | Portuguese | `yo` | Yoruba |
 | `de` | German | `zh` | Chinese |
+
+- **URL-Persisted Sub-Tabs (`LineTabs`)**: Active sub-tabs across workspace and platform modules synchronize with URL query parameters (`?tab=...` / `?step=...`) so page refreshes and deep links preserve exact user context.
