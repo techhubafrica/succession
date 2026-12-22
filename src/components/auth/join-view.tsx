@@ -151,8 +151,8 @@ export function JoinView({
         setPending(false);
         return;
       }
-      // Full browser navigation guarantees the new session cookie is sent immediately
-      window.location.assign(result.redirectTo || "/app");
+      // Redirect to their personal sign-in page so they log in with the credentials they just created
+      window.location.assign(result.redirectTo || `/login?joined=1&username=${encodeURIComponent(cleanUsername)}`);
     } catch {
       setError("Could not reach the server. Please check your connection and try again.");
       setPending(false);
@@ -200,7 +200,7 @@ export function JoinView({
           </div>
           <h1 className="display text-4xl">Join {company}</h1>
           <p className="text-sm text-[var(--muted)]">
-            {title || "Team member"} · {role.replaceAll("_", " ")}. Complete the details below to enter your dashboard.
+            {title || "Team member"} · {role.replaceAll("_", " ")}. Complete the details below — once created, you&apos;ll be taken to your login page to sign in.
           </p>
 
           <p className="text-sm font-semibold">Your details</p>

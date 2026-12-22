@@ -27,10 +27,12 @@ export default async function PortalPage({
   searchParams,
 }: {
   params: Promise<{ code: string }>;
-  searchParams: Promise<{ timeout?: string }>;
+  searchParams: Promise<{ timeout?: string; joined?: string; username?: string }>;
 }) {
   const [{ code }, qp] = await Promise.all([params, searchParams]);
   const timedOut = qp.timeout === "1";
+  const joined = qp.joined === "1";
+  const prefillUsername = qp.username?.trim() || "";
   const snapshot = await readStore();
   const profile = findPortalProfile(snapshot, code);
   if (!profile) redirect("/login");
@@ -55,6 +57,8 @@ export default async function PortalPage({
       closed={Boolean(profile.blocked)}
       expired={Boolean(profile.expired)}
       timedOut={timedOut}
+      joined={joined}
+      prefillUsername={prefillUsername}
       portal={profile}
     />
   );

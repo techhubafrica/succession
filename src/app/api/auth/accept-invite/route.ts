@@ -3,9 +3,9 @@ import { z } from "zod";
 import { superiorUserIdsForUnit, syncOrgRelationships } from "@/lib/org-sync";
 import { hashPassword } from "@/lib/password";
 import { portalCodeFor } from "@/lib/portal";
-import { setSession } from "@/lib/session";
+import { clearSession } from "@/lib/session";
 import { appendAudit, updateStore } from "@/lib/store";
-import type { SessionUser, Snapshot } from "@/lib/types";
+import type { Snapshot } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -50,7 +50,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: "Username must be at least 3 characters (no spaces)." }, { status: 400 });
     }
 
-    let createdUser: SessionUser | null = null;
     let portalCode = "";
 
     await updateStore((draft) => {
@@ -191,23 +190,16 @@ export async function POST(request: Request) {
         entity: `person:${personId}`,
         after: `${invite.email} → ${unit.name} (${invite.role})`,
       });
-
-      createdUser = {
-        id: userId,
-        username: cleanUsername,
-        displayName: inviteFullName,
-        role: invite.role,
-        personId,
-        loginOrigin: portalCode ? `/portal/${portalCode}` : "/login",
-      };
     });
 
-    if (createdUser) {
-      await setSession(createdUser);
-    }
+    // Clear any existing session so the newly created user signs in freshly on their login page
+    await clearSession();
+    const redirectTo = portalCode
+      ? `/portal/${portalCode}?joined=1&username=${encodeURIComponent(cleanUsername)}`
+      : `/login?joined=1&username=${encodeURIComponent(cleanUsername)}`;
 
     return NextResponse.json(
-      { ok: true, redirectTo: "/app", portalCode },
+      { ok: true, redirectTo, portalCode, username: cleanUsername },
       { headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   } catch (error) {

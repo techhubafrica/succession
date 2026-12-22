@@ -24,7 +24,27 @@ export function PeopleScreen() {
   const [query, setQuery] = useState("");
   const [unitId, setUnitId] = useState("all");
   const [status, setStatus] = useState("all");
+  const [accountFilter, setAccountFilter] = useState<"all" | "registered" | "unregistered">("all");
   const openProfile = useProfile();
+
+  function registrationInfoFor(person: Person) {
+    const account = data.users.find(
+      (u) => !u.blocked && !u.platformRole && (u.personId === person.id || u.email.toLowerCase() === person.email.toLowerCase()),
+    );
+    if (!account) return { registered: false as const, label: "Not registered", method: "none" as const };
+    const matchedInvite = (data.invites ?? []).find(
+      (inv) =>
+        inv.status === "registered" &&
+        (inv.registeredUserId === account.id || inv.email.toLowerCase() === person.email.toLowerCase()),
+    );
+    if (matchedInvite) {
+      return { registered: true as const, username: account.username, label: "Registered · Invite", method: "invite" as const };
+    }
+    if (account.personalCategory) {
+      return { registered: true as const, username: account.username, label: "Registered · Self", method: "self" as const };
+    }
+    return { registered: true as const, username: account.username, label: "Registered · Direct", method: "direct" as const };
+  }
   const [composer, setComposer] = useState<"add" | "import" | null>(null);
   const [page, setPage] = useState(0);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -33,9 +53,15 @@ export function PeopleScreen() {
   const matches = (person: Person) => {
     if (unitId !== "all" && person.unitId !== unitId) return false;
     if (status !== "all" && person.status !== status) return false;
+    if (accountFilter !== "all") {
+      const reg = registrationInfoFor(person);
+      if (accountFilter === "registered" && !reg.registered) return false;
+      if (accountFilter === "unregistered" && reg.registered) return false;
+    }
     if (!needle) return true;
     const unit = data.units.find((item) => item.id === person.unitId)?.name ?? "";
-    return [person.firstName, person.lastName, person.title, person.email, person.staffId, unit, ...person.skills].join(" ").toLowerCase().includes(needle);
+    const reg = registrationInfoFor(person);
+    return [person.firstName, person.lastName, person.title, person.email, person.staffId, unit, reg.label, ...person.skills].join(" ").toLowerCase().includes(needle);
   };
   const active = people.filter((person) => person.status !== "separated" && matches(person));
   const former = people.filter((person) => person.status === "separated" && matches(person));
@@ -44,10 +70,11 @@ export function PeopleScreen() {
     return {
       filename: `${orgName}-employees`,
       sheetName: "Employees",
-      headers: ["Staff ID", "First Name", "Last Name", "Email", "Title", "Department", "Role", "Status"],
+      headers: ["Staff ID", "First Name", "Last Name", "Email", "Title", "Department", "Role", "Status", "Account Registration"],
       rows: roster.map((person) => {
         const unit = data.units.find((item) => item.id === person.unitId)?.name ?? person.unitId;
-        return [person.staffId, person.firstName, person.lastName, person.email, person.title, unit, person.role, person.status];
+        const reg = registrationInfoFor(person);
+        return [person.staffId, person.firstName, person.lastName, person.email, person.title, unit, person.role, person.status, reg.label];
       }),
     };
   }
@@ -69,9 +96,9 @@ export function PeopleScreen() {
   const safePage = Math.min(page, pages - 1);
   const slice = roster.slice(safePage * pageSize, safePage * pageSize + pageSize);
   const totalNonSep = people.filter((person) => person.status !== "separated").length;
+  const registeredCount = people.filter((person) => person.status !== "separated" && registrationInfoFor(person).registered).length;
   const activeCount = people.filter((person) => person.status === "active").length;
   const onLeave = people.filter((person) => person.status === "leave" || data.requests.some((request) => request.personId === person.id && ["approved", "in_progress"].includes(request.status))).length;
-  const onProbation = people.filter((person) => person.status === "probation").length;
   const removableSlice = slice.filter((person) => mayRemove && person.id !== user.personId && person.status !== "separated");
   const validSelected = selectedIds.filter((id) => roster.some((p) => p.id === id && p.id !== user.personId && p.status !== "separated"));
 
@@ -126,9 +153,9 @@ export function PeopleScreen() {
         variant="accent-bar"
         items={[
           { label: "Total", value: totalNonSep.toLocaleString(), tone: "blue" },
+          { label: "Registered Accounts", value: `${registeredCount}/${totalNonSep}`, tone: "green" },
           { label: "Active", value: activeCount.toLocaleString(), tone: "teal" },
           { label: "On Leave", value: onLeave.toLocaleString(), tone: "amber" },
-          { label: "On Probation", value: onProbation.toLocaleString(), tone: "green" },
         ]}
       />
 
@@ -161,6 +188,16 @@ export function PeopleScreen() {
           <option value="leave">On Leave</option>
           <option value="separated">Separated</option>
         </select>
+        <select
+          className="field max-w-[12rem]"
+          aria-label="Account registration status"
+          value={accountFilter}
+          onChange={(event) => { setAccountFilter(event.target.value as "all" | "registered" | "unregistered"); setPage(0); }}
+        >
+          <option value="all">All Accounts</option>
+          <option value="registered">Registered ({registeredCount})</option>
+          <option value="unregistered">Not Registered ({Math.max(0, totalNonSep - registeredCount)})</option>
+        </select>
         <div className="emp-search-wrap">
           <Search size={15} />
           <input
@@ -171,11 +208,11 @@ export function PeopleScreen() {
             onChange={(event) => { setQuery(event.target.value); setPage(0); }}
           />
         </div>
-        {(unitId !== "all" || status !== "all" || query.trim()) && (
+        {(unitId !== "all" || status !== "all" || accountFilter !== "all" || query.trim()) && (
           <button
             type="button"
             className="ml-auto text-xs font-semibold text-[var(--primary)] hover:underline"
-            onClick={() => { setUnitId("all"); setStatus("all"); setQuery(""); setPage(0); }}
+            onClick={() => { setUnitId("all"); setStatus("all"); setAccountFilter("all"); setQuery(""); setPage(0); }}
           >
             {tx("Clear filters")}
           </button>
@@ -228,6 +265,7 @@ export function PeopleScreen() {
                 <th>{tx("Employee No.")}</th>
                 <th>{tx("Department")}</th>
                 <th>{tx("Position")}</th>
+                <th>Account</th>
                 <th>{tx("Status")}</th>
                 <th className="text-right">{tx("Actions")}</th>
               </tr>
@@ -284,6 +322,19 @@ export function PeopleScreen() {
                     <td className="font-medium">{unit?.name ?? "—"}</td>
                     <td className="text-[var(--muted)]">{person.title}</td>
                     <td>
+                      {(() => {
+                        const reg = registrationInfoFor(person);
+                        return reg.registered ? (
+                          <div>
+                            <span className={`pill ${reg.method === "invite" ? "ok" : "info"}`}>{reg.label}</span>
+                            <span className="mt-0.5 block font-mono text-[0.68rem] text-[var(--muted)]">@{reg.username}</span>
+                          </div>
+                        ) : (
+                          <span className="pill wait">Not registered</span>
+                        );
+                      })()}
+                    </td>
+                    <td>
                       <span className={`pill ${tone}`}>{statusText}</span>
                     </td>
                     <td className="text-right">
@@ -304,7 +355,7 @@ export function PeopleScreen() {
               })}
               {slice.length === 0 && (
                 <tr>
-                  <td colSpan={mayRemove ? 8 : 7} className="py-10 text-center text-sm text-[var(--muted)]">
+                  <td colSpan={mayRemove ? 9 : 8} className="py-10 text-center text-sm text-[var(--muted)]">
                     No employees match the current filters.
                   </td>
                 </tr>

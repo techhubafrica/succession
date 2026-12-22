@@ -58,18 +58,22 @@ export function LoginView({
   closed = false,
   expired = false,
   timedOut = false,
+  joined = false,
+  prefillUsername = "",
   portal,
 }: {
   nextPath?: string;
   closed?: boolean;
   expired?: boolean;
   timedOut?: boolean;
+  joined?: boolean;
+  prefillUsername?: string;
   portal?: PortalProfile;
 }) {
   const copy = useLocale();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(prefillUsername);
   const [password, setPassword] = useState("");
   const [otp, setOtp] = useState("");
   const [needsOtp, setNeedsOtp] = useState(false);
@@ -290,6 +294,15 @@ export function LoginView({
                     <Lock size={10} /> Unique link bound exclusively to this account
                   </p>
                 </div>
+              </div>
+            )}
+
+            {joined && !closed && !expired && (
+              <div
+                className="mb-5 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-800 dark:text-emerald-300"
+                role="status"
+              >
+                <strong>Account created successfully!</strong> Sign in below with the username and password you just created to open your dashboard.
               </div>
             )}
 

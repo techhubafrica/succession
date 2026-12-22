@@ -21,6 +21,7 @@ import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { useBackgroundJobs } from "@/components/workspace/background-jobs";
 import { Face, LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { useProfile } from "@/components/workspace/person-sheet";
 import { can } from "@/lib/permissions";
 import { fullName, managedUnitIds, matchesInviteAudience, peopleInScope } from "@/lib/scope";
 import { useWorkspace } from "@/components/workspace/state";
@@ -74,6 +75,7 @@ function stateOf(
 export function InvitesScreen() {
   const { data, setData, user, copy, orgName } = useWorkspace();
   const { runJob } = useBackgroundJobs();
+  const openProfile = useProfile();
   const allowed = can(user.role, "invites.manage") || can(user.role, "people.edit");
   const invites = useMemo(() => data.invites ?? [], [data.invites]);
   const managed = managedUnitIds(data, user);
@@ -106,6 +108,7 @@ export function InvitesScreen() {
     failures: { email: string; reason: string }[];
   } | null>(null);
   const [tab, setTab] = useState("directory");
+  const [regFilter, setRegFilter] = useState<"all" | "invite" | "other">("all");
   const [selectedInvites, setSelectedInvites] = useState<string[]>([]);
   const [deletingInvites, setDeletingInvites] = useState(false);
 
@@ -129,8 +132,89 @@ export function InvitesScreen() {
     });
   }, [audience, data.units, query, scope, selectedIds]);
 
+  // Every registered member in this superior's scope — whether via invitation link OR any other means
+  const registeredAccounts = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const scopedPersonMap = new Map(scope.map((p) => [p.id, p]));
+    const scopedEmailMap = new Map(scope.map((p) => [p.email.toLowerCase(), p]));
+    const rows: {
+      userId: string;
+      personId?: string;
+      displayName: string;
+      username: string;
+      email: string;
+      role: Role;
+      title: string;
+      unitName: string;
+      avatar?: string;
+      portalCode?: string;
+      method: "invite" | "self" | "direct";
+      methodLabel: string;
+      joinedAt?: string;
+    }[] = [];
+
+    for (const u of data.users) {
+      if (u.platformRole || u.blocked) continue;
+      const linkedPerson = (u.personId ? scopedPersonMap.get(u.personId) : undefined) ?? scopedEmailMap.get(u.email.toLowerCase());
+      // Non-top-level superiors only see accounts within their managed scope
+      if (managed) {
+        if (!linkedPerson) continue;
+        if (selectedIds && !selectedIds.has(linkedPerson.unitId)) continue;
+      } else if (selectedIds && linkedPerson && !selectedIds.has(linkedPerson.unitId)) {
+        continue;
+      }
+
+      const matchedInvite = invites.find(
+        (inv) =>
+          inv.status === "registered" &&
+          (inv.registeredUserId === u.id || inv.email.toLowerCase() === u.email.toLowerCase()),
+      );
+      const method: "invite" | "self" | "direct" = matchedInvite
+        ? "invite"
+        : u.personalCategory
+          ? "self"
+          : "direct";
+      const methodLabel =
+        method === "invite"
+          ? "Invitation Link"
+          : method === "self"
+            ? "Self-Registered"
+            : "Direct / Admin Account";
+
+      if (regFilter === "invite" && method !== "invite") continue;
+      if (regFilter === "other" && method === "invite") continue;
+
+      const unitName = linkedPerson
+        ? data.units.find((un) => un.id === linkedPerson.unitId)?.name ?? orgName
+        : orgName;
+      const displayName = linkedPerson ? fullName(linkedPerson) : u.displayName;
+      const title = linkedPerson?.title || u.pendingJobTitle || u.role.replaceAll("_", " ");
+
+      if (q && !`${displayName} ${u.username} ${u.email} ${u.role} ${title} ${unitName} ${methodLabel}`.toLowerCase().includes(q)) {
+        continue;
+      }
+
+      rows.push({
+        userId: u.id,
+        personId: linkedPerson?.id ?? u.personId,
+        displayName,
+        username: u.username,
+        email: u.email,
+        role: u.role,
+        title,
+        unitName,
+        avatar: u.avatarDataUrl || linkedPerson?.avatarDataUrl,
+        portalCode: u.portalCode,
+        method,
+        methodLabel,
+        joinedAt: matchedInvite?.createdAt || linkedPerson?.hiredOn,
+      });
+    }
+    return rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  }, [data.units, data.users, invites, managed, orgName, query, regFilter, scope, selectedIds]);
+
   const counts = {
-    registered: pool.filter((person) => stateOf(person, data.users, invites) === "registered").length,
+    registered: registeredAccounts.length,
     waiting: pool.filter((person) => ["waiting", "sent"].includes(stateOf(person, data.users, invites))).length,
     missing: pool.filter((person) => stateOf(person, data.users, invites) === "missing").length,
   };
@@ -474,7 +558,23 @@ export function InvitesScreen() {
           <>
             <ExportMenu
               getData={() =>
-                tab === "links"
+                tab === "registered"
+                  ? {
+                      filename: `${orgName}-registered-accounts`,
+                      sheetName: "Registered Accounts",
+                      headers: ["Name", "Username", "Email", "Role", "Title", "Unit", "Registration Method", "Portal Link"],
+                      rows: registeredAccounts.map((r) => [
+                        r.displayName,
+                        r.username,
+                        r.email,
+                        r.role,
+                        r.title,
+                        r.unitName,
+                        r.methodLabel,
+                        r.portalCode && typeof window !== "undefined" ? `${window.location.origin}/portal/${r.portalCode}` : r.portalCode ?? "",
+                      ]),
+                    }
+                  : tab === "links"
                   ? {
                       filename: `${orgName}-invitations`,
                       sheetName: "Prepared Invitations",
@@ -672,6 +772,7 @@ export function InvitesScreen() {
           onChange={setTab}
           tabs={[
             { id: "directory", label: `Directory (${pool.length})` },
+            { id: "registered", label: `Registered (${registeredAccounts.length})` },
             { id: "links", label: `Prepared (${visibleInvites.length})` },
           ]}
         />
@@ -788,6 +889,81 @@ export function InvitesScreen() {
             );
           })}
           {pool.length === 0 && <p className="text-sm text-[var(--muted)]">Nobody in this audience matches your filter.</p>}
+        </Panel>
+      )}
+
+      {tab === "registered" && (
+        <Panel
+          title={`Registered Accounts in Scope (${registeredAccounts.length})`}
+          extra={
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: "all", label: "All Sources" },
+                  { id: "invite", label: "Via Invite Link" },
+                  { id: "other", label: "Self-Registered / Direct" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setRegFilter(opt.id)}
+                  className={`rounded-xl px-2.5 py-1 text-xs font-semibold transition ${
+                    regFilter === opt.id
+                      ? "bg-[var(--primary)] text-white"
+                      : "border border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          }
+        >
+          <p className="mb-3 text-xs text-[var(--muted)]">
+            Shows every active registered user in your management scope — whether they signed up using an invitation link, self-registration, or direct provisioning.
+          </p>
+          {registeredAccounts.map((row) => (
+            <article key={row.userId} className="approval-card">
+              <Face name={row.displayName} src={row.avatar} size={40} />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-semibold text-[var(--ink)]">{row.displayName}</p>
+                  <span className="font-mono text-xs text-[var(--muted)]">@{row.username}</span>
+                  <span className={`pill ${row.method === "invite" ? "ok" : row.method === "self" ? "info" : "muted"}`}>
+                    {row.methodLabel}
+                  </span>
+                </div>
+                <p className="mt-1 break-all text-sm text-[var(--muted)]">
+                  {row.email} · {row.role.replaceAll("_", " ")} · {row.unitName}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {row.portalCode && (
+                  <button
+                    type="button"
+                    className="btn ghost slim"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(`${window.location.origin}/portal/${row.portalCode}`);
+                      setCopied(row.userId);
+                      window.setTimeout(() => setCopied(""), 1800);
+                    }}
+                  >
+                    {copied === row.userId ? <Check size={13} /> : <Copy size={13} />}
+                    {copied === row.userId ? "Copied Portal" : "Copy Login Link"}
+                  </button>
+                )}
+                {row.personId && (
+                  <button type="button" className="btn ghost slim" onClick={() => openProfile(row.personId!)}>
+                    View Profile
+                  </button>
+                )}
+              </div>
+            </article>
+          ))}
+          {registeredAccounts.length === 0 && (
+            <p className="text-sm text-[var(--muted)]">No registered accounts match this filter yet.</p>
+          )}
         </Panel>
       )}
 

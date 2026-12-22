@@ -1437,8 +1437,11 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
       });
     });
     const user = snapshot.users.find((item) => item.username === parsed.data.username.trim().toLowerCase());
-    if (user) await setSession(sessionUser(user));
-    return { ok: true, snapshot };
+    await clearSession();
+    const redirectTo = user?.portalCode
+      ? `/portal/${user.portalCode}?joined=1&username=${encodeURIComponent(user.username)}`
+      : `/login?joined=1&username=${encodeURIComponent(parsed.data.username.trim().toLowerCase())}`;
+    return { ok: true, snapshot, redirectTo };
   } catch (error) {
     return fail(error);
   }
