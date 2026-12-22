@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { publicOriginFromRequest } from "@/lib/seo";
 import { getSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -56,6 +57,6 @@ export async function GET(request: Request) {
   const isTimeout = url.searchParams.get("timeout") === "1";
   const baseTarget = safeRedirectTarget(requestedNext ?? session?.loginOrigin, session?.role);
   const redirectTo = isTimeout ? appendTimeoutParam(baseTarget) : baseTarget;
-  const res = NextResponse.redirect(new URL(redirectTo, request.url));
+  const res = NextResponse.redirect(new URL(redirectTo, publicOriginFromRequest(request)));
   return expireSessionCookie(res);
 }
