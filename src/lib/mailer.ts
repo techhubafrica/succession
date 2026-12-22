@@ -150,9 +150,12 @@ export async function sendMailForScope(params: {
 
   const smtpSource: StoredMailConfig = config;
 
-  // Always send from the institution's configured email when own SMTP is active
+  // Always send strictly under the configured email for this platform or institution
   const fromEmail =
-    params.useNoreply && config.noreplyEmail.trim() && readiness.effectiveMode !== "shared"
+    params.useNoreply &&
+    config.noreplyEmail.trim() &&
+    readiness.effectiveMode !== "shared" &&
+    emailDomainOf(config.noreplyEmail) === emailDomainOf(readiness.effectiveFrom)
       ? config.noreplyEmail.trim()
       : readiness.effectiveFrom;
 
@@ -257,9 +260,16 @@ export type BatchMailItem = {
   text: string;
 };
 
+export type BatchMailFailure = {
+  email: string;
+  reason: string;
+};
+
 /**
- * High-throughput pooled SMTP batch sender (reuses up to 5 authenticated TLS connections
- * concurrently instead of opening/closing a new TCP/TLS handshake per email).
+ * High-speed SMTP batch sender:
+ * - For 1-2 emails: uses a direct single connection (no pool overhead, ~1-2s latency).
+ * - For 3+ emails: uses up to 8 concurrent authenticated TLS connections in parallel.
+ * - Defers PostgreSQL audit/mail log writes until after SMTP handoffs complete so DB I/O never slows delivery.
  */
 export async function sendBatchMailForScope(params: {
   scopeKey: string;
@@ -272,7 +282,10 @@ export async function sendBatchMailForScope(params: {
   ok: boolean;
   sent: number;
   failed: number;
+  sentEmails: string[];
   failedEmails: string[];
+  failures: BatchMailFailure[];
+  fromEmail: string;
   durationMs: number;
   error?: string;
 }> {
@@ -283,19 +296,32 @@ export async function sendBatchMailForScope(params: {
     .slice(0, params.maxBatch ?? 250);
 
   if (!validItems.length) {
-    return { ok: true, sent: 0, failed: 0, failedEmails: [], durationMs: Date.now() - started };
+    return {
+      ok: true,
+      sent: 0,
+      failed: 0,
+      sentEmails: [],
+      failedEmails: [],
+      failures: [],
+      fromEmail: "",
+      durationMs: Date.now() - started,
+    };
   }
 
   const config = await readMailConfig(params.scopeKey, params.scope, params.defaults);
   const readiness = evaluateMailReadiness(config, params.scope, params.scope === "platform" ? config : null);
   if (!readiness.ready) {
+    const errText = readiness.problem || "Email delivery is not configured yet.";
     return {
       ok: false,
       sent: 0,
       failed: validItems.length,
+      sentEmails: [],
       failedEmails: validItems.map((i) => i.to),
+      failures: validItems.map((i) => ({ email: i.to, reason: errText })),
+      fromEmail: readiness.effectiveFrom,
       durationMs: Date.now() - started,
-      error: readiness.problem || "Email delivery is not configured yet.",
+      error: errText,
     };
   }
 
@@ -305,7 +331,10 @@ export async function sendBatchMailForScope(params: {
       ok: false,
       sent: 0,
       failed: validItems.length,
+      sentEmails: [],
       failedEmails: validItems.map((i) => i.to),
+      failures: validItems.map((i) => ({ email: i.to, reason: hostCheck.error })),
+      fromEmail: readiness.effectiveFrom,
       durationMs: Date.now() - started,
       error: hostCheck.error,
     };
@@ -319,11 +348,11 @@ export async function sendBatchMailForScope(params: {
   const replyTo = readiness.effectiveReplyTo || fromEmail;
   const domain = emailDomainOf(fromEmail) || "aegis.local";
   const secure = config.smtpEncryption === "ssl" || (config.smtpPort === 465 && config.smtpEncryption !== "none");
+  const usePool = validItems.length > 2;
+  const maxConns = Math.min(8, Math.max(1, validItems.length));
 
   const transport = nodemailer.createTransport({
-    pool: true,
-    maxConnections: 5,
-    maxMessages: 250,
+    ...(usePool ? { pool: true, maxConnections: maxConns, maxMessages: 250 } : {}),
     host: hostCheck.resolvedIp,
     port: Number(config.smtpPort) || (secure ? 465 : 587),
     secure,
@@ -337,15 +366,18 @@ export async function sendBatchMailForScope(params: {
       user: config.smtpUsername.trim(),
       pass: config.smtpPassword,
     },
-    connectionTimeout: 12_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 18_000,
+    connectionTimeout: 10_000,
+    greetingTimeout: 8_000,
+    socketTimeout: 15_000,
   });
 
   let sent = 0;
   let failed = 0;
+  const sentEmails: string[] = [];
   const failedEmails: string[] = [];
-  const CONCURRENCY = 5;
+  const failures: BatchMailFailure[] = [];
+  const logQueue: Parameters<typeof recordMailMessage>[0][] = [];
+  const CONCURRENCY = usePool ? maxConns : validItems.length;
 
   try {
     for (let i = 0; i < validItems.length; i += CONCURRENCY) {
@@ -363,7 +395,7 @@ export async function sendBatchMailForScope(params: {
               html: item.html,
               messageId: generatedMessageId,
             });
-            await recordMailMessage({
+            logQueue.push({
               id: `ml-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
               scopeKey: params.scopeKey,
               direction: "sent",
@@ -385,7 +417,7 @@ export async function sendBatchMailForScope(params: {
             return { ok: true as const, to: item.to };
           } catch (err) {
             const errorText = friendlySmtpError(err, config.smtpHost);
-            await recordMailMessage({
+            logQueue.push({
               id: `ml-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
               scopeKey: params.scopeKey,
               direction: "sent",
@@ -405,24 +437,35 @@ export async function sendBatchMailForScope(params: {
               sentBy: params.sentBy || fromName,
               createdAt: new Date().toISOString(),
             });
-            return { ok: false as const, to: item.to };
+            return { ok: false as const, to: item.to, reason: errorText };
           }
         }),
       );
       for (const r of settled) {
         if (r.status === "fulfilled" && r.value.ok) {
           sent += 1;
+          sentEmails.push(r.value.to);
         } else {
           failed += 1;
-          if (r.status === "fulfilled") failedEmails.push(r.value.to);
+          if (r.status === "fulfilled" && !r.value.ok) {
+            failedEmails.push(r.value.to);
+            failures.push({ email: r.value.to, reason: r.value.reason });
+          }
         }
       }
+    }
+    // Persist mail logs concurrently after SMTP dispatch completes
+    if (logQueue.length > 0) {
+      await Promise.allSettled(logQueue.map((rec) => recordMailMessage(rec)));
     }
     return {
       ok: sent > 0 || failed === 0,
       sent,
       failed,
+      sentEmails,
       failedEmails,
+      failures,
+      fromEmail,
       durationMs: Date.now() - started,
     };
   } finally {
@@ -536,13 +579,17 @@ export function buildInviteEmail(params: {
   inviteUrl: string;
   roleLabel: string;
   title?: string;
+  personName?: string;
 }): { subject: string; html: string; text: string } {
+  const greeting = params.personName?.trim() ? `Hello ${params.personName.trim()},` : "Hello,";
   const subject = `You're invited to join ${params.orgName} on Aegis`;
   const text = [
+    greeting,
+    "",
     `You have been invited to join ${params.orgName} on Aegis.`,
     `Role: ${params.roleLabel}${params.title ? ` (${params.title})` : ""}`,
     "",
-    `Accept your invitation and set up your account here:`,
+    `Accept your personal invitation and set up your account here:`,
     params.inviteUrl,
   ].join("\n");
 
@@ -555,11 +602,12 @@ export function buildInviteEmail(params: {
         <div style="margin-top:6px;font-size:19px;font-weight:700;">${escapeHtml(params.orgName)}</div>
       </div>
       <div style="padding:24px;font-size:14px;line-height:1.6;">
+        <p style="margin:0 0 10px;">${escapeHtml(greeting)}</p>
         <p style="margin:0 0 12px;">You have been invited to join <strong>${escapeHtml(params.orgName)}</strong> as <strong>${escapeHtml(params.roleLabel)}</strong>${params.title ? ` (${escapeHtml(params.title)})` : ""}.</p>
         <p style="margin:18px 0;">
           <a href="${escapeHtml(params.inviteUrl)}" style="display:inline-block;padding:11px 20px;border-radius:999px;background:#D76909;color:#ffffff;font-weight:700;text-decoration:none;">Accept Invitation</a>
         </p>
-        <p style="margin:0;font-size:12px;color:#6b7280;word-break:break-all;">Or open this link directly: ${escapeHtml(params.inviteUrl)}</p>
+        <p style="margin:0;font-size:12px;color:#6b7280;word-break:break-all;">Or open this personal link directly: ${escapeHtml(params.inviteUrl)}</p>
       </div>
     </div>
   </body>

@@ -253,11 +253,26 @@ export async function saveAndVerifySmtpAction(
     }
 
     const now = new Date().toISOString();
-    // Ensure From, Reply-To, and Receiving email align to the configured email when blank or using the connected mailbox
+    // Always align From, Reply-To, and Receiving email to the configured mailbox email when connecting
+    // directly with a mailbox address (Gmail, Outlook, Zoho, Yahoo, cPanel, GoDaddy, Namecheap, etc.)
     const mailboxEmail = isValidEmail(username) ? username.toLowerCase() : "";
-    const nextFrom = current.fromEmail.trim() || mailboxEmail;
-    const nextReply = current.replyToEmail.trim() || nextFrom || auth.defaults.contactEmail;
-    const nextReceive = current.receiveEmail.trim() || nextReply;
+    const isRelayHost = /sendgrid|brevo|sendinblue|mailgun|postmark|amazonaws\.com|sparkpost|mailjet|resend\.com/i.test(host);
+    const currentFrom = current.fromEmail.trim().toLowerCase();
+    const shouldAlignToMailbox = Boolean(
+      mailboxEmail &&
+        (!currentFrom ||
+          (!isRelayHost &&
+            (isPublicMailboxDomain(emailDomainOf(mailboxEmail)) ||
+              emailDomainOf(currentFrom) !== emailDomainOf(mailboxEmail)))),
+    );
+    const nextFrom = shouldAlignToMailbox ? mailboxEmail : currentFrom || mailboxEmail;
+    const nextReply = shouldAlignToMailbox
+      ? mailboxEmail
+      : current.replyToEmail.trim() || nextFrom || auth.defaults.contactEmail;
+    const nextReceive = shouldAlignToMailbox
+      ? mailboxEmail
+      : current.receiveEmail.trim() || nextReply;
+    const nextNoreply = shouldAlignToMailbox ? "" : current.noreplyEmail;
     const nextDeliveryMode: MailDeliveryMode =
       scope === "platform" ? "platform" : input.activateOwnMode !== false ? "own" : current.deliveryMode;
 
@@ -283,6 +298,7 @@ export async function saveAndVerifySmtpAction(
       fromEmail: nextFrom,
       replyToEmail: nextReply,
       receiveEmail: nextReceive,
+      noreplyEmail: nextNoreply,
       provider,
       smtpHost: host,
       smtpPort: port,

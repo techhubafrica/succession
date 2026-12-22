@@ -18,9 +18,8 @@ const DENSITIES = [
 ] as const;
 
 export function SettingsScreen() {
-  const { data, setData, user, pack, copy, tx, locale, setLocale, activePlan, hasPlanFeature } = useWorkspace();
+  const { data, setData, user, pack, copy, tx, mode, setMode, locale, setLocale, activePlan, hasPlanFeature } = useWorkspace();
   const prefs = data.prefs[user.id];
-  const mode = prefs?.mode ?? data.tenant.brand.defaultMode ?? pack.theme.defaultMode;
   const density = prefs?.density ?? data.tenant.brand.density ?? "comfortable";
   const account = data.users.find((row) => row.id === user.id);
   const person = data.people.find((row) => row.id === user.personId);
@@ -100,10 +99,10 @@ export function SettingsScreen() {
         <section className="panel space-y-4">
           <h2 className="font-semibold">{copy("ui.appearance")}</h2>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={mode === "light" ? "btn slim" : "btn ghost slim"} onClick={() => prefsUpdate({ mode: "light" }, copy("ui.lightOn"))}>
+            <button type="button" className={mode === "light" ? "btn slim" : "btn ghost slim"} onClick={() => { void setMode("light"); setSaved(copy("ui.lightOn")); setError(""); }}>
               <Sun size={15} /> {copy("ui.light")}
             </button>
-            <button type="button" className={mode === "dark" ? "btn slim" : "btn ghost slim"} onClick={() => prefsUpdate({ mode: "dark" }, copy("ui.darkOn"))}>
+            <button type="button" className={mode === "dark" ? "btn slim" : "btn ghost slim"} onClick={() => { void setMode("dark"); setSaved(copy("ui.darkOn")); setError(""); }}>
               <Moon size={15} /> {copy("ui.dark")}
             </button>
           </div>

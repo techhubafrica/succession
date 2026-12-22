@@ -50,6 +50,7 @@ import {
   isGmailAddress,
   isPublicMailboxDomain,
   normalizeGmailAppPassword,
+  resolveConfiguredFromEmail,
   toPublicMailConfig,
   type StoredMailConfig,
 } from "../src/lib/mail-types";
@@ -1796,4 +1797,30 @@ test("real task completion feeds succession scoring automatically while zero-act
   const reply = answerAssistantQuery(snap, hrUser, "How are our assigned tasks doing?", "/app/tasks");
   assert.equal(reply.topic, "tasks");
   assert.match(reply.text, /Completed: \*\*2\*\*/);
+});
+
+test("configured SMTP mailbox email is always authoritative as sender for Gmail, custom domains, and platform scopes", () => {
+  const gmailFrom = resolveConfiguredFromEmail({
+    fromEmail: "old-admin@otherdomain.org",
+    smtpUsername: "hr.team@gmail.com",
+    smtpHost: "smtp.gmail.com",
+    provider: "google",
+  });
+  assert.equal(gmailFrom, "hr.team@gmail.com");
+
+  const domainFrom = resolveConfiguredFromEmail({
+    fromEmail: "old@example.com",
+    smtpUsername: "notifications@acmecorp.org",
+    smtpHost: "mail.acmecorp.org",
+    provider: "webmail",
+  });
+  assert.equal(domainFrom, "notifications@acmecorp.org");
+
+  const relayFrom = resolveConfiguredFromEmail({
+    fromEmail: "hr@acmecorp.org",
+    smtpUsername: "apikey",
+    smtpHost: "smtp.sendgrid.net",
+    provider: "webmail",
+  });
+  assert.equal(relayFrom, "hr@acmecorp.org");
 });

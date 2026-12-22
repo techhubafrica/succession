@@ -1,12 +1,12 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { savePrefsAction } from "@/lib/actions";
 import { translate, type Locale } from "@/lib/i18n";
 import { translatePhrase } from "@/lib/i18n-phrases";
 import { contrastRatio, cssVars, getPack, resolveTheme, term } from "@/lib/packs";
 import { DEFAULT_SUBSCRIPTION_PLANS, planAllowsEntitlement, type PlanEntitlementKey, type SubscriptionPlanCard } from "@/lib/payment-types";
-import type { IndustryPack, SessionUser, Snapshot } from "@/lib/types";
+import type { ColorMode, IndustryPack, SessionUser, Snapshot } from "@/lib/types";
 
 type Workspace = {
   data: Snapshot;
@@ -15,6 +15,8 @@ type Workspace = {
   t: (key: string) => string;
   copy: (key: string) => string;
   tx: (text: string) => string;
+  mode: ColorMode;
+  setMode: (next: ColorMode) => Promise<void>;
   locale: Locale;
   setLocale: (next: Locale) => Promise<void>;
   orgName: string;
@@ -49,10 +51,37 @@ export function WorkspaceProvider({
   activePlan?: SubscriptionPlanCard;
   children: ReactNode;
 }) {
-  const [data, setData] = useState(snapshot);
+  const [data, setDataRaw] = useState(snapshot);
+  const [localMode, setLocalMode] = useState<ColorMode | null>(null);
+  const pendingModeRef = useRef<{ mode: ColorMode; until: number } | null>(null);
+
+  const setData = useCallback((next: Snapshot) => {
+    const guard = pendingModeRef.current;
+    if (guard && Date.now() < guard.until) {
+      setDataRaw({
+        ...next,
+        prefs: {
+          ...next.prefs,
+          [user.id]: { ...next.prefs[user.id], mode: guard.mode },
+        },
+      });
+      return;
+    }
+    setDataRaw(next);
+  }, [user.id]);
+
   useEffect(() => {
     setData(snapshot);
-  }, [snapshot]);
+  }, [setData, snapshot]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const saved = window.localStorage.getItem(`aegis-mode-${user.id}`);
+    if (saved === "light" || saved === "dark") {
+      setLocalMode(saved);
+    }
+  }, [user.id]);
+
   const prefs = data.prefs[user.id];
   const isPlatform = user.role === "super_admin";
   const resolvedPlan =
@@ -66,7 +95,42 @@ export function WorkspaceProvider({
   const pack = getPack(data.tenant.packSlug);
   const rawBrand = data.tenant.brand ?? {};
 
-  const effectiveMode = prefs?.mode ?? (!isPlatform ? rawBrand.defaultMode : undefined) ?? "light";
+  const effectiveMode: ColorMode = localMode ?? prefs?.mode ?? (!isPlatform ? rawBrand.defaultMode : undefined) ?? "light";
+
+  const setMode = useCallback(
+    async (next: ColorMode) => {
+      // Instant optimistic switch + guard against concurrent 7s background polls reverting mode
+      setLocalMode(next);
+      pendingModeRef.current = { mode: next, until: Date.now() + 10_000 };
+      setDataRaw((prev) => ({
+        ...prev,
+        prefs: {
+          ...prev.prefs,
+          [user.id]: { ...prev.prefs[user.id], mode: next },
+        },
+      }));
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(`aegis-mode-${user.id}`, next);
+        window.localStorage.setItem("aegis-mode", next);
+      }
+      try {
+        const result = await savePrefsAction({ mode: next });
+        if (result.ok && result.snapshot) {
+          setDataRaw(result.snapshot);
+        }
+      } catch {
+        // Local mode stays active even if network write is transient
+      }
+    },
+    [user.id],
+  );
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.dataset.mode = effectiveMode;
+    document.documentElement.classList.toggle("dark", effectiveMode === "dark");
+    document.documentElement.style.colorScheme = effectiveMode;
+  }, [effectiveMode]);
   const brand = {
     ...rawBrand,
     primary: rawBrand.primary || (effectiveMode === "dark" ? "#3B82F6" : "#1E63F5"),
@@ -83,7 +147,7 @@ export function WorkspaceProvider({
   const setLocale = useCallback(
     async (next: Locale) => {
       // Optimistic immediate UI language switch
-      setData((prev) => ({
+      setDataRaw((prev) => ({
         ...prev,
         prefs: {
           ...prev.prefs,
@@ -98,7 +162,7 @@ export function WorkspaceProvider({
         setData(result.snapshot);
       }
     },
-    [user.id],
+    [setData, user.id],
   );
 
   const account = data.users.find((row) => row.id === user.id);
@@ -186,7 +250,7 @@ export function WorkspaceProvider({
   } as CSSProperties;
 
   return (
-    <Ctx.Provider value={{ data, setData, user: session, t, copy, tx, locale, setLocale, orgName, orgLogo, orgCover, pack, activePlan: resolvedPlan, hasPlanFeature }}>
+    <Ctx.Provider value={{ data, setData, user: session, t, copy, tx, mode: effectiveMode, setMode, locale, setLocale, orgName, orgLogo, orgCover, pack, activePlan: resolvedPlan, hasPlanFeature }}>
       <div className="studio min-h-screen" data-mode={theme.mode} data-bg={theme.background} data-density={theme.density} data-pack={data.tenant.packSlug} style={style}>
         {children}
       </div>

@@ -24,6 +24,11 @@ export function useColorMode() {
     const saved = window.localStorage.getItem("aegis-mode");
     if (saved === "dark" || saved === "light") setMode(saved);
   }, []);
+  useEffect(() => {
+    document.documentElement.dataset.mode = mode;
+    document.documentElement.classList.toggle("dark", mode === "dark");
+    document.documentElement.style.colorScheme = mode;
+  }, [mode]);
   function toggle() {
     setMode((current) => {
       const next = current === "dark" ? "light" : "dark";

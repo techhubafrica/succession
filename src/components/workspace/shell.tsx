@@ -13,7 +13,6 @@ import { ProfileHost } from "@/components/workspace/person-sheet";
 import { ShieldMark } from "@/components/marketing/chrome";
 import { initials } from "@/components/workspace/console";
 import { answerAssistantQuery, getAssistantContextLabel, getContextualPrompts, type AiChatTurn } from "@/lib/ai-engine";
-import { savePrefsAction } from "@/lib/actions";
 import {
   acknowledgeAnnouncementAction,
   exitSupportAccessAction,
@@ -142,7 +141,7 @@ function allowed(role: Parameters<typeof can>[0], item: Item) {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { data, setData, user, t, copy, tx, locale, setLocale, orgName, orgLogo, pack, activePlan, hasPlanFeature } = useWorkspace();
+  const { data, setData, user, t, copy, tx, mode, setMode, locale, setLocale, orgName, orgLogo, pack, activePlan, hasPlanFeature } = useWorkspace();
   const path = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -189,7 +188,6 @@ export function Shell({ children }: { children: ReactNode }) {
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, { stiffness: 120, damping: 30, restDelta: 0.001 });
   const [query, setQuery] = useState("");
-  const mode = data.prefs[user.id]?.mode ?? (user.role !== "super_admin" ? data.tenant.brand.defaultMode : undefined) ?? "light";
   const mine = data.notices.filter((notice) => notice.userId === user.id);
   const activeNotice: Notice | undefined = activeNoticeId ? mine.find((n) => n.id === activeNoticeId) : undefined;
   const unread = mine.filter((notice) => !notice.read).length;
@@ -714,13 +712,10 @@ export function Shell({ children }: { children: ReactNode }) {
             )}
             <button
               type="button"
-              className="icon-btn hidden sm:grid"
+              className="icon-btn grid"
               aria-label={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"}
               title={mode === "dark" ? tx("Light") : tx("Dark")}
-              onClick={async () => {
-                const result = await savePrefsAction({ mode: mode === "dark" ? "light" : "dark" });
-                if (result.snapshot) setData(result.snapshot);
-              }}
+              onClick={() => void setMode(mode === "dark" ? "light" : "dark")}
             >{mode === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
             <div className="relative" ref={accountRef}>
               <button type="button" className={user.role === "super_admin" ? "who-btn" : "avatar-btn"} aria-label="Account" aria-expanded={accountOpen} onClick={() => setAccountOpen((value) => !value)}>
@@ -786,10 +781,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     <button
                       type="button"
                       className="btn ghost slim"
-                      onClick={async () => {
-                        const result = await savePrefsAction({ mode: mode === "dark" ? "light" : "dark" });
-                        if (result.snapshot) setData(result.snapshot);
-                      }}
+                      onClick={() => void setMode(mode === "dark" ? "light" : "dark")}
                     >
                       {mode === "dark" ? <Sun size={14} /> : <Moon size={14} />}
                       {mode === "dark" ? tx("Light") : tx("Dark")}

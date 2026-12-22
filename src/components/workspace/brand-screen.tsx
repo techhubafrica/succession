@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Check, Copy, ExternalLink, Palette, Sparkles, Trash2 } from "lucide-react";
-import { saveBrandAction, savePrefsAction, saveTermsAction } from "@/lib/actions";
+import { saveBrandAction, saveTermsAction } from "@/lib/actions";
 import { LineTabs, PageHead, Panel, StatTiles, initials } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { contrastRatio, term } from "@/lib/packs";
@@ -31,7 +31,7 @@ const FONTS = [
 ];
 
 export function BrandScreen() {
-  const { data, setData, orgName, orgLogo, orgCover, tx } = useWorkspace();
+  const { data, setData, setMode, orgName, orgLogo, orgCover, tx } = useWorkspace();
   const [primary, setPrimary] = useState(data.tenant.brand.primary ?? "#D76909");
   const [accent, setAccent] = useState(data.tenant.brand.accent ?? "#1F8A4C");
   const [secondary, setSecondary] = useState(data.tenant.brand.secondary ?? "#172620");
@@ -241,19 +241,19 @@ export function BrandScreen() {
                 <button
                   type="button"
                   className={defaultMode === "light" ? "btn slim" : "btn ghost slim"}
-                  onClick={async () => {
+                  onClick={() => {
                     setDefaultMode("light");
-                    const result = await savePrefsAction({ mode: "light" });
-                    if (result.snapshot) { setData(result.snapshot); setNotice("Switched to light mode."); }
+                    void setMode("light");
+                    setNotice("Switched to light mode.");
                   }}
                 >{tx("Light")}</button>
                 <button
                   type="button"
                   className={defaultMode === "dark" ? "btn slim" : "btn ghost slim"}
-                  onClick={async () => {
+                  onClick={() => {
                     setDefaultMode("dark");
-                    const result = await savePrefsAction({ mode: "dark" });
-                    if (result.snapshot) { setData(result.snapshot); setNotice("Switched to dark mode."); }
+                    void setMode("dark");
+                    setNotice("Switched to dark mode.");
                   }}
                 >{tx("Dark")}</button>
               </div>

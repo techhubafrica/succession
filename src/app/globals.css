@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-mode="dark"], [data-mode="dark"] *, .dark, .dark *));
 
 :root {
   --bg: #ffffff;
@@ -21,6 +22,17 @@
   --font-body: var(--font-outfit);
   --pad: 1rem;
   color-scheme: light;
+}
+
+html[data-mode="dark"] {
+  --bg: #091020;
+  --bg2: #0E172B;
+  --ink: #F8FAFC;
+  --muted: #94A3B8;
+  --surface: #111B30;
+  --line: rgba(148, 163, 184, 0.16);
+  --mint: #0F2922;
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -3975,6 +3987,28 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 .studio[data-mode="dark"] .stepper {
   background: #121B2E;
   border-color: rgba(148, 163, 184, 0.14);
+}
+.studio[data-mode="dark"] .stepper span.done {
+  background: rgba(22, 163, 74, 0.18);
+  border-color: rgba(74, 222, 128, 0.3);
+  color: #4ADE80;
+}
+.studio[data-mode="dark"] .approval-card {
+  background: #121B2E;
+  border-color: rgba(148, 163, 184, 0.15);
+}
+.studio[data-mode="dark"] .hbar,
+.studio[data-mode="dark"] .progress-track,
+.studio[data-mode="dark"] .seat-meter span {
+  background: rgba(148, 163, 184, 0.16);
+}
+.studio[data-mode="dark"] .report-row button {
+  background: rgba(30, 41, 59, 0.72);
+  color: var(--ink);
+}
+.studio[data-mode="dark"] .search-field {
+  background: rgba(15, 23, 42, 0.78);
+  border-color: rgba(148, 163, 184, 0.2);
 }
 .studio .stepper span {
   padding: 0.32rem 0.75rem;

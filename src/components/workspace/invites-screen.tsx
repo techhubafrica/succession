@@ -19,6 +19,7 @@ import {
   deleteEntryAction,
   inviteDirectoryAction,
   resendPendingInvitesAction,
+  sendSinglePersonInviteAction,
 } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { Face, LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
@@ -94,6 +95,18 @@ export function InvitesScreen() {
   const [copiedAll, setCopiedAll] = useState(false);
   const [pending, setPending] = useState(false);
   const [batchSending, setBatchSending] = useState(false);
+  const [busyRowId, setBusyRowId] = useState<string | null>(null);
+  const [dispatchReport, setDispatchReport] = useState<{
+    title: string;
+    total: number;
+    sent: number;
+    failed: number;
+    skipped?: number;
+    fromEmail?: string;
+    durationMs?: number;
+    sentEmails: string[];
+    failures: { email: string; reason: string }[];
+  } | null>(null);
   const [tab, setTab] = useState("directory");
   const [selectedInvites, setSelectedInvites] = useState<string[]>([]);
   const [deletingInvites, setDeletingInvites] = useState(false);
@@ -148,6 +161,7 @@ export function InvitesScreen() {
     setPending(true);
     setError("");
     setNote("");
+    setDispatchReport(null);
     const origin = typeof window !== "undefined" ? window.location.origin : "";
     const result = await inviteDirectoryAction({ unitId: unitId || undefined, audience, origin });
     setPending(false);
@@ -157,33 +171,111 @@ export function InvitesScreen() {
     }
     setData(result.snapshot);
     const emailedCount = "emailed" in result && typeof result.emailed === "number" ? result.emailed : 0;
+    const failedCount = "failed" in result && typeof result.failed === "number" ? result.failed : 0;
+    const skippedCount = "skipped" in result && typeof result.skipped === "number" ? result.skipped : 0;
+    const totalCount = result.total ?? 0;
     const ms = "durationMs" in result && typeof result.durationMs === "number" ? result.durationMs : 0;
-    const sec = ms ? ` in ${(ms / 1000).toFixed(1)}s` : "";
-    if (emailedCount > 0) {
-      setNote(`Prepared ${result.prepared ?? 0} invite link(s) and dispatched ${emailedCount} email(s) via fast pooled SMTP${sec}.`);
+    const fromEmail = "fromEmail" in result && typeof result.fromEmail === "string" ? result.fromEmail : "";
+    const sentEmails = "sentEmails" in result && Array.isArray(result.sentEmails) ? result.sentEmails : [];
+    const failures = "failures" in result && Array.isArray(result.failures) ? result.failures : [];
+    const mailReady = "mailReady" in result ? Boolean(result.mailReady) : false;
+
+    if (mailReady) {
+      setDispatchReport({
+        title: "Invitation Dispatch Summary",
+        total: totalCount,
+        sent: emailedCount,
+        failed: failedCount,
+        skipped: skippedCount,
+        fromEmail,
+        durationMs: ms,
+        sentEmails,
+        failures,
+      });
     } else {
       setNote(
-        `Prepared ${result.prepared ?? 0} invite link(s). Connect Institution Email under Settings → Email & SMTP for one-click auto-emailing, or use Copy All Links / Open Email App right now.`,
+        `Prepared ${totalCount} invite link(s). Connect Institution Email under Settings → Email & SMTP to dispatch emails automatically, or use Copy All Links below.`,
       );
     }
   }
 
-  async function handleFastBatchResend(targetIds?: string[]) {
-    setBatchSending(true);
+  async function handleSendSinglePerson(person: Person) {
+    setBusyRowId(person.id);
     setError("");
     setNote("");
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const res = await resendPendingInvitesAction({ inviteIds: targetIds, origin });
+    const res = await sendSinglePersonInviteAction({ personId: person.id, origin });
+    setBusyRowId(null);
+    if (!res.ok || !res.snapshot) {
+      setError(res.error ?? `Could not send invitation to ${person.email}.`);
+      return;
+    }
+    setData(res.snapshot);
+    const mailReady = "mailReady" in res ? Boolean(res.mailReady) : false;
+    if (mailReady) {
+      setDispatchReport({
+        title: `Single Invitation — ${fullName(person)}`,
+        total: 1,
+        sent: "emailed" in res && typeof res.emailed === "number" ? res.emailed : 0,
+        failed: "failed" in res && typeof res.failed === "number" ? res.failed : 0,
+        fromEmail: "fromEmail" in res && typeof res.fromEmail === "string" ? res.fromEmail : "",
+        durationMs: "durationMs" in res && typeof res.durationMs === "number" ? res.durationMs : 0,
+        sentEmails: "sentEmails" in res && Array.isArray(res.sentEmails) ? res.sentEmails : [],
+        failures: "failures" in res && Array.isArray(res.failures) ? res.failures : [],
+      });
+    } else {
+      setNote(`Prepared personal link for ${fullName(person)} (${person.email}). Connect Email & SMTP in Settings to auto-send.`);
+    }
+  }
+
+  async function handleResendSingleInvite(inviteId: string, label: string) {
+    setBusyRowId(inviteId);
+    setError("");
+    setNote("");
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const res = await resendPendingInvitesAction({ inviteIds: [inviteId], sendAll: false, origin });
+    setBusyRowId(null);
+    if (!res.ok || !res.snapshot) {
+      setError(res.error ?? `Could not resend invitation to ${label}.`);
+      return;
+    }
+    setData(res.snapshot);
+    setDispatchReport({
+      title: `Resend Invitation — ${label}`,
+      total: res.total ?? 1,
+      sent: res.emailed ?? 0,
+      failed: res.failed ?? 0,
+      fromEmail: res.fromEmail,
+      durationMs: res.durationMs,
+      sentEmails: res.sentEmails ?? [],
+      failures: res.failures ?? [],
+    });
+  }
+
+  async function handleFastBatchResendAll(targetIds: string[]) {
+    if (!targetIds.length) return;
+    setBatchSending(true);
+    setError("");
+    setNote("");
+    setDispatchReport(null);
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const res = await resendPendingInvitesAction({ inviteIds: targetIds, sendAll: false, origin });
     setBatchSending(false);
     if (!res.ok || !res.snapshot) {
       setError(res.error ?? "Batch email dispatch failed.");
       return;
     }
     setData(res.snapshot);
-    const sec = res.durationMs ? ` in ${(res.durationMs / 1000).toFixed(1)}s` : "";
-    setNote(
-      `Fast batch transfer complete: ${res.emailed} invitation email${res.emailed === 1 ? "" : "s"} delivered${sec}${res.failed ? ` (${res.failed} failed)` : ""}.`,
-    );
+    setDispatchReport({
+      title: "Batch Invitation Dispatch Summary",
+      total: res.total ?? targetIds.length,
+      sent: res.emailed ?? 0,
+      failed: res.failed ?? 0,
+      fromEmail: res.fromEmail,
+      durationMs: res.durationMs,
+      sentEmails: res.sentEmails ?? [],
+      failures: res.failures ?? [],
+    });
   }
 
   async function handleDirectBatchInvite(event: React.FormEvent) {
@@ -199,6 +291,7 @@ export function InvitesScreen() {
     setSendingDirect(true);
     setError("");
     setNote("");
+    setDispatchReport(null);
     const origin = typeof window !== "undefined" ? window.location.origin : "";
     const res = await createInvitesAction({
       emails: parsedEmails,
@@ -217,12 +310,20 @@ export function InvitesScreen() {
     setDirectEmails("");
     setDirectTitle("");
     setDirectOpen(false);
-    const sec = res.durationMs ? ` in ${(res.durationMs / 1000).toFixed(1)}s` : "";
-    setNote(
-      res.emailed
-        ? `Created ${res.prepared} invitation(s) and emailed ${res.emailed} immediately${sec}!`
-        : `Created ${res.prepared} invitation link(s) — ready under Prepared Invites (or copy all links below).`,
-    );
+    if (res.mailReady) {
+      setDispatchReport({
+        title: "Direct Email Invitation Summary",
+        total: res.total ?? parsedEmails.length,
+        sent: res.emailed ?? 0,
+        failed: res.failed ?? 0,
+        fromEmail: res.fromEmail,
+        durationMs: res.durationMs,
+        sentEmails: res.sentEmails ?? [],
+        failures: res.failures ?? [],
+      });
+    } else {
+      setNote(`Created ${res.prepared} invitation link(s) — ready under Prepared Invites (connect Email & SMTP in Settings to auto-send).`);
+    }
   }
 
   async function copyAllPendingLinks() {
@@ -320,7 +421,7 @@ export function InvitesScreen() {
             type="button"
             className="btn slim"
             disabled={batchSending || pendingVisibleInvites.length === 0}
-            onClick={() => void handleFastBatchResend(pendingVisibleInvites.map((i) => i.id))}
+            onClick={() => void handleFastBatchResendAll(pendingVisibleInvites.map((i) => i.id))}
           >
             {batchSending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
             {batchSending ? "Dispatching…" : `Email All Pending (${pendingVisibleInvites.length})`}
@@ -398,6 +499,60 @@ export function InvitesScreen() {
 
       {error && <p className="rounded-2xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-4 py-2.5 text-sm text-[var(--danger)]" role="alert">{error}</p>}
       {note && <p className="rounded-2xl border border-[var(--success)]/35 bg-[var(--success)]/10 px-4 py-2.5 text-sm font-medium text-[var(--success)]" role="status">{note}</p>}
+      {dispatchReport && (
+        <section
+          className={`rounded-2xl border p-4 text-sm ${
+            dispatchReport.failed > 0 && dispatchReport.sent === 0
+              ? "border-[var(--danger)]/35 bg-[var(--danger)]/8"
+              : dispatchReport.failed > 0
+                ? "border-[var(--warning)]/40 bg-[var(--warning)]/8"
+                : "border-[var(--success)]/35 bg-[var(--success)]/8"
+          }`}
+          role="status"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="font-bold text-[var(--ink)]">{dispatchReport.title}</p>
+              {dispatchReport.fromEmail && (
+                <p className="mt-0.5 text-xs text-[var(--muted)]">
+                  Sent from configured email: <strong className="text-[var(--ink)]">{dispatchReport.fromEmail}</strong>
+                  {dispatchReport.durationMs ? ` · Completed in ${(dispatchReport.durationMs / 1000).toFixed(1)}s` : ""}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Dismiss dispatch report"
+              onClick={() => setDispatchReport(null)}
+            >
+              <X size={15} />
+            </button>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2 text-xs font-bold">
+            <span className="pill ok">Sent: {dispatchReport.sent}</span>
+            <span className={`pill ${dispatchReport.failed > 0 ? "bad" : "muted"}`}>Failed: {dispatchReport.failed}</span>
+            <span className="pill info">Targeted: {dispatchReport.total}</span>
+            {typeof dispatchReport.skipped === "number" && dispatchReport.skipped > 0 && (
+              <span className="pill muted">Skipped (already active): {dispatchReport.skipped}</span>
+            )}
+          </div>
+          {dispatchReport.sentEmails.length > 0 && dispatchReport.sentEmails.length <= 8 && (
+            <p className="mt-2 text-xs text-[var(--muted)]">
+              Delivered to: <span className="font-medium text-[var(--ink)]">{dispatchReport.sentEmails.join(", ")}</span>
+            </p>
+          )}
+          {dispatchReport.failures.length > 0 && (
+            <ul className="mt-2.5 space-y-1 rounded-xl border border-[var(--danger)]/25 bg-[var(--surface)]/80 p-3 text-xs text-[var(--danger)]">
+              {dispatchReport.failures.map((f) => (
+                <li key={f.email}>
+                  <strong>{f.email}</strong>: {f.reason}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <LineTabs
@@ -464,10 +619,11 @@ export function InvitesScreen() {
         <Panel title="People in this audience">
           {pool.map((person) => {
             const status = stateOf(person, data.users, invites);
-            const invite = invites.find((item) => item.email.toLowerCase() === person.email.toLowerCase());
+            const invite = invites.find((item) => item.email.toLowerCase() === person.email.toLowerCase() && item.status === "pending");
             const href = invite ? linkFor(invite.token) : "";
             const unit = data.units.find((item) => item.id === person.unitId);
             const label = status === "registered" ? copy("ui.registered") : status === "sent" ? copy("ui.linkSent") : status === "waiting" ? copy("ui.waiting") : copy("ui.notInvited");
+            const rowBusy = busyRowId === person.id || (invite ? busyRowId === invite.id : false);
             return (
               <article key={person.id} className="approval-card">
                 <Face name={fullName(person)} src={person.avatarDataUrl} size={40} />
@@ -477,15 +633,27 @@ export function InvitesScreen() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="chip text-xs" style={{ background: status === "registered" ? "var(--mint)" : undefined }}>{label}</span>
+                  {status === "missing" && (
+                    <button
+                      type="button"
+                      className="btn slim"
+                      disabled={rowBusy || batchSending}
+                      onClick={() => void handleSendSinglePerson(person)}
+                    >
+                      {rowBusy ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                      {rowBusy ? "Sending…" : "Send Invite"}
+                    </button>
+                  )}
                   {invite && invite.status === "pending" && (
                     <>
                       <button
                         type="button"
                         className="btn ghost slim"
-                        disabled={batchSending}
-                        onClick={() => void handleFastBatchResend([invite.id])}
+                        disabled={rowBusy || batchSending}
+                        onClick={() => void handleResendSingleInvite(invite.id, `${fullName(person)} (${person.email})`)}
                       >
-                        <Send size={13} /> Resend
+                        {rowBusy ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                        {rowBusy ? "Sending…" : "Resend"}
                       </button>
                       <button
                         type="button"
@@ -556,10 +724,11 @@ export function InvitesScreen() {
                       <button
                         type="button"
                         className="btn ghost slim"
-                        disabled={batchSending}
-                        onClick={() => void handleFastBatchResend([invite.id])}
+                        disabled={busyRowId === invite.id || batchSending}
+                        onClick={() => void handleResendSingleInvite(invite.id, invite.email)}
                       >
-                        <Send size={13} /> Email Now
+                        {busyRowId === invite.id ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                        {busyRowId === invite.id ? "Sending…" : "Email Now"}
                       </button>
                       <button
                         type="button"

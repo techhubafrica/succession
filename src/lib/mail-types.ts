@@ -301,6 +301,42 @@ export type DomainDnsCheckResult = {
   error?: string;
 };
 
+function isRelayOnlySmtpHost(host: string): boolean {
+  const h = String(host || "").trim().toLowerCase();
+  return (
+    h.includes("sendgrid") ||
+    h.includes("brevo") ||
+    h.includes("sendinblue") ||
+    h.includes("mailgun") ||
+    h.includes("postmark") ||
+    h.includes("amazonaws.com") ||
+    h.includes("sparkpost") ||
+    h.includes("mailjet") ||
+    h.includes("resend.com")
+  );
+}
+
+/**
+ * Resolves the authoritative From address for a configured SMTP scope.
+ * When authenticating directly to a mailbox provider (Gmail, Outlook, Yahoo, Zoho, iCloud, cPanel, etc.)
+ * with an email username, always prefer that configured mailbox address so mail is sent strictly
+ * under the email used to configure SMTP (preventing old default addresses or provider mismatch rejections).
+ */
+export function resolveConfiguredFromEmail(config: Pick<StoredMailConfig, "fromEmail" | "smtpUsername" | "smtpHost" | "provider">): string {
+  const from = config.fromEmail.trim().toLowerCase();
+  const user = config.smtpUsername.trim().toLowerCase();
+  const userIsEmail = isValidEmail(user);
+  if (!from) return userIsEmail ? user : "";
+  if (!userIsEmail) return from;
+  if (isRelayOnlySmtpHost(config.smtpHost)) return from;
+  // For direct mailbox logins (Gmail, Outlook, Yahoo, Zoho, iCloud, webmail/cPanel),
+  // if fromEmail is on a different domain or differs from a strict public mailbox login, use the configured SMTP mailbox.
+  if (isPublicMailboxDomain(emailDomainOf(user)) || emailDomainOf(from) !== emailDomainOf(user)) {
+    return user;
+  }
+  return from;
+}
+
 export function evaluateMailReadiness(
   config: StoredMailConfig,
   scope: MailScope,
@@ -336,7 +372,7 @@ export function evaluateMailReadiness(
   const platformRelayAllowed = platformRelay ? platformRelay.allowSharedRelay !== false : true;
 
   if (scope === "platform") {
-    const effectiveFrom = config.fromEmail.trim() || config.smtpUsername.trim();
+    const effectiveFrom = resolveConfiguredFromEmail(config);
     const effectiveReplyTo = config.replyToEmail.trim() || config.receiveEmail.trim() || effectiveFrom;
     if (!config.enabled) {
       return {
@@ -420,7 +456,7 @@ export function evaluateMailReadiness(
   }
 
   if (requestedMode === "own") {
-    const effectiveFrom = config.fromEmail.trim() || config.smtpUsername.trim();
+    const effectiveFrom = resolveConfiguredFromEmail(config);
     const effectiveReplyTo = config.replyToEmail.trim() || config.receiveEmail.trim() || effectiveFrom;
     if (!hasOwnSmtp) {
       return {
