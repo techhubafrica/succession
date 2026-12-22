@@ -386,9 +386,11 @@ export function Shell({ children }: { children: ReactNode }) {
     };
     const interval = window.setInterval(sync, 7000);
     window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
     return () => {
       window.clearInterval(interval);
       window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", sync);
     };
   }, [router, setData]);
 

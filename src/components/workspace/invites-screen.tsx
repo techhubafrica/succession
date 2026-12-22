@@ -311,8 +311,8 @@ export function InvitesScreen() {
             <Sparkles size={14} className="text-[var(--primary)]" />
             Fast Pooled Batch Transfer &amp; Automatic Hierarchy Sync
           </p>
-          <p className="mt-0.5 text-[var(--muted)]">
-            Send up to 250 invite emails concurrently over pooled SMTP connections. When any branch or department employee completes their invitation, Branch Manager, Regional Director, HR, Institution Admin, and Platform Admin dashboards update immediately.
+          <p className="mt-1 text-[0.8rem] leading-relaxed text-[var(--muted)]">
+            <strong>What &ldquo;Send Invitation Links&rdquo; does:</strong> Creates a unique, one-time onboarding link (<code className="font-mono">/join/…</code>) for every imported employee who doesn&apos;t have a login yet, emails it to them via fast pooled SMTP (up to 250 concurrently), and lets them create their own username &amp; password — after which they can update their profile, photo, phone, skills, and password anytime under Settings. As soon as a branch employee signs up, Branch Manager, Regional Director, HR, Institution Admin, and Platform Admin dashboards update automatically.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">

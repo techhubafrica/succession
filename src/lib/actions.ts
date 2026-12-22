@@ -1390,16 +1390,19 @@ function resolveUnitDynamic(
     return { error: "No active department or branch exists in this workspace yet." };
   }
 
-  // 1. Exact ID or exact name match
-  let unit = active.find((item) => item.id.toLowerCase() === query || item.name.toLowerCase() === query);
+  // 1. Exact ID or exact name match (prefer units inside the importer's managed branch/region scope first!)
+  const scopedPool = allowed ? active.filter((item) => allowed.has(item.id)) : active;
+  let unit =
+    scopedPool.find((item) => item.id.toLowerCase() === query || item.name.toLowerCase() === query) ??
+    (!allowed ? active.find((item) => item.id.toLowerCase() === query || item.name.toLowerCase() === query) : undefined);
 
   // 2. Normalized fuzzy match (e.g. "Airport City" -> "Airport City Branch", "Retail" -> "Retail Banking")
   if (!unit) {
     const normQ = normalizeUnitQuery(raw);
     if (normQ.length >= 2) {
       unit =
-        active.find((item) => normalizeUnitQuery(item.name) === normQ) ??
-        active.find((item) => {
+        scopedPool.find((item) => normalizeUnitQuery(item.name) === normQ) ??
+        scopedPool.find((item) => {
           const normName = normalizeUnitQuery(item.name);
           return normName.length >= 3 && (normName.includes(normQ) || normQ.includes(normName));
         });
@@ -1411,15 +1414,17 @@ function resolveUnitDynamic(
     return { unit };
   }
 
-  // 3. Dynamically create missing department/branch when allowed (org-wide admin/HR or explicitly permitted)
+  // 3. Dynamically create missing department/team inside the importer's authorized branch/region so superiors ALWAYS see it!
   const canCreate = options.createMissingUnits !== false && (!allowed || allowed.size > 0);
   if (canCreate) {
     const parent =
-      (options.defaultUnitId ? active.find((u) => u.id === options.defaultUnitId) : undefined) ??
-      active.find((u) => u.kind === "branch" && (!allowed || allowed.has(u.id))) ??
-      active.find((u) => u.kind === "region" && (!allowed || allowed.has(u.id))) ??
-      active.find((u) => !u.parentId && (!allowed || allowed.has(u.id))) ??
-      active.find((u) => !allowed || allowed.has(u.id));
+      (options.defaultUnitId && (!allowed || allowed.has(options.defaultUnitId))
+        ? active.find((u) => u.id === options.defaultUnitId)
+        : undefined) ??
+      scopedPool.find((u) => u.kind === "branch") ??
+      scopedPool.find((u) => u.kind === "region") ??
+      scopedPool.find((u) => !u.parentId) ??
+      scopedPool[0];
     if (parent) {
       const lower = raw.toLowerCase();
       const kind = lower.includes("branch") || lower.includes("office") || lower.includes("store") || lower.includes("clinic")
@@ -1549,6 +1554,8 @@ export async function importPeopleAction(
       const newlyAddedPeople: Snapshot["people"] = [];
       const pendingSupervisors: { person: Snapshot["people"][number]; supervisorName: string }[] = [];
       const today = new Date().toISOString().slice(0, 10);
+      const actorPerson = session.personId ? draft.people.find((p) => p.id === session.personId) : undefined;
+      const effectiveDefaultUnitId = options?.defaultUnitId || (allowed ? actorPerson?.unitId : undefined);
 
       parsedRows.forEach((row, index) => {
         // Smart comparison against existing directory + rows already added in this batch
@@ -1565,7 +1572,7 @@ export async function importPeopleAction(
 
         const found = resolveUnitDynamic(draft, row.unitId, allowed, {
           createMissingUnits: options?.createMissingUnits ?? true,
-          defaultUnitId: options?.defaultUnitId,
+          defaultUnitId: effectiveDefaultUnitId,
           createdUnits,
         });
         if (!found.unit) {
@@ -1586,10 +1593,15 @@ export async function importPeopleAction(
 
         const role = (row.role && IMPORT_ROLES.has(row.role as Role) ? row.role : "employee") as Role;
         const id = `p-${Date.now()}-${index}-${staffId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+        const unitHeadId = "headId" in found.unit ? found.unit.headId : undefined;
         const supervisor =
           row.supervisorId && draft.people.some((person) => person.id === row.supervisorId && person.status !== "separated")
             ? row.supervisorId
-            : undefined;
+            : (unitHeadId && draft.people.some((p) => p.id === unitHeadId && p.status !== "separated")
+                ? unitHeadId
+                : allowed && actorPerson && actorPerson.status !== "separated"
+                  ? actorPerson.id
+                  : undefined);
         const hiredOn = row.hiredOn && /^\d{4}-\d{2}-\d{2}$/.test(row.hiredOn) ? row.hiredOn : today;
         const status = row.status ?? "active";
         const createdPerson: Snapshot["people"][number] = {
@@ -2905,7 +2917,14 @@ export async function updatePersonAction(input: {
   }
 }
 
-export async function updateProfileAction(input: { displayName?: string; avatarDataUrl?: string; currentPassword?: string; nextPassword?: string }) {
+export async function updateProfileAction(input: {
+  displayName?: string;
+  phone?: string;
+  skills?: string[];
+  avatarDataUrl?: string;
+  currentPassword?: string;
+  nextPassword?: string;
+}) {
   const session = await actor();
   const name = input.displayName?.trim();
   if (name && name.length < 2) return { ok: false, error: "Use the name people should see." };
@@ -2928,20 +2947,26 @@ export async function updateProfileAction(input: { displayName?: string; avatarD
         if (!input.currentPassword || !verifyPassword(input.currentPassword, account.passwordHash)) throw new Error("The current password does not match.");
         account.passwordHash = hashPassword(input.nextPassword);
       }
+      const linked = draft.people.find((row) => row.id === account.personId);
       if (name) {
         account.displayName = name;
-        const linked = draft.people.find((row) => row.id === account.personId);
         if (linked) {
           const parts = name.split(/\s+/);
           linked.firstName = parts[0] ?? linked.firstName;
           linked.lastName = parts.slice(1).join(" ") || linked.lastName;
         }
       }
+      if (linked && input.phone !== undefined) {
+        linked.phone = input.phone.trim() || undefined;
+      }
+      if (linked && input.skills !== undefined) {
+        linked.skills = input.skills.map((s) => s.trim()).filter(Boolean);
+      }
       if (input.avatarDataUrl) {
         account.avatarDataUrl = input.avatarDataUrl;
-        const linked = draft.people.find((row) => row.id === account.personId);
         if (linked) linked.avatarDataUrl = input.avatarDataUrl;
       }
+      syncOrgRelationships(draft);
       appendAudit(draft, { actor: account.displayName, action: "PROFILE_UPDATED", entity: `user:${account.id}` });
     });
     return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };

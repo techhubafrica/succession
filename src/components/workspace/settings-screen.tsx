@@ -29,6 +29,8 @@ export function SettingsScreen() {
   const [welcome, setWelcome] = useState(data.tenant.welcome);
   const [name, setName] = useState(data.tenant.brand.brandName || data.tenant.name);
   const [displayName, setDisplayName] = useState(account?.displayName ?? user.displayName);
+  const [phone, setPhone] = useState(person?.phone ?? "");
+  const [skillsText, setSkillsText] = useState((person?.skills ?? []).join(", "));
   const [currentPassword, setCurrentPassword] = useState("");
   const [nextPassword, setNextPassword] = useState("");
   const [error, setError] = useState("");
@@ -140,6 +142,8 @@ export function SettingsScreen() {
             event.preventDefault();
             const result = await updateProfileAction({
               displayName,
+              phone,
+              skills: skillsText.split(",").map((s) => s.trim()).filter(Boolean),
               currentPassword: currentPassword || undefined,
               nextPassword: nextPassword || undefined,
             });
@@ -155,11 +159,21 @@ export function SettingsScreen() {
             <label className="field-label">{copy("ui.displayName")}
               <input className="field" value={displayName} onChange={(event) => setDisplayName(event.target.value)} required minLength={2} />
             </label>
+            {person && (
+              <>
+                <label className="field-label">Phone Number
+                  <input className="field" type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+233 ..." />
+                </label>
+                <label className="field-label">Skills (comma-separated)
+                  <input className="field" value={skillsText} onChange={(event) => setSkillsText(event.target.value)} placeholder="Customer service, Credit analysis, Leadership" />
+                </label>
+              </>
+            )}
             <label className="field-label">{copy("ui.currentPassword")}
-              <input className="field" type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
+              <input className="field" type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} placeholder="Only required when changing your password" />
             </label>
             <label className="field-label">{copy("ui.newPassword")}
-              <input className="field" type="password" autoComplete="new-password" value={nextPassword} onChange={(event) => setNextPassword(event.target.value)} />
+              <input className="field" type="password" autoComplete="new-password" value={nextPassword} onChange={(event) => setNextPassword(event.target.value)} placeholder="Leave blank to keep current password" />
             </label>
             {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
             <button className="btn" type="submit">{copy("ui.saveProfile")}</button>

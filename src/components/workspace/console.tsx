@@ -458,14 +458,39 @@ export function LineTabs({
   value,
   onChange,
   variant = "underline",
+  paramKey = "tab",
 }: {
   tabs: { id: string; label: string }[];
   value: string;
   onChange: (id: string) => void;
   variant?: "pill" | "underline";
+  paramKey?: string;
 }) {
   const groupId = useId();
   const tx = useOptionalTx();
+  const initializedRef = useRef(false);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  // Restore active sub-tab from URL query parameter on refresh/direct navigation
+  useEffect(() => {
+    if (initializedRef.current || typeof window === "undefined") return;
+    initializedRef.current = true;
+    const saved = new URLSearchParams(window.location.search).get(paramKey);
+    if (saved && saved !== value && tabs.some((t) => t.id === saved)) {
+      onChangeRef.current(saved);
+    }
+  }, [paramKey, tabs, value]);
+
+  function handleSelect(id: string) {
+    onChange(id);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set(paramKey, id);
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }
+
   return (
     <div className={variant === "underline" ? "aegis-underline-tabs" : "line-tabs"} role="tablist">
       {tabs.map((tab) => {
@@ -477,7 +502,7 @@ export function LineTabs({
             role="tab"
             aria-selected={active}
             className={active ? "on has-pill" : "has-pill"}
-            onClick={() => onChange(tab.id)}
+            onClick={() => handleSelect(tab.id)}
           >
             {tx(tab.label)}
             {active && (

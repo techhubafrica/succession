@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
   ChevronRight,
@@ -68,6 +68,38 @@ export function OrgScreen() {
   const tabs = [...kinds, ...extra, "positions", "people", ...(can(user.role, "org.manage") ? ["tools"] : [])];
   const [tab, setTab] = useState(kinds[0] ?? "people");
   const [layout, setLayout] = useState<"all" | "tree" | "list" | "grid" | "network" | "edit">("all");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const savedLayout = params.get("layout");
+    if (savedLayout && ["all", "tree", "list", "grid", "network", "edit"].includes(savedLayout)) {
+      setLayout(savedLayout as typeof layout);
+    }
+    const savedTab = params.get("tab");
+    if (savedTab && tabs.includes(savedTab)) {
+      setTab(savedTab);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function switchLayout(next: "all" | "tree" | "list" | "grid" | "network" | "edit") {
+    setLayout(next);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("layout", next);
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }
+
+  function switchOrgTab(next: string) {
+    setTab(next);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", next);
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }
   const [selectedId, setSelectedId] = useState(active.find((unit) => !unit.parentId)?.id ?? active[0]?.id ?? "");
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
@@ -431,7 +463,7 @@ export function OrgScreen() {
             key={id}
             type="button"
             className={layout === id ? "on inline-flex items-center gap-1.5" : "inline-flex items-center gap-1.5"}
-            onClick={() => setLayout(id)}
+            onClick={() => switchLayout(id)}
           >
             <Icon size={14} />
             <span>{tx(label)}</span>
@@ -549,7 +581,7 @@ export function OrgScreen() {
 
           <div className="tab-row" role="tablist" aria-label="Organisation">
             {tabs.map((item) => (
-              <button key={item} type="button" role="tab" aria-selected={tab === item} className={tab === item ? "tab on" : "tab"} onClick={() => setTab(item)}>
+              <button key={item} type="button" role="tab" aria-selected={tab === item} className={tab === item ? "tab on" : "tab"} onClick={() => switchOrgTab(item)}>
                 {copy(`ui.kind.${item}`) === `ui.kind.${item}` ? item : copy(`ui.kind.${item}`)}
               </button>
             ))}

@@ -103,6 +103,23 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
 
   const [activeTab, setActiveTab] = useState<MailPanelTab>("config");
   const [setupMode, setSetupMode] = useState<SetupMode>("gmail");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mt = new URLSearchParams(window.location.search).get("mailTab");
+    if (mt === "config" || mt === "sent" || mt === "received") {
+      setActiveTab(mt);
+    }
+  }, []);
+
+  function switchMailTab(next: MailPanelTab) {
+    setActiveTab(next);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("mailTab", next);
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }
   const [gmailAppPassword, setGmailAppPassword] = useState("");
   const [showGmailPass, setShowGmailPass] = useState(false);
   const [connectingGmail, setConnectingGmail] = useState(false);
@@ -152,10 +169,21 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
   const [disconnecting, setDisconnecting] = useState(false);
   const [smtpMsg, setSmtpMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
 
-  // Interactive Provider Setup Instructions state
+  // Interactive Provider Setup Instructions state (automatically follows Gmail vs Own Domain mode!)
   const [guideOpen, setGuideOpen] = useState(false);
-  const [guideCategory, setGuideCategory] = useState<MailGuideCategory>("domain");
-  const [selectedGuideId, setSelectedGuideId] = useState<string>("godaddy-m365");
+  const [guideCategory, setGuideCategory] = useState<MailGuideCategory>("free");
+  const [selectedGuideId, setSelectedGuideId] = useState<string>("free-gmail");
+
+  useEffect(() => {
+    if (setupMode === "gmail") {
+      setGuideCategory("free");
+      setSelectedGuideId("free-gmail");
+    } else if (guideCategory === "free" && selectedGuideId === "free-gmail") {
+      setGuideCategory("domain");
+      setSelectedGuideId("godaddy-m365");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setupMode]);
 
   // Test email state
   const [testTo, setTestTo] = useState("");
@@ -917,7 +945,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
             type="button"
             role="tab"
             aria-selected={activeTab === "config"}
-            onClick={() => setActiveTab("config")}
+            onClick={() => switchMailTab("config")}
             className={`inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
               activeTab === "config"
                 ? "bg-[var(--primary)] text-white shadow-sm"
@@ -932,7 +960,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
             type="button"
             role="tab"
             aria-selected={activeTab === "sent"}
-            onClick={() => setActiveTab("sent")}
+            onClick={() => switchMailTab("sent")}
             className={`inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
               activeTab === "sent"
                 ? "bg-[var(--primary)] text-white shadow-sm"
@@ -954,7 +982,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
             type="button"
             role="tab"
             aria-selected={activeTab === "received"}
-            onClick={() => setActiveTab("received")}
+            onClick={() => switchMailTab("received")}
             className={`inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
               activeTab === "received"
                 ? "bg-[var(--primary)] text-white shadow-sm"
@@ -1089,10 +1117,26 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
               <button
                 type="button"
                 className="btn ghost slim shrink-0"
-                onClick={() => setGuideOpen((v) => !v)}
+                onClick={() => {
+                  const nextOpen = !guideOpen;
+                  if (nextOpen && setupMode === "gmail") {
+                    setGuideCategory("free");
+                    setSelectedGuideId("free-gmail");
+                  } else if (nextOpen && setupMode === "advanced" && guideCategory === "free") {
+                    setGuideCategory("domain");
+                    setSelectedGuideId("godaddy-m365");
+                  }
+                  setGuideOpen(nextOpen);
+                }}
               >
                 <HelpCircle size={14} />
-                <span>{guideOpen ? "Hide Setup Guide" : "Open Setup Guide"}</span>
+                <span>
+                  {guideOpen
+                    ? "Hide Setup Guide"
+                    : setupMode === "gmail"
+                      ? "Open Gmail Setup Guide"
+                      : "Open Domain Setup Guide"}
+                </span>
                 {guideOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               </button>
             </div>
@@ -1114,7 +1158,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                     }`}
                   >
                     <Globe size={14} />
-                    <span>I Have My Own Domain (GoDaddy, Namecheap, cPanel, M365, Zoho)</span>
+                    <span>I Have My Own Domain ({MAIL_SETUP_GUIDES.filter((g) => g.category === "domain").length} providers)</span>
                   </button>
                   <button
                     type="button"
@@ -1129,29 +1173,39 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                     }`}
                   >
                     <Mail size={14} />
-                    <span>No Domain — Free Email (Gmail, Outlook, Yahoo, iCloud)</span>
+                    <span>No Domain — Free Email ({MAIL_SETUP_GUIDES.filter((g) => g.category === "free").length} providers)</span>
                   </button>
                 </div>
 
-                {/* Provider Selector Pills */}
-                <div className="flex flex-wrap gap-2">
-                  {guidesInCategory.map((g) => {
-                    const active = activeGuide.id === g.id;
-                    return (
+                {/* Clean Provider Selector Dropdown */}
+                <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
+                  <label className="field-label sm:col-span-8">
+                    {guideCategory === "domain"
+                      ? "Choose Your Domain Registrar / Email Host"
+                      : "Choose Your Free Email Provider"}
+                    <select
+                      className="field text-sm font-semibold"
+                      value={activeGuide.id}
+                      onChange={(e) => setSelectedGuideId(e.target.value)}
+                    >
+                      {guidesInCategory.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name} — {g.smtpHost ? `${g.smtpHost}:${g.smtpPort}` : "Custom host (mail.yourdomain.com)"}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {canEdit && (
+                    <div className="sm:col-span-4">
                       <button
-                        key={g.id}
                         type="button"
-                        onClick={() => setSelectedGuideId(g.id)}
-                        className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                          active
-                            ? "border-[var(--primary)] bg-[var(--primary)]/12 text-[var(--primary)]"
-                            : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--primary)]/40"
-                        }`}
+                        className="btn w-full justify-center"
+                        onClick={() => applySetupGuide(activeGuide)}
                       >
-                        {g.name}
+                        <Sparkles size={14} /> Apply Selected Provider
                       </button>
-                    );
-                  })}
+                    </div>
+                  )}
                 </div>
 
                 {/* Selected Provider Instructions Card — Spacious & Easy to Read */}

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   addDevelopmentPlanAction,
   addRequirementAction,
@@ -84,6 +84,21 @@ export function SuccessionScreen() {
   const people = peopleInScope(data, user);
   const mine = data.goals.filter((goal) => goal.personId === user.personId && goal.readiness);
   const [step, setStep] = useState<(typeof STEPS)[number]["id"]>("readiness");
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const saved = new URLSearchParams(window.location.search).get("step");
+    if (saved && STEPS.some((s) => s.id === saved)) {
+      setStep(saved as (typeof STEPS)[number]["id"]);
+    }
+  }, []);
+  function switchStep(next: (typeof STEPS)[number]["id"]) {
+    setStep(next);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("step", next);
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
   const roles = rolesInScope(data, user);
@@ -204,7 +219,7 @@ export function SuccessionScreen() {
       ]} />
       <div className="process" role="tablist" aria-label="Succession process">
         {STEPS.map((item) => (
-          <button key={item.id} type="button" role="tab" aria-selected={step === item.id} className={step === item.id ? "on" : ""} onClick={() => setStep(item.id)}>
+          <button key={item.id} type="button" role="tab" aria-selected={step === item.id} className={step === item.id ? "on" : ""} onClick={() => switchStep(item.id)}>
             <small>{item.n}</small>
             {item.title}
             <em>{item.hint}</em>

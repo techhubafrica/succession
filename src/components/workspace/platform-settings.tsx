@@ -1350,7 +1350,14 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setTab(item.id)}
+                onClick={() => {
+                  setTab(item.id);
+                  if (typeof window !== "undefined") {
+                    const url = new URL(window.location.href);
+                    url.searchParams.set("tab", item.id);
+                    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+                  }
+                }}
                 className={`inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                   active
                     ? "bg-[var(--primary)] text-white shadow-sm"
