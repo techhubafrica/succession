@@ -85,48 +85,58 @@ function GatewayGuideAccordion({ gatewayId }: { gatewayId: PaymentGatewayGuide["
   const [open, setOpen] = useState(false);
   const guide = PAYMENT_GATEWAY_GUIDES[gatewayId];
   return (
-    <div className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] text-xs">
+    <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))]">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left font-semibold text-[var(--primary)] hover:underline"
+        className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-sm font-bold text-[var(--primary)] hover:underline"
       >
-        <span className="inline-flex items-center gap-1.5">
-          <BookOpen size={13} />
-          How to get your {guide.name} keys &amp; configure webhooks
+        <span className="inline-flex items-center gap-2">
+          <BookOpen size={15} />
+          Step-by-step: How to get your {guide.name} keys &amp; webhooks
         </span>
-        {open ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
       </button>
       {open && (
-        <div className="space-y-2.5 border-t border-[var(--line)] px-3 py-3 text-[0.74rem] text-[var(--ink)]">
+        <div className="space-y-4 border-t border-[var(--line)] bg-[var(--surface)] p-4 text-sm text-[var(--ink)]">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold text-[var(--muted)] uppercase tracking-[0.1em] text-[0.65rem]">
-              Step-by-Step Setup
+            <span className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+              What You Need From {guide.name}
             </span>
             <a
               href={guide.portalUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 font-semibold text-[var(--primary)] hover:underline"
+              className="btn ghost slim !text-xs"
             >
-              {guide.portalLabel} <ExternalLink size={11} />
+              {guide.portalLabel} <ExternalLink size={12} />
             </a>
           </div>
-          <ol className="space-y-1.5">
+          <ul className="space-y-1 rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3 text-xs font-medium text-[var(--ink)]">
+            {guide.credentialsNeeded.map((req, idx) => (
+              <li key={idx} className="flex items-start gap-2">
+                <CheckCircle2 size={13} className="mt-0.5 shrink-0 text-[var(--primary)]" />
+                <span>{req}</span>
+              </li>
+            ))}
+          </ul>
+          <ol className="space-y-2.5">
             {guide.steps.map((step, i) => (
-              <li key={i} className="flex items-start gap-2">
-                <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--primary)]/14 text-[0.64rem] font-bold text-[var(--primary)]">
+              <li
+                key={i}
+                className="flex items-start gap-3 rounded-xl border border-[var(--line)]/80 bg-[color-mix(in_oklab,var(--bg)_40%,var(--surface))] px-3.5 py-2.5 text-[0.84rem] leading-relaxed"
+              >
+                <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--primary)] text-[0.7rem] font-bold text-white">
                   {i + 1}
                 </span>
-                <span className="leading-relaxed">{step}</span>
+                <span className="min-w-0 flex-1">{step}</span>
               </li>
             ))}
           </ol>
-          <p className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-[0.7rem] text-[var(--muted)]">
-            <strong className="text-[var(--ink)]">Webhook events:</strong> {guide.webhookEvents}
-            <br />
-            <strong className="text-[var(--ink)]">Security:</strong> {guide.securityNote}
-          </p>
+          <div className="rounded-xl border border-[var(--primary)]/20 bg-[var(--primary)]/6 px-3.5 py-2.5 text-xs leading-relaxed text-[var(--ink)]">
+            <p><strong>Required Webhook Events:</strong> {guide.webhookEvents}</p>
+            <p className="mt-1 text-[var(--muted)]"><strong className="text-[var(--ink)]">Security:</strong> {guide.securityNote}</p>
+          </div>
         </div>
       )}
     </div>

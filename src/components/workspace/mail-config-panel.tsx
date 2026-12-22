@@ -1154,107 +1154,137 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                   })}
                 </div>
 
-                {/* Selected Provider Instructions Card */}
-                <div className="space-y-4 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                {/* Selected Provider Instructions Card — Spacious & Easy to Read */}
+                <div className="space-y-5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--line)] pb-4">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <h4 className="text-sm font-bold text-[var(--ink)]">{activeGuide.name}</h4>
+                        <h4 className="text-base font-bold text-[var(--ink)]">{activeGuide.name}</h4>
                         <span className="pill ok">{activeGuide.badge}</span>
                       </div>
-                      <p className="mt-0.5 text-xs text-[var(--muted)]">{activeGuide.subtitle}</p>
+                      <p className="mt-1 text-sm leading-relaxed text-[var(--muted)]">{activeGuide.subtitle}</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <a
                         href={activeGuide.portalUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="btn ghost slim !text-xs"
+                        className="btn ghost slim"
                       >
-                        {activeGuide.portalLabel} <ExternalLink size={12} />
+                        {activeGuide.portalLabel} <ExternalLink size={13} />
                       </a>
                       {canEdit && (
                         <button
                           type="button"
-                          className="btn slim !text-xs"
+                          className="btn slim"
                           onClick={() => applySetupGuide(activeGuide)}
                         >
-                          <Sparkles size={12} /> Auto-Fill {activeGuide.name.split(" ")[0]} Settings
+                          <Sparkles size={13} /> Auto-Fill {activeGuide.name.split(" ")[0]} Settings
                         </button>
                       )}
                     </div>
                   </div>
 
-                  {/* Required Server Values Quick Reference */}
-                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5 text-xs">
-                      <span className="block text-[0.65rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
-                        SMTP Host (Outgoing)
-                      </span>
-                      <code className="mt-1 block break-all font-mono font-semibold text-[var(--ink)]">
-                        {activeGuide.smtpHost || "mail.yourdomain.com"}
-                      </code>
-                    </div>
-                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5 text-xs">
-                      <span className="block text-[0.65rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
-                        SMTP Port &amp; Security
-                      </span>
-                      <code className="mt-1 block font-mono font-semibold text-[var(--ink)]">
-                        {activeGuide.smtpPort} ({activeGuide.smtpEncryption === "ssl" ? "SSL/TLS" : "STARTTLS"})
-                      </code>
-                    </div>
-                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5 text-xs">
-                      <span className="block text-[0.65rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
-                        IMAP Host (Replies)
-                      </span>
-                      <code className="mt-1 block break-all font-mono font-semibold text-[var(--ink)]">
-                        {activeGuide.imapHost || "Your domain IMAP host"}
-                      </code>
-                    </div>
-                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5 text-xs">
-                      <span className="block text-[0.65rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
-                        IMAP Port &amp; Security
-                      </span>
-                      <code className="mt-1 block font-mono font-semibold text-[var(--ink)]">
-                        {activeGuide.imapPort} ({activeGuide.imapEncryption.toUpperCase()})
-                      </code>
+                  {/* Required Server Values Quick Reference with Copy Buttons */}
+                  <div>
+                    <p className="mb-2 text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                      Server Settings to Enter
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[0.7rem] font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
+                            SMTP Host
+                          </span>
+                          {activeGuide.smtpHost && (
+                            <button
+                              type="button"
+                              className="text-[0.7rem] font-semibold text-[var(--primary)] hover:underline"
+                              onClick={() => void copyText("guide-smtp", activeGuide.smtpHost)}
+                            >
+                              {copiedKey === "guide-smtp" ? "Copied" : "Copy"}
+                            </button>
+                          )}
+                        </div>
+                        <code className="mt-1.5 block break-all font-mono text-sm font-bold text-[var(--ink)]">
+                          {activeGuide.smtpHost || "mail.yourdomain.com"}
+                        </code>
+                      </div>
+                      <div className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3">
+                        <span className="block text-[0.7rem] font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
+                          SMTP Port &amp; Security
+                        </span>
+                        <code className="mt-1.5 block font-mono text-sm font-bold text-[var(--ink)]">
+                          {activeGuide.smtpPort} · {activeGuide.smtpEncryption === "ssl" ? "SSL/TLS" : "STARTTLS"}
+                        </code>
+                      </div>
+                      <div className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[0.7rem] font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
+                            IMAP Host
+                          </span>
+                          {activeGuide.imapHost && (
+                            <button
+                              type="button"
+                              className="text-[0.7rem] font-semibold text-[var(--primary)] hover:underline"
+                              onClick={() => void copyText("guide-imap", activeGuide.imapHost)}
+                            >
+                              {copiedKey === "guide-imap" ? "Copied" : "Copy"}
+                            </button>
+                          )}
+                        </div>
+                        <code className="mt-1.5 block break-all font-mono text-sm font-bold text-[var(--ink)]">
+                          {activeGuide.imapHost || "mail.yourdomain.com"}
+                        </code>
+                      </div>
+                      <div className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3">
+                        <span className="block text-[0.7rem] font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
+                          IMAP Port &amp; Security
+                        </span>
+                        <code className="mt-1.5 block font-mono text-sm font-bold text-[var(--ink)]">
+                          {activeGuide.imapPort} · {activeGuide.imapEncryption.toUpperCase()}
+                        </code>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Step-by-Step Instructions */}
-                  <div className="space-y-2">
-                    <p className="text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
-                      Exact Steps to Get Your Requirements
+                  {/* Step-by-Step Instructions — High-Contrast Numbered Cards */}
+                  <div className="space-y-2.5">
+                    <p className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                      Follow These Steps in Order
                     </p>
-                    <ol className="space-y-2 text-xs text-[var(--ink)]">
+                    <ol className="space-y-2.5">
                       {activeGuide.steps.map((step, idx) => (
-                        <li key={idx} className="flex items-start gap-2.5">
-                          <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--primary)]/14 text-[0.68rem] font-bold text-[var(--primary)]">
+                        <li
+                          key={idx}
+                          className="flex items-start gap-3 rounded-xl border border-[var(--line)]/80 bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] px-4 py-3 text-sm leading-relaxed text-[var(--ink)]"
+                        >
+                          <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--primary)] text-xs font-bold text-white shadow-xs">
                             {idx + 1}
                           </span>
-                          <span className="leading-relaxed">{step}</span>
+                          <span className="min-w-0 flex-1">{step}</span>
                         </li>
                       ))}
                     </ol>
                   </div>
 
                   {/* Credentials + DNS + Troubleshooting Hints */}
-                  <div className="grid gap-2.5 text-xs md:grid-cols-2">
-                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
-                      <strong className="block text-[var(--ink)]">Login &amp; Password Format</strong>
-                      <p className="mt-1 text-[var(--muted)]">
-                        <strong>Username:</strong> {activeGuide.usernameHint}
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <div className="rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-4 text-sm leading-relaxed">
+                      <strong className="block font-bold text-[var(--ink)]">What to Enter for Login &amp; Password</strong>
+                      <p className="mt-2 text-[var(--ink)]">
+                        <span className="font-semibold text-[var(--primary)]">Username:</span> {activeGuide.usernameHint}
                       </p>
-                      <p className="mt-0.5 text-[var(--muted)]">
-                        <strong>Password:</strong> {activeGuide.passwordHint}
+                      <p className="mt-1.5 text-[var(--ink)]">
+                        <span className="font-semibold text-[var(--primary)]">Password:</span> {activeGuide.passwordHint}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
-                      <strong className="block text-[var(--ink)]">
-                        {activeGuide.dnsTip ? "DNS & Troubleshooting Tip" : "Common Troubleshooting"}
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/8 p-4 text-sm leading-relaxed">
+                      <strong className="block font-bold text-[var(--ink)]">
+                        {activeGuide.dnsTip ? "DNS Records & Quick Fix" : "Important Tip / Quick Fix"}
                       </strong>
-                      {activeGuide.dnsTip && <p className="mt-1 text-[var(--muted)]">{activeGuide.dnsTip}</p>}
-                      <p className="mt-1 text-[var(--muted)]">{activeGuide.troubleshooting}</p>
+                      {activeGuide.dnsTip && <p className="mt-2 text-[var(--ink)]">{activeGuide.dnsTip}</p>}
+                      <p className="mt-1.5 text-[var(--muted)]">{activeGuide.troubleshooting}</p>
                     </div>
                   </div>
                 </div>

@@ -47,12 +47,20 @@ export function MessagesScreen() {
     const q = recipientQuery.trim().toLowerCase();
     if (!q) return recipients;
     return recipients.filter((row) =>
-      `${row.displayName} ${row.username} ${row.role}`.toLowerCase().includes(q),
+      `${row.displayName} ${row.username} ${row.email} ${row.role} ${row.unitName ?? ""} ${row.jobTitle ?? ""}`.toLowerCase().includes(q),
     );
   }, [recipientQuery, recipients]);
 
   const messages = useMemo(() => data.messages ?? [], [data.messages]);
   const totalUnread = messages.filter((m) => m.toUserId === user.id && !m.read).length;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const requestedPeer = new URLSearchParams(window.location.search).get("peer");
+    if (requestedPeer && allReachable.some((row) => row.id === requestedPeer)) {
+      setPeerId(requestedPeer);
+    }
+  }, [allReachable]);
 
   useEffect(() => {
     if (peerId && !allReachable.some((row) => row.id === peerId)) setPeerId("");
@@ -169,7 +177,16 @@ export function MessagesScreen() {
     }
   }
 
-  const userName = (id: string) => data.users.find((row) => row.id === id)?.displayName ?? "Unknown";
+  const userName = (id: string) => {
+    const foundUser = data.users.find((row) => row.id === id);
+    if (foundUser) return foundUser.displayName;
+    if (id.startsWith("person:")) {
+      const pid = id.slice("person:".length);
+      const person = data.people.find((p) => p.id === pid);
+      if (person) return `${person.firstName} ${person.lastName}`.trim();
+    }
+    return "Unknown";
+  };
 
   const effectiveTargetIds = validPickedRecipients.length > 0 ? validPickedRecipients : (peerId ? [peerId] : []);
   const allVisiblePicked =
@@ -355,8 +372,17 @@ export function MessagesScreen() {
                         <span className="flex min-w-0 items-center gap-2">
                           <Face name={row.displayName} src={row.avatarDataUrl} size={30} />
                           <span className="min-w-0">
-                            <span className="block truncate font-medium">{row.displayName}</span>
-                            <span className="block truncate text-[0.7rem] capitalize text-[var(--muted)]">{row.role.replaceAll("_", " ")}</span>
+                            <span className="flex items-center gap-1.5">
+                              <span className="truncate font-medium">{row.displayName}</span>
+                              {row.pendingInvite && (
+                                <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[0.6rem] font-bold text-amber-700 dark:text-amber-300">
+                                  Imported
+                                </span>
+                              )}
+                            </span>
+                            <span className="block truncate text-[0.7rem] text-[var(--muted)]">
+                              {row.jobTitle || row.role.replaceAll("_", " ")}{row.unitName ? ` · ${row.unitName}` : ""}
+                            </span>
                           </span>
                         </span>
                         {unread > 0 && <span className="badge shrink-0">{unread}</span>}

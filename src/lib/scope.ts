@@ -127,18 +127,69 @@ function employeeReach(snapshot: Snapshot, session: SessionUser) {
   return snapshot.people.filter((person) => person.status !== "separated" && (person.id === me?.id || unitIds.has(person.unitId) || chain.has(person.id)));
 }
 
-export function messageRecipients(snapshot: Snapshot, session: SessionUser, audience: MessageAudience): User[] {
+export type MessageRecipient = User & {
+  pendingInvite?: boolean;
+  unitName?: string;
+  jobTitle?: string;
+};
+
+export function messageRecipients(snapshot: Snapshot, session: SessionUser, audience: MessageAudience): MessageRecipient[] {
   const pool = session.role === "employee" ? employeeReach(snapshot, session) : peopleInScope(snapshot, session);
   const people = pool.filter((person) => person.status !== "separated" && (audience === "team" || person.role === audience));
   const ids = new Set(people.map((person) => person.id));
   const orgWide = session.role === "institution_admin" || session.role === "hr";
-  return snapshot.users.filter((user) => {
-    if (user.id === session.id || user.blocked || user.platformRole) return false;
-    if (user.personId) return ids.has(user.personId);
-    // Include workspace accounts without a personId (e.g. institution admins / platform-provisioned accounts)
-    if (audience === "team") return orgWide || user.role === "institution_admin" || user.role === "hr";
-    return orgWide && user.role === audience;
-  });
+  const unitNameById = new Map(snapshot.units.map((u) => [u.id, u.name]));
+  const personById = new Map(snapshot.people.map((p) => [p.id, p]));
+
+  const registered: MessageRecipient[] = snapshot.users
+    .filter((user) => {
+      if (user.id === session.id || user.blocked || user.platformRole) return false;
+      if (user.personId) return ids.has(user.personId);
+      // Include workspace accounts without a personId (e.g. institution admins / platform-provisioned accounts)
+      if (audience === "team") return orgWide || user.role === "institution_admin" || user.role === "hr";
+      return orgWide && user.role === audience;
+    })
+    .map((user) => {
+      const p = user.personId ? personById.get(user.personId) : undefined;
+      return {
+        ...user,
+        avatarDataUrl: user.avatarDataUrl || p?.avatarDataUrl,
+        unitName: p ? unitNameById.get(p.unitId) : undefined,
+        jobTitle: p?.title,
+      };
+    });
+
+  // Also include imported / directory active employees who haven't activated a login yet
+  // so they appear IMMEDIATELY in Messages right after import (and messages auto-link on invite acceptance!)
+  const coveredPersonIds = new Set(
+    snapshot.users.filter((u) => u.personId).map((u) => u.personId as string),
+  );
+  const coveredEmails = new Set(
+    snapshot.users.map((u) => u.email.trim().toLowerCase()).filter(Boolean),
+  );
+
+  const importedPending: MessageRecipient[] = [];
+  for (const person of people) {
+    if (person.id === session.personId) continue;
+    const emailLower = person.email.trim().toLowerCase();
+    if (coveredPersonIds.has(person.id) || (emailLower && coveredEmails.has(emailLower))) continue;
+    importedPending.push({
+      id: `person:${person.id}`,
+      username: emailLower || person.staffId,
+      email: person.email,
+      passwordHash: "",
+      role: person.role,
+      personId: person.id,
+      displayName: fullName(person),
+      avatarDataUrl: person.avatarDataUrl,
+      failedAttempts: 0,
+      pendingInvite: true,
+      unitName: unitNameById.get(person.unitId),
+      jobTitle: person.title,
+    });
+  }
+
+  return [...registered, ...importedPending];
 }
 
 export function accountForPerson(snapshot: Snapshot, person: Pick<Person, "id" | "email">) {

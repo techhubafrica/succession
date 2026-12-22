@@ -953,6 +953,10 @@ export function AdminScreen() {
   const blocked = orgUsers.filter((account) => account.blocked).length;
   const linked = orgUsers.filter((account) => account.portalCode).length;
   const roles = [...new Set(orgUsers.map((account) => account.role))];
+  const pendingStaff = data.people.filter((p) => {
+    if (p.status === "separated") return false;
+    return !orgUsers.some((u) => !u.blocked && (u.personId === p.id || u.email.toLowerCase() === p.email.toLowerCase()));
+  });
   return (
     <div className="console-page">
       <PageHead
@@ -978,12 +982,60 @@ export function AdminScreen() {
         )}
       />
       <StatTiles items={[
-        { label: "Accounts", value: String(orgUsers.length), tone: "blue" },
+        { label: "Active Accounts", value: String(orgUsers.length), tone: "blue" },
+        { label: "Pending Activation", value: String(pendingStaff.length), tone: pendingStaff.length ? "amber" : "green" },
         { label: "Sign-in links", value: String(linked), tone: "green" },
         { label: copy("ui.blocked"), value: String(blocked), tone: blocked ? "red" : "green" },
-        { label: "Roles", value: String(roles.length), tone: "amber" },
       ]} />
-      <LineTabs value={tab} onChange={setTab} tabs={[{ id: "accounts", label: "Accounts" }, { id: "roles", label: "Roles" }]} />
+      <LineTabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { id: "accounts", label: `Accounts (${orgUsers.length})` },
+          { id: "pending", label: `Imported / Pending (${pendingStaff.length})` },
+          { id: "roles", label: "Roles" },
+        ]}
+      />
+      {tab === "pending" && (
+        <Panel
+          title="Imported Employees Awaiting Account Activation"
+          icon={<Users size={15} />}
+          extra={<a href="/app/invites" className="btn slim !text-xs">Send Invite Links</a>}
+        >
+          {pendingStaff.length === 0 ? (
+            <p className="text-sm text-[var(--muted)]">Every active employee in your directory already has an activated login account.</p>
+          ) : (
+            <div className="overflow-auto">
+              <table className="data-table">
+                <thead><tr><th>Employee</th><th>Email</th><th>Department</th><th>Role</th><th>Status</th></tr></thead>
+                <tbody>
+                  {pendingStaff.map((person) => {
+                    const unit = data.units.find((u) => u.id === person.unitId);
+                    const hasInvite = (data.invites ?? []).some((i) => i.status === "pending" && i.email.toLowerCase() === person.email.toLowerCase());
+                    return (
+                      <tr key={person.id}>
+                        <td>
+                          <span className="inline-flex items-center gap-2.5">
+                            <Face name={fullName(person)} src={person.avatarDataUrl} size={30} />
+                            <span>
+                              <b className="block">{fullName(person)}</b>
+                              <span className="text-xs text-[var(--muted)]">{person.title}</span>
+                            </span>
+                          </span>
+                        </td>
+                        <td className="font-mono text-xs">{person.email}</td>
+                        <td>{unit?.name ?? "—"}</td>
+                        <td><span className="pill muted capitalize">{ROLE_DISPLAY[person.role] ?? person.role.replaceAll("_", " ")}</span></td>
+                        <td><span className={`pill ${hasInvite ? "ok" : "wait"}`}>{hasInvite ? "Invite Sent" : "Not Invited Yet"}</span></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+      )}
       {tab === "accounts" && (
         <Panel title="Who can sign in" icon={<Sparkles size={15} />}>
           <div className="overflow-auto">

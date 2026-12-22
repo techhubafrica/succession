@@ -1425,15 +1425,15 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
             </div>
 
             {policyGuideOpen && (
-              <div className="md:col-span-2 grid gap-2.5 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+              <div className="md:col-span-2 grid gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-4 sm:grid-cols-2 lg:grid-cols-3">
                 {PLATFORM_POLICY_GUIDES.map((item) => (
-                  <div key={item.field} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5 space-y-1">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <strong className="text-[var(--ink)]">{item.field}</strong>
-                      <span className="pill ok !text-[0.62rem]">{item.pillar}</span>
+                  <div key={item.field} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="text-sm text-[var(--ink)]">{item.field}</strong>
+                      <span className="pill ok">{item.pillar}</span>
                     </div>
-                    <p className="font-semibold text-[var(--primary)]">Recommended: {item.recommended}</p>
-                    <p className="text-[0.7rem] text-[var(--muted)]">{item.guidance}</p>
+                    <p className="text-xs font-bold text-[var(--primary)]">Recommended: {item.recommended}</p>
+                    <p className="text-xs leading-relaxed text-[var(--muted)]">{item.guidance}</p>
                   </div>
                 ))}
               </div>

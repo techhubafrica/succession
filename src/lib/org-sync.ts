@@ -121,16 +121,50 @@ export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
     }
   }
 
-  // 4. Repair supervisorId & reviewerId chains (no self-supervision, no separated supervisors)
+  // 4. Repair supervisorId & reviewerId chains (no self-supervision, no separated supervisors, auto-wire unit heads)
   for (const person of snapshot.people) {
+    if (person.status === "separated") continue;
     if (person.supervisorId) {
       if (person.supervisorId === person.id || !activePeopleIds.has(person.supervisorId)) {
         person.supervisorId = findUnitLead(snapshot.units, person.unitId, activePeopleIds, person.id);
+      }
+    } else if (person.role !== "institution_admin") {
+      // Auto-connect employees without a supervisor to their branch/department/regional head
+      const inferredLead = findUnitLead(snapshot.units, person.unitId, activePeopleIds, person.id);
+      if (inferredLead && inferredLead !== person.id) {
+        person.supervisorId = inferredLead;
       }
     }
     if (person.reviewerId) {
       if (person.reviewerId === person.id || !activePeopleIds.has(person.reviewerId)) {
         person.reviewerId = person.supervisorId ?? findUnitLead(snapshot.units, person.unitId, activePeopleIds, person.id);
+      }
+    } else if (person.supervisorId) {
+      person.reviewerId = person.supervisorId;
+    }
+  }
+
+  // 4b. Ensure every active employee has baseline leave balance rows for the active year
+  if (snapshot.leaveTypes?.length) {
+    snapshot.balances = snapshot.balances ?? [];
+    const currentYear = new Date().getUTCFullYear();
+    const balanceKeys = new Set(snapshot.balances.map((b) => `${b.personId}:${b.typeKey}:${b.year}`));
+    for (const person of snapshot.people) {
+      if (person.status === "separated") continue;
+      for (const lt of snapshot.leaveTypes) {
+        const key = `${person.id}:${lt.key}:${currentYear}`;
+        if (!balanceKeys.has(key)) {
+          snapshot.balances.push({
+            personId: person.id,
+            typeKey: lt.key,
+            year: currentYear,
+            opening: 0,
+            carried: 0,
+            used: 0,
+            encashed: 0,
+          });
+          balanceKeys.add(key);
+        }
       }
     }
   }
@@ -310,4 +344,51 @@ export function autoLinkPersonalAccountsOnImport(
   }
 
   return linked;
+}
+
+/**
+ * Walks up the organisation hierarchy from a branch/unit and returns every superior
+ * user account ID (unit head, branch manager, regional director, supervisor, HR,
+ * institution admins, and platform admins) so delegated onboarding feeds all superior dashboards.
+ */
+export function superiorUserIdsForUnit(
+  snapshot: Snapshot,
+  unitId: string,
+  options?: { supervisorPersonId?: string; excludeUserIds?: string[] },
+): string[] {
+  const excluded = new Set(options?.excludeUserIds ?? []);
+  const superiorPersonIds = new Set<string>();
+  if (options?.supervisorPersonId) superiorPersonIds.add(options.supervisorPersonId);
+
+  const seenUnits = new Set<string>();
+  let cursor = snapshot.units.find((u) => u.id === unitId && !u.archived);
+  while (cursor && !seenUnits.has(cursor.id)) {
+    seenUnits.add(cursor.id);
+    if (cursor.headId) superiorPersonIds.add(cursor.headId);
+    // Also include branch_manager / regional_director assigned directly to this unit or ancestor
+    for (const p of snapshot.people) {
+      if (
+        p.status !== "separated" &&
+        p.unitId === cursor.id &&
+        (p.role === "branch_manager" || p.role === "regional_director" || p.role === "supervisor")
+      ) {
+        superiorPersonIds.add(p.id);
+      }
+    }
+    cursor = cursor.parentId ? snapshot.units.find((u) => u.id === cursor?.parentId && !u.archived) : undefined;
+  }
+
+  const userIds = new Set<string>();
+  for (const u of snapshot.users) {
+    if (u.blocked || excluded.has(u.id)) continue;
+    if (
+      u.role === "institution_admin" ||
+      u.role === "hr" ||
+      u.role === "super_admin" ||
+      (u.personId && superiorPersonIds.has(u.personId))
+    ) {
+      userIds.add(u.id);
+    }
+  }
+  return [...userIds];
 }

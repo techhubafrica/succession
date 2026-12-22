@@ -1,8 +1,25 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Copy, Mail, Send } from "lucide-react";
-import { deleteEntriesAction, deleteEntryAction, inviteDirectoryAction } from "@/lib/actions";
+import {
+  Check,
+  Copy,
+  Loader2,
+  Mail,
+  Search,
+  Send,
+  Sparkles,
+  UserPlus,
+  X,
+  Zap,
+} from "lucide-react";
+import {
+  createInvitesAction,
+  deleteEntriesAction,
+  deleteEntryAction,
+  inviteDirectoryAction,
+  resendPendingInvitesAction,
+} from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { Face, LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
@@ -20,6 +37,14 @@ const AUDIENCES: { id: "workforce" | Role; label: string }[] = [
   { id: "hr", label: "ui.duty.hr" },
 ];
 
+const DIRECT_ROLES: { id: Role; label: string }[] = [
+  { id: "employee", label: "Employee" },
+  { id: "supervisor", label: "Supervisor" },
+  { id: "branch_manager", label: "Branch Manager" },
+  { id: "regional_director", label: "Regional Director" },
+  { id: "hr", label: "HR Officer" },
+];
+
 function treeIds(units: OrgUnit[], rootId: string) {
   const ids = new Set<string>([rootId]);
   let grew = true;
@@ -35,7 +60,11 @@ function treeIds(units: OrgUnit[], rootId: string) {
   return ids;
 }
 
-function stateOf(person: Person, users: { email: string; personId?: string; blocked?: boolean }[], invites: { email: string; status: string; sentAt?: string }[]) {
+function stateOf(
+  person: Person,
+  users: { email: string; personId?: string; blocked?: boolean }[],
+  invites: { email: string; status: string; sentAt?: string }[],
+) {
   const account = users.find((user) => user.personId === person.id || user.email.toLowerCase() === person.email.toLowerCase());
   if (account && !account.blocked && person.status !== "separated") return "registered" as const;
   const invite = invites.find((item) => item.email.toLowerCase() === person.email.toLowerCase() && item.status === "pending");
@@ -47,25 +76,48 @@ function stateOf(person: Person, users: { email: string; personId?: string; bloc
 export function InvitesScreen() {
   const { data, setData, user, copy, orgName } = useWorkspace();
   const allowed = can(user.role, "invites.manage") || can(user.role, "people.edit");
-  const invites = data.invites ?? [];
+  const invites = useMemo(() => data.invites ?? [], [data.invites]);
   const managed = managedUnitIds(data, user);
   const scope = peopleInScope(data, user).filter((person) => person.status !== "separated");
-  const units = data.units.filter((unit) => !unit.archived && ["organisation", "country", "region", "branch", "department"].includes(unit.kind) && (!managed || managed.has(unit.id)));
+  const units = data.units.filter(
+    (unit) =>
+      !unit.archived &&
+      ["organisation", "country", "region", "branch", "department"].includes(unit.kind) &&
+      (!managed || managed.has(unit.id)),
+  );
   const [unitId, setUnitId] = useState("");
   const [audience, setAudience] = useState<(typeof AUDIENCES)[number]["id"]>("workforce");
+  const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [copied, setCopied] = useState("");
+  const [copiedAll, setCopiedAll] = useState(false);
   const [pending, setPending] = useState(false);
+  const [batchSending, setBatchSending] = useState(false);
   const [tab, setTab] = useState("directory");
   const [selectedInvites, setSelectedInvites] = useState<string[]>([]);
   const [deletingInvites, setDeletingInvites] = useState(false);
 
+  // Direct fast-batch email invite form (paste 1 or 50 emails at once)
+  const [directOpen, setDirectOpen] = useState(false);
+  const [directEmails, setDirectEmails] = useState("");
+  const [directRole, setDirectRole] = useState<Role>("employee");
+  const [directUnitId, setDirectUnitId] = useState(units[0]?.id ?? "");
+  const [directTitle, setDirectTitle] = useState("");
+  const [sendingDirect, setSendingDirect] = useState(false);
+
   const selectedIds = useMemo(() => (unitId ? treeIds(data.units, unitId) : null), [data.units, unitId]);
-  const pool = scope.filter((person) => {
-    if (selectedIds && !selectedIds.has(person.unitId)) return false;
-    return matchesInviteAudience(person, audience);
-  });
+  const pool = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return scope.filter((person) => {
+      if (selectedIds && !selectedIds.has(person.unitId)) return false;
+      if (!matchesInviteAudience(person, audience)) return false;
+      if (!q) return true;
+      const unitName = data.units.find((u) => u.id === person.unitId)?.name ?? "";
+      return `${fullName(person)} ${person.email} ${person.role} ${person.title} ${unitName}`.toLowerCase().includes(q);
+    });
+  }, [audience, data.units, query, scope, selectedIds]);
+
   const counts = {
     registered: pool.filter((person) => stateOf(person, data.users, invites) === "registered").length,
     waiting: pool.filter((person) => ["waiting", "sent"].includes(stateOf(person, data.users, invites))).length,
@@ -77,23 +129,119 @@ export function InvitesScreen() {
     return `${window.location.origin}/join/${token}`;
   }
 
-  async function send() {
+  const visibleInvites = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return invites.filter((invite) => {
+      if (invite.unitId && selectedIds && !selectedIds.has(invite.unitId)) return false;
+      if (managed && invite.unitId && !managed.has(invite.unitId)) return false;
+      if (!q) return true;
+      return `${invite.email} ${invite.role} ${invite.status} ${invite.title ?? ""}`.toLowerCase().includes(q);
+    });
+  }, [invites, managed, query, selectedIds]);
+
+  const pendingVisibleInvites = useMemo(
+    () => visibleInvites.filter((inv) => inv.status === "pending"),
+    [visibleInvites],
+  );
+
+  async function sendDirectoryInvites() {
     setPending(true);
     setError("");
+    setNote("");
     const origin = typeof window !== "undefined" ? window.location.origin : "";
     const result = await inviteDirectoryAction({ unitId: unitId || undefined, audience, origin });
     setPending(false);
-    if (!result.ok || !result.snapshot) setError(result.error ?? "Could not prepare the invitations.");
-    else {
-      setData(result.snapshot);
-      const emailedCount = "emailed" in result && typeof result.emailed === "number" ? result.emailed : 0;
+    if (!result.ok || !result.snapshot) {
+      setError(result.error ?? "Could not prepare the invitations.");
+      return;
+    }
+    setData(result.snapshot);
+    const emailedCount = "emailed" in result && typeof result.emailed === "number" ? result.emailed : 0;
+    const ms = "durationMs" in result && typeof result.durationMs === "number" ? result.durationMs : 0;
+    const sec = ms ? ` in ${(ms / 1000).toFixed(1)}s` : "";
+    if (emailedCount > 0) {
+      setNote(`Prepared ${result.prepared ?? 0} invite link(s) and dispatched ${emailedCount} email(s) via fast pooled SMTP${sec}.`);
+    } else {
       setNote(
-        emailedCount > 0
-          ? `${result.prepared ?? 0} ${copy("ui.preparedN")} (${emailedCount} emailed automatically)`
-          : `${result.prepared ?? 0} ${copy("ui.preparedN")}`,
+        `Prepared ${result.prepared ?? 0} invite link(s). Connect Institution Email under Settings → Email & SMTP for one-click auto-emailing, or use Copy All Links / Open Email App right now.`,
       );
     }
   }
+
+  async function handleFastBatchResend(targetIds?: string[]) {
+    setBatchSending(true);
+    setError("");
+    setNote("");
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const res = await resendPendingInvitesAction({ inviteIds: targetIds, origin });
+    setBatchSending(false);
+    if (!res.ok || !res.snapshot) {
+      setError(res.error ?? "Batch email dispatch failed.");
+      return;
+    }
+    setData(res.snapshot);
+    const sec = res.durationMs ? ` in ${(res.durationMs / 1000).toFixed(1)}s` : "";
+    setNote(
+      `Fast batch transfer complete: ${res.emailed} invitation email${res.emailed === 1 ? "" : "s"} delivered${sec}${res.failed ? ` (${res.failed} failed)` : ""}.`,
+    );
+  }
+
+  async function handleDirectBatchInvite(event: React.FormEvent) {
+    event.preventDefault();
+    const parsedEmails = directEmails
+      .split(/[\s,;]+/)
+      .map((e) => e.trim().toLowerCase())
+      .filter((e) => e.includes("@"));
+    if (!parsedEmails.length) {
+      setError("Paste one or more valid email addresses (separated by commas or new lines).");
+      return;
+    }
+    setSendingDirect(true);
+    setError("");
+    setNote("");
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const res = await createInvitesAction({
+      emails: parsedEmails,
+      role: directRole,
+      unitId: directUnitId || unitId || undefined,
+      title: directTitle.trim() || undefined,
+      origin,
+      sendEmails: true,
+    });
+    setSendingDirect(false);
+    if (!res.ok || !res.snapshot) {
+      setError(res.error ?? "Could not create invitations.");
+      return;
+    }
+    setData(res.snapshot);
+    setDirectEmails("");
+    setDirectTitle("");
+    setDirectOpen(false);
+    const sec = res.durationMs ? ` in ${(res.durationMs / 1000).toFixed(1)}s` : "";
+    setNote(
+      res.emailed
+        ? `Created ${res.prepared} invitation(s) and emailed ${res.emailed} immediately${sec}!`
+        : `Created ${res.prepared} invitation link(s) — ready under Prepared Invites (or copy all links below).`,
+    );
+  }
+
+  async function copyAllPendingLinks() {
+    if (!pendingVisibleInvites.length) return;
+    const text = pendingVisibleInvites
+      .map((inv) => `${inv.email} (${inv.role.replaceAll("_", " ")}) → ${linkFor(inv.token)}`)
+      .join("\n");
+    await navigator.clipboard.writeText(text);
+    setCopiedAll(true);
+    setNote(`Copied ${pendingVisibleInvites.length} pending invitation link(s) to clipboard.`);
+    window.setTimeout(() => setCopiedAll(false), 2000);
+  }
+
+  const bccMailtoHref = useMemo(() => {
+    if (!pendingVisibleInvites.length) return "";
+    const bcc = pendingVisibleInvites.slice(0, 40).map((i) => i.email).join(",");
+    const sampleBody = `You have been invited to join ${orgName} on Aegis.\n\nIf you have not received your personal link yet, reply to this email or open your assigned link from HR/Branch Management.`;
+    return `mailto:?bcc=${encodeURIComponent(bcc)}&subject=${encodeURIComponent(`Join ${orgName} on Aegis`)}&body=${encodeURIComponent(sampleBody)}`;
+  }, [orgName, pendingVisibleInvites]);
 
   if (!allowed) {
     return (
@@ -102,12 +250,6 @@ export function InvitesScreen() {
       </div>
     );
   }
-
-  const visibleInvites = invites.filter((invite) => {
-    if (invite.unitId && selectedIds && !selectedIds.has(invite.unitId)) return false;
-    if (managed && invite.unitId && !managed.has(invite.unitId)) return false;
-    return true;
-  });
 
   return (
     <div className="console-page">
@@ -140,75 +282,235 @@ export function InvitesScreen() {
                     }
               }
             />
-            <button className="btn" type="button" disabled={pending} onClick={() => void send()}><Send size={14} /> {pending ? "…" : copy("ui.prepareInvites")}</button>
+            <button
+              type="button"
+              className="btn ghost slim"
+              onClick={() => setDirectOpen((v) => !v)}
+            >
+              <UserPlus size={14} /> {directOpen ? "Close Direct Invite" : "Invite by Emails"}
+            </button>
+            <button className="btn" type="button" disabled={pending} onClick={() => void sendDirectoryInvites()}>
+              {pending ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
+              {pending ? "Sending batch…" : copy("ui.prepareInvites")}
+            </button>
           </>
         )}
       />
+
       <StatTiles items={[
         { label: copy("ui.registered"), value: String(counts.registered), tone: "green" },
         { label: copy("ui.waiting"), value: String(counts.waiting), tone: "amber" },
         { label: copy("ui.notInvited"), value: String(counts.missing), tone: "blue" },
         { label: copy("ui.audience"), value: String(pool.length), tone: "blue" },
       ]} />
-      <LineTabs value={tab} onChange={setTab} tabs={[{ id: "directory", label: "Directory" }, { id: "links", label: `Prepared (${visibleInvites.length})` }]} />
-      {tab === "directory" && (
-      <Panel>
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className="md:col-span-2">
-          <h2 className="font-semibold">{copy("ui.prepareInvites")}</h2>
-          <p className="mt-1 text-sm text-[var(--muted)]">{copy("ui.fromDirectory")}</p>
+
+      {/* Fast Batch Transfer & Hierarchy Sync Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--primary)]/25 bg-[var(--primary)]/6 px-4 py-3 text-xs">
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1.5 font-bold text-[var(--ink)]">
+            <Sparkles size={14} className="text-[var(--primary)]" />
+            Fast Pooled Batch Transfer &amp; Automatic Hierarchy Sync
+          </p>
+          <p className="mt-0.5 text-[var(--muted)]">
+            Send up to 250 invite emails concurrently over pooled SMTP connections. When any branch or department employee completes their invitation, Branch Manager, Regional Director, HR, Institution Admin, and Platform Admin dashboards update immediately.
+          </p>
         </div>
-        <label className="field-label">{copy("ui.scope") || "Scope"}
-          <select className="field" value={unitId} onChange={(event) => setUnitId(event.target.value)}>
-            <option value="">{managed ? copy("ui.inYourArea") : copy("ui.wholeInstitution")}</option>
-            {units.map((unit) => <option key={unit.id} value={unit.id}>{copy(`ui.kind.${unit.kind}`) === `ui.kind.${unit.kind}` ? unit.kind : copy(`ui.kind.${unit.kind}`)} · {unit.name}</option>)}
-          </select>
-        </label>
-        <label className="field-label">{copy("ui.audience")}
-          <select className="field" value={audience} onChange={(event) => setAudience(event.target.value as typeof audience)}>
-            {AUDIENCES.map((item) => <option key={item.id} value={item.id}>{copy(item.label)}</option>)}
-          </select>
-        </label>
-        <p className="text-sm text-[var(--muted)] md:col-span-2">{pool.length} · {pool.filter((person) => stateOf(person, data.users, invites) !== "registered").length}</p>
-        {error && <p className="text-sm text-[var(--danger)] md:col-span-2">{error}</p>}
-        {note && <p className="text-sm text-[var(--success)] md:col-span-2">{note}</p>}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            className="btn slim"
+            disabled={batchSending || pendingVisibleInvites.length === 0}
+            onClick={() => void handleFastBatchResend(pendingVisibleInvites.map((i) => i.id))}
+          >
+            {batchSending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+            {batchSending ? "Dispatching…" : `Email All Pending (${pendingVisibleInvites.length})`}
+          </button>
+          <button
+            type="button"
+            className="btn ghost slim"
+            disabled={pendingVisibleInvites.length === 0}
+            onClick={() => void copyAllPendingLinks()}
+          >
+            {copiedAll ? <Check size={14} /> : <Copy size={14} />}
+            {copiedAll ? "Copied All" : "Copy All Links"}
+          </button>
+          {bccMailtoHref && (
+            <a className="btn ghost slim" href={bccMailtoHref}>
+              <Mail size={14} /> Open in Email App
+            </a>
+          )}
+        </div>
       </div>
-      </Panel>
+
+      {/* Direct Paste-Emails Quick Batch Invite Drawer */}
+      {directOpen && (
+        <Panel title="Quick Batch Invite by Email Addresses" icon={<UserPlus size={15} />}>
+          <form onSubmit={handleDirectBatchInvite} className="grid gap-3.5 md:grid-cols-3">
+            <label className="field-label md:col-span-3">
+              Email Addresses (paste 1 or 50+ emails separated by commas, spaces, or new lines)
+              <textarea
+                className="field min-h-24 font-mono text-xs"
+                required
+                placeholder={"ama.mensah@company.com, kofi.boateng@company.com\nkwaku.asante@company.com"}
+                value={directEmails}
+                onChange={(e) => setDirectEmails(e.target.value)}
+              />
+            </label>
+            <label className="field-label">
+              Assign to Branch / Department
+              <select className="field" value={directUnitId} onChange={(e) => setDirectUnitId(e.target.value)}>
+                {units.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name} ({u.kind})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field-label">
+              Assigned Role
+              <select className="field" value={directRole} onChange={(e) => setDirectRole(e.target.value as Role)}>
+                {DIRECT_ROLES.map((r) => (
+                  <option key={r.id} value={r.id}>{r.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field-label">
+              Default Job Title (optional)
+              <input
+                className="field"
+                placeholder="e.g., Relationship Officer"
+                value={directTitle}
+                onChange={(e) => setDirectTitle(e.target.value)}
+              />
+            </label>
+            <div className="md:col-span-3 flex flex-wrap items-center gap-2">
+              <button type="submit" className="btn" disabled={sendingDirect}>
+                {sendingDirect ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
+                {sendingDirect ? "Sending invitations…" : "Create & Email All Invitations"}
+              </button>
+              <button type="button" className="btn ghost slim" onClick={() => setDirectOpen(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </Panel>
       )}
+
+      {error && <p className="rounded-2xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-4 py-2.5 text-sm text-[var(--danger)]" role="alert">{error}</p>}
+      {note && <p className="rounded-2xl border border-[var(--success)]/35 bg-[var(--success)]/10 px-4 py-2.5 text-sm font-medium text-[var(--success)]" role="status">{note}</p>}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <LineTabs
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: "directory", label: `Directory (${pool.length})` },
+            { id: "links", label: `Prepared (${visibleInvites.length})` },
+          ]}
+        />
+        <div className="emp-search-wrap !max-w-xs">
+          <Search size={15} />
+          <input
+            type="search"
+            className="field"
+            placeholder="Search name, email, branch…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            aria-label="Search invitations"
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => setQuery("")}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-[var(--ink)]"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+
       {tab === "directory" && (
-      <Panel title="People in this audience">
-        {pool.map((person) => {
-          const status = stateOf(person, data.users, invites);
-          const invite = invites.find((item) => item.email.toLowerCase() === person.email.toLowerCase());
-          const href = invite ? linkFor(invite.token) : "";
-          const unit = data.units.find((item) => item.id === person.unitId);
-          const label = status === "registered" ? copy("ui.registered") : status === "sent" ? copy("ui.linkSent") : status === "waiting" ? copy("ui.waiting") : copy("ui.notInvited");
-          return (
-            <article key={person.id} className="approval-card">
-              <Face name={fullName(person)} src={person.avatarDataUrl} size={40} />
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold">{fullName(person)}</p>
-                <p className="mt-1 break-all text-sm text-[var(--muted)]">{person.email} · {person.role.replaceAll("_", " ")} · {unit?.name}</p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="chip text-xs" style={{ background: status === "registered" ? "var(--mint)" : undefined }}>{label}</span>
-                {invite && invite.status === "pending" && (
-                  <>
-                    <button type="button" className="btn ghost slim" onClick={async () => { await navigator.clipboard.writeText(href); setCopied(person.id); }}>
-                      {copied === person.id ? <Check size={14} /> : <Copy size={14} />} {copy("ui.copyLink")}
-                    </button>
-                    <a className="btn slim" href={`mailto:${person.email}?subject=${encodeURIComponent(`Join ${data.tenant.name}`)}&body=${encodeURIComponent(href)}`}>
-                      <Mail size={14} /> {copy("ui.emailLink")}
-                    </a>
-                  </>
-                )}
-              </div>
-            </article>
-          );
-        })}
-        {pool.length === 0 && <p className="text-sm text-[var(--muted)]">Nobody in this audience.</p>}
-      </Panel>
+        <Panel>
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="md:col-span-2">
+              <h2 className="font-semibold">{copy("ui.prepareInvites")}</h2>
+              <p className="mt-1 text-sm text-[var(--muted)]">{copy("ui.fromDirectory")}</p>
+            </div>
+            <label className="field-label">{copy("ui.scope") || "Scope"}
+              <select className="field" value={unitId} onChange={(event) => setUnitId(event.target.value)}>
+                <option value="">{managed ? copy("ui.inYourArea") : copy("ui.wholeInstitution")}</option>
+                {units.map((unit) => (
+                  <option key={unit.id} value={unit.id}>
+                    {copy(`ui.kind.${unit.kind}`) === `ui.kind.${unit.kind}` ? unit.kind : copy(`ui.kind.${unit.kind}`)} · {unit.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field-label">{copy("ui.audience")}
+              <select className="field" value={audience} onChange={(event) => setAudience(event.target.value as typeof audience)}>
+                {AUDIENCES.map((item) => <option key={item.id} value={item.id}>{copy(item.label)}</option>)}
+              </select>
+            </label>
+            <p className="text-sm text-[var(--muted)] md:col-span-2">
+              {pool.length} in selection · {pool.filter((person) => stateOf(person, data.users, invites) !== "registered").length} not yet registered
+            </p>
+          </div>
+        </Panel>
       )}
+
+      {tab === "directory" && (
+        <Panel title="People in this audience">
+          {pool.map((person) => {
+            const status = stateOf(person, data.users, invites);
+            const invite = invites.find((item) => item.email.toLowerCase() === person.email.toLowerCase());
+            const href = invite ? linkFor(invite.token) : "";
+            const unit = data.units.find((item) => item.id === person.unitId);
+            const label = status === "registered" ? copy("ui.registered") : status === "sent" ? copy("ui.linkSent") : status === "waiting" ? copy("ui.waiting") : copy("ui.notInvited");
+            return (
+              <article key={person.id} className="approval-card">
+                <Face name={fullName(person)} src={person.avatarDataUrl} size={40} />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold">{fullName(person)}</p>
+                  <p className="mt-1 break-all text-sm text-[var(--muted)]">{person.email} · {person.role.replaceAll("_", " ")} · {unit?.name}</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="chip text-xs" style={{ background: status === "registered" ? "var(--mint)" : undefined }}>{label}</span>
+                  {invite && invite.status === "pending" && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn ghost slim"
+                        disabled={batchSending}
+                        onClick={() => void handleFastBatchResend([invite.id])}
+                      >
+                        <Send size={13} /> Resend
+                      </button>
+                      <button
+                        type="button"
+                        className="btn ghost slim"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(href);
+                          setCopied(person.id);
+                          window.setTimeout(() => setCopied(""), 1800);
+                        }}
+                      >
+                        {copied === person.id ? <Check size={14} /> : <Copy size={14} />} {copy("ui.copyLink")}
+                      </button>
+                      <a className="btn slim" href={`mailto:${person.email}?subject=${encodeURIComponent(`Join ${data.tenant.name}`)}&body=${encodeURIComponent(href)}`}>
+                        <Mail size={14} /> {copy("ui.emailLink")}
+                      </a>
+                    </>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+          {pool.length === 0 && <p className="text-sm text-[var(--muted)]">Nobody in this audience matches your filter.</p>}
+        </Panel>
+      )}
+
       {tab === "links" && (
         <Panel title={copy("app.invites")}>
           <BulkActionBar
@@ -230,25 +532,62 @@ export function InvitesScreen() {
               if (result.ok && result.snapshot) { setData(result.snapshot); setSelectedInvites([]); }
             }}
           />
-          {visibleInvites.map((invite) => (
-            <article key={invite.id} className="approval-card">
-              <input
-                type="checkbox"
-                className="h-4 w-4 rounded accent-[var(--primary)]"
-                checked={selectedInvites.includes(invite.id)}
-                onChange={() => setSelectedInvites((prev) => prev.includes(invite.id) ? prev.filter((id) => id !== invite.id) : [...prev, invite.id])}
-                aria-label={`Select invite for ${invite.email}`}
-              />
-              <div>
-                <p className="font-semibold">{invite.email}</p>
-                <p className="mt-1 text-sm text-[var(--muted)]">{invite.role.replaceAll("_", " ")} · {invite.status}</p>
-              </div>
-              <button type="button" className="btn ghost slim ml-auto" onClick={async () => {
-                const result = await deleteEntryAction("invite", invite.id);
-                if (result.ok && result.snapshot) setData(result.snapshot);
-              }}>{copy("ui.delete")}</button>
-            </article>
-          ))}
+          {visibleInvites.map((invite) => {
+            const unitName = data.units.find((u) => u.id === invite.unitId)?.name;
+            const href = linkFor(invite.token);
+            return (
+              <article key={invite.id} className="approval-card">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded accent-[var(--primary)]"
+                  checked={selectedInvites.includes(invite.id)}
+                  onChange={() => setSelectedInvites((prev) => prev.includes(invite.id) ? prev.filter((id) => id !== invite.id) : [...prev, invite.id])}
+                  aria-label={`Select invite for ${invite.email}`}
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold break-all">{invite.email}</p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    {invite.role.replaceAll("_", " ")}{unitName ? ` · ${unitName}` : ""} · <span className="font-semibold">{invite.status}</span>
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 ml-auto">
+                  {invite.status === "pending" && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn ghost slim"
+                        disabled={batchSending}
+                        onClick={() => void handleFastBatchResend([invite.id])}
+                      >
+                        <Send size={13} /> Email Now
+                      </button>
+                      <button
+                        type="button"
+                        className="btn ghost slim"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(href);
+                          setCopied(invite.id);
+                          window.setTimeout(() => setCopied(""), 1800);
+                        }}
+                      >
+                        {copied === invite.id ? <Check size={13} /> : <Copy size={13} />} Copy
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="btn ghost slim"
+                    onClick={async () => {
+                      const result = await deleteEntryAction("invite", invite.id);
+                      if (result.ok && result.snapshot) setData(result.snapshot);
+                    }}
+                  >
+                    {copy("ui.delete")}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
           {visibleInvites.length === 0 && <p className="text-sm text-[var(--muted)]">No invitations prepared for this scope yet.</p>}
         </Panel>
       )}

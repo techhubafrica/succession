@@ -247,6 +247,186 @@ export async function sendMailForScope(params: {
   }
 }
 
+export type BatchMailItem = {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+};
+
+/**
+ * High-throughput pooled SMTP batch sender (reuses up to 5 authenticated TLS connections
+ * concurrently instead of opening/closing a new TCP/TLS handshake per email).
+ */
+export async function sendBatchMailForScope(params: {
+  scopeKey: string;
+  scope: MailScope;
+  items: BatchMailItem[];
+  sentBy?: string;
+  defaults?: { senderName?: string; contactEmail?: string };
+  maxBatch?: number;
+}): Promise<{
+  ok: boolean;
+  sent: number;
+  failed: number;
+  failedEmails: string[];
+  durationMs: number;
+  error?: string;
+}> {
+  const started = Date.now();
+  const validItems = params.items
+    .map((item) => ({ ...item, to: item.to.trim().toLowerCase() }))
+    .filter((item) => isValidEmail(item.to))
+    .slice(0, params.maxBatch ?? 250);
+
+  if (!validItems.length) {
+    return { ok: true, sent: 0, failed: 0, failedEmails: [], durationMs: Date.now() - started };
+  }
+
+  const config = await readMailConfig(params.scopeKey, params.scope, params.defaults);
+  const readiness = evaluateMailReadiness(config, params.scope, params.scope === "platform" ? config : null);
+  if (!readiness.ready) {
+    return {
+      ok: false,
+      sent: 0,
+      failed: validItems.length,
+      failedEmails: validItems.map((i) => i.to),
+      durationMs: Date.now() - started,
+      error: readiness.problem || "Email delivery is not configured yet.",
+    };
+  }
+
+  const hostCheck = await assertSafeExternalHost(config.smtpHost, "SMTP host");
+  if (!hostCheck.ok) {
+    return {
+      ok: false,
+      sent: 0,
+      failed: validItems.length,
+      failedEmails: validItems.map((i) => i.to),
+      durationMs: Date.now() - started,
+      error: hostCheck.error,
+    };
+  }
+
+  const fromEmail = readiness.effectiveFrom;
+  const fromName =
+    config.senderName.trim() ||
+    params.defaults?.senderName?.trim() ||
+    (params.scope === "platform" ? "Aegis Platform" : "Institution Workspace");
+  const replyTo = readiness.effectiveReplyTo || fromEmail;
+  const domain = emailDomainOf(fromEmail) || "aegis.local";
+  const secure = config.smtpEncryption === "ssl" || (config.smtpPort === 465 && config.smtpEncryption !== "none");
+
+  const transport = nodemailer.createTransport({
+    pool: true,
+    maxConnections: 5,
+    maxMessages: 250,
+    host: hostCheck.host,
+    port: Number(config.smtpPort) || (secure ? 465 : 587),
+    secure,
+    requireTLS: config.smtpEncryption === "tls",
+    ignoreTLS: config.smtpEncryption === "none",
+    tls:
+      config.smtpEncryption === "none"
+        ? undefined
+        : { minVersion: "TLSv1.2", rejectUnauthorized: true },
+    auth: {
+      user: config.smtpUsername.trim(),
+      pass: config.smtpPassword,
+    },
+    connectionTimeout: 12_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 18_000,
+  });
+
+  let sent = 0;
+  let failed = 0;
+  const failedEmails: string[] = [];
+  const CONCURRENCY = 5;
+
+  try {
+    for (let i = 0; i < validItems.length; i += CONCURRENCY) {
+      const chunk = validItems.slice(i, i + CONCURRENCY);
+      const settled = await Promise.allSettled(
+        chunk.map(async (item) => {
+          const generatedMessageId = `<aegis-${Date.now()}-${Math.random().toString(36).slice(2, 10)}@${domain}>`;
+          try {
+            const info = await transport.sendMail({
+              from: formatAddress(fromName, fromEmail),
+              to: item.to,
+              replyTo: replyTo && isValidEmail(replyTo) ? formatAddress(fromName, replyTo) : undefined,
+              subject: item.subject,
+              text: item.text,
+              html: item.html,
+              messageId: generatedMessageId,
+            });
+            await recordMailMessage({
+              id: `ml-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              scopeKey: params.scopeKey,
+              direction: "sent",
+              status: "sent",
+              fromName,
+              fromEmail,
+              toEmails: item.to,
+              replyTo,
+              subject: item.subject,
+              bodyText: item.text,
+              bodyHtml: item.html,
+              messageId: info.messageId || generatedMessageId,
+              inReplyTo: "",
+              providerUid: "",
+              deliveryMode: readiness.effectiveMode,
+              sentBy: params.sentBy || fromName,
+              createdAt: new Date().toISOString(),
+            });
+            return { ok: true as const, to: item.to };
+          } catch (err) {
+            const errorText = friendlySmtpError(err, config.smtpHost);
+            await recordMailMessage({
+              id: `ml-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              scopeKey: params.scopeKey,
+              direction: "sent",
+              status: "failed",
+              fromName,
+              fromEmail,
+              toEmails: item.to,
+              replyTo,
+              subject: item.subject,
+              bodyText: item.text,
+              bodyHtml: item.html,
+              messageId: generatedMessageId,
+              inReplyTo: "",
+              providerUid: "",
+              deliveryMode: readiness.effectiveMode,
+              errorMessage: errorText,
+              sentBy: params.sentBy || fromName,
+              createdAt: new Date().toISOString(),
+            });
+            return { ok: false as const, to: item.to };
+          }
+        }),
+      );
+      for (const r of settled) {
+        if (r.status === "fulfilled" && r.value.ok) {
+          sent += 1;
+        } else {
+          failed += 1;
+          if (r.status === "fulfilled") failedEmails.push(r.value.to);
+        }
+      }
+    }
+    return {
+      ok: sent > 0 || failed === 0,
+      sent,
+      failed,
+      failedEmails,
+      durationMs: Date.now() - started,
+    };
+  } finally {
+    transport.close();
+  }
+}
+
 function escapeHtml(value: string): string {
   return String(value)
     .replace(/&/g, "&amp;")

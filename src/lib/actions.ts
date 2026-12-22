@@ -5,7 +5,7 @@ import { z } from "zod";
 import { appendAudit, readStore, resetStore, updateStore } from "./store";
 import { clearSession, getSession, setSession } from "./session";
 import { hashPassword, verifyPassword } from "./password";
-import { autoLinkPersonalAccountsOnImport } from "./org-sync";
+import { autoLinkPersonalAccountsOnImport, superiorUserIdsForUnit, syncOrgRelationships } from "./org-sync";
 import { compareEmployeeAgainstDirectory } from "./sheets";
 import { readPaymentConfig } from "./payment-store";
 import { resolvePlanForTenant } from "./payment-types";
@@ -27,7 +27,7 @@ import { portalCodeFor, validatePortalLoginBinding } from "./portal";
 import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
 import { formatAccountExpiry, isAccountExpired, redactForPlatform, resolvePlatformConfig, sanitizeSnapshotForClient } from "./suite";
 import { getPublicMailConfig, institutionMailScopeKey } from "./mail-store";
-import { buildInviteEmail, buildPasswordResetEmail, sendMailForScope } from "./mailer";
+import { buildInviteEmail, buildPasswordResetEmail, sendBatchMailForScope, sendMailForScope } from "./mailer";
 import { isValidEmail } from "./mail-types";
 import {
   consumePasswordReset,
@@ -938,39 +938,179 @@ export async function assignHeadAction(unitId: string, personId: string) {
   }
 }
 
-export async function createInvitesAction(input: { emails: string[]; role: Role; unitId?: string; supervisorId?: string; title?: string }) {
+export async function createInvitesAction(input: {
+  emails: string[];
+  role: Role;
+  unitId?: string;
+  supervisorId?: string;
+  title?: string;
+  origin?: string;
+  sendEmails?: boolean;
+}) {
   const session = await actor();
   if (!can(session.role, "invites.manage") && !can(session.role, "people.edit")) return { ok: false, error: "You cannot invite people from this role." };
   if (!STAFF_ROLES.includes(input.role)) return { ok: false, error: "Choose a staff role that exists in this institution." };
-  const emails = [...new Set(input.emails.map((email) => email.trim().toLowerCase()).filter((email) => email.includes("@")))];
-  if (!emails.length) return { ok: false, error: "Add at least one work email." };
+  const emails = [...new Set(input.emails.map((email) => email.trim().toLowerCase()).filter((email) => isValidEmail(email)))];
+  if (!emails.length) return { ok: false, error: "Add at least one valid work email." };
+
+  const preparedRows: { email: string; token: string; role: Role; title?: string }[] = [];
   const snapshot = await updateStore((draft) => {
+    const managed = managedUnitIds(draft, session);
+    const inviterPerson = session.personId ? draft.people.find((p) => p.id === session.personId) : undefined;
+    let resolvedUnitId = input.unitId || inviterPerson?.unitId || draft.units.find((u) => !u.archived)?.id;
+    if (managed && resolvedUnitId && !managed.has(resolvedUnitId)) {
+      resolvedUnitId = inviterPerson?.unitId ?? [...managed][0];
+    }
+    const targetUnit = resolvedUnitId ? draft.units.find((u) => u.id === resolvedUnitId && !u.archived) : undefined;
+    const resolvedSupervisorId = input.supervisorId || targetUnit?.headId || inviterPerson?.id;
+
     draft.invites ??= [];
+    const now = new Date().toISOString();
     for (const email of emails) {
-      if (draft.users.some((user) => user.email.toLowerCase() === email)) continue;
+      if (draft.users.some((user) => user.email.toLowerCase() === email && !user.blocked)) continue;
       const pending = draft.invites.find((invite) => invite.email === email && invite.status === "pending");
       if (pending) {
         pending.role = input.role;
-        pending.unitId = input.unitId || undefined;
-        pending.supervisorId = input.supervisorId || undefined;
-        pending.title = input.title || pending.title;
+        pending.unitId = resolvedUnitId;
+        pending.supervisorId = resolvedSupervisorId;
+        pending.title = input.title?.trim() || pending.title;
+        pending.sentAt = now;
+        preparedRows.push({ email, token: pending.token, role: pending.role, title: pending.title });
         continue;
       }
+      const token = randomBytes(9).toString("hex");
+      const title = input.title?.trim() || "Team member";
       draft.invites.unshift({
         id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        token: randomBytes(9).toString("hex"),
+        token,
         email,
         role: input.role,
-        unitId: input.unitId || undefined,
-        supervisorId: input.supervisorId || undefined,
-        title: input.title?.trim() || "Team member",
+        unitId: resolvedUnitId,
+        supervisorId: resolvedSupervisorId,
+        title,
         status: "pending",
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        sentAt: now,
       });
+      preparedRows.push({ email, token, role: input.role, title });
     }
     appendAudit(draft, { actor: session.displayName, action: "INVITES_CREATED", entity: "people", after: emails.join(", ") });
   });
-  return { ok: true, snapshot };
+
+  // High-speed pooled batch SMTP dispatch when requested & mail server is ready
+  let emailed = 0;
+  let failed = 0;
+  let durationMs = 0;
+  let mailReady = false;
+  const origin = (input.origin ?? "").trim().replace(/\/+$/, "");
+  if (input.sendEmails !== false && origin && preparedRows.length > 0) {
+    try {
+      const orgName = snapshot.tenant.brand.brandName || snapshot.tenant.name;
+      const defaults = { senderName: orgName, contactEmail: snapshot.tenant.settings?.contactEmail || "" };
+      const instScopeKey = institutionMailScopeKey(snapshot.tenant.id);
+      const mailCfg = await getPublicMailConfig(instScopeKey, "institution", defaults);
+      mailReady = mailCfg.ready;
+      if (mailCfg.ready) {
+        const pack = getPack(snapshot.tenant.packSlug);
+        const batch = await sendBatchMailForScope({
+          scopeKey: instScopeKey,
+          scope: "institution",
+          sentBy: session.displayName,
+          defaults,
+          items: preparedRows.map((row) => {
+            const content = buildInviteEmail({
+              orgName,
+              inviteUrl: `${origin}/join/${row.token}`,
+              roleLabel: pack.roleTitles[row.role] ?? row.role,
+              title: row.title,
+            });
+            return { to: row.email, subject: content.subject, html: content.html, text: content.text };
+          }),
+        });
+        emailed = batch.sent;
+        failed = batch.failed;
+        durationMs = batch.durationMs;
+      }
+    } catch {
+      // Non-blocking: invite links are already created and saved.
+    }
+  }
+
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session), prepared: preparedRows.length, emailed, failed, durationMs, mailReady };
+}
+
+export async function resendPendingInvitesAction(input: { inviteIds?: string[]; origin: string }) {
+  const session = await actor();
+  if (!can(session.role, "invites.manage") && !can(session.role, "people.edit")) {
+    return { ok: false, error: "You cannot send invitations from this role." };
+  }
+  const origin = (input.origin ?? "").trim().replace(/\/+$/, "");
+  if (!origin) return { ok: false, error: "Missing application origin URL for invitation links." };
+
+  const snapshot = await readStore();
+  const managed = managedUnitIds(snapshot, session);
+  const idFilter = input.inviteIds?.length ? new Set(input.inviteIds) : null;
+  const pending = (snapshot.invites ?? []).filter((inv) => {
+    if (inv.status !== "pending") return false;
+    if (idFilter && !idFilter.has(inv.id)) return false;
+    if (managed && inv.unitId && !managed.has(inv.unitId)) return false;
+    return isValidEmail(inv.email);
+  });
+
+  if (!pending.length) {
+    return { ok: false, error: "No pending invitations found in your selection." };
+  }
+
+  const orgName = snapshot.tenant.brand.brandName || snapshot.tenant.name;
+  const defaults = { senderName: orgName, contactEmail: snapshot.tenant.settings?.contactEmail || "" };
+  const instScopeKey = institutionMailScopeKey(snapshot.tenant.id);
+  const mailCfg = await getPublicMailConfig(instScopeKey, "institution", defaults);
+  if (!mailCfg.ready) {
+    return {
+      ok: false,
+      error: "Connect your Institution Email (SMTP / Quick Gmail) under Settings → Email & SMTP first so invitation emails can be dispatched directly. You can still use Copy All Links or Open Email App below.",
+    };
+  }
+
+  const pack = getPack(snapshot.tenant.packSlug);
+  const batch = await sendBatchMailForScope({
+    scopeKey: instScopeKey,
+    scope: "institution",
+    sentBy: session.displayName,
+    defaults,
+    items: pending.map((inv) => {
+      const content = buildInviteEmail({
+        orgName,
+        inviteUrl: `${origin}/join/${inv.token}`,
+        roleLabel: pack.roleTitles[inv.role] ?? inv.role,
+        title: inv.title,
+      });
+      return { to: inv.email, subject: content.subject, html: content.html, text: content.text };
+    }),
+  });
+
+  const sentSet = new Set(pending.map((p) => p.id));
+  const updated = await updateStore((draft) => {
+    const now = new Date().toISOString();
+    for (const inv of draft.invites ?? []) {
+      if (sentSet.has(inv.id) && inv.status === "pending") inv.sentAt = now;
+    }
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "INVITES_BATCH_EMAILED",
+      entity: "people",
+      after: `${batch.sent} sent, ${batch.failed} failed in ${batch.durationMs}ms`,
+    });
+  });
+
+  return {
+    ok: true,
+    snapshot: sanitizeSnapshotForClient(updated, session),
+    emailed: batch.sent,
+    failed: batch.failed,
+    failedEmails: batch.failedEmails,
+    durationMs: batch.durationMs,
+  };
 }
 
 export async function markInvitesSentAction(ids: string[]) {
@@ -1012,28 +1152,69 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
       }
       const unit = draft.units.find((item) => item.id === parsed.data.unitId && !item.archived);
       if (!unit) throw new Error("Choose a branch or department that belongs to this institution.");
-      const supervisor = parsed.data.supervisorId ? draft.people.find((item) => item.id === parsed.data.supervisorId) : undefined;
-      if (parsed.data.supervisorId && !supervisor) throw new Error("Choose a supervisor from this institution.");
-      const personId = `p-${Date.now()}`;
-      draft.people.push({
-        id: personId,
-        staffId: `ST-${Date.now().toString().slice(-6)}`,
-        firstName: parsed.data.firstName.trim(),
-        lastName: parsed.data.lastName.trim(),
-        email: invite.email,
-        title: invite.title || "Team member",
-        unitId: unit.id,
-        role: invite.role,
-        supervisorId: supervisor?.id,
-        hiredOn: new Date().toISOString().slice(0, 10),
-        status: "active",
-        potential: 2,
-        skills: [],
-        credentials: [],
-      });
+      const explicitSupervisor = parsed.data.supervisorId
+        ? draft.people.find((item) => item.id === parsed.data.supervisorId && item.status !== "separated")
+        : undefined;
+      if (parsed.data.supervisorId && !explicitSupervisor) throw new Error("Choose a supervisor from this institution.");
+
+      const inviteEmailLower = invite.email.toLowerCase();
+      const firstName = parsed.data.firstName.trim();
+      const lastName = parsed.data.lastName.trim();
+      const inviteFullName = `${firstName} ${lastName}`.trim();
+
+      // Reuse an already-imported Person record if one exists with the same email (prevents duplicate employees!)
+      let existingPerson = draft.people.find(
+        (p) => p.status !== "separated" && p.email.trim().toLowerCase() === inviteEmailLower,
+      );
+      const fallbackSupId =
+        explicitSupervisor?.id ??
+        (invite.supervisorId && draft.people.some((p) => p.id === invite.supervisorId && p.status !== "separated")
+          ? invite.supervisorId
+          : undefined) ??
+        (unit.headId && draft.people.some((p) => p.id === unit.headId && p.status !== "separated")
+          ? unit.headId
+          : undefined);
+
+      let personId: string;
+      if (existingPerson) {
+        personId = existingPerson.id;
+        existingPerson.firstName = firstName;
+        existingPerson.lastName = lastName;
+        existingPerson.unitId = unit.id;
+        existingPerson.role = invite.role;
+        if (invite.title && (!existingPerson.title || existingPerson.title === "Team Member")) {
+          existingPerson.title = invite.title;
+        }
+        if (fallbackSupId && fallbackSupId !== existingPerson.id) {
+          existingPerson.supervisorId = fallbackSupId;
+          existingPerson.reviewerId = fallbackSupId;
+        }
+      } else {
+        personId = `p-${Date.now()}`;
+        existingPerson = {
+          id: personId,
+          staffId: `ST-${Date.now().toString().slice(-6)}`,
+          firstName,
+          lastName,
+          email: invite.email,
+          title: invite.title || "Team member",
+          unitId: unit.id,
+          role: invite.role,
+          supervisorId: fallbackSupId,
+          reviewerId: fallbackSupId,
+          hiredOn: new Date().toISOString().slice(0, 10),
+          status: "active",
+          potential: 2,
+          skills: [],
+          credentials: [],
+          history: [{ title: invite.title || "Team member", unit: unit.name, from: new Date().toISOString().slice(0, 10) }],
+        };
+        draft.people.push(existingPerson);
+      }
+
       const userId = `user-${personId}`;
-      const inviteFullName = `${parsed.data.firstName.trim()} ${parsed.data.lastName.trim()}`;
       const tenantOrgName = draft.tenant.brand?.brandName || draft.tenant.name;
+      const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
       draft.users.push({
         id: userId,
         username,
@@ -1041,18 +1222,49 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
         passwordHash: hashPassword(parsed.data.password),
         role: invite.role,
         personId,
+        linkedOrgId: primaryOrgId,
         displayName: inviteFullName,
         failedAttempts: 0,
         portalCode: portalCodeFor(username, { orgName: tenantOrgName, displayName: inviteFullName }),
       });
+
+      // Migrate any direct messages that were sent to this imported employee before they activated their login!
+      const preActivationId = `person:${personId}`;
+      for (const msg of draft.messages ?? []) {
+        if (msg.toUserId === preActivationId) msg.toUserId = userId;
+        if (msg.fromUserId === preActivationId) msg.fromUserId = userId;
+      }
+
       invite.status = "registered";
       invite.registeredUserId = userId;
       invite.unitId = unit.id;
-      invite.supervisorId = supervisor?.id;
-      for (const admin of draft.users.filter((user) => user.role === "institution_admin" || user.role === "hr" || user.role === "super_admin")) {
-        notice(draft, admin.id, "Invitation accepted", `${parsed.data.firstName} ${parsed.data.lastName} joined ${draft.tenant.name}.`, "/app/invites");
+      invite.supervisorId = existingPerson.supervisorId;
+
+      // Sync all org relationships, supervisor chains, leave balances, and Platform Admin org directory!
+      syncOrgRelationships(draft);
+
+      // Immediately feed ALL superior dashboards in the hierarchy (Branch Manager, Regional Director, Supervisor, HR, Institution Admin, Platform Admin)
+      const superiors = superiorUserIdsForUnit(draft, unit.id, {
+        supervisorPersonId: existingPerson.supervisorId,
+        excludeUserIds: [userId],
+      });
+      for (const supUserId of superiors) {
+        const supUser = draft.users.find((u) => u.id === supUserId);
+        const targetHref = supUser?.role === "super_admin" ? "/app/platform/organisations" : "/app/people";
+        notice(
+          draft,
+          supUserId,
+          `New member joined ${unit.name}`,
+          `${inviteFullName} (${existingPerson.title}) completed their invitation and joined ${unit.name} at ${tenantOrgName}.`,
+          targetHref,
+        );
       }
-      appendAudit(draft, { actor: `${parsed.data.firstName} ${parsed.data.lastName}`, action: "INVITE_ACCEPTED", entity: `person:${personId}`, after: invite.email });
+      appendAudit(draft, {
+        actor: inviteFullName,
+        action: "INVITE_ACCEPTED",
+        entity: `person:${personId}`,
+        after: `${invite.email} → ${unit.name} (${invite.role})`,
+      });
     });
     const user = snapshot.users.find((item) => item.username === parsed.data.username.trim().toLowerCase());
     if (user) await setSession(sessionUser(user));
@@ -1477,6 +1689,30 @@ export async function importPeopleAction(
             entity: match.user.id,
             after: `${match.user.displayName} (${match.user.email}) → ${orgName}`,
           });
+        }
+      }
+
+      // Sync supervisor chains, leave balances, and Platform Admin org directory immediately after import!
+      syncOrgRelationships(draft);
+
+      // Notify superiors across the imported units (Branch Manager, Regional Director, HR, Institution Admin, Platform Admin)
+      if (imported > 0) {
+        const touchedUnits = new Set(newlyAddedPeople.map((p) => p.unitId));
+        const notifiedSuperiors = new Set<string>();
+        for (const uId of touchedUnits) {
+          for (const supId of superiorUserIdsForUnit(draft, uId, { excludeUserIds: [session.id] })) {
+            notifiedSuperiors.add(supId);
+          }
+        }
+        for (const supId of notifiedSuperiors) {
+          const supUser = draft.users.find((u) => u.id === supId);
+          notice(
+            draft,
+            supId,
+            `${imported} employee${imported === 1 ? "" : "s"} imported`,
+            `${session.displayName} imported ${imported} new employee${imported === 1 ? "" : "s"} into ${orgName}. They are now live across Directory, Messages, Leave, and Succession.`,
+            supUser?.role === "super_admin" ? "/app/platform/organisations" : "/app/people",
+          );
         }
       }
 
@@ -2534,8 +2770,11 @@ export async function inviteDirectoryAction(input: { unitId?: string; audience: 
       appendAudit(draft, { actor: session.displayName, action: "INVITES_FROM_DIRECTORY", entity: "people", after: `${prepared} from ${audience}` });
     });
 
-    // Best-effort automatic email delivery when institution mail/SMTP is ready & enabled
+    // High-speed pooled batch SMTP delivery when institution mail/SMTP is ready & enabled
     let emailed = 0;
+    let failed = 0;
+    let durationMs = 0;
+    let mailReady = false;
     const origin = (input.origin ?? "").trim().replace(/\/+$/, "");
     if (origin && preparedRows.length > 0) {
       try {
@@ -2543,34 +2782,124 @@ export async function inviteDirectoryAction(input: { unitId?: string; audience: 
         const defaults = { senderName: orgName, contactEmail: snapshot.tenant.settings?.contactEmail || "" };
         const instScopeKey = institutionMailScopeKey(snapshot.tenant.id);
         const mailCfg = await getPublicMailConfig(instScopeKey, "institution", defaults);
+        mailReady = mailCfg.ready;
         if (mailCfg.ready && mailCfg.autoSendInvites) {
           const pack = getPack(snapshot.tenant.packSlug);
-          for (const row of preparedRows.slice(0, 25)) {
-            const content = buildInviteEmail({
-              orgName,
-              inviteUrl: `${origin}/join/${row.token}`,
-              roleLabel: pack.roleTitles[row.role] ?? row.role,
-              title: row.title,
-            });
-            const res = await sendMailForScope({
-              scopeKey: instScopeKey,
-              scope: "institution",
-              to: row.email,
-              subject: content.subject,
-              html: content.html,
-              text: content.text,
-              sentBy: session.displayName,
-              defaults,
-            });
-            if (res.ok) emailed += 1;
-          }
+          const batch = await sendBatchMailForScope({
+            scopeKey: instScopeKey,
+            scope: "institution",
+            sentBy: session.displayName,
+            defaults,
+            items: preparedRows.map((row) => {
+              const content = buildInviteEmail({
+                orgName,
+                inviteUrl: `${origin}/join/${row.token}`,
+                roleLabel: pack.roleTitles[row.role] ?? row.role,
+                title: row.title,
+              });
+              return { to: row.email, subject: content.subject, html: content.html, text: content.text };
+            }),
+          });
+          emailed = batch.sent;
+          failed = batch.failed;
+          durationMs = batch.durationMs;
         }
       } catch {
         // Non-blocking: invite links are already prepared and saved.
       }
     }
 
-    return { ok: true, snapshot, prepared, emailed };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session), prepared, emailed, failed, durationMs, mailReady };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function updatePersonAction(input: {
+  personId: string;
+  firstName?: string;
+  lastName?: string;
+  title?: string;
+  email?: string;
+  phone?: string;
+  role?: Role;
+  status?: "active" | "probation" | "leave" | "separated";
+  potential?: 1 | 2 | 3;
+  skills?: string[];
+  supervisorId?: string;
+}) {
+  const session = await actor();
+  if (!can(session.role, "people.edit") && !can(session.role, "people.import") && !can(session.role, "org.manage")) {
+    return { ok: false, error: "You cannot edit employee profiles from this role." };
+  }
+  try {
+    const snapshot = await updateStore((draft) => {
+      const target = draft.people.find((p) => p.id === input.personId);
+      if (!target) throw new Error("Employee not found in the directory.");
+      const visible = peopleInScope(draft, session).some((row) => row.id === target.id);
+      if (!visible) throw new Error("That employee is outside your authorized scope.");
+
+      if (input.firstName?.trim()) target.firstName = input.firstName.trim();
+      if (input.lastName !== undefined) target.lastName = input.lastName.trim();
+      if (input.title?.trim()) target.title = input.title.trim();
+      if (input.phone !== undefined) target.phone = input.phone.trim() || undefined;
+      if (input.email?.trim()) {
+        const nextEmail = input.email.trim().toLowerCase();
+        if (!isValidEmail(nextEmail)) throw new Error("Enter a valid email address.");
+        const conflict = draft.people.find((p) => p.id !== target.id && p.status !== "separated" && p.email.toLowerCase() === nextEmail);
+        if (conflict) throw new Error("Another active employee already uses that email address.");
+        target.email = nextEmail;
+      }
+      if (input.role && STAFF_ROLES.includes(input.role)) {
+        if ((target.role === "institution_admin" || input.role === "institution_admin") && session.role !== "institution_admin") {
+          throw new Error("Only an Institution Admin can change executive admin roles.");
+        }
+        target.role = input.role;
+      }
+      if (input.status && ["active", "probation", "leave", "separated"].includes(input.status)) {
+        target.status = input.status;
+      }
+      if (input.potential && [1, 2, 3].includes(input.potential)) {
+        target.potential = input.potential;
+        target.leadershipPotential = input.potential === 3 ? "high" : input.potential === 2 ? "medium" : "low";
+      }
+      if (input.skills) {
+        target.skills = input.skills.map((s) => s.trim()).filter(Boolean);
+      }
+      if (input.supervisorId !== undefined) {
+        if (!input.supervisorId) {
+          target.supervisorId = undefined;
+          target.reviewerId = undefined;
+        } else if (input.supervisorId !== target.id && draft.people.some((p) => p.id === input.supervisorId && p.status !== "separated")) {
+          target.supervisorId = input.supervisorId;
+          target.reviewerId = input.supervisorId;
+        }
+      }
+
+      // Keep linked User account synchronized
+      const linkedUser = draft.users.find((u) => u.personId === target.id);
+      if (linkedUser) {
+        linkedUser.displayName = `${target.firstName} ${target.lastName}`.trim();
+        linkedUser.email = target.email;
+        if (target.role !== "super_admin") linkedUser.role = target.role;
+        if (target.status === "separated") {
+          linkedUser.blocked = true;
+          linkedUser.blockedReason = "Separated from institution";
+        } else if (linkedUser.blocked && linkedUser.blockedReason?.toLowerCase().includes("removed")) {
+          linkedUser.blocked = false;
+          linkedUser.blockedReason = undefined;
+        }
+      }
+
+      syncOrgRelationships(draft);
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PERSON_PROFILE_UPDATED",
+        entity: `person:${target.id}`,
+        after: `${target.firstName} ${target.lastName} · ${target.title} (${target.role}, ${target.status})`,
+      });
+    });
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {
     return fail(error);
   }
@@ -2799,12 +3128,14 @@ export async function sendMessageAction(input: { audience: MessageAudience; body
           read: false,
         };
         draft.messages.unshift(message);
-        notice(draft, target.id, `Message from ${session.displayName}`, body.slice(0, 140), "/app/messages");
+        if (!target.pendingInvite) {
+          notice(draft, target.id, `Message from ${session.displayName}`, body.slice(0, 140), "/app/messages");
+        }
       }
       sentCount = targets.length;
       appendAudit(draft, { actor: session.displayName, action: "MESSAGE_SENT", entity: "messages", after: `${targets.length} recipient${targets.length === 1 ? "" : "s"}` });
     });
-    return { ok: true, snapshot, sentCount };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session), sentCount };
   } catch (error) {
     return fail(error);
   }
