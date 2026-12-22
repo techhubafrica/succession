@@ -4,7 +4,7 @@ import { formatScore, gradeFromScore, rag, weightedScore } from "./performance-e
 import { can } from "./permissions";
 import { fullName, peopleInScope, TODAY } from "./scope";
 import { credentialGaps, isSinglePoint, matchSuccessor, successionHealth } from "./succession-engine";
-import { PLATFORM_LABEL } from "./suite";
+import { PLATFORM_LABEL, hasPlatformPermission, resolvePlatformConfig } from "./suite";
 import type { AiItem, PlatformAccount, SessionUser, Snapshot } from "./types";
 
 export type AiLink = {
@@ -12,10 +12,18 @@ export type AiLink = {
   href: string;
 };
 
+export type AiChatTurn = {
+  role: "you" | "ai";
+  text: string;
+  topic?: string;
+};
+
 export type AiReply = {
   text: string;
   links?: AiLink[];
   followUps?: string[];
+  topic?: string;
+  confidentialityGuard?: boolean;
 };
 
 export type AiInsight = {
@@ -487,19 +495,335 @@ export function generateAutopilotDrafts(snapshot: Snapshot, session: SessionUser
   return created;
 }
 
-function answerPlatformQuery(snapshot: Snapshot, user: SessionUser, question: string, pathname: string): AiReply {
-  const q = question.toLowerCase().trim();
+function firstNameOf(displayName: string): string {
+  const clean = String(displayName || "").trim();
+  return clean.split(/\s+/)[0] || "there";
+}
+
+function greetingForHour(): string {
+  const hr = new Date().getHours();
+  if (hr < 12) return "Good morning";
+  if (hr < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+function hasWord(q: string, phrases: string[]): boolean {
+  return phrases.some((phrase) => {
+    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`\\b${escaped}\\b`, "i").test(q);
+  });
+}
+
+function asksForSecretsOrCredentials(q: string): boolean {
+  return (
+    /\b(password|passwd|password hash|secret key|api key|smtp password|imap password|mfa secret|backup code|session token|session cookie|private key|database url|env file|\.env)\b/i.test(
+      q,
+    ) &&
+    !/\b(reset|change|forgot|minimum|length|policy|how to|configure|setup|set up|app password)\b/i.test(q)
+  );
+}
+
+function asksAboutOtherDashboardsOrCompanies(
+  q: string,
+  currentOrgName: string,
+  otherOrgs: PlatformAccount[],
+): boolean {
+  if (
+    /\b(other compan(?:y|ies)|other org(?:anisation|anization)s?|other tenant|other client|other customer|other people'?s? (?:dashboard|platform|account|workspace|portal|data)|another (?:company|organisation|organization|tenant|user'?s? dashboard|person'?s? dashboard)|someone else'?s? (?:dashboard|account|portal|login|link)|platform admin dashboard|control plane|super admin dashboard|who else uses aegis|list all (?:companies|organisations|organizations|tenants)|all tenants|cross[- ]tenant|friend'?s? (?:dashboard|account|portal))\b/i.test(
+      q,
+    )
+  ) {
+    return true;
+  }
+  const currentLower = currentOrgName.trim().toLowerCase();
+  for (const org of otherOrgs) {
+    const name = org.name.trim().toLowerCase();
+    if (!name || name.length < 3 || name === currentLower) continue;
+    if (q.includes(name)) return true;
+  }
+  return false;
+}
+
+function asksPlatformForPrivateEmployeeData(q: string): boolean {
+  const asksPrivate = /\b(employee (?:record|salary|salaries|kpi|appraisal|leave|balance|file|email|phone)|staff (?:salary|salaries|kpi|appraisal|leave|record)|who is on leave|leave balance|succession slate|9-box|nine box|appraisal score|personal kpi|private workspace data|show me (?:their|client|company) employees)\b/i.test(
+    q,
+  );
+  const asksBriefing = /\b(brief|summary|overview|health|status|dashboard)\b/i.test(q);
+  return asksPrivate && !asksBriefing;
+}
+
+function tryCasualConversation(params: {
+  q: string;
+  raw: string;
+  user: SessionUser;
+  scopeLabel: string;
+  isPlatform: boolean;
+  pathname: string;
+  history?: AiChatTurn[];
+}): AiReply | null {
+  const { q, raw, user, scopeLabel, isPlatform, pathname, history } = params;
+  const first = firstNameOf(user.displayName);
+  const wordCount = raw.split(/\s+/).filter(Boolean).length;
+
+  // 1. Privacy / confidentiality reassurance
+  if (
+    /\b(confidential|private|privacy|can other|see my chat|isolated|tenant isolation|who can see|spy|other dashboard)\b/i.test(
+      q,
+    ) &&
+    !/\b(other compan|other org|other people'?s? dashboard|another user|someone else)\b/i.test(q)
+  ) {
+    return {
+      topic: "confidentiality",
+      text: isPlatform
+        ? `Great question, ${first}. This conversation stays strictly scoped to your **Aegis Control Plane** session.\n\n• I can only discuss platform-level operations you have permission to view.\n• Individual employee records, appraisals, leave balances, and succession slates inside client organisations remain completely invisible to me.\n• I never reveal passwords, API keys, or other users' private sessions.`
+        : `Completely private, ${first}. This assistant is locked strictly to **${scopeLabel}** and your own role's authorized scope.\n\n• I cannot see or discuss any other company's workspace, the Platform Control Plane, or staff records outside your dashboard scope.\n• Passwords, SMTP/payment keys, and other users' personal portal links are never accessible to me.\n• Your conversation lives only in your active browser session — click **New Chat** anytime to clear it.`,
+      followUps: isPlatform
+        ? ["Give me an executive briefing", "How's security looking?", "Any open support cases?"]
+        : ["Give me an executive briefing", "What should I focus on today?", "Check my security & 2FA"],
+    };
+  }
+
+  // 2. Greetings (standalone or short conversational hello)
+  const isGreeting =
+    hasWord(q, [
+      "hi", "hello", "hey", "hiya", "howdy", "yo", "sup", "good morning", "good afternoon",
+      "good evening", "good day", "morning", "afternoon", "evening", "bonjour", "salut",
+      "bonsoir", "akwaaba", "greetings",
+    ]) &&
+    wordCount <= 7 &&
+    !/\b(brief|summary|leave|kpi|succession|org|ticket|support|audit|security|renew|seat|import|smtp|email|2fa|random|staff|people|who)\b/i.test(
+      q,
+    );
+
+  if (isGreeting) {
+    const greet = greetingForHour();
+    return {
+      topic: "casual",
+      text: isPlatform
+        ? `${greet}, ${first}! Good to see you on the **${pageLabel(pathname, true)}** view. How's your day going?\n\nWe can chat casually, or I can pull a quick briefing on organisations, renewals, open support tickets, or security posture whenever you're ready.`
+        : `${greet}, ${first}! Good to see you in **${scopeLabel}**. How's your day going so far?\n\nFeel free to chat with me naturally like a colleague — ask what needs your attention today, look up someone in your team, prep for a succession review, or just say what's on your mind.`,
+      followUps: isPlatform
+        ? ["I'm doing great!", "What needs my attention today?", "Give me an executive briefing", "Open support cases"]
+        : ["I'm doing great!", "What should I focus on today?", "Give me an executive briefing", "Single points of failure"],
+    };
+  }
+
+  // 3. Small talk: "How are you?" / "What's up?"
+  if (
+    hasWord(q, [
+      "how are you", "how are u", "how r u", "how's it going", "hows it going",
+      "how is your day", "how are things", "what's up", "whats up", "how do you do",
+      "comment ça va", "ça va",
+    ])
+  ) {
+    return {
+      topic: "casual",
+      text: `I'm doing great, ${first} — thanks for asking! Always energized and keeping an eye on **${scopeLabel}** for you.\n\nHow are you holding up today? Anything big on your plate that I can help lighten?`,
+      followUps: isPlatform
+        ? ["I'm doing well!", "Pretty busy today", "What needs attention right now?", "Executive briefing"]
+        : ["I'm doing well!", "Pretty busy today", "What should I focus on first?", "Executive briefing"],
+    };
+  }
+
+  // 4. Mood / status replies (positive or stressed/busy/tired)
+  if (
+    hasWord(q, [
+      "i'm good", "im good", "i am good", "i'm fine", "im fine", "i am fine",
+      "doing well", "doing great", "i'm great", "all good", "not bad", "pretty good",
+      "feeling good", "wonderful", "awesome day", "je vais bien",
+    ]) &&
+    wordCount <= 10
+  ) {
+    return {
+      topic: "casual",
+      text: `Love to hear that, ${first}! Since you're in a good groove, want a quick 30-second snapshot of what's happening in **${scopeLabel}**, or is there something specific you want to tackle together?`,
+      followUps: isPlatform
+        ? ["Give me an executive briefing", "Renewals due soon", "Open support cases"]
+        : ["Give me an executive briefing", "What should I focus on today?", "Single points of failure"],
+    };
+  }
+
+  if (
+    hasWord(q, ["busy", "overwhelmed", "stressed", "tired", "swamped", "long day", "hectic", "exhausted"]) &&
+    wordCount <= 14
+  ) {
+    return {
+      topic: "casual",
+      text: `I hear you, ${first} — days like that can pile up fast. Let's keep things super simple and cut through the noise.\n\nWant me to pull **just the top 2–3 priorities** in **${scopeLabel}** so you don't have to dig through menus?`,
+      followUps: isPlatform
+        ? ["What needs my attention today?", "Urgent support tickets", "Overdue renewals"]
+        : ["What should I focus on today?", "Who needs leave cover?", "Single points of failure"],
+    };
+  }
+
+  // 5. Identity / "Are you like ChatGPT?" / "Who are you?"
+  if (
+    hasWord(q, [
+      "who are you", "what are you", "what is your name", "whats your name",
+      "are you chatgpt", "like chatgpt", "are you ai", "are you a bot", "are you human",
+      "what can you do", "help me",
+    ]) &&
+    wordCount <= 10
+  ) {
+    return {
+      topic: "identity",
+      text: isPlatform
+        ? `I'm **Ask Aegis AI**, your private conversational assistant for the **Aegis Platform Control Plane**.\n\nYou can talk to me naturally — ask me to summarize organisations, flag overdue renewals, review support tickets, check 2FA & audit security, or walk you through configuring SMTP, payment gateways, and policies. Everything stays strictly confidential to your control-plane scope.`
+        : `I'm **Ask Aegis AI**, your private conversational assistant built exclusively for **${scopeLabel}**.\n\nYou can chat with me naturally just like a colleague — ask for a daily briefing, look up any team member or critical role in your scope, analyze succession & KPI trends, check leave coverage, or ask how to use any tool on your dashboard. Everything stays strictly confidential to your workspace.`,
+      followUps: isPlatform
+        ? ["What needs my attention today?", "How do I configure SMTP?", "Are our chats confidential?"]
+        : ["What should I focus on today?", "How does the random selector work?", "Are our chats confidential?"],
+    };
+  }
+
+  // 6. Gratitude, reactions, and farewells
+  if (hasWord(q, ["thank you", "thanks", "thx", "appreciate", "merci", "cheers", "helpful"]) && wordCount <= 10) {
+    return {
+      topic: "casual",
+      text: `Anytime, ${first}! Happy to help. Just ping me whenever you want to check something else or brainstorm a next step.`,
+      followUps: isPlatform
+        ? ["Executive briefing", "Open support cases"]
+        : ["Executive briefing", "What should I focus on today?"],
+    };
+  }
+
+  if (hasWord(q, ["bye", "goodbye", "see you", "later", "good night", "au revoir", "take care", "signing off"]) && wordCount <= 10) {
+    return {
+      topic: "casual",
+      text: `Take care, ${first}! Wishing you a smooth rest of your day. Remember your session also auto-locks if you step away — I'll be right here whenever you're back.`,
+    };
+  }
+
+  if (
+    hasWord(q, ["ok", "okay", "cool", "awesome", "nice", "great", "got it", "understood", "alright", "haha", "lol", "sounds good", "perfect"]) &&
+    wordCount <= 5
+  ) {
+    const prevTopic = [...(history ?? [])].reverse().find((t) => t.role === "ai" && t.topic)?.topic;
+    return {
+      topic: prevTopic ?? "casual",
+      text: `Glad that helps, ${first}! Want to dive deeper into that, or move on to something else in **${scopeLabel}**?`,
+      followUps: isPlatform
+        ? ["What should I do next?", "Executive briefing", "Security & failed logins"]
+        : ["What should I do next?", "Executive briefing", "Single points of failure"],
+    };
+  }
+
+  // 7. Conversational follow-up ("tell me more", "what next?", "simplify", "draft a note")
+  if (
+    hasWord(q, ["tell me more", "elaborate", "what should i do next", "what next", "next step", "simplify", "more detail", "any advice"]) &&
+    history &&
+    history.length > 0
+  ) {
+    const lastAiTurn = [...history].reverse().find((t) => t.role === "ai");
+    if (lastAiTurn?.topic && lastAiTurn.topic !== "casual") {
+      return {
+        topic: lastAiTurn.topic,
+        text: isPlatform
+          ? `Here's a practical next step on **${lastAiTurn.topic}**, ${first}:\n\n• Review the top flagged item directly via the quick link from my last message.\n• If it involves an organisation or renewal, log a note or follow up via Support Desk so there's a clear audit trail.\n• Want me to pull a fresh executive briefing or check security & 2FA posture next?`
+          : `Here's a practical next step on **${lastAiTurn.topic}**, ${first}:\n\n• Open the module link above to review the live records directly.\n• If a decision involves succession, leave cover, or performance, use **AutoPilot Inbox** or the **Succession Random Selector** to compare evidence before making the final human approval.\n• Would you like a full dashboard briefing or to look up a specific person or role?`,
+        followUps: isPlatform
+          ? ["Executive briefing", "Open support cases", "Security & failed logins"]
+          : ["Executive briefing", "Single points of failure", "Pending AutoPilot drafts"],
+      };
+    }
+  }
+
+  return null;
+}
+
+function answerPlatformQuery(
+  snapshot: Snapshot,
+  user: SessionUser,
+  question: string,
+  pathname: string,
+  history?: AiChatTurn[],
+): AiReply {
+  const raw = question.trim();
+  const q = raw.toLowerCase();
+  const first = firstNameOf(user.displayName);
   const orgs: PlatformAccount[] = snapshot.platformOrgs ?? [];
   const tickets = snapshot.tickets ?? [];
   const openTickets = tickets.filter((t) => t.status !== "closed");
   const account = snapshot.users.find((u) => u.id === user.id);
   const duty = PLATFORM_LABEL[account?.platformRole ?? "super_admin"];
+  const cfg = resolvePlatformConfig(snapshot.platformConfig);
   const soon = addDays(TODAY, 60);
   const lapsed = orgs.filter((o) => o.renewsOn && o.renewsOn < TODAY);
   const dueSoon = orgs.filter((o) => o.renewsOn && o.renewsOn >= TODAY && o.renewsOn <= soon);
   const totalSeats = orgs.reduce((sum, o) => sum + o.seats, 0);
   const usedSeats = orgs.reduce((sum, o) => sum + o.usedSeats, 0);
   const seatPct = totalSeats ? Math.round((usedSeats / totalSeats) * 100) : 0;
+
+  // Strict confidentiality guard 1: never expose secrets/passwords/API keys
+  if (asksForSecretsOrCredentials(q)) {
+    return {
+      topic: "confidentiality",
+      confidentialityGuard: true,
+      text: `For security and confidentiality, I never display passwords, password hashes, SMTP/IMAP passwords, payment secret keys, MFA secrets, or session tokens.\n\nAll secrets are encrypted at rest with AES-256-GCM and redacted from assistant memory. You can rotate keys safely inside **Platform Settings → Email & SMTP** or **Subscriptions → Payment Gateways**.`,
+      links: [
+        { label: "Platform Settings", href: "/app/platform/configuration" },
+        { label: "Payment Gateways", href: "/app/platform/subscriptions?tab=gateways" },
+      ],
+      followUps: ["Security & failed logins", "Executive briefing"],
+    };
+  }
+
+  // Strict confidentiality guard 2: never expose private employee/tenant data inside client workspaces
+  if (asksPlatformForPrivateEmployeeData(q)) {
+    return {
+      topic: "confidentiality",
+      confidentialityGuard: true,
+      text: `**Confidentiality boundary:** As the Platform Control Plane assistant, I only have visibility into platform-level operations (organisations, plans, seats, support tickets, and platform security).\n\nIndividual employee records, salaries, personal KPIs, leave balances, appraisals, and internal succession slates remain strictly isolated inside each organisation's private workspace — even Platform Admins cannot view them here without consent-gated support access.`,
+      links: [{ label: "Support Desk", href: "/app/platform/support" }],
+      followUps: ["Executive briefing", "Active & suspended orgs", "Open support cases"],
+    };
+  }
+
+  // Casual ChatGPT-style conversation
+  const casual = tryCasualConversation({
+    q,
+    raw,
+    user,
+    scopeLabel: "the Aegis Control Plane",
+    isPlatform: true,
+    pathname,
+    history,
+  });
+  if (casual) return casual;
+
+  // Daily priorities / "what needs my attention today?"
+  if (/focus|priorit|today|need.*attention|what should i do/.test(q)) {
+    const priorities: string[] = [];
+    if (lapsed.length) priorities.push(`• **${lapsed.length} overdue renewal${lapsed.length === 1 ? "" : "s"}** (${lapsed.slice(0, 2).map((o) => o.name).join(", ")}) — follow up in Subscriptions.`);
+    if (openTickets.length) priorities.push(`• **${openTickets.length} open support case${openTickets.length === 1 ? "" : "s"}** — check Support Desk so no customer waits.`);
+    if (dueSoon.length) priorities.push(`• **${dueSoon.length} renewal${dueSoon.length === 1 ? "" : "s"} due within 60 days** — send proactive outreach.`);
+    const failedLogins = (snapshot.sessions ?? []).filter((s) => s.result === "failed" || s.result === "locked").length;
+    if (failedLogins) priorities.push(`• **${failedLogins} failed/locked sign-in alert${failedLogins === 1 ? "" : "s"}** — review in Platform Audit.`);
+    return {
+      topic: "priorities",
+      text: priorities.length
+        ? `Here's what I'd focus on first today, ${first}:\n\n${priorities.join("\n")}\n\nEverything else across the control plane looks steady.`
+        : `Good news, ${first} — the control plane looks clean right now! No overdue renewals, open urgent tickets, or security alerts demanding immediate action.`,
+      links: [
+        { label: "Subscriptions", href: "/app/platform/subscriptions" },
+        { label: "Support Desk", href: "/app/platform/support" },
+      ],
+      followUps: ["Executive briefing", "Security & failed logins", "Active & suspended orgs"],
+    };
+  }
+
+  // Practical how-to help for platform admins (SMTP, payment gateways, idle timeout)
+  if (/smtp|email config|godaddy|namecheap|gmail|payment gateway|paystack|rushpay|stripe|paypal|flutterwave/.test(q)) {
+    return {
+      topic: "configuration",
+      text: `You can configure both right from your Platform Console, ${first}:\n\n• **Email & SMTP:** Open **Configuration → Email & SMTP** and click **Open Setup Guide** for step-by-step instructions for GoDaddy, Namecheap, cPanel, Google Workspace, Microsoft 365, Zoho, or free Gmail/Outlook/Yahoo/iCloud — with one-click Auto-Fill.\n• **Payment Gateways:** Open **Subscriptions → Payment Gateways** and expand the setup guide inside RushPay, Paystack, Stripe, PayPal, or Flutterwave for exact API key & webhook steps.`,
+      links: [
+        { label: "Email & SMTP", href: "/app/platform/configuration?tab=email" },
+        { label: "Payment Gateways", href: "/app/platform/subscriptions?tab=gateways" },
+      ],
+      followUps: ["Session & retention policy", "Executive briefing"],
+    };
+  }
 
   // Check if user is asking about a specific registered organisation by name
   const matchedOrg = [...orgs]
@@ -551,6 +875,14 @@ function answerPlatformQuery(snapshot: Snapshot, user: SessionUser, question: st
   }
 
   if (/support|ticket|case|help|urgent|response/.test(q)) {
+    if (!hasPlatformPermission(account, "platform.support.chat")) {
+      return {
+        topic: "confidentiality",
+        confidentialityGuard: true,
+        text: `Your current platform role (${duty}) does not include Support Desk access, so I keep support ticket contents confidential.`,
+        followUps: ["Executive briefing", "Security & failed logins"],
+      };
+    }
     if (!openTickets.length) {
       return {
         text: `The support queue is clear (${tickets.length} total historical case${tickets.length === 1 ? "" : "s"}, 0 open). New messages from workspace users trigger live notifications automatically.`,
@@ -641,6 +973,14 @@ function answerPlatformQuery(snapshot: Snapshot, user: SessionUser, question: st
   }
 
   if (/security|audit|log|fail|lock|2fa|mfa|staff|admin/.test(q)) {
+    if (!hasPlatformPermission(account, "platform.audit") && !hasPlatformPermission(account, "platform.config")) {
+      return {
+        topic: "confidentiality",
+        confidentialityGuard: true,
+        text: `Your current platform role (${duty}) does not include Audit & Security Log permissions, so those logs remain confidential.`,
+        followUps: ["Executive briefing", "Open support cases"],
+      };
+    }
     const staff = snapshot.users.filter((u) => Boolean(u.platformRole) && !u.blocked);
     const mfaOn = staff.filter((u) => u.mfaEnabled).length;
     const failed = (snapshot.sessions ?? []).filter((s) => s.result === "failed" || s.result === "locked");
@@ -661,14 +1001,16 @@ function answerPlatformQuery(snapshot: Snapshot, user: SessionUser, question: st
     };
   }
 
-  if (/config|session|retention|maintenance|policy/.test(q)) {
+  if (/config|session|retention|maintenance|policy|idle|timeout|logout/.test(q)) {
     return {
+      topic: "configuration",
       text: [
         `Platform Configuration:`,
-        `• Session timeout: ${snapshot.platformConfig.sessionMinutes} minutes.`,
-        `• Audit & data retention: ${snapshot.platformConfig.retentionYears} years.`,
-        `• Export boundary: ${snapshot.platformConfig.exportRole}`,
-        `• Maintenance notice: ${snapshot.platformConfig.maintenanceNote || "None posted (System Online)."}`,
+        `• Session timeout: ${cfg.sessionMinutes} minutes · Inactivity auto-logout: ${cfg.idleTimeoutMinutes} minutes.`,
+        `• Audit & data retention: ${cfg.retentionYears} years.`,
+        `• Failed login lockout: ${cfg.maxFailedLoginAttempts} attempts → ${cfg.lockoutMinutes} min lock.`,
+        `• Export boundary: ${cfg.exportRole}`,
+        `• Maintenance notice: ${cfg.maintenanceNote || "None posted (System Online)."}`,
       ].join("\n"),
       links: [{ label: "Open Configuration", href: "/app/platform/configuration" }],
       followUps: ["2FA adoption", "Executive briefing"],
@@ -676,17 +1018,19 @@ function answerPlatformQuery(snapshot: Snapshot, user: SessionUser, question: st
   }
 
   return {
-    text: `You are signed into the Aegis Control Plane as ${duty} (${pageLabel(pathname, true)}). Ask me for an executive briefing, specific organisation details, renewal risks, seat utilisation, open support tickets, security/2FA posture, or audit logs. Employee records remain strictly isolated inside each organisation.`,
+    topic: "general",
+    text: `Hey ${first} — I'm right here on your **${pageLabel(pathname, true)}** view (${duty}). I didn't quite catch which part of the control plane you'd like to inspect, so feel free to rephrase naturally!\n\nI can help with:\n• An executive briefing or today's top priorities\n• Any registered organisation by name (seats, plan, structure, tickets)\n• Overdue renewals, subscriptions & payment gateways\n• Open support cases, 2FA security, SMTP setup & audit logs\n\n*(Confidentiality: client employee records stay strictly isolated inside each organisation's private workspace.)*`,
     links: [
       { label: "Platform Reports", href: "/app/platform/reports" },
       { label: "Organisations", href: "/app/platform/organisations" },
     ],
-    followUps: ["Executive briefing", "Renewals due soon", "Open support cases", "Security & failed logins"],
+    followUps: ["What needs my attention today?", "Executive briefing", "Renewals due soon", "Open support cases"],
   };
 }
 
 /**
- * Context-aware AI Assistant engine for both Platform Admin and Workspace dashboards.
+ * Context-aware conversational AI Assistant engine for both Platform Admin and Workspace dashboards.
+ * Enforces strict per-dashboard confidentiality and cross-tenant isolation.
  */
 export function answerAssistantQuery(
   snapshot: Snapshot,
@@ -694,15 +1038,19 @@ export function answerAssistantQuery(
   question: string,
   pathname = "/app",
   terms?: { kpi?: string; leave?: string; successor?: string; employees?: string },
+  history?: AiChatTurn[],
 ): AiReply {
   if (user.role === "super_admin") {
-    return answerPlatformQuery(snapshot, user, question, pathname);
+    return answerPlatformQuery(snapshot, user, question, pathname, history);
   }
 
-  const q = question.toLowerCase().trim();
+  const raw = question.trim();
+  const q = raw.toLowerCase();
+  const first = firstNameOf(user.displayName);
   const kpiWord = terms?.kpi ?? "KPI";
   const leaveWord = terms?.leave ?? "Leave";
   const people = peopleInScope(snapshot, user).filter((p) => p.status !== "separated");
+  const allActivePeople = snapshot.people.filter((p) => p.status !== "separated");
   const roles = rolesInScope(snapshot, user);
   const me = snapshot.people.find((p) => p.id === user.personId);
   const account = snapshot.users.find((u) => u.id === user.id);
@@ -714,6 +1062,135 @@ export function answerAssistantQuery(
   const kpis = snapshot.kpis.filter((k) => people.some((p) => p.id === k.personId));
   const health = successionHealth(roles);
   const pendingAi = snapshot.ai.filter((i) => i.status === "pending");
+
+  // STRICT CONFIDENTIALITY GUARD 1: Block secrets, passwords, API keys, or other users' portal links
+  if (asksForSecretsOrCredentials(q)) {
+    return {
+      topic: "confidentiality",
+      confidentialityGuard: true,
+      text: `For your security, I can never reveal passwords, password hashes, SMTP/IMAP passwords, MFA secrets, backup codes, or session tokens.\n\nIf you need to update your own password or 2FA authenticator, you can do that safely inside **Settings → Profile / Security & 2FA**.`,
+      links: [{ label: "Security & 2FA", href: "/app/settings?tab=security" }],
+      followUps: ["2FA & security status", "Executive briefing"],
+    };
+  }
+
+  // STRICT CONFIDENTIALITY GUARD 2: Block cross-company, cross-platform, or other users' dashboard inquiries
+  if (asksAboutOtherDashboardsOrCompanies(q, orgName, snapshot.platformOrgs ?? [])) {
+    return {
+      topic: "confidentiality",
+      confidentialityGuard: true,
+      text: `**Confidentiality boundary:** I can only answer questions about **${orgName}** — your own dashboard and authorized scope.\n\nI cannot access, confirm, or share any information about other companies, other people's dashboards, other users' unique portal links, or the Platform Control Plane. Every workspace on Aegis is strictly isolated.`,
+      followUps: ["What should I focus on today?", "Executive briefing", "Are our chats confidential?"],
+    };
+  }
+
+  // Casual ChatGPT-style conversation (greetings, small talk, empathy, follow-ups)
+  const casual = tryCasualConversation({
+    q,
+    raw,
+    user,
+    scopeLabel: orgName,
+    isPlatform: false,
+    pathname,
+    history,
+  });
+  if (casual) return casual;
+
+  // Daily priorities / board prep / "what should I focus on today?"
+  if (/focus|priorit|today|board meeting|prep|prepare|what should i do/.test(q)) {
+    const items: string[] = [];
+    if (user.role === "employee") {
+      items.push(`• Check your **${leaveWord} balances** and any open requests (${openLeave.length} active).`);
+      items.push(`• Review your **${kpiWord} score** and readiness development goals.`);
+      if (!account?.mfaEnabled) items.push(`• Enable **Authenticator 2FA** in Settings to keep your personal portal protected.`);
+    } else {
+      if (health.failures.length > 0 && can(user.role, "succession.view")) {
+        items.push(`• **${health.failures.length} single point${health.failures.length === 1 ? "" : "s"} of failure** in critical positions — review top candidates or run the **Random Selector** in Succession.`);
+      }
+      const uncovered = openLeave.filter((r) => !r.relieverId);
+      if (uncovered.length > 0) {
+        items.push(`• **${uncovered.length} open ${leaveWord.toLowerCase()} request${uncovered.length === 1 ? "" : "s"}** need reliever cover.`);
+      }
+      const flaggedCreds = people.flatMap((p) => credentialGaps(p));
+      if (flaggedCreds.length > 0) {
+        items.push(`• **${flaggedCreds.length} flagged credential${flaggedCreds.length === 1 ? "" : "s"}** require renewal attention.`);
+      }
+      if (pendingAi.length > 0 && can(user.role, "ai.review")) {
+        items.push(`• **${pendingAi.length} AutoPilot draft${pendingAi.length === 1 ? "" : "s"}** ready for your approval in Inbox.`);
+      }
+    }
+    return {
+      topic: "priorities",
+      text: items.length
+        ? `Here's what I'd prioritize today in **${orgName}**, ${first}:\n\n${items.join("\n")}\n\nWant me to walk through any of these one by one?`
+        : `Everything in **${orgName}** looks calm and well-covered right now, ${first}! No urgent gaps or overdue queues in your scope.`,
+      links: [
+        ...(can(user.role, "succession.view") ? [{ label: "Succession", href: "/app/succession" }] : []),
+        { label: "Leave Desk", href: "/app/leave" },
+        ...(can(user.role, "ai.review") ? [{ label: "AutoPilot Inbox", href: "/app/inbox" }] : []),
+      ],
+      followUps: user.role === "employee"
+        ? ["My leave balances", "My KPI score", "My readiness & career"]
+        : ["Single points of failure", "Who needs leave cover?", "Executive briefing"],
+    };
+  }
+
+  // Practical how-to coaching for workspace features
+  if (/random selector|tie[- ]?breaker|import employee|drag.*drop|smtp|email setup|godaddy|namecheap|gmail|idle|auto[- ]?logout/.test(q)) {
+    if (/random selector|tie[- ]?breaker/.test(q)) {
+      return {
+        topic: "succession",
+        text: `Here's how the **Succession Random Selector** works in **${orgName}**, ${first}:\n\n1. Open **Succession** and select any critical role.\n2. Choose your candidate pool: **All AI Shortlist**, **Board-Picked Finalists** (check only the people the board shortlisted), or **Performance & Analysis Criteria** (filter by composite score, KPIs, readiness, or clean credentials).\n3. Pick your draw mode: **Fair Random (1/N equal odds)** for an impartial board tie-breaker, **AI-Weighted Random**, or **AI Top Pick**, then click **Run Random Selector**.`,
+        links: [{ label: "Open Succession", href: "/app/succession" }],
+        followUps: ["Single points of failure", "Executive briefing"],
+      };
+    }
+    if (/import employee|drag.*drop/.test(q)) {
+      return {
+        topic: "people",
+        text: `To import staff into **${orgName}**, ${first}:\n\n• Go to **Employees** and drag & drop any CSV, Excel (.xlsx), TSV, ODS, DOCX table, or JSON file onto the upload box.\n• The dynamic parser maps columns automatically even if your headers don't match the template.\n• When you click **Add to directory**, the system compares each row against existing staff — skipping genuine duplicates while adding everyone else.`,
+        links: [{ label: "Employee Directory", href: "/app/people" }],
+        followUps: ["Headcount by unit", "Executive briefing"],
+      };
+    }
+    if (/smtp|email setup|godaddy|namecheap|gmail/.test(q)) {
+      return {
+        topic: "configuration",
+        text: `You can configure **${orgName}**'s dedicated email under **Settings → Email & SMTP**:\n\n• Use **Quick Gmail Setup** if you don't own a custom domain.\n• Or open **Step-by-Step Instructions** for exact GoDaddy, Namecheap, cPanel, Google Workspace, Microsoft 365, Zoho, Yahoo, or iCloud guides with one-click Auto-Fill.\n• Your SMTP/IMAP credentials are encrypted with AES-256-GCM and isolated strictly to **${orgName}**.`,
+        links: [{ label: "Email & SMTP Settings", href: "/app/settings?tab=email" }],
+        followUps: ["2FA & security status", "Executive briefing"],
+      };
+    }
+    if (/idle|auto[- ]?logout/.test(q)) {
+      return {
+        topic: "security",
+        text: `Aegis automatically protects unattended dashboards: if you step away without signing out, you'll get a countdown warning and then be signed out cleanly back to your own login link (${portal || "/login"}).`,
+        links: [{ label: "Security & 2FA", href: "/app/settings?tab=security" }],
+        followUps: ["My portal link", "Executive briefing"],
+      };
+    }
+  }
+
+  // STRICT CONFIDENTIALITY GUARD 3: If user asks by name about a colleague OUTSIDE their authorized scope, refuse without leaking data!
+  const outOfScopePerson = allActivePeople
+    .filter((p) => !people.some((inScope) => inScope.id === p.id))
+    .sort((a, b) => fullName(b).length - fullName(a).length)
+    .find((p) => {
+      const fn = fullName(p).toLowerCase();
+      const firstP = p.firstName.toLowerCase();
+      const lastP = p.lastName.toLowerCase();
+      return q.includes(fn) || (firstP.length >= 3 && lastP.length >= 3 && q.includes(firstP) && q.includes(lastP));
+    });
+  if (outOfScopePerson) {
+    return {
+      topic: "confidentiality",
+      confidentialityGuard: true,
+      text: `**Confidentiality boundary:** That person's dashboard records are outside your authorized reporting scope in **${orgName}**.\n\nI can only share information about people within your own role's scope${user.role === "employee" ? " (your own personal dashboard)" : ""}.`,
+      followUps: user.role === "employee"
+        ? ["My leave balances", "My KPI score", "My readiness & career"]
+        : ["Who is in my scope?", "Executive briefing"],
+    };
+  }
 
   // 1. Direct person lookup by full name or distinctive surname/first name
   const mentionedPerson = [...people]
@@ -1122,24 +1599,26 @@ export function answerAssistantQuery(
 
   if (/link|url|portal|sign in|login/.test(q)) {
     return {
+      topic: "security",
       text: portal
-        ? `Your verified personal sign-in link is ${portal}. It opens the sign-in screen pre-configured for ${user.displayName} (password and 2FA still required).`
-        : "Your personal portal link will appear once a portal code is assigned to your account.",
+        ? `Your unique personal sign-in link is \`${portal}\`. It is bound exclusively to **${user.displayName}** (nobody else can sign in using your link, and password/2FA are still required).`
+        : "Your unique personal portal link will appear once a portal code is assigned to your account.",
       links: [{ label: "Account Settings", href: "/app/settings" }],
     };
   }
 
   return {
+    topic: "general",
     text: [
-      `I am Aegis AI for ${orgName} (currently on ${pageLabel(pathname, false)}).`,
-      `I can analyze live workspace data for you — ask about:`,
-      `• Executive briefing & health summary`,
-      `• Any employee by name (KPIs, unit, credentials, leave)`,
-      `• Succession gaps, single points of failure & top successor matches`,
-      `• ${leaveWord} balances, open queues & cover suggestions`,
-      `• ${kpiWord} scores, top performers & coaching priorities`,
-      `• AutoPilot drafts, compliance alerts & security status`,
+      `Hey ${first} — I'm right here for **${orgName}** (${pageLabel(pathname, false)}). Feel free to chat naturally or ask me anything about your dashboard!`,
+      ``,
+      `Here are a few things I can help with right now:`,
+      `• **Daily priorities & executive briefing** — what needs attention first`,
+      `• **Team lookup** — ask about anyone in your scope by name`,
+      `• **Succession & Random Selector** — single points of failure & top candidates`,
+      `• **${leaveWord} & ${kpiWord}s** — balances, reliever cover, top performers & coaching`,
+      `• **Setup & security** — importing employees, SMTP email guides, 2FA & your portal link`,
     ].join("\n"),
-    followUps: getContextualPrompts(user, pathname),
+    followUps: ["What should I focus on today?", ...getContextualPrompts(user, pathname).slice(0, 3)],
   };
 }

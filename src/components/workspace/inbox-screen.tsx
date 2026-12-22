@@ -185,17 +185,19 @@ export function InboxScreen() {
             </div>
           )}
         </Panel>
-        <div ref={panel} className={current && kick.startsWith(current.id) ? "panel-pop" : undefined}>
+        <div ref={panel} className={`overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] shadow-sm ${current && kick.startsWith(current.id) ? "panel-pop" : ""}`}>
           {current ? (
             <AssistantPanel
               key={current.id}
               kicker="AutoPilot Draft Analyst"
               contextBadge={`${current.confidence}% confidence`}
+              scopeBadge={`Locked to ${data.tenant.brand?.brandName || data.tenant.name} · Confidential`}
+              userName={user.displayName}
               title={current.title}
-              hint="Ask what happens if you approve this draft, why it scored this confidence, or ask any broader workspace question."
+              hint="Ask what happens if you approve this draft, why it scored this confidence, or chat naturally about your workspace."
               kick={kick.startsWith(`${current.id}:`) ? kick : undefined}
               prompts={["What happens if I approve?", "Why this confidence?", "What can you not do?", "Executive briefing"]}
-              reply={(question) => {
+              reply={(question, history) => {
                 const q = question.toLowerCase();
                 if (q.includes("not") || q.includes("cannot") || q.includes("can't")) {
                   return "I cannot decline leave, skip an approver, issue discipline, or decide a promotion. A person must explicitly press Approve or Reject.";
@@ -215,28 +217,44 @@ export function InboxScreen() {
                   }
                   return `Approving shares this manager-reviewed note as a notification and logs it in the audit trail. No rating or promotion is altered automatically.\n\n${current.summary}`;
                 }
-                return answerAssistantQuery(data, user, question, "/app/inbox", {
-                  kpi: t("kpi"),
-                  leave: t("leave"),
-                  successor: t("successor"),
-                  employees: t("employees"),
-                });
+                return answerAssistantQuery(
+                  data,
+                  user,
+                  question,
+                  "/app/inbox",
+                  {
+                    kpi: t("kpi"),
+                    leave: t("leave"),
+                    successor: t("successor"),
+                    employees: t("employees"),
+                  },
+                  history,
+                );
               }}
             />
           ) : (
             <AssistantPanel
-              kicker="Aegis AI"
+              kicker="Ask Aegis AI"
               contextBadge="AutoPilot Inbox"
-              title={`Assistant for ${user.displayName}`}
-              hint="Ask Aegis AI to analyze your workspace, check succession gaps, find leave cover, or explain how AutoPilot works."
+              scopeBadge={`Locked to ${data.tenant.brand?.brandName || data.tenant.name} · Confidential`}
+              userName={user.displayName}
+              title={`${data.tenant.brand?.brandName || data.tenant.name} AI Assistant`}
+              hint="Chat naturally like ChatGPT or ask Aegis AI to analyze your workspace, check succession gaps, or find leave cover."
               prompts={getContextualPrompts(user, "/app/inbox")}
-              reply={(question) =>
-                answerAssistantQuery(data, user, question, "/app/inbox", {
-                  kpi: t("kpi"),
-                  leave: t("leave"),
-                  successor: t("successor"),
-                  employees: t("employees"),
-                })
+              reply={(question, history) =>
+                answerAssistantQuery(
+                  data,
+                  user,
+                  question,
+                  "/app/inbox",
+                  {
+                    kpi: t("kpi"),
+                    leave: t("leave"),
+                    successor: t("successor"),
+                    employees: t("employees"),
+                  },
+                  history,
+                )
               }
             />
           )}

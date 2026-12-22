@@ -123,6 +123,20 @@ export function answerPublicVisitor(params: {
   const contactEmail = params.contact?.email || "info@techhubafrica.org";
   const phone1 = params.contact?.phones?.[0] || "+233 550 425 321";
 
+  // 0. Strict Confidentiality Guard: public Ask Aegis NEVER exposes private company dashboards, employee records, or credentials
+  if (
+    /\b(other compan(?:y|ies)'?s? data|client (?:dashboard|data|employees)|employee (?:records?|list|salaries|kpis?)|show me (?:a company|someone'?s?|user'?s?) dashboard|admin password|password hash|secret key|api key|database|list all (?:companies|organisations|organizations|users|customers)|who uses aegis|meridian bank'?s? (?:employees|staff|data))\b/i.test(
+      q,
+    )
+  ) {
+    return {
+      detectedName,
+      text: `For strict confidentiality, the public Ask Aegis assistant only shares general product, pricing, and onboarding information — it never accesses any private company dashboard, employee records, customer list, or account credentials. Once you sign in to your own workspace, your in-app Aegis AI answers questions strictly from your own isolated dashboard.`,
+      links: [{ label: "Security Posture", href: "/security" }, { label: "Sign In", href: "/login" }],
+      followUps: ["How does tenant isolation work?", "What does Aegis do?", "Plans & pricing"],
+    };
+  }
+
   // 1. Visitor shared an email address directly in chat
   if (detectedEmail) {
     const alsoHasQuestion = raw.replace(EMAIL_RE, "").trim().length > 18;

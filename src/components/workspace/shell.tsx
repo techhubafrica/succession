@@ -12,7 +12,7 @@ import { AssistantPanel } from "@/components/assistant/panel";
 import { ProfileHost } from "@/components/workspace/person-sheet";
 import { ShieldMark } from "@/components/marketing/chrome";
 import { initials } from "@/components/workspace/console";
-import { answerAssistantQuery, getAssistantContextLabel, getContextualPrompts } from "@/lib/ai-engine";
+import { answerAssistantQuery, getAssistantContextLabel, getContextualPrompts, type AiChatTurn } from "@/lib/ai-engine";
 import { savePrefsAction } from "@/lib/actions";
 import {
   acknowledgeAnnouncementAction,
@@ -151,6 +151,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [notes, setNotes] = useState(false);
   const [activeNoticeId, setActiveNoticeId] = useState<string | null>(null);
   const [assist, setAssist] = useState(false);
+  const [assistExpanded, setAssistExpanded] = useState(false);
   const [assistKick, setAssistKick] = useState<string | undefined>();
   const [accountOpen, setAccountOpen] = useState(false);
   const [copiedPortal, setCopiedPortal] = useState(false);
@@ -239,13 +240,20 @@ export function Shell({ children }: { children: ReactNode }) {
   const aiContextLabel = getAssistantContextLabel(path, user.role);
   const aiPrompts = useMemo(() => getContextualPrompts(user, path), [path, user]);
 
-  function assistReply(question: string) {
-    return answerAssistantQuery(data, user, question, path, {
-      kpi: t("kpi"),
-      leave: t("leave"),
-      successor: t("successor"),
-      employees: t("employees"),
-    });
+  function assistReply(question: string, history: AiChatTurn[] = []) {
+    return answerAssistantQuery(
+      data,
+      user,
+      question,
+      path,
+      {
+        kpi: t("kpi"),
+        leave: t("leave"),
+        successor: t("successor"),
+        employees: t("employees"),
+      },
+      history,
+    );
   }
 
   const hits = useMemo(() => {
@@ -1080,23 +1088,33 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
         {assist && (
           <motion.div
-            initial={{ opacity: 0, y: 14, scale: 0.98 }}
+            initial={{ opacity: 0, y: 16, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.2 }}
-            className="fixed inset-x-3 bottom-3 z-40 max-h-[82dvh] overflow-auto rounded-[var(--radius)] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-[26rem]"
+            transition={{ duration: 0.22 }}
+            className={`fixed inset-x-3 bottom-3 z-40 flex max-h-[86dvh] flex-col overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-[0_24px_70px_-16px_rgba(15,23,42,0.38)] sm:inset-x-auto sm:bottom-5 sm:right-5 ${
+              assistExpanded ? "sm:w-[44rem]" : "sm:w-[27.5rem]"
+            }`}
           >
             <AssistantPanel
-              kicker={user.role === "super_admin" ? "Aegis Control Plane AI" : "Aegis AI"}
+              kicker={user.role === "super_admin" ? "Ask Aegis Control Plane AI" : "Ask Aegis AI"}
               contextBadge={aiContextLabel}
-              title={`Assistant for ${user.displayName}`}
+              scopeBadge={
+                user.role === "super_admin"
+                  ? "Control Plane Only · Client employee data isolated"
+                  : `Locked to ${orgName} · Confidential to your scope`
+              }
+              userName={user.displayName}
+              title={user.role === "super_admin" ? "Platform AI Assistant" : `${orgName} AI Assistant`}
               hint={
                 user.role === "super_admin"
-                  ? "Ask for an executive briefing, organisation details by name, renewal risks, seat utilisation, open support tickets, or security & audit status. Employee records stay isolated inside each organisation."
-                  : "Ask for an executive briefing, look up any employee or critical role by name, check leave cover, KPI performance, credentials, or AutoPilot drafts. I analyze live data — a person approves every decision."
+                  ? "Chat naturally like ChatGPT or ask for an executive briefing, organisation details, renewal risks, support cases, or security status."
+                  : "Chat naturally like ChatGPT or ask about your team, succession gaps, random selector, leave cover, KPIs, or workspace setup."
               }
               prompts={aiPrompts}
               kick={assistKick}
               reply={assistReply}
+              expanded={assistExpanded}
+              onToggleExpand={() => setAssistExpanded((v) => !v)}
               onClose={() => {
                 setAssist(false);
                 setAssistKick(undefined);
