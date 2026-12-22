@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -58,7 +57,6 @@ export function PlatformLoginView({
   portalCode?: string;
   timedOut?: boolean;
 }) {
-  const router = useRouter();
   const { mode, toggle } = useColorMode();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -70,6 +68,7 @@ export function PlatformLoginView({
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     setPending(true);
     setError("");
 
@@ -85,23 +84,25 @@ export function PlatformLoginView({
       formData.set("otp", otp);
     }
 
-    const result = await loginAction(formData);
-    setPending(false);
-
-    if (!result.ok) {
-      if ("mfa" in result && result.mfa) {
-        setNeedsOtp(true);
-        if ("mfaPrompt" in result && result.mfaPrompt) {
-          setError("");
-          return;
+    try {
+      const result = await loginAction(formData);
+      if (!result.ok) {
+        setPending(false);
+        if ("mfa" in result && result.mfa) {
+          setNeedsOtp(true);
+          if ("mfaPrompt" in result && result.mfaPrompt) {
+            setError("");
+            return;
+          }
         }
+        setError(result.error ?? "Authentication failed.");
+        return;
       }
-      setError(result.error ?? "Authentication failed.");
-      return;
+      window.location.assign(destination);
+    } catch {
+      setPending(false);
+      setError("Could not complete sign-in. Please refresh the page and try again.");
     }
-
-    router.push(destination);
-    router.refresh();
   }
 
   return (
