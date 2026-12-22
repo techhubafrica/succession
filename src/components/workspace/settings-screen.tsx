@@ -1,14 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Check, Copy, Moon, ShieldCheck, SlidersHorizontal, Sun } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Building2, Check, Copy, Globe2, MapPin, Moon, Network, ShieldCheck, SlidersHorizontal, Sun, UserCheck } from "lucide-react";
 import { Face, LineTabs, PageHead } from "@/components/workspace/console";
 import { AuthenticatorCard } from "@/components/workspace/mfa-card";
 import { MailConfigPanel } from "@/components/workspace/mail-config-panel";
 import { LanguageSwitch } from "@/components/language-switch";
 import { saveBrandAction, savePrefsAction, updateProfileAction } from "@/lib/actions";
 import { can, permissionsFor } from "@/lib/permissions";
+import { fullName, resolvePlacement } from "@/lib/scope";
 import { useWorkspace } from "@/components/workspace/state";
 
 const DENSITIES = [
@@ -23,6 +24,7 @@ export function SettingsScreen() {
   const density = prefs?.density ?? data.tenant.brand.density ?? "comfortable";
   const account = data.users.find((row) => row.id === user.id);
   const person = data.people.find((row) => row.id === user.personId);
+  const placement = useMemo(() => resolvePlacement(data, person, pack), [data, pack, person]);
   const admin = can(user.role, "brand.edit");
   const canConfigureEmail = can(user.role, "org.manage") || user.role === "institution_admin";
   const [welcome, setWelcome] = useState(data.tenant.welcome);
@@ -129,6 +131,93 @@ export function SettingsScreen() {
         <section className="panel space-y-3">
           <h2 className="font-semibold">{copy("ui.profile")}</h2>
           <p className="text-sm text-[var(--muted)]">{copy("ui.profileLead")}</p>
+          {user.role !== "super_admin" && (
+            <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.1em] text-[var(--primary)]">
+                  <MapPin size={13} /> Organisational Placement
+                </span>
+                {placement.pathText && (
+                  <span className="text-xs font-medium text-[var(--muted)]">{placement.pathText}</span>
+                )}
+              </div>
+              <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
+                  <span className="flex items-center gap-1 text-[0.65rem] font-bold uppercase tracking-[0.08em] text-[var(--muted)]">
+                    <Building2 size={11} /> Organisation
+                  </span>
+                  <strong className="mt-0.5 block text-sm font-semibold">{placement.organisation}</strong>
+                </div>
+                <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
+                  <span className="flex items-center gap-1 text-[0.65rem] font-bold uppercase tracking-[0.08em] text-[var(--muted)]">
+                    <Globe2 size={11} /> Country
+                  </span>
+                  <strong className="mt-0.5 block text-sm font-semibold">{placement.country || "Not assigned"}</strong>
+                </div>
+                {placement.region && (
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
+                    <span className="flex items-center gap-1 text-[0.65rem] font-bold uppercase tracking-[0.08em] text-[var(--muted)]">
+                      <Network size={11} /> Region
+                    </span>
+                    <strong className="mt-0.5 block text-sm font-semibold">{placement.region}</strong>
+                  </div>
+                )}
+                {placement.branch && (
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
+                    <span className="flex items-center gap-1 text-[0.65rem] font-bold uppercase tracking-[0.08em] text-[var(--muted)]">
+                      <Building2 size={11} /> Branch
+                    </span>
+                    <strong className="mt-0.5 block text-sm font-semibold">{placement.branch}</strong>
+                  </div>
+                )}
+                {placement.department && (
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
+                    <span className="flex items-center gap-1 text-[0.65rem] font-bold uppercase tracking-[0.08em] text-[var(--muted)]">
+                      <Network size={11} /> Department
+                    </span>
+                    <strong className="mt-0.5 block text-sm font-semibold">{placement.department}</strong>
+                  </div>
+                )}
+                {placement.team && (
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
+                    <span className="flex items-center gap-1 text-[0.65rem] font-bold uppercase tracking-[0.08em] text-[var(--muted)]">
+                      <Network size={11} /> Team
+                    </span>
+                    <strong className="mt-0.5 block text-sm font-semibold">{placement.team}</strong>
+                  </div>
+                )}
+                {placement.extraLevels.map((lvl) => (
+                  <div key={`${lvl.kind}-${lvl.name}`} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
+                    <span className="flex items-center gap-1 text-[0.65rem] font-bold uppercase tracking-[0.08em] text-[var(--muted)]">
+                      <Network size={11} /> {lvl.label}
+                    </span>
+                    <strong className="mt-0.5 block text-sm font-semibold">{lvl.name}</strong>
+                  </div>
+                ))}
+                {person && (
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
+                    <span className="flex items-center gap-1 text-[0.65rem] font-bold uppercase tracking-[0.08em] text-[var(--muted)]">
+                      <UserCheck size={11} /> Position &amp; Staff ID
+                    </span>
+                    <strong className="mt-0.5 block text-sm font-semibold">
+                      {person.title} <span className="font-mono text-xs text-[var(--muted)]">({person.staffId})</span>
+                    </strong>
+                  </div>
+                )}
+                {placement.supervisor && (
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
+                    <span className="flex items-center gap-1 text-[0.65rem] font-bold uppercase tracking-[0.08em] text-[var(--muted)]">
+                      <UserCheck size={11} /> Reports To
+                    </span>
+                    <strong className="mt-0.5 block text-sm font-semibold">
+                      {fullName(placement.supervisor)}
+                      <span className="block text-xs font-normal text-[var(--muted)]">{placement.supervisor.title}</span>
+                    </strong>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <Face name={displayName} src={photo} size={72} />
             <label className="btn ghost slim">

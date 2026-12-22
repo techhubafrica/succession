@@ -15,11 +15,14 @@ import {
   Copy,
   Edit3,
   GitBranch,
+  Globe2,
   History,
   ListChecks,
   Loader2,
   Mail,
+  MapPin,
   MessageSquare,
+  Network,
   Phone,
   Send,
   ShieldAlert,
@@ -41,7 +44,7 @@ import {
 } from "@/lib/actions";
 import { can } from "@/lib/permissions";
 import { formatScore, gradeFromScore, weightedScore } from "@/lib/performance-engine";
-import { fullName, peopleInScope } from "@/lib/scope";
+import { fullName, peopleInScope, resolvePlacement } from "@/lib/scope";
 import { useWorkspace } from "@/components/workspace/state";
 import type { Role } from "@/lib/types";
 
@@ -152,6 +155,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
   if (!person || !mounted) return null;
 
   const unit = data.units.find((item) => item.id === person.unitId);
+  const placement = resolvePlacement(data, person, pack);
   const supervisor = data.people.find((item) => item.id === person.supervisorId);
   const reports = data.people.filter((item) => item.supervisorId === person.id && item.status !== "separated");
   const account = data.users.find((u) => u.personId === person.id || u.email.toLowerCase() === person.email.toLowerCase());
@@ -395,7 +399,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
                   {fullName(person)}
                 </h2>
                 <p className="mt-0.5 truncate text-xs text-[var(--muted)] sm:text-sm">
-                  {person.title} · {unit?.name ?? "No department"}
+                  {person.title} · {placement.pathText || unit?.name || "No department"}
                 </p>
               </div>
             </div>
@@ -504,11 +508,39 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
                   </span>
                   <p className="mt-1 font-medium">{person.phone ?? "Not recorded"}</p>
                 </div>
-                <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 text-sm">
-                  <span className="flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
-                    <Building2 size={12} /> Department / Branch
-                  </span>
-                  <p className="mt-1 font-medium">{unit?.name ?? "—"}</p>
+                <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 text-sm sm:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[var(--primary)]">
+                      <MapPin size={12} /> Organisational Placement
+                    </span>
+                    {placement.pathText && (
+                      <span className="text-xs text-[var(--muted)]">{placement.pathText}</span>
+                    )}
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-xs">
+                      <Building2 size={12} className="text-[var(--muted)]" />
+                      <span className="text-[var(--muted)]">Organisation:</span>
+                      <strong className="font-semibold text-[var(--ink)]">{placement.organisation}</strong>
+                    </span>
+                    {placement.levels.map((lvl) => (
+                      <span
+                        key={`${lvl.kind}-${lvl.name}`}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-xs"
+                      >
+                        {lvl.kind === "country" ? (
+                          <Globe2 size={12} className="text-[var(--primary)]" />
+                        ) : (
+                          <Network size={12} className="text-[var(--muted)]" />
+                        )}
+                        <span className="text-[var(--muted)]">{lvl.label}:</span>
+                        <strong className="font-semibold text-[var(--ink)]">{lvl.name}</strong>
+                      </span>
+                    ))}
+                    {placement.levels.length === 0 && (
+                      <span className="text-xs text-[var(--muted)]">{unit?.name ?? "Not assigned to a unit"}</span>
+                    )}
+                  </div>
                 </div>
                 <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 text-sm">
                   <span className="flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">

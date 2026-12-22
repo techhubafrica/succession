@@ -7,7 +7,7 @@ import { createCleanSnapshot, createSeed } from "../src/lib/seed";
 import { answerAssistantQuery, computeDashboardInsights, generateAutopilotDrafts, getContextualPrompts } from "../src/lib/ai-engine";
 import { branchLines, establishment, measureMix } from "../src/lib/briefing";
 import { visiblePulses } from "../src/lib/cascade";
-import { messageRecipients, peopleInScope } from "../src/lib/scope";
+import { messageRecipients, peopleInScope, resolvePlacement } from "../src/lib/scope";
 import {
   assessSuccessor,
   buildDefaultRequirementsForPosition,
@@ -1823,4 +1823,32 @@ test("configured SMTP mailbox email is always authoritative as sender for Gmail,
     provider: "webmail",
   });
   assert.equal(relayFrom, "hr@acmecorp.org");
+});
+
+test("resolvePlacement extracts country, region, branch, department, team, and org-wide fallback cleanly", () => {
+  const snap = createSeed();
+  snap.units.push(
+    { id: "u-test-root", parentId: null, name: "TechHub Corp", kind: "organisation" },
+    { id: "u-test-country", parentId: "u-test-root", name: "Ghana", kind: "country" },
+    { id: "u-test-region", parentId: "u-test-country", name: "Greater Accra", kind: "region" },
+    { id: "u-test-branch", parentId: "u-test-region", name: "East Legon Branch", kind: "branch" },
+    { id: "u-test-dept", parentId: "u-test-branch", name: "Engineering", kind: "department" },
+    { id: "u-test-team", parentId: "u-test-dept", name: "Platform Reliability", kind: "team" },
+  );
+
+  const deep = resolvePlacement(snap, { unitId: "u-test-team" });
+  assert.equal(deep.organisation, "TechHub Corp");
+  assert.equal(deep.country, "Ghana");
+  assert.equal(deep.region, "Greater Accra");
+  assert.equal(deep.branch, "East Legon Branch");
+  assert.equal(deep.department, "Engineering");
+  assert.equal(deep.team, "Platform Reliability");
+  assert.equal(deep.orgWideFallback, false);
+  assert.equal(deep.pathText, "Ghana › Greater Accra › East Legon Branch › Engineering › Platform Reliability");
+
+  // Org-wide admin without a linked person still resolves organisation & country cleanly
+  const orgWide = resolvePlacement(snap, undefined);
+  assert.equal(orgWide.orgWideFallback, true);
+  assert.ok(orgWide.country.length > 0);
+  assert.ok(orgWide.organisation.length > 0);
 });

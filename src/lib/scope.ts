@@ -1,4 +1,4 @@
-import type { Person, Role, SessionUser, Snapshot, User } from "./types";
+import type { IndustryPack, OrgUnit, Person, Role, SessionUser, Snapshot, User } from "./types";
 
 export function fullName(person?: Pick<Person, "firstName" | "lastName">) {
   return person ? `${person.firstName} ${person.lastName}` : "Unassigned";
@@ -194,6 +194,198 @@ export function messageRecipients(snapshot: Snapshot, session: SessionUser, audi
 
 export function accountForPerson(snapshot: Snapshot, person: Pick<Person, "id" | "email">) {
   return snapshot.users.find((user) => user.personId === person.id || user.email.toLowerCase() === person.email.toLowerCase());
+}
+
+export type PlacementNode = {
+  id?: string;
+  kind: string;
+  label: string;
+  name: string;
+};
+
+export type OrgPlacement = {
+  organisation: string;
+  country: string;
+  region: string;
+  branch: string;
+  department: string;
+  team: string;
+  /** Additional non-standard hierarchy levels (e.g. division, zone, ward, desk) */
+  extraLevels: PlacementNode[];
+  /** Ordered display levels from Country → Region → Branch → Department → Team (+ extra) */
+  levels: PlacementNode[];
+  /** Full chain of OrgUnits from root to assigned unit */
+  chain: PlacementNode[];
+  /** Compact single-line breadcrumb (e.g. "Ghana › Greater Accra › Accra Branch › Operations") */
+  pathText: string;
+  /** Direct assigned OrgUnit if available */
+  unit?: OrgUnit;
+  /** Direct supervisor if available */
+  supervisor?: Person;
+  /** True if user has no linked person/unit and represents org-wide scope */
+  orgWideFallback: boolean;
+};
+
+const CANONICAL_KIND_LABEL: Record<string, string> = {
+  organisation: "Organisation",
+  organization: "Organisation",
+  country: "Country",
+  region: "Region",
+  zone: "Region",
+  territory: "Region",
+  branch: "Branch",
+  site: "Branch",
+  office: "Branch",
+  facility: "Branch",
+  hub: "Branch",
+  hospital: "Branch",
+  campus: "Branch",
+  plant: "Branch",
+  department: "Department",
+  division: "Department",
+  directorate: "Department",
+  faculty: "Department",
+  unit: "Department",
+  team: "Team",
+  desk: "Team",
+  squad: "Team",
+  section: "Team",
+};
+
+function labelForUnitKind(kind: string, pack?: Pick<IndustryPack, "hierarchy">): string {
+  const key = kind.trim().toLowerCase();
+  const packMatch = pack?.hierarchy?.find((item) => item.key.toLowerCase() === key);
+  if (packMatch?.label) return packMatch.label;
+  if (CANONICAL_KIND_LABEL[key]) return CANONICAL_KIND_LABEL[key];
+  return key
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase()) || "Unit";
+}
+
+function canonicalBucket(kind: string): "organisation" | "country" | "region" | "branch" | "department" | "team" | "other" {
+  const k = kind.trim().toLowerCase();
+  if (k === "organisation" || k === "organization") return "organisation";
+  if (k === "country") return "country";
+  if (k === "region" || k === "zone" || k === "territory") return "region";
+  if (["branch", "site", "office", "facility", "hub", "hospital", "campus", "plant"].includes(k)) return "branch";
+  if (["department", "division", "directorate", "faculty", "unit"].includes(k)) return "department";
+  if (["team", "desk", "squad", "section"].includes(k)) return "team";
+  return "other";
+}
+
+/**
+ * Resolves a person's full organisational placement (Organisation, Country, Region, Branch,
+ * Department, Team, plus any custom hierarchy levels and Supervisor) from the snapshot's OrgUnit tree.
+ */
+export function resolvePlacement(
+  snapshot: Snapshot,
+  person?: Pick<Person, "unitId" | "supervisorId"> | null,
+  pack?: Pick<IndustryPack, "hierarchy">,
+): OrgPlacement {
+  const unitById = new Map(snapshot.units.map((u) => [u.id, u]));
+  const rawChain: OrgUnit[] = [];
+  const seen = new Set<string>();
+
+  let cursor = person?.unitId ? unitById.get(person.unitId) : undefined;
+  while (cursor && !seen.has(cursor.id)) {
+    seen.add(cursor.id);
+    rawChain.unshift(cursor);
+    cursor = cursor.parentId ? unitById.get(cursor.parentId) : undefined;
+  }
+
+  const chain: PlacementNode[] = rawChain.map((u) => ({
+    id: u.id,
+    kind: u.kind,
+    label: labelForUnitKind(u.kind, pack),
+    name: u.name,
+  }));
+
+  let organisation = snapshot.tenant.brand.brandName || snapshot.tenant.name;
+  let country = "";
+  let region = "";
+  let branch = "";
+  let department = "";
+  let team = "";
+  const extraLevels: PlacementNode[] = [];
+
+  for (const node of chain) {
+    const bucket = canonicalBucket(node.kind);
+    if (bucket === "organisation") {
+      organisation = node.name;
+    } else if (bucket === "country" && !country) {
+      country = node.name;
+    } else if (bucket === "region" && !region) {
+      region = node.name;
+    } else if (bucket === "branch" && !branch) {
+      branch = node.name;
+    } else if (bucket === "department" && !department) {
+      department = node.name;
+    } else if (bucket === "team" && !team) {
+      team = node.name;
+    } else {
+      extraLevels.push(node);
+    }
+  }
+
+  if (!country) {
+    const fallbackCountryNode = snapshot.units.find((u) => !u.archived && canonicalBucket(u.kind) === "country");
+    country =
+      snapshot.tenant.country?.trim() ||
+      fallbackCountryNode?.name ||
+      snapshot.tenant.settings?.locations?.[0]?.trim() ||
+      "";
+  }
+
+  // Build ordered display levels (Country → Region → Branch → Department → Team + any extra levels)
+  const levels: PlacementNode[] = [];
+  const seenNames = new Set<string>();
+  const pushLevel = (kind: string, label: string, name: string, id?: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    const dedupeKey = `${kind}:${clean.toLowerCase()}`;
+    if (seenNames.has(dedupeKey)) return;
+    seenNames.add(dedupeKey);
+    levels.push({ id, kind, label, name: clean });
+  };
+
+  if (country) {
+    const cNode = chain.find((n) => canonicalBucket(n.kind) === "country");
+    pushLevel("country", cNode?.label || labelForUnitKind("country", pack), country, cNode?.id);
+  }
+  for (const node of chain) {
+    const bucket = canonicalBucket(node.kind);
+    if (bucket === "organisation" || bucket === "country") continue;
+    pushLevel(node.kind, node.label, node.name, node.id);
+  }
+
+  // Fallback for org-wide accounts with no linked person/unit: show primary HQ location if distinct from country
+  const orgWideFallback = !person?.unitId || rawChain.length === 0;
+  if (orgWideFallback && levels.length <= 1) {
+    const primaryLocation = snapshot.tenant.settings?.locations?.[0]?.trim();
+    if (primaryLocation && primaryLocation.toLowerCase() !== country.toLowerCase()) {
+      pushLevel("location", "Headquarters", primaryLocation);
+    }
+  }
+
+  const supervisor = person?.supervisorId
+    ? snapshot.people.find((p) => p.id === person.supervisorId)
+    : undefined;
+
+  return {
+    organisation,
+    country,
+    region,
+    branch,
+    department,
+    team,
+    extraLevels,
+    levels,
+    chain,
+    pathText: levels.map((l) => l.name).join(" › "),
+    unit: rawChain[rawChain.length - 1],
+    supervisor,
+    orgWideFallback,
+  };
 }
 
 export function todayIso(): string {

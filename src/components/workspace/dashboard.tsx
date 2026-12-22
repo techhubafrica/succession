@@ -14,7 +14,9 @@ import {
   CheckCircle2,
   Clock,
   Filter,
+  Globe2,
   ListChecks,
+  MapPin,
   Network,
   PieChart,
   ShieldAlert,
@@ -36,7 +38,7 @@ import { Bars, Donut, Face, HqArt, KpiCardGrid, PageHead, Panel, ago } from "@/c
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { can } from "@/lib/permissions";
-import { fullName, monitoredPeople, peopleInScope, todayIso, unitChoices } from "@/lib/scope";
+import { fullName, monitoredPeople, peopleInScope, resolvePlacement, todayIso, unitChoices } from "@/lib/scope";
 import { successionHealth } from "@/lib/succession-engine";
 import { useWorkspace } from "@/components/workspace/state";
 
@@ -88,6 +90,8 @@ export function Dashboard() {
   );
 
   const me = data.people.find((person) => person.id === user.personId);
+  const myPlacement = useMemo(() => resolvePlacement(data, me, pack), [data, me, pack]);
+  const openProfile = useProfile();
   const openLeave = data.requests.filter(
     (request) =>
       people.some((person) => person.id === request.personId) &&
@@ -321,6 +325,87 @@ export function Dashboard() {
       />
 
       <JoinInstitutionCard />
+
+      {user.role !== "super_admin" && (
+        <motion.section
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24 }}
+          aria-label="Your organisational placement"
+          className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 shadow-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary)]/10 px-2.5 py-1 text-xs font-bold text-[var(--primary)]">
+                <MapPin size={13} />
+                Your Location &amp; Unit
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/60 px-2.5 py-1 text-xs">
+                <Building2 size={12} className="text-[var(--muted)]" />
+                <span className="text-[var(--muted)]">Organisation:</span>
+                <strong className="font-semibold text-[var(--ink)]">{myPlacement.organisation}</strong>
+              </span>
+              {myPlacement.levels.map((lvl) => (
+                <span
+                  key={`${lvl.kind}-${lvl.name}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/60 px-2.5 py-1 text-xs"
+                >
+                  {lvl.kind === "country" ? (
+                    <Globe2 size={12} className="text-[var(--primary)]" />
+                  ) : (
+                    <Network size={12} className="text-[var(--muted)]" />
+                  )}
+                  <span className="text-[var(--muted)]">{lvl.label}:</span>
+                  <strong className="font-semibold text-[var(--ink)]">{lvl.name}</strong>
+                </span>
+              ))}
+              {myPlacement.orgWideFallback && (
+                <span className="inline-flex items-center gap-1 rounded-xl border border-[var(--primary)]/25 bg-[var(--primary)]/6 px-2.5 py-1 text-xs font-medium text-[var(--primary)]">
+                  Scope: Organisation-wide
+                </span>
+              )}
+              {me?.title && (
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/40 px-2.5 py-1 text-xs">
+                  <span className="text-[var(--muted)]">Role:</span>
+                  <strong className="font-semibold text-[var(--ink)]">{me.title}</strong>
+                </span>
+              )}
+              {myPlacement.supervisor && (
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/40 px-2.5 py-1 text-xs">
+                  <span className="text-[var(--muted)]">Reports to:</span>
+                  <button
+                    type="button"
+                    className="font-semibold text-[var(--primary)] hover:underline"
+                    onClick={() => openProfile(myPlacement.supervisor!.id)}
+                  >
+                    {fullName(myPlacement.supervisor)}
+                  </button>
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {me && (
+                <button
+                  type="button"
+                  className="text-xs font-semibold text-[var(--primary)] hover:underline"
+                  onClick={() => openProfile(me.id)}
+                >
+                  My Profile
+                </button>
+              )}
+              {can(user.role, "org.manage") || can(user.role, "people.view") ? (
+                <Link href="/app/org" className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)] hover:underline">
+                  Org Structure →
+                </Link>
+              ) : (
+                <Link href="/app/settings?tab=profile" className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)] hover:underline">
+                  Full Details →
+                </Link>
+              )}
+            </div>
+          </div>
+        </motion.section>
+      )}
       {actionMsg && (
         <motion.div
           initial={{ opacity: 0, y: -6 }}

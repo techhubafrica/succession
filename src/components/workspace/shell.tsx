@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion, useScroll, useSpring } from "framer-motion";
 import {
   AlertTriangle, Award, BarChart3, Bell, BookOpen, Briefcase, Building2, CalendarDays, Check, CheckCircle2, ClipboardCheck, Copy, ExternalLink, FileBarChart2, FileText, Flag, Gauge, GitBranch, GraduationCap, HeartPulse,
-  ChevronDown, CreditCard, Inbox, Info, KeyRound, LayoutDashboard, Library, LifeBuoy, ListChecks, Lock, LogOut, Mail, Megaphone, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, ShieldAlert, SlidersHorizontal, Sparkles, Sun, UserCheck, Users, Workflow, Wrench, X,
+  ChevronDown, CreditCard, Inbox, Info, KeyRound, LayoutDashboard, Library, LifeBuoy, ListChecks, Lock, LogOut, Mail, MapPin, Megaphone, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, ShieldAlert, SlidersHorizontal, Sparkles, Sun, UserCheck, Users, Workflow, Wrench, X,
 } from "lucide-react";
 import { AssistantPanel } from "@/components/assistant/panel";
 import { ProfileHost } from "@/components/workspace/person-sheet";
@@ -24,7 +24,7 @@ import { IdleSessionGuard } from "@/components/workspace/idle-session-guard";
 import type { Notice, PlatformPermission, SystemAnnouncement } from "@/lib/types";
 import { can, type Permission } from "@/lib/permissions";
 import { PLATFORM_LABEL, hasPlatformPermission, resolvePlatformConfig, visibleAnnouncementsForUser } from "@/lib/suite";
-import { fullName, peopleInScope } from "@/lib/scope";
+import { fullName, peopleInScope, resolvePlacement } from "@/lib/scope";
 import { LanguageSwitch } from "@/components/language-switch";
 import { Face } from "@/components/workspace/console";
 import { ALL_PLAN_ENTITLEMENTS, requiredEntitlementForNavKey, requiredEntitlementForPath } from "@/lib/payment-types";
@@ -205,6 +205,11 @@ export function Shell({ children }: { children: ReactNode }) {
   }, 0);
   const people = peopleInScope(data, user);
   const account = data.users.find((row) => row.id === user.id);
+  const myPerson = data.people.find((person) => person.id === user.personId);
+  const myPlacement = useMemo(
+    () => (user.role === "super_admin" ? null : resolvePlacement(data, myPerson, pack)),
+    [data, myPerson, pack, user.role],
+  );
   const source = user.role === "super_admin" ? PLATFORM : GROUPS;
   const nav = source
     .map((group) => ({
@@ -747,6 +752,24 @@ export function Shell({ children }: { children: ReactNode }) {
                     {platformDuty || pack.roleTitles[user.role] || user.role}
                     {user.role !== "super_admin" ? ` · ${orgName}` : ""}
                   </p>
+                  {myPlacement && myPlacement.levels.length > 0 && (
+                    <div className="mt-2 rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-2.5 py-2 text-[0.7rem]">
+                      <span className="flex items-center gap-1 font-bold uppercase tracking-[0.08em] text-[var(--muted)]">
+                        <MapPin size={11} className="text-[var(--primary)]" /> Your Placement
+                      </span>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {myPlacement.levels.map((lvl) => (
+                          <span
+                            key={`${lvl.kind}-${lvl.name}`}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--line)] bg-[var(--surface)] px-1.5 py-0.5 text-[0.68rem]"
+                          >
+                            <span className="text-[var(--muted)]">{lvl.label}:</span>
+                            <strong className="font-semibold text-[var(--ink)]">{lvl.name}</strong>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {portal && (
                     <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-2.5 py-1.5">
                       <span className="truncate text-[0.68rem] text-[var(--muted)]" title={portal}>{portal}</span>

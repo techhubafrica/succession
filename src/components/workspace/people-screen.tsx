@@ -10,12 +10,12 @@ import { useProfile } from "@/components/workspace/person-sheet";
 import { deleteEntriesAction, importPeopleAction, separatePersonAction } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { can } from "@/lib/permissions";
-import { fullName, peopleInScope } from "@/lib/scope";
+import { fullName, peopleInScope, resolvePlacement } from "@/lib/scope";
 import { useWorkspace } from "@/components/workspace/state";
 import type { Person, Role } from "@/lib/types";
 
 export function PeopleScreen() {
-  const { data, setData, user, copy, tx, orgName } = useWorkspace();
+  const { data, setData, user, copy, tx, orgName, pack } = useWorkspace();
   const people = peopleInScope(data, user);
   const mayImport = can(user.role, "people.import") || can(user.role, "people.edit");
   const mayRemove = can(user.role, "people.remove");
@@ -59,9 +59,9 @@ export function PeopleScreen() {
       if (accountFilter === "unregistered" && reg.registered) return false;
     }
     if (!needle) return true;
-    const unit = data.units.find((item) => item.id === person.unitId)?.name ?? "";
+    const placement = resolvePlacement(data, person, pack);
     const reg = registrationInfoFor(person);
-    return [person.firstName, person.lastName, person.title, person.email, person.staffId, unit, reg.label, ...person.skills].join(" ").toLowerCase().includes(needle);
+    return [person.firstName, person.lastName, person.title, person.email, person.staffId, placement.pathText, placement.country, placement.region, placement.branch, placement.department, reg.label, ...person.skills].join(" ").toLowerCase().includes(needle);
   };
   const active = people.filter((person) => person.status !== "separated" && matches(person));
   const former = people.filter((person) => person.status === "separated" && matches(person));
@@ -70,11 +70,25 @@ export function PeopleScreen() {
     return {
       filename: `${orgName}-employees`,
       sheetName: "Employees",
-      headers: ["Staff ID", "First Name", "Last Name", "Email", "Title", "Department", "Role", "Status", "Account Registration"],
+      headers: ["Staff ID", "First Name", "Last Name", "Email", "Title", "Country", "Region", "Branch", "Department", "Role", "Status", "Account Registration"],
       rows: roster.map((person) => {
+        const placement = resolvePlacement(data, person, pack);
         const unit = data.units.find((item) => item.id === person.unitId)?.name ?? person.unitId;
         const reg = registrationInfoFor(person);
-        return [person.staffId, person.firstName, person.lastName, person.email, person.title, unit, person.role, person.status, reg.label];
+        return [
+          person.staffId,
+          person.firstName,
+          person.lastName,
+          person.email,
+          person.title,
+          placement.country || "—",
+          placement.region || "—",
+          placement.branch || "—",
+          placement.department || unit,
+          person.role,
+          person.status,
+          reg.label,
+        ];
       }),
     };
   }
@@ -263,7 +277,7 @@ export function PeopleScreen() {
                 <th>{tx("Photo")}</th>
                 <th>{tx("Name")}</th>
                 <th>{tx("Employee No.")}</th>
-                <th>{tx("Department")}</th>
+                <th>{tx("Department")} / Location</th>
                 <th>{tx("Position")}</th>
                 <th>Account</th>
                 <th>{tx("Status")}</th>
@@ -319,7 +333,25 @@ export function PeopleScreen() {
                       </button>
                     </td>
                     <td className="font-mono text-xs font-medium text-[var(--muted)]">{person.staffId}</td>
-                    <td className="font-medium">{unit?.name ?? "—"}</td>
+                    <td className="font-medium">
+                      {(() => {
+                        const placement = resolvePlacement(data, person, pack);
+                        const parentContext = placement.levels
+                          .filter((lvl) => lvl.name !== (unit?.name ?? ""))
+                          .map((lvl) => lvl.name)
+                          .join(" · ");
+                        return (
+                          <div>
+                            <span>{unit?.name ?? "—"}</span>
+                            {parentContext && (
+                              <span className="mt-0.5 block text-[0.7rem] font-normal text-[var(--muted)]">
+                                {parentContext}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </td>
                     <td className="text-[var(--muted)]">{person.title}</td>
                     <td>
                       {(() => {
