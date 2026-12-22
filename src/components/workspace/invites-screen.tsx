@@ -18,6 +18,7 @@ import {
   deleteEntryAction,
 } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
+import { useBackgroundJobs } from "@/components/workspace/background-jobs";
 import { Face, LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { can } from "@/lib/permissions";
@@ -72,6 +73,7 @@ function stateOf(
 
 export function InvitesScreen() {
   const { data, setData, user, copy, orgName } = useWorkspace();
+  const { runJob } = useBackgroundJobs();
   const allowed = can(user.role, "invites.manage") || can(user.role, "people.edit");
   const invites = useMemo(() => data.invites ?? [], [data.invites]);
   const managed = managedUnitIds(data, user);
@@ -170,26 +172,74 @@ export function InvitesScreen() {
     invites?: typeof invites;
   };
 
-  async function callDispatchApi(payload: Record<string, unknown>): Promise<DispatchApiResult> {
+  async function callDispatchApi(
+    payload: Record<string, unknown>,
+    jobMeta: { title: string; detail?: string },
+  ): Promise<DispatchApiResult> {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
     try {
-      const response = await fetch("/api/invites/dispatch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        cache: "no-store",
-        body: JSON.stringify({
-          ...payload,
-          origin: typeof window !== "undefined" ? window.location.origin : "",
-        }),
+      return await runJob<DispatchApiResult>({
+        title: jobMeta.title,
+        detail: jobMeta.detail ?? "Sending in background — you can switch tabs freely.",
+        href: "/app/invites",
+        hrefLabel: "Open Invitations",
+        work: async () => {
+          const response = await fetch("/api/invites/dispatch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            cache: "no-store",
+            body: JSON.stringify({ ...payload, origin }),
+          });
+          const json = (await response.json().catch(() => null)) as DispatchApiResult | null;
+          if (!json) {
+            return { ok: false, error: `Server returned HTTP ${response.status}.` };
+          }
+          if (json.invites) {
+            setData({ ...data, invites: json.invites });
+          }
+          return json;
+        },
+        onSuccess: (res) => {
+          if (!res.ok) {
+            return {
+              title: `${jobMeta.title} failed`,
+              detail: res.error ?? "Could not dispatch invitation.",
+              tone: "err",
+            };
+          }
+          const sent = res.emailed ?? 0;
+          const failed = res.failed ?? 0;
+          const sec = res.durationMs ? ` (${(res.durationMs / 1000).toFixed(1)}s)` : "";
+          const from = res.fromEmail ? ` via ${res.fromEmail}` : "";
+          if (!res.mailReady) {
+            return {
+              title: "Invitation links prepared",
+              detail: `${res.total ?? res.prepared ?? 0} link(s) ready. Connect Email & SMTP in Settings for automatic emailing.`,
+              tone: "info",
+            };
+          }
+          if (failed > 0 && sent === 0) {
+            return {
+              title: "Invitation dispatch failed",
+              detail: res.failures?.[0] ? `${res.failures[0].email}: ${res.failures[0].reason}` : `${failed} failed.`,
+              tone: "err",
+            };
+          }
+          if (failed > 0) {
+            return {
+              title: `Dispatched with ${failed} issue${failed === 1 ? "" : "s"}`,
+              detail: `Sent: ${sent} · Failed: ${failed}${from}${sec}`,
+              tone: "warn",
+            };
+          }
+          return {
+            title: sent === 1 ? "Invitation email sent" : `${sent} invitation emails sent`,
+            detail: `Sent: ${sent} · Failed: 0${from}${sec}`,
+            tone: "ok",
+          };
+        },
       });
-      const json = (await response.json().catch(() => null)) as DispatchApiResult | null;
-      if (!json) {
-        return { ok: false, error: `Server returned HTTP ${response.status}.` };
-      }
-      if (json.invites) {
-        setData({ ...data, invites: json.invites });
-      }
-      return json;
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : "Network error while sending invitation." };
     }
@@ -200,11 +250,17 @@ export function InvitesScreen() {
     setError("");
     setNote("");
     setDispatchReport(null);
-    const result = await callDispatchApi({
-      action: "directory",
-      unitId: unitId || undefined,
-      audience,
-    });
+    const result = await callDispatchApi(
+      {
+        action: "directory",
+        unitId: unitId || undefined,
+        audience,
+      },
+      {
+        title: "Sending invitation links",
+        detail: "Preparing & dispatching personalized links in the background…",
+      },
+    );
     setPending(false);
     if (!result.ok) {
       setError(result.error ?? "Could not prepare the invitations.");
@@ -234,10 +290,16 @@ export function InvitesScreen() {
     setBusyRowId(person.id);
     setError("");
     setNote("");
-    const res = await callDispatchApi({
-      action: "singlePerson",
-      personId: person.id,
-    });
+    const res = await callDispatchApi(
+      {
+        action: "singlePerson",
+        personId: person.id,
+      },
+      {
+        title: `Sending invite to ${fullName(person)}`,
+        detail: `Dispatching to ${person.email} in background…`,
+      },
+    );
     setBusyRowId(null);
     if (!res.ok) {
       setError(res.error ?? `Could not send invitation to ${person.email}.`);
@@ -263,11 +325,17 @@ export function InvitesScreen() {
     setBusyRowId(inviteId);
     setError("");
     setNote("");
-    const res = await callDispatchApi({
-      action: "resend",
-      inviteIds: [inviteId],
-      sendAll: false,
-    });
+    const res = await callDispatchApi(
+      {
+        action: "resend",
+        inviteIds: [inviteId],
+        sendAll: false,
+      },
+      {
+        title: `Resending invite to ${label}`,
+        detail: "Sending in background — you can leave this tab freely.",
+      },
+    );
     setBusyRowId(null);
     if (!res.ok) {
       setError(res.error ?? `Could not resend invitation to ${label}.`);
@@ -291,11 +359,17 @@ export function InvitesScreen() {
     setError("");
     setNote("");
     setDispatchReport(null);
-    const res = await callDispatchApi({
-      action: "resend",
-      inviteIds: targetIds,
-      sendAll: false,
-    });
+    const res = await callDispatchApi(
+      {
+        action: "resend",
+        inviteIds: targetIds,
+        sendAll: false,
+      },
+      {
+        title: `Emailing ${targetIds.length} pending invitation${targetIds.length === 1 ? "" : "s"}`,
+        detail: "Running fast parallel batch in background…",
+      },
+    );
     setBatchSending(false);
     if (!res.ok) {
       setError(res.error ?? "Batch email dispatch failed.");
@@ -327,13 +401,19 @@ export function InvitesScreen() {
     setError("");
     setNote("");
     setDispatchReport(null);
-    const res = await callDispatchApi({
-      action: "direct",
-      emails: parsedEmails,
-      role: directRole,
-      unitId: directUnitId || unitId || undefined,
-      title: directTitle.trim() || undefined,
-    });
+    const res = await callDispatchApi(
+      {
+        action: "direct",
+        emails: parsedEmails,
+        role: directRole,
+        unitId: directUnitId || unitId || undefined,
+        title: directTitle.trim() || undefined,
+      },
+      {
+        title: `Sending ${parsedEmails.length} direct invitation${parsedEmails.length === 1 ? "" : "s"}`,
+        detail: "Dispatching in background…",
+      },
+    );
     setSendingDirect(false);
     if (!res.ok) {
       setError(res.error ?? "Could not create invitations.");

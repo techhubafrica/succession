@@ -37,6 +37,7 @@ import {
   type MailGuideCategory,
   type MailSetupGuide,
 } from "@/lib/config-guides";
+import { useBackgroundJobs } from "@/components/workspace/background-jobs";
 import {
   SMTP_PROVIDERS,
   detectSmtpProvider,
@@ -100,6 +101,8 @@ async function callMailApi<T>(scope: MailScope, action: string, payload?: Record
 
 export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
   const isPlatform = scope === "platform";
+  const { runJob } = useBackgroundJobs();
+  const mailHref = isPlatform ? "/app/platform/configuration?tab=email" : "/app/settings?tab=email";
 
   const [activeTab, setActiveTab] = useState<MailPanelTab>("config");
   const [setupMode, setSetupMode] = useState<SetupMode>("gmail");
@@ -666,11 +669,23 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
     if (!canEdit || sendingTest) return;
     setSendingTest(true);
     setTestMsg(null);
+    const targetEmail = testTo;
     try {
-      const res = await callMailApi<
-        | { ok: true; messageId: string; effectiveFrom: string; effectiveMode: MailDeliveryMode; to: string; counts: MailCounts }
-        | { ok: false; error: string }
-      >(scope, "sendTest", { toEmail: testTo });
+      const res = await runJob({
+        title: `Sending test email to ${targetEmail || "recipient"}`,
+        detail: "Running in background — you can switch tabs freely.",
+        href: mailHref,
+        hrefLabel: "Open Email & SMTP",
+        work: () =>
+          callMailApi<
+            | { ok: true; messageId: string; effectiveFrom: string; effectiveMode: MailDeliveryMode; to: string; counts: MailCounts }
+            | { ok: false; error: string }
+          >(scope, "sendTest", { toEmail: targetEmail }),
+        onSuccess: (r) =>
+          r.ok
+            ? { title: "Test email sent", detail: `Delivered to ${r.to} from ${r.effectiveFrom}`, tone: "ok" }
+            : { title: "Test email failed", detail: r.error, tone: "err" },
+      });
       if (!res.ok) {
         setTestMsg({ tone: "err", text: res.error });
         return;
@@ -716,14 +731,28 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
     if (!canEdit || sendingCompose) return;
     setSendingCompose(true);
     setMailboxNotice(null);
+    const toVal = composeTo;
+    const subjectVal = composeSubject;
+    const bodyVal = composeBody;
     try {
-      const res = await callMailApi<
-        | { ok: true; effectiveFrom: string; effectiveReplyTo: string; messages: MailMessageRecord[]; counts: MailCounts }
-        | { ok: false; error: string }
-      >(scope, "compose", {
-        to: composeTo,
-        subject: composeSubject,
-        body: composeBody,
+      const res = await runJob({
+        title: `Sending email to ${toVal}`,
+        detail: subjectVal ? `Subject: ${subjectVal}` : "Dispatching in background…",
+        href: `${mailHref}&mailTab=sent`,
+        hrefLabel: "Open Sent Emails",
+        work: () =>
+          callMailApi<
+            | { ok: true; effectiveFrom: string; effectiveReplyTo: string; messages: MailMessageRecord[]; counts: MailCounts }
+            | { ok: false; error: string }
+          >(scope, "compose", {
+            to: toVal,
+            subject: subjectVal,
+            body: bodyVal,
+          }),
+        onSuccess: (r) =>
+          r.ok
+            ? { title: "Email sent", detail: `Sent to ${toVal} from ${r.effectiveFrom}`, tone: "ok" }
+            : { title: "Email failed to send", detail: r.error, tone: "err" },
       });
       if (!res.ok) {
         setMailboxNotice({ tone: "err", text: res.error });
@@ -754,10 +783,28 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
     setSyncingInbox(true);
     setMailboxNotice(null);
     try {
-      const res = await callMailApi<
-        | { ok: true; synced: number; totalInMailbox: number; messages: MailMessageRecord[]; counts: MailCounts; config: PublicMailConfig }
-        | { ok: false; error: string }
-      >(scope, "syncInbox");
+      const res = await runJob({
+        title: "Syncing mailbox inbox",
+        detail: "Checking for new replies in background…",
+        href: `${mailHref}&mailTab=received`,
+        hrefLabel: "Open Received Emails",
+        work: () =>
+          callMailApi<
+            | { ok: true; synced: number; totalInMailbox: number; messages: MailMessageRecord[]; counts: MailCounts; config: PublicMailConfig }
+            | { ok: false; error: string }
+          >(scope, "syncInbox"),
+        onSuccess: (r) =>
+          r.ok
+            ? {
+                title: "Inbox sync complete",
+                detail:
+                  r.synced > 0
+                    ? `${r.synced} new email${r.synced === 1 ? "" : "s"} fetched (${r.totalInMailbox} total).`
+                    : `Inbox is up to date (${r.totalInMailbox} messages).`,
+                tone: "ok",
+              }
+            : { title: "Inbox sync failed", detail: r.error, tone: "err" },
+      });
       if (!res.ok) {
         setMailboxNotice({ tone: "err", text: res.error });
         return;
@@ -817,14 +864,27 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       ? selectedMessage.subject
       : `Re: ${selectedMessage.subject}`;
     try {
-      const res = await callMailApi<
-        | { ok: true; effectiveFrom: string; counts: MailCounts }
-        | { ok: false; error: string }
-      >(scope, "compose", {
-        to: recipient,
-        subject,
-        body: replyBody,
-        inReplyTo: selectedMessage.messageId || undefined,
+      const bodyVal = replyBody;
+      const inReplyToVal = selectedMessage.messageId || undefined;
+      const res = await runJob({
+        title: `Sending reply to ${recipient}`,
+        detail: `Subject: ${subject}`,
+        href: `${mailHref}&mailTab=sent`,
+        hrefLabel: "Open Sent Emails",
+        work: () =>
+          callMailApi<
+            | { ok: true; effectiveFrom: string; counts: MailCounts }
+            | { ok: false; error: string }
+          >(scope, "compose", {
+            to: recipient,
+            subject,
+            body: bodyVal,
+            inReplyTo: inReplyToVal,
+          }),
+        onSuccess: (r) =>
+          r.ok
+            ? { title: "Reply sent", detail: `Sent to ${recipient} from ${r.effectiveFrom}`, tone: "ok" }
+            : { title: "Reply failed", detail: r.error, tone: "err" },
       });
       if (!res.ok) {
         setMailboxNotice({ tone: "err", text: res.error });

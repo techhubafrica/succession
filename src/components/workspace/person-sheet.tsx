@@ -29,6 +29,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { useBackgroundJobs } from "@/components/workspace/background-jobs";
 import { Face } from "@/components/workspace/console";
 import { TransferForm } from "@/components/workspace/suite-screens";
 import {
@@ -76,6 +77,7 @@ const KUDO_BADGES = ["Leadership", "Teamwork", "Excellence", "Customer Care", "I
 
 export function PersonSheet({ personId, onClose }: { personId: string; onClose: () => void }) {
   const { data, setData, user, pack } = useWorkspace();
+  const { runJob } = useBackgroundJobs();
   const open = useProfile();
   const [mounted, setMounted] = useState(false);
   const [tab, setTab] = useState<ProfileTab>("overview");
@@ -205,32 +207,61 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
     setInviting(true);
     setActionMsg(null);
     const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const targetName = fullName(person);
+    const targetEmail = person.email;
+    const targetPersonId = person.id;
     try {
-      const response = await fetch("/api/invites/dispatch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        cache: "no-store",
-        body: JSON.stringify({
-          action: "singlePerson",
-          personId: person.id,
-          origin,
-        }),
+      const res = await runJob({
+        title: `Sending invite to ${targetName}`,
+        detail: `Dispatching to ${targetEmail} in background — you can close this dialog.`,
+        href: "/app/invites",
+        hrefLabel: "Open Invitations",
+        work: async () => {
+          const response = await fetch("/api/invites/dispatch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            cache: "no-store",
+            body: JSON.stringify({
+              action: "singlePerson",
+              personId: targetPersonId,
+              origin,
+            }),
+          });
+          const json = await response.json().catch(() => null);
+          if (json?.invites) setData({ ...data, invites: json.invites });
+          return json;
+        },
+        onSuccess: (json) => {
+          if (!json?.ok) {
+            return { title: `Invite to ${targetName} failed`, detail: json?.error ?? "Could not send invite.", tone: "err" };
+          }
+          if (json.emailed) {
+            const sec = json.durationMs ? ` (${(json.durationMs / 1000).toFixed(1)}s)` : "";
+            return {
+              title: `Invitation sent to ${targetName}`,
+              detail: `Delivered to ${targetEmail}${json.fromEmail ? ` via ${json.fromEmail}` : ""}${sec}`,
+              tone: "ok",
+            };
+          }
+          if (json.failures?.[0]?.reason) {
+            return { title: `Delivery failed for ${targetEmail}`, detail: json.failures[0].reason, tone: "err" };
+          }
+          return { title: `Invite link prepared for ${targetName}`, detail: "Connect Email & SMTP in Settings to auto-email.", tone: "info" };
+        },
       });
-      const res = await response.json().catch(() => null);
       setInviting(false);
       if (!res?.ok) {
         setActionMsg({ tone: "err", text: res?.error ?? "Could not prepare invitation." });
       } else {
-        if (res.invites) setData({ ...data, invites: res.invites });
         const sec = res.durationMs ? ` in ${(res.durationMs / 1000).toFixed(1)}s` : "";
         setActionMsg({
           tone: res.failed > 0 && !res.emailed ? "err" : "ok",
           text: res.emailed
-            ? `Invitation link emailed directly to ${person.email}${res.fromEmail ? ` from ${res.fromEmail}` : ""}${sec}!`
+            ? `Invitation link emailed directly to ${targetEmail}${res.fromEmail ? ` from ${res.fromEmail}` : ""}${sec}!`
             : res.failures?.[0]?.reason
               ? `Delivery failed: ${res.failures[0].reason}`
-              : `Invitation link prepared for ${person.email}. Copy Invite Link below or connect SMTP to auto-email.`,
+              : `Invitation link prepared for ${targetEmail}. Copy Invite Link below or connect SMTP to auto-email.`,
         });
       }
     } catch {

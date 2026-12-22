@@ -18,6 +18,7 @@ import {
   Users,
 } from "lucide-react";
 import { assignTaskAction, deleteTaskAction, updateTaskStatusAction } from "@/lib/actions";
+import { useBackgroundJobs } from "@/components/workspace/background-jobs";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { Face, LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
 import { useProfile } from "@/components/workspace/person-sheet";
@@ -57,6 +58,7 @@ const STATUS_META: Record<TaskStatus, { label: string; cls: string }> = {
 
 export function TasksScreen() {
   const { data, setData, user, orgName } = useWorkspace();
+  const { notify } = useBackgroundJobs();
   const openProfile = useProfile();
 
   const canAssign = SUPERIOR_ROLES.includes(user.role);
@@ -186,10 +188,9 @@ export function TasksScreen() {
     setDueDate("");
     setSelectedAssignees([]);
     setShowAssignForm(false);
-    setFeedback({
-      tone: "ok",
-      text: `Assigned task to ${res.created} team member${res.created === 1 ? "" : "s"}. They have been notified immediately.`,
-    });
+    const doneMsg = `Assigned task to ${res.created} team member${res.created === 1 ? "" : "s"}. They have been notified immediately.`;
+    setFeedback({ tone: "ok", text: doneMsg });
+    notify({ title: "Task assigned", detail: doneMsg, tone: "ok", href: "/app/tasks", hrefLabel: "View Tasks" });
   }
 
   async function handleStatusChange(task: AssignedTask, nextStatus: TaskStatus, note?: string) {
@@ -206,10 +207,9 @@ export function TasksScreen() {
     setCompletingTaskId(null);
     setCompletionNote("");
     if (nextStatus === "completed") {
-      setFeedback({
-        tone: "ok",
-        text: `Marked "${task.title}" done. ${task.assignedByName || "Your superior"} has been notified and your performance & succession activity record updated automatically.`,
-      });
+      const doneMsg = `Marked "${task.title}" done. ${task.assignedByName || "Your superior"} has been notified automatically.`;
+      setFeedback({ tone: "ok", text: doneMsg });
+      notify({ title: "Task marked done", detail: doneMsg, tone: "ok" });
     } else if (nextStatus === "in_progress") {
       setFeedback({ tone: "ok", text: `Started "${task.title}". Your superior can now see it is in progress.` });
     } else {
