@@ -18,7 +18,7 @@ export function PerformanceScreen() {
   const people = peopleInScope(data, user);
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
-  const [tab, setTab] = useState("KPIs");
+  const [tab, setTab] = useState("Goals");
   const [selectedGoals, setSelectedGoals] = useState<string[]>([]);
   const [selectedFeedback, setSelectedFeedback] = useState<string[]>([]);
   const [selectedAssessments, setSelectedAssessments] = useState<string[]>([]);
@@ -31,14 +31,23 @@ export function PerformanceScreen() {
   const scored = people.map((person) => weightedScore(data.kpis.filter((kpi) => kpi.personId === person.id))).filter((score) => score > 0);
   const average = scored.length ? scored.reduce((sum, score) => sum + score, 0) / scored.length : 0;
 
-  async function apply(result: { ok: boolean; error?: string; snapshot?: typeof data }, okMsg?: string) {
-    if (!result.ok || !result.snapshot) {
-      setError(result.error ?? "Blocked.");
+  async function apply(
+    pending: Promise<{ ok: boolean; error?: string; snapshot?: typeof data }> | { ok: boolean; error?: string; snapshot?: typeof data },
+    okMsg?: string,
+  ) {
+    try {
+      const result = await pending;
+      if (!result.ok || !result.snapshot) {
+        setError(result.error ?? "Blocked.");
+        setSavedMsg("");
+      } else {
+        setError("");
+        setData(result.snapshot);
+        if (okMsg) setSavedMsg(okMsg);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save performance update.");
       setSavedMsg("");
-    } else {
-      setError("");
-      setData(result.snapshot);
-      if (okMsg) setSavedMsg(okMsg);
     }
   }
 

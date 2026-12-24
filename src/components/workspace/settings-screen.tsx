@@ -49,11 +49,15 @@ export function SettingsScreen() {
   }, [canConfigureEmail]);
 
   async function prefsUpdate(next: Parameters<typeof savePrefsAction>[0], label: string) {
-    const result = await savePrefsAction(next);
-    if (result.snapshot) {
-      setData(result.snapshot);
-      setSaved(label);
-      setError("");
+    try {
+      const result = await savePrefsAction(next);
+      if (result.snapshot) {
+        setData(result.snapshot);
+        setSaved(label);
+        setError("");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save preferences.");
     }
   }
 
@@ -228,20 +232,24 @@ export function SettingsScreen() {
           <p className="text-xs text-[var(--muted)]">{copy("ui.photoHint")}</p>
           <form className="grid gap-3" onSubmit={async (event) => {
             event.preventDefault();
-            const result = await updateProfileAction({
-              displayName,
-              phone,
-              skills: skillsText.split(",").map((s) => s.trim()).filter(Boolean),
-              currentPassword: currentPassword || undefined,
-              nextPassword: nextPassword || undefined,
-            });
-            if (!result.ok || !result.snapshot) setError(result.error ?? "Could not save the profile.");
-            else {
-              setData(result.snapshot);
-              setCurrentPassword("");
-              setNextPassword("");
-              setSaved(copy("ui.saved"));
-              setError("");
+            try {
+              const result = await updateProfileAction({
+                displayName,
+                phone,
+                skills: skillsText.split(",").map((s) => s.trim()).filter(Boolean),
+                currentPassword: currentPassword || undefined,
+                nextPassword: nextPassword || undefined,
+              });
+              if (!result.ok || !result.snapshot) setError(result.error ?? "Could not save the profile.");
+              else {
+                setData(result.snapshot);
+                setCurrentPassword("");
+                setNextPassword("");
+                setSaved(copy("ui.saved"));
+                setError("");
+              }
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Could not save the profile.");
             }
           }}>
             <label className="field-label">{copy("ui.displayName")}
@@ -335,9 +343,17 @@ export function SettingsScreen() {
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <p className="kicker">{copy("ui.institution")}</p>
-              <h2 className="mt-1 text-xl font-semibold">{copy("ui.platformAdmin")}</h2>
+              <h2 className="mt-1 text-xl font-semibold">Company Setup &amp; White Labelling</h2>
+              <p className="mt-1 text-sm text-[var(--muted)]">
+                Manage your company brand, colours, logo, system governance, custom subdomain, and white-label DNS records.
+              </p>
             </div>
-            <Link href="/app/brand" className="btn ghost slim">{copy("ui.fullStudio")}</Link>
+            <div className="flex flex-wrap gap-2">
+              <Link href="/app/company-setup" className="btn slim">Open Company Setup</Link>
+              {user.role === "institution_admin" && (
+                <Link href="/app/white-label" className="btn ghost slim">White Labelling &amp; DNS</Link>
+              )}
+            </div>
           </div>
           <label className="field-label">{copy("ui.institutionName")}
             <input className="field" value={name} onChange={(event) => setName(event.target.value)} />
@@ -350,18 +366,22 @@ export function SettingsScreen() {
               type="button"
               className="btn"
               onClick={async () => {
-                const result = await saveBrandAction({
-                  brandName: name,
-                  welcome,
-                  primary: data.tenant.brand.primary ?? "#D76909",
-                  accent: data.tenant.brand.accent ?? "#1F8A4C",
-                  secondary: data.tenant.brand.secondary ?? "#172620",
-                });
-                if (!result.ok || !result.snapshot) setError(result.error ?? "Could not save.");
-                else {
-                  setData(result.snapshot);
-                  setError("");
-                  setSaved(copy("ui.published"));
+                try {
+                  const result = await saveBrandAction({
+                    brandName: name,
+                    welcome,
+                    primary: data.tenant.brand.primary ?? "#D76909",
+                    accent: data.tenant.brand.accent ?? "#1F8A4C",
+                    secondary: data.tenant.brand.secondary ?? "#172620",
+                  });
+                  if (!result.ok || !result.snapshot) setError(result.error ?? "Could not save.");
+                  else {
+                    setData(result.snapshot);
+                    setError("");
+                    setSaved(copy("ui.published"));
+                  }
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Could not save.");
                 }
               }}
             >{copy("ui.publish")}</button>

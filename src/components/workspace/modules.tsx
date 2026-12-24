@@ -139,7 +139,7 @@ export function TalentScreen() {
   const POT_ROWS = [
     { key: "high" as const, label: "High Potential", accent: "#2563EB" },
     { key: "medium" as const, label: "Medium Potential", accent: "#38BDF8" },
-    { key: "low" as const, label: "Monitor / Developing", accent: "#F59E0B" },
+    { key: "low" as const, label: "Under Performing", accent: "#F59E0B" },
   ];
   return (
     <div className="console-page studio-page">
@@ -219,7 +219,7 @@ export function TalentScreen() {
               <div className="talent-legend">
                 <span><b style={{ background: "#2563EB" }} />High potential</span>
                 <span><b style={{ background: "#38BDF8" }} />Potential</span>
-                <span><b style={{ background: "#F59E0B" }} />Monitor</span>
+                <span><b style={{ background: "#F59E0B" }} />Under Performing</span>
               </div>
             </div>
           </div>

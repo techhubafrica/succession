@@ -467,17 +467,24 @@ export function SuccessionRandomSelector({
     };
   }, []);
 
-  const scopedIds = useMemo(() => peopleInScope(data, user).map((p) => p.id), [data, user]);
+  // Allow AI to evaluate candidates across ALL departments in the organisation based on competencies
+  const allActiveIds = useMemo(
+    () =>
+      data.people
+        .filter((p) => p.status !== "separated")
+        .map((p) => p.id),
+    [data.people],
+  );
 
   const candidates = useMemo(
     () =>
       evaluateSuccessionCandidates(data, role, {
         verifiedIds,
         excludedIds,
-        scopedPeopleIds: scopedIds,
+        scopedPeopleIds: allActiveIds.length ? allActiveIds : peopleInScope(data, user).map((p) => p.id),
         maxCandidates: 15,
       }),
-    [data, excludedIds, role, scopedIds, verifiedIds],
+    [allActiveIds, data, excludedIds, role, user, verifiedIds],
   );
 
   // Active draw pool depends on which workflow the Board chose:
@@ -1205,6 +1212,11 @@ export function SuccessionRandomSelector({
                           >
                             {fullName(cand.person)}
                           </button>
+                          {cand.crossDepartment && (
+                            <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[0.65rem] font-bold text-sky-700 dark:text-sky-300">
+                              Cross-Dept
+                            </span>
+                          )}
                           {cand.onSlate && (
                             <span className="rounded-full bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] px-2 py-0.5 text-[0.65rem] font-bold text-[var(--primary)]">
                               On Slate
@@ -1219,6 +1231,11 @@ export function SuccessionRandomSelector({
                         <p className="truncate text-xs text-[var(--muted)]">
                           {cand.person.title} · {cand.unitName}
                         </p>
+                        {cand.matchedCompetencies.length > 0 && (
+                          <p className="mt-0.5 truncate text-[0.68rem] font-medium text-[var(--primary)]">
+                            Competency match: {cand.matchedCompetencies.slice(0, 3).join(", ")}
+                          </p>
+                        )}
                       </div>
                     </div>
 

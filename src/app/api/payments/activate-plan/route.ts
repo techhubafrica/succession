@@ -36,7 +36,7 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json().catch(() => ({}));
-    const planId: PlanTierId = String(body?.planId ?? "trial").trim().toLowerCase();
+    const planId: PlanTierId = String(body?.planId ?? "standard").trim().toLowerCase();
     const billingCycle: BillingCycle = body?.billingCycle === "monthly" ? "monthly" : "annual";
 
     const cfg = await readPaymentConfig();

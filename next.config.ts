@@ -14,7 +14,21 @@ const CSP_POLICY = [
   "form-action 'self' https:",
 ].join("; ");
 
-const isDev = process.env.NODE_ENV !== "production";
+const extraAllowedOrigins = (process.env.ALLOWED_ACTION_ORIGINS ?? "")
+  .split(",")
+  .map((item) => item.trim())
+  .filter(Boolean);
+
+const envAppHosts = [process.env.APP_URL, process.env.NEXT_PUBLIC_APP_URL]
+  .map((raw) => {
+    if (!raw) return "";
+    try {
+      return new URL(raw).host;
+    } catch {
+      return "";
+    }
+  })
+  .filter(Boolean);
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
@@ -59,7 +73,14 @@ const nextConfig: NextConfig = {
       allowedOrigins: [
         "succession.techhubafrica.org",
         "www.succession.techhubafrica.org",
-        ...(isDev ? ["localhost:3000", "127.0.0.1:3000", "localhost:3313", "127.0.0.1:3313"] : []),
+        "*.techhubafrica.org",
+        "techhubafrica.org",
+        "localhost:3000",
+        "127.0.0.1:3000",
+        "localhost:3313",
+        "127.0.0.1:3313",
+        ...envAppHosts,
+        ...extraAllowedOrigins,
       ],
     },
   },

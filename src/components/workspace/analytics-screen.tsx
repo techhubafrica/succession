@@ -50,7 +50,7 @@ export function AnalyticsScreen() {
             getData={() => ({
               filename: `${orgName}-workforce-analytics`,
               sheetName: "Establishment Analytics",
-              headers: ["Unit", "Filled", "Target", "Fill %", "Open Leave", "Performance Score", "Ready Now", "Critical Chairs"],
+              headers: ["Unit", "Filled", "Target", "Fill %", "Open Leave", "Performance Score", "Ready Now", "Strategic Roles"],
               rows: lines.length
                 ? lines.map((line) => [line.name, line.people, line.target, `${line.fill}%`, line.openLeave, formatScore(line.score), line.readyNow, line.chairs])
                 : scores.map((s) => [fullName(s.person), 1, 1, "100%", 0, formatScore(s.score), 0, 0]),
@@ -62,7 +62,7 @@ export function AnalyticsScreen() {
       <Metrics items={[
         { tone: "ink", label: "Posts filled", value: posts.target ? `${posts.people} of ${posts.target}` : String(people.length), note: posts.target ? `${posts.fill}% of the published target` : "No published target in this view" },
         { tone: "teal", label: "Measures on target", value: mix.total ? `${onTarget} of ${mix.total}` : "—", note: mix.total ? `${mix.amber} close, ${mix.red} behind` : "No KPIs in this view" },
-        { tone: "rose", label: "Ready now", value: chairs.length ? `${ready} of ${chairs.length}` : "—", note: chairs.length ? "Critical chairs with an immediate successor" : "No critical chair in this view" },
+        { tone: "rose", label: "Ready now", value: chairs.length ? `${ready} of ${chairs.length}` : "—", note: chairs.length ? "Strategic roles with an immediate successor" : "No strategic role in this view" },
         { tone: "amber", label: "Credentials to act on", value: String(flags.length), note: "Expired, missing, or due within 90 days" },
       ]} />
 
@@ -90,7 +90,7 @@ export function AnalyticsScreen() {
         </Panel>
       </div>
 
-      <Panel title="Establishment Fill by Branch & Unit" icon={<Building2 size={15} />} extra={<span className="pill ok">{posts.fill}% overall</span>}>
+      <Panel title="Establishment to be completed by branch, department etc.." icon={<Building2 size={15} />} extra={<span className="pill ok">{posts.fill}% overall</span>}>
         {lines.length > 0 ? (
           <div className="overflow-auto">
             <table className="data-table">

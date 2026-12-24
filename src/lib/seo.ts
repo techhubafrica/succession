@@ -29,15 +29,22 @@ export function canonicalAppOrigin(): string {
   return SITE_URL;
 }
 
+function isAllowedProdHost(host: string | undefined, allowed: Set<string>): boolean {
+  if (!host) return false;
+  if (allowed.has(host)) return true;
+  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.techhubafrica\.org$/i.test(host)) return true;
+  return false;
+}
+
 export function publicOriginFromRequest(request: { headers: Headers; url: string }): string {
   const allowed = allowedHosts();
   const fwdHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim().toLowerCase();
   const hostHeader = request.headers.get("host")?.split(",")[0]?.trim().toLowerCase();
 
-  // Only accept explicitly allowlisted hosts to prevent Host Header Injection / Open Redirect
+  // Only accept explicitly allowlisted hosts or *.techhubafrica.org subdomains to prevent Host Header Injection
   const matchedHost =
-    (fwdHost && allowed.has(fwdHost) ? fwdHost : undefined) ||
-    (hostHeader && allowed.has(hostHeader) ? hostHeader : undefined);
+    (isAllowedProdHost(fwdHost, allowed) ? fwdHost : undefined) ||
+    (isAllowedProdHost(hostHeader, allowed) ? hostHeader : undefined);
 
   if (matchedHost) {
     const fwdProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();

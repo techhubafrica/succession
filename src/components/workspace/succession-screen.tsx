@@ -38,15 +38,16 @@ import {
   riskIndex,
   successionHealth,
 } from "@/lib/succession-engine";
-import { GitBranch, ShieldAlert, Users } from "lucide-react";
-import { CountUp, Face, PageHead, Panel } from "@/components/workspace/console";
+import { GitBranch, Plus, ShieldAlert, Users, X } from "lucide-react";
+import { CountUp, Face, Modal, PageHead, Panel } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { CycleBar } from "@/components/workspace/suite-screens";
+import { saveCycleAction } from "@/lib/suite-actions";
 import { Stage } from "@/components/workspace/stage";
 import { useWorkspace } from "@/components/workspace/state";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { PositionSuccessionPicker, SuccessionRandomSelector } from "@/components/workspace/succession-selector";
-import type { CompetencyLevel, CriticalRole, Snapshot } from "@/lib/types";
+import type { CompetencyLevel, CriticalRole, CycleIndicator, CycleIndicatorCategory, Snapshot } from "@/lib/types";
 
 const BANDS = ["low", "medium", "high"] as const;
 const LABELS: Record<string, string> = {
@@ -64,15 +65,24 @@ const LANES = [
 ] as const;
 const STEPS = [
   { id: "register", n: "01", title: "Register", hint: "The employee record" },
-  { id: "critical", n: "02", title: "Critical roles", hint: "Positions that matter" },
-  { id: "nominate", n: "03", title: "Nominate", hint: "Potential successors" },
-  { id: "selector", n: "04", title: "AI Selector", hint: "Random select engine" },
+  { id: "critical", n: "02", title: "Strategic roles", hint: "Roles that matter" },
+  { id: "nominate", n: "03", title: "Nominate", hint: "Cross-dept successors" },
+  { id: "selector", n: "04", title: "AI Selector", hint: "Cross-dept AI engine" },
   { id: "assess", n: "05", title: "Assess", hint: "Competencies" },
   { id: "readiness", n: "06", title: "Readiness", hint: "Approved criteria" },
   { id: "develop", n: "07", title: "Develop", hint: "Close the gaps" },
   { id: "monitor", n: "08", title: "Monitor", hint: "Review the bench" },
   { id: "appoint", n: "09", title: "Appoint", hint: "Fill the vacancy" },
 ] as const;
+
+const PRESET_CYCLE_INDICATORS: Array<{ label: string; category: CycleIndicatorCategory }> = [
+  { label: "Has required technical & role skills", category: "skill" },
+  { label: "Meets required competency proficiency bar", category: "competency" },
+  { label: "Demonstrated leadership readiness", category: "leadership" },
+  { label: "Holds required qualifications / certifications", category: "qualification" },
+  { label: "Consistent strong performance track record", category: "performance" },
+  { label: "Relevant experience & cross-department mobility", category: "experience" },
+];
 const LEVELS: CompetencyLevel[] = ["basic", "intermediate", "advanced", "expert"];
 
 export function SuccessionScreen() {
@@ -101,19 +111,26 @@ export function SuccessionScreen() {
   }
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
+  const [cycleModalOpen, setCycleModalOpen] = useState(false);
   const roles = rolesInScope(data, user);
   const health = successionHealth(roles);
   const [roleId, setRoleId] = useState(roles.find((role) => role.id === "cr-finance")?.id ?? roles[0]?.id ?? "");
   const role = roles.find((item) => item.id === roleId) ?? roles[0];
 
-  async function apply(result: { ok: boolean; error?: string; snapshot?: typeof data }) {
-    if (!result.ok || !result.snapshot) {
-      setError(result.error ?? "That did not save.");
+  async function apply(pending: Promise<{ ok: boolean; error?: string; snapshot?: typeof data }> | { ok: boolean; error?: string; snapshot?: typeof data }) {
+    try {
+      const result = await pending;
+      if (!result.ok || !result.snapshot) {
+        setError(result.error ?? "That did not save.");
+        setSavedMsg("");
+      } else {
+        setError("");
+        setData(result.snapshot);
+        setSavedMsg("Succession record updated.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save succession update.");
       setSavedMsg("");
-    } else {
-      setError("");
-      setData(result.snapshot);
-      setSavedMsg("Succession record updated.");
     }
   }
 
@@ -240,15 +257,32 @@ export function SuccessionScreen() {
       <PageHead
         icon={<GitBranch size={22} />}
         title="Succession Planning"
-        subtitle="Nomination does not make someone ready. A person still decides."
+        subtitle="AI identifies successors across departments based on competencies and readiness indicators. A person still decides."
         actions={(
           <>
             <ExportMenu getData={successionDataset} />
             <span className="pill ok">{cycle?.period ?? data.tenant.settings?.planningPeriod ?? "Current"}</span>
-            <a className="btn" href="#planning-cycles">{tx("New Cycle")}</a>
+            {edit && (
+              <button type="button" className="btn" onClick={() => setCycleModalOpen(true)}>
+                <Plus size={15} /> {tx("New Cycle")}
+              </button>
+            )}
           </>
         )}
       />
+      {cycleModalOpen && (
+        <NewCycleModal
+          roles={roles}
+          defaultPeriod={data.tenant.settings?.planningPeriod ?? "FY2026"}
+          onClose={() => setCycleModalOpen(false)}
+          onCreated={(snapshot, name) => {
+            setData(snapshot);
+            setError("");
+            setSavedMsg(`Created succession planning cycle "${name}".`);
+            setCycleModalOpen(false);
+          }}
+        />
+      )}
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <div className="stepper">
         {["Nominate", "Assess", "Evaluate", "Approve"].map((label, index) => (
@@ -256,9 +290,9 @@ export function SuccessionScreen() {
         ))}
       </div>
       <div className="grid gap-3 lg:grid-cols-[0.8fr_1.2fr]">
-        <Panel title="Critical Positions" icon={<ShieldAlert size={15} />}>
+        <Panel title="Strategic Roles" icon={<ShieldAlert size={15} />}>
           <p className="text-5xl font-extrabold tracking-tight"><CountUp value={health.critical} /></p>
-          <p className="mt-2 text-sm text-[var(--muted)]">Chairs that need a named successor. Coverage is <b className="text-[var(--ink)]">{health.coverage}%</b>.</p>
+          <p className="mt-2 text-sm text-[var(--muted)]">Strategic roles that need a named successor. Coverage is <b className="text-[var(--ink)]">{health.coverage}%</b>.</p>
         </Panel>
         <Panel title="Top Successors" icon={<Users size={15} />}>
           {successors.map((row) => {
@@ -281,10 +315,10 @@ export function SuccessionScreen() {
         <CycleBar />
       </div>
       <Metrics items={[
-        { tone: "teal", label: "Ready now", value: `${Math.round((health.coverage / 100) * health.critical)} of ${health.critical}`, note: "Critical chairs with an approved ready-now successor" },
+        { tone: "teal", label: "Ready now", value: `${Math.round((health.coverage / 100) * health.critical)} of ${health.critical}`, note: "Strategic roles with an approved ready-now successor" },
         { tone: "ink", label: "Bench strength", value: health.bench.toFixed(2), note: "Confirmed names only. A nomination does not count." },
         { tone: "rose", label: "Single points", value: String(health.failures.length), note: "Impact 4 or 5, and nobody ready now" },
-        { tone: "amber", label: "Names per chair", value: health.ratio.toFixed(2), note: "Confirmed successors, averaged" },
+        { tone: "amber", label: "Names per role", value: health.ratio.toFixed(2), note: "Confirmed successors, averaged" },
       ]} />
       <div className="process" role="tablist" aria-label="Succession process">
         {STEPS.map((item) => {
@@ -401,8 +435,248 @@ export function SuccessionScreen() {
 function EmptyRoleNotice() {
   return (
     <div className="glass rounded-2xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">
-      No critical position is selected yet. Click <strong className="text-[var(--ink)]">Choose / Add Position</strong> above to designate a role — all succession tabs will connect to it automatically.
+      No strategic role is selected yet. Click <strong className="text-[var(--ink)]">Choose / Add Position</strong> above to designate a strategic role — all succession tabs will connect to it automatically.
     </div>
+  );
+}
+
+function NewCycleModal({
+  roles,
+  defaultPeriod,
+  onClose,
+  onCreated,
+}: {
+  roles: CriticalRole[];
+  defaultPeriod: string;
+  onClose: () => void;
+  onCreated: (snapshot: Snapshot, name: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const [period, setPeriod] = useState(defaultPeriod);
+  const [objective, setObjective] = useState("Identify and prepare successors across departments based on skills and competencies.");
+  const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>(roles.filter((r) => r.impact >= 3).map((r) => r.id));
+  const [indicators, setIndicators] = useState<CycleIndicator[]>([
+    { id: "ind-skill", label: "Has required technical & role skills", category: "skill", required: true },
+    { id: "ind-comp", label: "Meets required competency proficiency bar", category: "competency", required: true },
+    { id: "ind-lead", label: "Demonstrated leadership readiness", category: "leadership", required: true },
+  ]);
+  const [customIndicator, setCustomIndicator] = useState("");
+  const [customCategory, setCustomCategory] = useState<CycleIndicatorCategory>("skill");
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState("");
+
+  function togglePreset(preset: { label: string; category: CycleIndicatorCategory }) {
+    const exists = indicators.some((i) => i.label.toLowerCase() === preset.label.toLowerCase());
+    if (exists) {
+      setIndicators((prev) => prev.filter((i) => i.label.toLowerCase() !== preset.label.toLowerCase()));
+    } else {
+      setIndicators((prev) => [
+        ...prev,
+        { id: `ind-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, label: preset.label, category: preset.category, required: true },
+      ]);
+    }
+  }
+
+  function addCustomIndicator() {
+    const label = customIndicator.trim();
+    if (label.length < 2) return;
+    setIndicators((prev) => [
+      ...prev,
+      { id: `ind-${Date.now()}`, label, category: customCategory, required: true },
+    ]);
+    setCustomIndicator("");
+  }
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (saving) return;
+    if (name.trim().length < 2) {
+      setErr("Enter a clear name for the succession cycle.");
+      return;
+    }
+    setSaving(true);
+    setErr("");
+    try {
+      const res = await saveCycleAction({
+        name: name.trim(),
+        period: period.trim() || defaultPeriod,
+        objective: objective.trim(),
+        positionIds: selectedRoleIds,
+        indicators,
+      });
+      if (!res.ok) {
+        setErr(res.error ?? "Could not create succession planning cycle.");
+        return;
+      }
+      onCreated(res.snapshot, name.trim());
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not create succession planning cycle.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal title="Create Succession Plan & Cycle" wide onClose={() => !saving && onClose()}>
+      <form className="space-y-4" onSubmit={handleSubmit}>
+        {err && (
+          <p className="rounded-xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-3 py-2 text-sm text-[var(--danger)]" role="alert">
+            {err}
+          </p>
+        )}
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className="field-label">
+            Cycle / Plan Name
+            <input
+              className="field"
+              required
+              minLength={2}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. FY2026 Strategic Leadership Succession Plan"
+            />
+          </label>
+          <label className="field-label">
+            Planning Period
+            <input
+              className="field"
+              value={period}
+              onChange={(e) => setPeriod(e.target.value)}
+              placeholder="FY2026"
+            />
+          </label>
+          <label className="field-label md:col-span-2">
+            Cycle Objective
+            <textarea
+              className="field min-h-[72px]"
+              value={objective}
+              onChange={(e) => setObjective(e.target.value)}
+            />
+          </label>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+            Strategic Roles Included ({selectedRoleIds.length})
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {roles.map((r) => {
+              const on = selectedRoleIds.includes(r.id);
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() =>
+                    setSelectedRoleIds((prev) => (on ? prev.filter((id) => id !== r.id) : [...prev, r.id]))
+                  }
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                    on
+                      ? "border-[var(--primary)] bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] text-[var(--primary)]"
+                      : "border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]"
+                  }`}
+                >
+                  {on ? "✓ " : "+ "}
+                  {r.title}
+                </button>
+              );
+            })}
+            {roles.length === 0 && (
+              <p className="text-xs text-[var(--muted)]">No strategic roles added yet — you can still open the cycle and attach roles later.</p>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] p-4">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--primary)]">
+              Candidate Readiness Indicators (Does the person have the skill etc. for the role?)
+            </p>
+            <p className="mt-0.5 text-xs text-[var(--muted)]">
+              Select or add indicators that every successor will be evaluated against during this cycle.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {PRESET_CYCLE_INDICATORS.map((preset) => {
+              const active = indicators.some((i) => i.label.toLowerCase() === preset.label.toLowerCase());
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => togglePreset(preset)}
+                  className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                    active
+                      ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                      : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--primary)]/50"
+                  }`}
+                >
+                  {active ? "✓ " : "+ "}
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <select
+              className="field max-w-[10rem] text-xs"
+              value={customCategory}
+              onChange={(e) => setCustomCategory(e.target.value as CycleIndicatorCategory)}
+              aria-label="Indicator category"
+            >
+              <option value="skill">Skill</option>
+              <option value="competency">Competency</option>
+              <option value="qualification">Qualification</option>
+              <option value="experience">Experience</option>
+              <option value="performance">Performance</option>
+              <option value="leadership">Leadership</option>
+            </select>
+            <input
+              className="field flex-1 min-w-[200px] text-xs"
+              value={customIndicator}
+              onChange={(e) => setCustomIndicator(e.target.value)}
+              placeholder="Add custom indicator (e.g. Has credit risk certification)"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addCustomIndicator();
+                }
+              }}
+            />
+            <button type="button" className="btn ghost slim" onClick={addCustomIndicator}>
+              <Plus size={13} /> Add Indicator
+            </button>
+          </div>
+          {indicators.length > 0 && (
+            <ul className="space-y-1.5">
+              {indicators.map((ind) => (
+                <li key={ind.id} className="flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs">
+                  <span className="flex items-center gap-2">
+                    <span className="pill info capitalize">{ind.category}</span>
+                    <span className="font-medium">{ind.label}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn grid h-6 w-6"
+                    aria-label={`Remove ${ind.label}`}
+                    onClick={() => setIndicators((prev) => prev.filter((item) => item.id !== ind.id))}
+                  >
+                    <X size={12} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="flex flex-wrap justify-end gap-2 pt-2">
+          <button type="button" className="btn ghost slim" disabled={saving} onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn slim" disabled={saving}>
+            {saving ? "Creating cycle…" : "Create Plan & Cycle"}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -416,7 +690,7 @@ function Register({ people, onNext }: { people: ReturnType<typeof peopleInScope>
         <p className="text-sm text-[var(--muted)]">HR registers the person first: history, qualifications, skills, department, and live completed tasks. Succession reads that real record automatically — it does not invent scores.</p>
         {onNext && (
           <button type="button" className="btn slim shrink-0" onClick={onNext}>
-            Continue to 02 Critical Roles →
+            Continue to 02 Strategic Roles →
           </button>
         )}
       </div>
@@ -461,7 +735,7 @@ function Register({ people, onNext }: { people: ReturnType<typeof peopleInScope>
   );
 }
 
-function Critical({ role, edit, onSave, onNext }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onNext?: () => void }) {
+function Critical({ role, edit, onSave, onNext }: { role: CriticalRole; edit: boolean; onSave: (result: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onNext?: () => void }) {
   const { data } = useWorkspace();
   const holder = data.people.find((person) => person.id === role.holderId);
   return (
@@ -516,7 +790,7 @@ function Critical({ role, edit, onSave, onNext }: { role: CriticalRole; edit: bo
   );
 }
 
-function Nominate({ role, edit, onSave, onOpenSelector, onNext }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onOpenSelector?: () => void; onNext?: () => void }) {
+function Nominate({ role, edit, onSave, onOpenSelector, onNext }: { role: CriticalRole; edit: boolean; onSave: (result: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onOpenSelector?: () => void; onNext?: () => void }) {
   const { data } = useWorkspace();
   const matches = matchSuccessor(data, role);
   return (
@@ -553,28 +827,40 @@ function Nominate({ role, edit, onSave, onOpenSelector, onNext }: { role: Critic
         </ul>
       </article>
       <article className="glass p-4">
-        <h2 className="font-semibold">Who to look at</h2>
-        <p className="mt-1 text-sm text-[var(--muted)]">The rank is a suggestion from performance, place and credentials. Someone still nominates them.</p>
+        <h2 className="font-semibold">AI Cross-Department Recommendations</h2>
+        <p className="mt-1 text-sm text-[var(--muted)]">AI evaluates employees across ALL departments based on their competencies, skills, performance, and credentials. A human still confirms every nomination.</p>
         <ul className="mt-3 space-y-3 text-sm">
-          {matches.map((row) => (
-            <li key={row.person.id} className="rounded-xl border border-[var(--line)] p-3">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-semibold">{fullName(row.person)}</span>
-                <span>{row.score}</span>
-              </div>
-              <p className="mt-1 text-[var(--muted)]">{row.reasons.join(" ")}</p>
-              {edit && !role.successors.some((item) => item.personId === row.person.id) && (
-                <button className="btn slim mt-3" onClick={() => nominateSuccessorAction(role.id, row.person.id, row.reasons[0] ?? "Nominated from the bench.").then(onSave)}>Nominate</button>
-              )}
-            </li>
-          ))}
+          {matches.map((row) => {
+            const deptName = data.units.find((u) => u.id === row.person.unitId)?.name ?? "Organisation";
+            return (
+              <li key={row.person.id} className="rounded-xl border border-[var(--line)] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold">{fullName(row.person)}</span>
+                    <span className="pill muted text-[0.68rem]">{deptName}</span>
+                    {row.crossDepartment && <span className="pill info text-[0.68rem]">Cross-Department</span>}
+                  </div>
+                  <span className="pill ok">{row.score}% fit</span>
+                </div>
+                {row.matchedCompetencies.length > 0 && (
+                  <p className="mt-1.5 text-xs font-medium text-[var(--primary)]">
+                    Matching competencies: {row.matchedCompetencies.join(", ")}
+                  </p>
+                )}
+                <p className="mt-1 text-[var(--muted)]">{row.reasons.join(" ")}</p>
+                {edit && !role.successors.some((item) => item.personId === row.person.id) && (
+                  <button type="button" className="btn slim mt-3" onClick={() => onSave(nominateSuccessorAction(role.id, row.person.id, row.reasons[0] ?? "Nominated based on competency fit."))}>Nominate</button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </article>
     </div>
   );
 }
 
-function Assess({ role, edit, approve, onSave, onNext }: { role: CriticalRole; edit: boolean; approve: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onNext?: () => void }) {
+function Assess({ role, edit, approve, onSave, onNext }: { role: CriticalRole; edit: boolean; approve: boolean; onSave: (result: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onNext?: () => void }) {
   const { data } = useWorkspace();
   const nominees = role.successors.map((row) => data.people.find((person) => person.id === row.personId)).filter((person): person is NonNullable<typeof person> => Boolean(person));
   const [personId, setPersonId] = useState(nominees[0]?.id ?? "");
@@ -626,7 +912,7 @@ function Assess({ role, edit, approve, onSave, onNext }: { role: CriticalRole; e
   );
 }
 
-function Readiness({ role, approve, onSave, onNext, onAppoint }: { role: CriticalRole; approve: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onNext?: () => void; onAppoint?: () => void }) {
+function Readiness({ role, approve, onSave, onNext, onAppoint }: { role: CriticalRole; approve: boolean; onSave: (result: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onNext?: () => void; onAppoint?: () => void }) {
   const { data } = useWorkspace();
   const rows = useMemo(() => role.successors.map((successor) => {
     const person = data.people.find((item) => item.id === successor.personId);
@@ -693,7 +979,7 @@ function Readiness({ role, approve, onSave, onNext, onAppoint }: { role: Critica
   );
 }
 
-function Develop({ role, edit, onSave, onNext }: { role: CriticalRole; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onNext?: () => void }) {
+function Develop({ role, edit, onSave, onNext }: { role: CriticalRole; edit: boolean; onSave: (result: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onNext?: () => void }) {
   const { data, copy } = useWorkspace();
   const [selectedPlans, setSelectedPlans] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
@@ -788,7 +1074,7 @@ function Develop({ role, edit, onSave, onNext }: { role: CriticalRole; edit: boo
   );
 }
 
-function TransferTaskList({ role, people, edit, onSave }: { role: CriticalRole; people: Snapshot["people"]; edit: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+function TransferTaskList({ role, people, edit, onSave }: { role: CriticalRole; people: Snapshot["people"]; edit: boolean; onSave: (result: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
   const { data, copy } = useWorkspace();
   const [selected, setSelected] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
@@ -855,7 +1141,7 @@ function TransferTaskList({ role, people, edit, onSave }: { role: CriticalRole; 
   );
 }
 
-function Appoint({ role, approve, onSave }: { role: CriticalRole; approve: boolean; onSave: (result: { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
+function Appoint({ role, approve, onSave }: { role: CriticalRole; approve: boolean; onSave: (result: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot }) => void }) {
   const { data } = useWorkspace();
   const appointment = (data.appointments ?? []).find((item) => item.roleId === role.id);
   const holder = data.people.find((person) => person.id === role.holderId);

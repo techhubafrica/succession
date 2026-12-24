@@ -58,7 +58,7 @@ function pageLabel(pathname: string, isPlatform: boolean): string {
     return "Platform Operations";
   }
   if (pathname.includes("/succession")) return "Succession Planning";
-  if (pathname.includes("/positions")) return "Critical Positions";
+  if (pathname.includes("/positions")) return "Position & Strategic roles";
   if (pathname.includes("/readiness")) return "Readiness";
   if (pathname.includes("/performance") || pathname.includes("/okr")) return "Performance & KPIs";
   if (pathname.includes("/leave")) return "Leave Management";
@@ -909,13 +909,13 @@ function answerPlatformQuery(
 
   if (/renew|overdue|lapsed|subscription|plan|seat|capacity|utilisation|utilization|usage/.test(q)) {
     const highUsage = orgs.filter((o) => o.seats > 0 && o.usedSeats / o.seats >= 0.85);
-    const trial = orgs.filter((o) => o.plan === "trial").length;
-    const growth = orgs.filter((o) => o.plan === "growth").length;
-    const enterprise = orgs.filter((o) => o.plan === "enterprise").length;
+    const standard = orgs.filter((o) => o.plan === "standard").length;
+    const premium = orgs.filter((o) => o.plan === "premium").length;
+    const comprehensive = orgs.filter((o) => o.plan === "comprehensive").length;
     const lines = [
       `Subscription & Seat Summary:`,
       `• Seats: ${usedSeats.toLocaleString()} / ${totalSeats.toLocaleString()} (${seatPct}% utilised).`,
-      `• Plans: ${enterprise} Enterprise, ${growth} Growth, ${trial} Trial.`,
+      `• Plans: ${comprehensive} Comprehensive, ${premium} Premium, ${standard} Standard.`,
       lapsed.length ? `• Overdue renewals (${lapsed.length}): ${lapsed.map((o) => `${o.name} (${o.renewsOn})`).join(", ")}.` : "• Overdue renewals: None.",
       dueSoon.length ? `• Due within 60 days (${dueSoon.length}): ${dueSoon.map((o) => `${o.name} (${o.renewsOn})`).join(", ")}.` : "• Due within 60 days: None.",
       highUsage.length ? `• Near capacity (≥85%): ${highUsage.map((o) => `${o.name} (${Math.round((o.usedSeats / o.seats) * 100)}%)`).join(", ")}.` : "• Capacity pressure: All organisations have comfortable seat headroom.",
@@ -1446,7 +1446,7 @@ export function answerAssistantQuery(
       return {
         text: "No critical positions have been configured yet. Create critical chairs in Succession or Positions to track single points of failure and get AutoPilot successor recommendations.",
         links: [
-          { label: "Critical Positions", href: "/app/positions" },
+          { label: "Position & Strategic roles", href: "/app/positions" },
           { label: "Succession", href: "/app/succession" },
         ],
       };

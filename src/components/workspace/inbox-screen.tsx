@@ -51,7 +51,7 @@ export function InboxScreen() {
       setFocus(result.snapshot.ai[0]?.id ?? "");
       setScanMessage(`AutoPilot scan complete: generated ${result.createdCount} new recommendation${result.createdCount === 1 ? "" : "s"} for review.`);
     } else {
-      setScanMessage("AutoPilot scan complete: all open leave requests, critical chairs, KPIs, and credentials are up to date.");
+      setScanMessage("AutoPilot scan complete: all open leave requests, strategic roles, KPIs, and credentials are up to date.");
     }
   }
 
@@ -60,7 +60,7 @@ export function InboxScreen() {
       <PageHead
         icon={<Inbox size={22} />}
         title="AutoPilot inbox"
-        subtitle="Scan live leave requests, critical positions, KPIs, and credentials to draft explainable recommendations. Every decision stays human-approved."
+        subtitle="Scan live leave requests, strategic roles, KPIs, and credentials to draft explainable recommendations. Every decision stays human-approved."
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -210,7 +210,7 @@ export function InboxScreen() {
                     return `Approving assigns the suggested reliever onto the open leave request and notifies them. Rejecting only logs the decision in the audit trail.\n\n${current.summary}`;
                   }
                   if (current.kind === "successor") {
-                    return `Approving adds the candidate onto the critical position's succession slate (3–5 year horizon) for leadership review. It does not promote anyone.\n\n${current.summary}`;
+                    return `Approving adds the candidate onto the strategic role's succession slate (3–5 year horizon) for leadership review. It does not promote anyone.\n\n${current.summary}`;
                   }
                   if (current.suggestion?.kind === "compliance") {
                     return `Approving sends a credential renewal reminder notification to the employee and records the action in the audit log.\n\n${current.summary}`;

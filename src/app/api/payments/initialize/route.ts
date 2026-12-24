@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => ({}));
     const rawProv = String(body?.provider ?? "paystack").toLowerCase() as PaymentProvider;
     const provider: PaymentProvider = VALID_PROVIDERS.includes(rawProv) ? rawProv : "paystack";
-    const planId: PlanTierId = String(body?.planId ?? "growth").trim().toLowerCase() || "growth";
+    const planId: PlanTierId = String(body?.planId ?? "premium").trim().toLowerCase() || "premium";
     const billingCycle: BillingCycle = body?.billingCycle === "annual" ? "annual" : "monthly";
     const customerEmail = String(body?.email ?? "").trim().toLowerCase();
     const customerName = String(body?.name ?? "").trim();

@@ -15,10 +15,17 @@ import {
   evaluateSuccessionCandidates,
   filterCandidatesByCriteria,
   isSinglePoint,
+  matchCompetenciesForRole,
+  matchSuccessor,
   readinessHorizon,
   runRandomSuccessionSelector,
   successionHealth,
 } from "../src/lib/succession-engine";
+import {
+  buildDnsRecordsForDomain,
+  validateCustomDomain,
+  validateSubdomainSlug,
+} from "../src/lib/white-label";
 import {
   ALL_PLATFORM_PERMISSIONS,
   canApprovePlan,
@@ -77,6 +84,7 @@ import {
   convertCurrencyAmount,
   convertPlanCardCurrency,
   planAllowsEntitlement,
+  planDomainTier,
   requiredEntitlementForPath,
   resolvePlanForTenant,
   sanitizeFxSettings,
@@ -900,7 +908,7 @@ test("social media platform auto-detection and public contact defaults work clea
 test("dynamic subscription plans support adding custom cards with enforced entitlements, redact secrets, verify webhooks, and isolate institution emails", () => {
   const defaultPlans = sanitizeSubscriptionPlans([]);
   assert.equal(defaultPlans.length, 3);
-  assert.deepEqual(defaultPlans.map((p) => p.id), ["trial", "growth", "enterprise"]);
+  assert.deepEqual(defaultPlans.map((p) => p.id), ["standard", "premium", "comprehensive"]);
 
   // Adding a 4th custom plan card and customizing existing cards preserves all cards and their entitlements
   const customPlans = sanitizeSubscriptionPlans([
@@ -922,17 +930,24 @@ test("dynamic subscription plans support adding custom cards with enforced entit
   assert.equal(planAllowsEntitlement(campus, "succession_ai"), true);
   assert.equal(planAllowsEntitlement(campus, "ai_autopilot"), false);
 
-  // Built-in Starter vs Growth vs Enterprise entitlements enforce route access accurately
-  const starter = resolvePlanForTenant(customPlans, "trial");
-  const growth = resolvePlanForTenant(customPlans, "growth");
-  const enterprise = resolvePlanForTenant(customPlans, "enterprise");
-  assert.equal(planAllowsEntitlement(starter, "leave_management"), true);
-  assert.equal(planAllowsEntitlement(starter, "succession_ai"), false);
-  assert.equal(planAllowsEntitlement(growth, "succession_ai"), true);
-  assert.equal(planAllowsEntitlement(growth, "ai_autopilot"), false);
-  assert.equal(planAllowsEntitlement(enterprise, "ai_autopilot"), true);
+  // Built-in Standard vs Premium vs Comprehensive entitlements enforce route + domain access accurately
+  const standard = resolvePlanForTenant(customPlans, "standard");
+  const premium = resolvePlanForTenant(customPlans, "premium");
+  const comprehensive = resolvePlanForTenant(customPlans, "comprehensive");
+  assert.equal(planDomainTier(standard), "shared");
+  assert.equal(planDomainTier(premium), "subdomain");
+  assert.equal(planDomainTier(comprehensive), "custom_domain");
+  assert.equal(planAllowsEntitlement(standard, "leave_management"), true);
+  assert.equal(planAllowsEntitlement(standard, "succession_ai"), false);
+  assert.equal(planAllowsEntitlement(standard, "custom_subdomain"), false);
+  assert.equal(planAllowsEntitlement(premium, "succession_ai"), true);
+  assert.equal(planAllowsEntitlement(premium, "custom_subdomain"), true);
+  assert.equal(planAllowsEntitlement(premium, "white_label_domain"), false);
+  assert.equal(planAllowsEntitlement(comprehensive, "ai_autopilot"), true);
+  assert.equal(planAllowsEntitlement(comprehensive, "white_label_domain"), true);
   assert.equal(requiredEntitlementForPath("/app/succession")?.key, "succession_ai");
   assert.equal(requiredEntitlementForPath("/app/inbox")?.key, "ai_autopilot");
+  assert.equal(requiredEntitlementForPath("/app/white-label")?.key, "white_label_domain");
   assert.equal(requiredEntitlementForPath("/app"), null);
 
   const payCfg = {
@@ -1121,15 +1136,15 @@ test("FX currency converter converts plan cards between GHS, USD, EUR, and GBP a
   assert.equal(convertCurrencyAmount(100, "USD", "GBP", fx), 79);
 
   // Plan card conversion GHS -> USD -> GHS
-  const growth = DEFAULT_SUBSCRIPTION_PLANS.find((p) => p.id === "growth")!;
-  const growthInUsd = convertPlanCardCurrency(growth, "USD", fx);
+  const premium = DEFAULT_SUBSCRIPTION_PLANS.find((p) => p.id === "premium")!;
+  const growthInUsd = convertPlanCardCurrency(premium, "USD", fx);
   assert.equal(growthInUsd.currency, "USD");
-  assert.equal(growthInUsd.monthlyPrice, convertCurrencyAmount(growth.monthlyPrice, "GHS", "USD", fx));
-  assert.equal(growthInUsd.annualPrice, convertCurrencyAmount(growth.annualPrice, "GHS", "USD", fx));
+  assert.equal(growthInUsd.monthlyPrice, convertCurrencyAmount(premium.monthlyPrice, "GHS", "USD", fx));
+  assert.equal(growthInUsd.annualPrice, convertCurrencyAmount(premium.annualPrice, "GHS", "USD", fx));
 
   const growthBackGhs = convertPlanCardCurrency(growthInUsd, "GHS", fx);
   assert.equal(growthBackGhs.currency, "GHS");
-  assert.ok(Math.abs(growthBackGhs.monthlyPrice - growth.monthlyPrice) <= 1);
+  assert.ok(Math.abs(growthBackGhs.monthlyPrice - premium.monthlyPrice) <= 1);
 });
 
 test("foreign payment gateways (Stripe, PayPal, Flutterwave) redact secrets and verify webhooks", () => {
@@ -1577,7 +1592,7 @@ test("Ask Aegis AI converses naturally like ChatGPT while strictly enforcing per
     type: "Bank",
     industry: "Banking",
     country: "Ghana",
-    plan: "enterprise",
+    plan: "comprehensive",
     seats: 500,
     usedSeats: 412,
     status: "active",
@@ -1915,4 +1930,67 @@ test("security audit remediations: random per-user salts, role hierarchy, SVG/ma
   assert.ok(!safeEmp.messages.some((m) => m.id === "dm-private-exec"), "basic employee must not receive other users' DMs");
   assert.equal(safeEmp.leads.length, 0, "workspace snapshot must strip marketing leads");
   assert.ok(safeEmp.users.every((u) => u.passwordHash === "" && !u.mfaSecret && !u.mfaBackupCodes));
+});
+
+test("white-label DNS record generator, subdomain validator, and cross-department AI competency matching work accurately", () => {
+  // 1. Premium subdomain validation (*.techhubafrica.org)
+  const subOk = validateSubdomainSlug("Sam");
+  assert.equal(subOk.ok, true);
+  if (subOk.ok) {
+    assert.equal(subOk.slug, "sam");
+    assert.equal(subOk.host, "sam.techhubafrica.org");
+  }
+  assert.equal(validateSubdomainSlug("succession").ok, false);
+  assert.equal(validateSubdomainSlug("admin").ok, false);
+
+  // 2. Comprehensive custom domain validation & DNS record generation
+  const subDomainCheck = validateCustomDomain("https://succession.ghipps.com/");
+  assert.equal(subDomainCheck.ok, true);
+  if (subDomainCheck.ok) {
+    assert.equal(subDomainCheck.domain, "succession.ghipps.com");
+    assert.equal(subDomainCheck.isApex, false);
+    assert.equal(subDomainCheck.label, "succession");
+  }
+  const subRecords = buildDnsRecordsForDomain("succession.ghipps.com", "tok123");
+  assert.equal(subRecords.some((r) => r.type === "CNAME" && r.host === "succession" && r.value === "succession.techhubafrica.org"), true);
+  assert.equal(subRecords.some((r) => r.type === "TXT" && r.host === "_aegis-verify.succession" && r.value === "tha-verify=tok123"), true);
+
+  const apexRecords = buildDnsRecordsForDomain("samsuccession.com", "tok999");
+  assert.equal(apexRecords.some((r) => r.type === "A" && r.host === "@"), true);
+  assert.equal(apexRecords.some((r) => r.type === "CNAME" && r.host === "www" && r.value === "succession.techhubafrica.org"), true);
+  assert.equal(apexRecords.some((r) => r.type === "TXT" && r.host === "_aegis-verify" && r.value === "tha-verify=tok999"), true);
+
+  // 3. Cross-department competency-based AI successor selection
+  const snap = createSeed();
+  const financeRole = snap.roles.find((r) => r.id === "cr-finance") ?? snap.roles[0];
+  const otherUnit = snap.units.find((u) => u.id !== financeRole.unitId && u.kind === "branch") ?? snap.units[0];
+  const crossDeptStar = {
+    id: "p-cross-star",
+    staffId: "MB-9901",
+    firstName: "Abena",
+    lastName: "CrossDept",
+    email: "abena.cross@meridian.bank",
+    title: "Operations Specialist",
+    unitId: otherUnit.id,
+    role: "supervisor" as const,
+    hiredOn: "2022-01-10",
+    status: "active" as const,
+    potential: 3 as const,
+    skills: (financeRole.requirements ?? []).map((r) => r.label),
+    credentials: [],
+  };
+  snap.people.push(crossDeptStar);
+  const compCheck = matchCompetenciesForRole(snap, financeRole, crossDeptStar);
+  assert.ok(compCheck.matched.length > 0, "expected cross-department candidate skills to match role requirements");
+
+  const aiMatches = matchSuccessor(snap, financeRole);
+  const picked = aiMatches.find((m) => m.person.id === crossDeptStar.id);
+  assert.ok(picked, "expected AI matchSuccessor to surface high-competency candidate from another department");
+  assert.equal(picked.crossDepartment, true);
+
+  const evaluated = evaluateSuccessionCandidates(snap, financeRole, { maxCandidates: 20 });
+  const evalStar = evaluated.find((c) => c.person.id === crossDeptStar.id);
+  assert.ok(evalStar, "expected evaluateSuccessionCandidates to evaluate cross-department candidate");
+  assert.equal(evalStar.crossDepartment, true);
+  assert.ok(evalStar.matchedCompetencies.length > 0);
 });

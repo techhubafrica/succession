@@ -83,8 +83,7 @@ export function TasksScreen() {
     [allTasks, scopedPersonIds, user.id],
   );
 
-  const defaultTab = canAssign && myTasks.length === 0 ? "team" : "mine";
-  const [tab, setTab] = useState(defaultTab);
+  const [tab, setTab] = useState("mine");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "in_progress" | "completed" | "overdue">("all");
   const [search, setSearch] = useState("");
   const [showAssignForm, setShowAssignForm] = useState(false);

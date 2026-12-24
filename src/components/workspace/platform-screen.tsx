@@ -62,7 +62,7 @@ import { orgPortalCodeFor } from "@/lib/portal";
 import { todayIso } from "@/lib/scope";
 import type { Notice, PlatformAccount, PlatformMember, PlatformUnit, Snapshot, SupportTicket } from "@/lib/types";
 
-const PLAN_LABEL: Record<string, string> = { trial: "Trial", growth: "Growth", enterprise: "Enterprise" };
+const PLAN_LABEL: Record<string, string> = { standard: "Standard", premium: "Premium", comprehensive: "Comprehensive" };
 function planLabelOf(plan: string) {
   return PLAN_LABEL[plan] ?? plan.replaceAll("-", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
@@ -173,7 +173,7 @@ function actionCopy(action: string, after?: string) {
     if (change === "active") return "Organisation activated";
     if (change === "suspended") return "Organisation suspended";
     if (change === "pending") return "Organisation held";
-    if (change === "trial" || change === "growth" || change === "enterprise") return "Plan updated";
+    if (change === "standard" || change === "premium" || change === "comprehensive") return "Plan updated";
     return "Organisation updated";
   }
   if (action === "PLATFORM_TICKET" && after === "waiting") return "Support case waiting";
@@ -356,7 +356,7 @@ function AccessRestricted({ section }: { section: string }) {
   );
 }
 
-const PLAN_COLOR = { trial: "#2563EB", growth: "#22C55E", enterprise: "#8B5CF6" } as const;
+const PLAN_COLOR = { standard: "#2563EB", premium: "#22C55E", comprehensive: "#8B5CF6" } as const;
 
 function formatLiveHeaderDate(iso: string) {
   const date = new Date(iso);
@@ -421,7 +421,7 @@ function Operations({
   const router = useRouter();
   const suspended = orgs.filter((org) => org.status === "suspended").length;
   const pct = purchased ? Math.round((used / purchased) * 100) : 0;
-  const plans = (["trial", "growth", "enterprise"] as const).map((plan) => ({
+  const plans = (["standard", "premium", "comprehensive"] as const).map((plan) => ({
     name: PLAN_LABEL[plan],
     value: orgs.filter((org) => org.plan === plan).length,
     color: PLAN_COLOR[plan],
@@ -744,8 +744,8 @@ function Operations({
                       ? "Active"
                       : org.status === "suspended"
                         ? "Suspended"
-                        : org.plan === "trial"
-                          ? "Trial"
+                        : org.plan === "standard"
+                          ? "Standard"
                           : "Pending";
                   return (
                     <tr key={org.id}>
@@ -1282,10 +1282,10 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
           <label className="field-label">Locations<input className="field" name="locations" placeholder="Accra, Kumasi" /></label>
           <label className="field-label">Seats<input className="field" name="seats" type="number" min={1} defaultValue={25} /></label>
           <label className="field-label">Plan
-            <select className="field" name="plan" defaultValue="trial">
-              <option value="trial">Trial</option>
-              <option value="growth">Growth</option>
-              <option value="enterprise">Enterprise</option>
+            <select className="field" name="plan" defaultValue="standard">
+              <option value="standard">Standard</option>
+              <option value="premium">Premium</option>
+              <option value="comprehensive">Comprehensive</option>
             </select>
           </label>
           <button className="btn w-fit">Register</button>

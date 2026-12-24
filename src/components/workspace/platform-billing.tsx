@@ -58,9 +58,9 @@ type Runner = (pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapsh
 function planDisplayName(planId: string, plans: SubscriptionPlanCard[]): string {
   const match = plans.find((p) => p.id === planId);
   if (match) return match.name;
-  if (planId === "trial") return "Starter";
-  if (planId === "growth") return "Growth";
-  if (planId === "enterprise") return "Enterprise";
+  if (planId === "standard") return "Standard";
+  if (planId === "premium") return "Premium";
+  if (planId === "comprehensive") return "Comprehensive";
   return planId;
 }
 

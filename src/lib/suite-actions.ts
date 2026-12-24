@@ -26,11 +26,16 @@ import {
   resolvePlatformConfig,
   sanitizeSnapshotForClient,
 } from "./suite";
+import { readPaymentConfig } from "./payment-store";
+import { planDomainTier, resolvePlanForTenant } from "./payment-types";
+import { buildDnsRecordsForDomain, defaultWhiteLabelConfig, validateCustomDomain, validateSubdomainSlug } from "./white-label";
 import type {
   AnnouncementAudience,
   AnnouncementSeverity,
   CompetencyItem,
   CriticalRole,
+  CycleIndicator,
+  DecisionMaker,
   NoticePref,
   OrgHat,
   OrgPolicy,
@@ -41,9 +46,11 @@ import type {
   PlatformPermission,
   PlatformRole,
   Snapshot,
+  SuccessionApprovalStep,
   SystemAnnouncement,
   TrainingCourse,
   User,
+  WhiteLabelConfig,
 } from "./types";
 
 async function gate() {
@@ -123,13 +130,17 @@ export async function saveOrgSettingsAction(input: OrgSettings) {
   const session = await gate();
   return updateStore((draft) => {
     if (!can(session.role, "org.settings") && session.role !== "institution_admin") throw new Error("Organisation settings are for the organisation administrator and HR.");
-    const existingPolicies = draft.tenant.settings?.policies ?? [];
+    const existing = draft.tenant.settings;
     draft.tenant.settings = {
+      ...existing,
       ...input,
       locations: input.locations.map((item) => item.trim()).filter(Boolean),
       approvalOwner: input.approvalOwner === "committee" ? "committee" : "executive",
       retentionYears: Math.min(25, Math.max(1, Number(input.retentionYears) || 7)),
-      policies: input.policies ?? existingPolicies,
+      policies: input.policies ?? existing?.policies ?? [],
+      decisionMakers: input.decisionMakers ?? existing?.decisionMakers ?? [],
+      successionChain: input.successionChain ?? existing?.successionChain,
+      whiteLabel: input.whiteLabel ?? existing?.whiteLabel,
     };
     draft.tenant.sectorLabel = input.industry || draft.tenant.sectorLabel;
     draft.tenant.country = input.locations[0] || draft.tenant.country;
@@ -406,7 +417,16 @@ export async function addCompetencyAction(input: { name: string; category: strin
   }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
-export async function saveCycleAction(input: { id?: string; name?: string; period?: string; objective?: string; positionIds?: string[]; status?: "draft" | "open" | "in_review" | "approved" | "archived"; comment?: string }) {
+export async function saveCycleAction(input: {
+  id?: string;
+  name?: string;
+  period?: string;
+  objective?: string;
+  positionIds?: string[];
+  indicators?: CycleIndicator[];
+  status?: "draft" | "open" | "in_review" | "approved" | "archived";
+  comment?: string;
+}) {
   const session = await gate();
   return updateStore((draft) => {
     if (input.id && input.status) {
@@ -431,17 +451,209 @@ export async function saveCycleAction(input: { id?: string; name?: string; perio
     if (!canEditSuite(draft, session)) throw new Error("You cannot open a planning cycle.");
     const name = input.name?.trim() ?? "";
     if (name.length < 2) throw new Error("Name the succession plan.");
+    const cleanIndicators: CycleIndicator[] = (input.indicators ?? [])
+      .map((item, idx) => ({
+        id: item.id || `ind-${Date.now()}-${idx}`,
+        label: String(item.label ?? "").trim().slice(0, 120),
+        category: item.category || "skill",
+        required: item.required !== false,
+      }))
+      .filter((item) => item.label.length >= 2);
     draft.cycles.unshift({
       id: `cyc-${Date.now()}`,
       name,
       period: input.period?.trim() || draft.tenant.settings?.planningPeriod || "FY2026",
-      objective: input.objective?.trim() || "Identify and prepare successors. Do not appoint them here.",
+      objective: input.objective?.trim() || "Identify and prepare successors across departments based on competencies.",
       status: "draft",
       positionIds: (input.positionIds ?? []).filter((id) => draft.roles.some((role) => role.id === id)),
+      indicators: cleanIndicators,
       openedOn: new Date().toISOString().slice(0, 10),
     });
-    appendAudit(draft, { actor: session.displayName, action: "SUCCESSION_PLAN_OPENED", entity: "cycle", after: name });
+    appendAudit(draft, { actor: session.displayName, action: "SUCCESSION_PLAN_OPENED", entity: "cycle", after: `${name} (${cleanIndicators.length} indicators)` });
   }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function saveDecisionMakersAction(decisionMakers: DecisionMaker[]) {
+  const session = await gate();
+  return updateStore((draft) => {
+    if (session.role !== "institution_admin" && !can(session.role, "workflow.edit") && !can(session.role, "org.settings")) {
+      throw new Error("Only the organisation administrator or HR can configure decision makers.");
+    }
+    const settings = ensureTenantSettings(draft);
+    const cleaned: DecisionMaker[] = (decisionMakers ?? [])
+      .map((item, idx) => {
+        const unit = item.unitId ? draft.units.find((u) => u.id === item.unitId) : undefined;
+        const person = item.personId ? draft.people.find((p) => p.id === item.personId) : undefined;
+        const personName = person
+          ? `${person.firstName} ${person.lastName}`.trim()
+          : String(item.personName ?? "").trim();
+        return {
+          id: item.id || `dm-${Date.now()}-${idx}`,
+          level: item.level || "organization",
+          unitId: unit?.id,
+          unitName: unit?.name ?? item.unitName?.trim() ?? (item.level === "organization" ? draft.tenant.name : undefined),
+          personId: person?.id,
+          userId: item.userId || (person ? draft.users.find((u) => u.personId === person.id)?.id : undefined),
+          personName: personName.slice(0, 90),
+          title: (String(item.title ?? "").trim() || person?.title || "Decision Maker").slice(0, 90),
+          domains: Array.isArray(item.domains) && item.domains.length ? item.domains : (["all"] as DecisionMaker["domains"]),
+          canFinalApprove: Boolean(item.canFinalApprove),
+        };
+      })
+      .filter((item) => item.personName.length >= 2);
+    settings.decisionMakers = cleaned;
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "DECISION_MAKERS_UPDATED",
+      entity: "tenant",
+      after: `${cleaned.length} decision maker(s) configured`,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function saveSuccessionChainAction(steps: SuccessionApprovalStep[]) {
+  const session = await gate();
+  return updateStore((draft) => {
+    if (session.role !== "institution_admin" && !can(session.role, "workflow.edit")) {
+      throw new Error("Only the organisation administrator or HR can set the approval chain.");
+    }
+    const settings = ensureTenantSettings(draft);
+    const cleaned: SuccessionApprovalStep[] = (steps ?? [])
+      .map((step, idx) => ({
+        id: step.id || `sstep-${Date.now()}-${idx}`,
+        order: idx + 1,
+        label: String(step.label ?? "").trim().slice(0, 80) || `Approval Step ${idx + 1}`,
+        role: step.role || "hr",
+        decisionMakerId: step.decisionMakerId || undefined,
+        approverName: step.approverName?.trim() || undefined,
+      }))
+      .slice(0, 10);
+    if (!cleaned.length) throw new Error("Add at least one step to the approval chain.");
+    settings.successionChain = cleaned;
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "SUCCESSION_CHAIN_UPDATED",
+      entity: "workflow",
+      after: cleaned.map((s) => s.label).join(" -> "),
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function saveWhiteLabelAction(input: {
+  serviceModel?: "managed_service" | "self_owned";
+  subdomainSlug?: string;
+  customDomain?: string;
+  hidePlatformBranding?: boolean;
+  customSupportEmail?: string;
+  customFooterText?: string;
+}) {
+  const session = await gate();
+  if (session.role !== "institution_admin") {
+    return { ok: false as const, error: "Only the company administrator can manage domain and white-label settings." };
+  }
+  const paymentCfg = await readPaymentConfig();
+  return updateStore((draft) => {
+    const activePlan = resolvePlanForTenant(paymentCfg.plans, draft.tenant.plan);
+    const tier = planDomainTier(activePlan);
+    const settings = ensureTenantSettings(draft);
+    const current: WhiteLabelConfig = settings.whiteLabel ?? defaultWhiteLabelConfig();
+
+    let nextSubdomain = current.subdomainSlug ?? "";
+    if (input.subdomainSlug !== undefined) {
+      const cleaned = input.subdomainSlug.trim();
+      if (!cleaned) {
+        nextSubdomain = "";
+      } else {
+        if (tier === "shared") {
+          throw new Error("Standard plan is restricted to succession.techhubafrica.org. Upgrade to Premium or Comprehensive to set a custom subdomain.");
+        }
+        const check = validateSubdomainSlug(cleaned);
+        if (!check.ok) throw new Error(check.error);
+        nextSubdomain = check.slug;
+      }
+    }
+
+    let nextCustomDomain = current.customDomain ?? "";
+    let nextToken = current.verificationToken;
+    let nextDnsRecords = current.dnsRecords ?? [];
+    let nextDnsStatus = current.dnsStatus;
+    let nextSslStatus = current.sslStatus;
+    let nextDnsMsg = current.dnsLastMessage;
+
+    if (input.customDomain !== undefined) {
+      const cleaned = input.customDomain.trim();
+      if (!cleaned) {
+        nextCustomDomain = "";
+        nextDnsRecords = [];
+        nextDnsStatus = "not_configured";
+        nextSslStatus = "pending";
+        nextDnsMsg = undefined;
+      } else {
+        if (tier !== "custom_domain") {
+          throw new Error("White labelling and custom domains are available exclusively on the Comprehensive plan.");
+        }
+        const check = validateCustomDomain(cleaned);
+        if (!check.ok) throw new Error(check.error);
+        const domainChanged = check.domain !== (current.customDomain ?? "");
+        nextCustomDomain = check.domain;
+        if (!nextToken || domainChanged) {
+          nextToken = randomBytes(10).toString("hex");
+          nextDnsRecords = buildDnsRecordsForDomain(check.domain, nextToken);
+          nextDnsStatus = "pending_dns";
+          nextSslStatus = "pending";
+          nextDnsMsg = "Add the DNS records below at your domain registrar, then click Verify DNS Records.";
+        }
+      }
+    }
+
+    if (
+      (input.hidePlatformBranding !== undefined ||
+        input.customSupportEmail !== undefined ||
+        input.customFooterText !== undefined ||
+        input.serviceModel !== undefined) &&
+      tier !== "custom_domain" &&
+      input.subdomainSlug === undefined
+    ) {
+      throw new Error("White labelling options require the Comprehensive plan.");
+    }
+
+    settings.whiteLabel = {
+      ...current,
+      serviceModel: input.serviceModel ?? current.serviceModel ?? "managed_service",
+      subdomainSlug: nextSubdomain,
+      customDomain: nextCustomDomain,
+      verificationToken: nextToken,
+      dnsRecords: nextDnsRecords,
+      dnsStatus: nextDnsStatus,
+      sslStatus: nextSslStatus,
+      dnsLastMessage: nextDnsMsg,
+      hidePlatformBranding:
+        tier === "custom_domain" && input.hidePlatformBranding !== undefined
+          ? Boolean(input.hidePlatformBranding)
+          : current.hidePlatformBranding ?? false,
+      customSupportEmail:
+        tier === "custom_domain" && input.customSupportEmail !== undefined
+          ? input.customSupportEmail.trim().slice(0, 120)
+          : current.customSupportEmail ?? "",
+      customFooterText:
+        tier === "custom_domain" && input.customFooterText !== undefined
+          ? input.customFooterText.trim().slice(0, 160)
+          : current.customFooterText ?? "",
+    };
+
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "WHITE_LABEL_UPDATED",
+      entity: "tenant",
+      after: nextCustomDomain || (nextSubdomain ? `${nextSubdomain}.techhubafrica.org` : "succession.techhubafrica.org"),
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function setReadinessAction(roleId: string, personId: string, band: "ready_now" | "ready_1_2" | "ready_3_5" | "not_ready", note: string) {
@@ -745,7 +957,7 @@ export async function platformOrgAction(input: {
       industry: cleanLine(input.industry, "Not set"),
       type: cleanLine(input.type, "Organisation"),
       country: cleanLine(input.country, "Not set"),
-      plan: plan ?? "trial",
+      plan: plan ?? "standard",
       status: "pending",
       seats: seatCount(input.seats ?? 25, 0),
       usedSeats: 0,

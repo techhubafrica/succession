@@ -21,6 +21,7 @@ export function PeopleScreen() {
   const mayRemove = can(user.role, "people.remove");
   const [showFormer, setShowFormer] = useState(false);
   const [error, setError] = useState("");
+  const [savedMsg, setSavedMsg] = useState("");
   const [query, setQuery] = useState("");
   const [unitId, setUnitId] = useState("all");
   const [status, setStatus] = useState("all");
@@ -96,11 +97,18 @@ export function PeopleScreen() {
   async function remove(person: Person) {
     const confirmed = window.confirm(`${copy("ui.remove")}: ${fullName(person)}?`);
     if (!confirmed) return;
-    const result = await separatePersonAction(person.id);
-    if (!result.ok || !result.snapshot) setError(result.error ?? "Could not remove that person.");
-    else {
-      setError("");
-      setData(result.snapshot);
+    try {
+      const result = await separatePersonAction(person.id);
+      if (!result.ok || !result.snapshot) {
+        setError(result.error ?? "Could not remove that person.");
+        setSavedMsg("");
+      } else {
+        setError("");
+        setData(result.snapshot);
+        setSavedMsg(`Removed ${fullName(person)} from the directory.`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove that person.");
     }
   }
 
@@ -120,13 +128,21 @@ export function PeopleScreen() {
     if (!validSelected.length) return;
     if (!window.confirm(`Remove ${validSelected.length} selected employee${validSelected.length === 1 ? "" : "s"} from the institution?`)) return;
     setDeleting(true);
-    const result = await deleteEntriesAction("person", validSelected);
-    setDeleting(false);
-    if (!result.ok || !result.snapshot) setError(result.error ?? "Could not remove selected employees.");
-    else {
-      setError("");
-      setData(result.snapshot);
-      setSelectedIds([]);
+    try {
+      const result = await deleteEntriesAction("person", validSelected);
+      if (!result.ok || !result.snapshot) {
+        setError(result.error ?? "Could not remove selected employees.");
+        setSavedMsg("");
+      } else {
+        setError("");
+        setData(result.snapshot);
+        setSelectedIds([]);
+        setSavedMsg(`Removed ${validSelected.length} selected employee${validSelected.length === 1 ? "" : "s"}.`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove selected employees.");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -157,8 +173,13 @@ export function PeopleScreen() {
         )}
       />
 
+      {savedMsg && (
+        <p className="rounded-xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm font-medium text-[var(--success)]" role="status">
+          {savedMsg}
+        </p>
+      )}
       {error && (
-        <p className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2 text-sm text-[var(--danger)]">
+        <p className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2 text-sm text-[var(--danger)]" role="alert">
           {error}
         </p>
       )}
@@ -196,7 +217,7 @@ export function PeopleScreen() {
           value={status}
           onChange={(event) => { setStatus(event.target.value); setPage(0); }}
         >
-          <option value="all">All Statuses</option>
+          <option value="all">Status</option>
           <option value="active">Active</option>
           <option value="probation">On Probation</option>
           <option value="leave">On Leave</option>
@@ -208,7 +229,7 @@ export function PeopleScreen() {
           value={accountFilter}
           onChange={(event) => { setAccountFilter(event.target.value as "all" | "registered" | "unregistered"); setPage(0); }}
         >
-          <option value="all">All Accounts</option>
+          <option value="all">All Employees</option>
           <option value="registered">Registered ({registeredCount})</option>
           <option value="unregistered">Not Registered ({Math.max(0, totalNonSep - registeredCount)})</option>
         </select>
@@ -410,7 +431,16 @@ export function PeopleScreen() {
         </div>
       </motion.section>
 
-      {composer === "add" && <AddEmployee onClose={() => setComposer(null)} onError={setError} />}
+      {composer === "add" && (
+        <AddEmployee
+          onClose={() => setComposer(null)}
+          onAdded={(msg) => {
+            setError("");
+            setSavedMsg(msg);
+            setComposer(null);
+          }}
+        />
+      )}
       {composer === "import" && (
         <Modal title="Import employees" wide onClose={() => setComposer(null)}>
           <ImportPanel />
@@ -420,42 +450,111 @@ export function PeopleScreen() {
   );
 }
 
-function AddEmployee({ onClose, onError }: { onClose: () => void; onError: (message: string) => void }) {
+function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (message: string) => void }) {
   const { data, setData } = useWorkspace();
   const [pending, setPending] = useState(false);
+  const [modalError, setModalError] = useState("");
+  const activeUnits = data.units.filter((unit) => !unit.archived);
   const managers = data.people.filter((person) => person.status !== "separated");
-  return (
-    <Modal title="Add an employee" onClose={onClose}>
-      <form className="grid gap-3 md:grid-cols-2" onSubmit={async (event) => {
-        event.preventDefault();
-        const form = new FormData(event.currentTarget);
-        setPending(true);
-        const result = await importPeopleAction([{
-          staffId: String(form.get("staffId")),
-          firstName: String(form.get("firstName")),
-          lastName: String(form.get("lastName")),
-          email: String(form.get("email")),
-          title: String(form.get("title")),
-          unitId: String(form.get("unitId")),
-          role: String(form.get("role")) as Role,
-          supervisorId: String(form.get("supervisorId") || "") || undefined,
-        }], { invite: form.get("invite") === "on" });
-        setPending(false);
-        if (!result.ok || !result.snapshot) {
-          onError(result.error ?? "Could not add that employee.");
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const form = new FormData(event.currentTarget);
+    const firstName = String(form.get("firstName") ?? "").trim();
+    const lastName = String(form.get("lastName") ?? "").trim();
+    const email = String(form.get("email") ?? "").trim();
+    const staffId = String(form.get("staffId") ?? "").trim();
+    const title = String(form.get("title") ?? "").trim();
+    const unitId = String(form.get("unitId") ?? "").trim();
+    const role = String(form.get("role") ?? "employee") as Role;
+    const supervisorId = String(form.get("supervisorId") ?? "").trim() || undefined;
+    const invite = form.get("invite") === "on";
+
+    if (!firstName || !email || !title) {
+      setModalError("Please fill in first name, work email, and position.");
+      return;
+    }
+
+    setPending(true);
+    setModalError("");
+    try {
+      const res = await fetch("/api/people/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({
+          rows: [{
+            staffId: staffId || undefined,
+            firstName,
+            lastName,
+            email,
+            title,
+            unitId: unitId || "General",
+            role,
+            supervisorId,
+          }],
+          invite,
+          createMissingUnits: true,
+        }),
+      });
+      const result = await res.json().catch(() => null);
+      if (!res.ok || !result?.ok || !result?.snapshot) {
+        // Fallback to direct server action if API route fails unexpectedly
+        const fallback = await importPeopleAction([{
+          staffId: staffId || undefined,
+          firstName,
+          lastName,
+          email,
+          title,
+          unitId: unitId || "General",
+          role,
+          supervisorId,
+        }], { invite, createMissingUnits: true }).catch(() => null);
+        if (fallback?.ok && fallback.snapshot && fallback.imported) {
+          setData(fallback.snapshot);
+          onAdded(`Added ${firstName} ${lastName}`.trim() + " to the employee directory.");
           return;
         }
-        setData(result.snapshot);
-        onError(result.imported ? "" : result.error ?? "That person is already on the directory.");
-        if (result.imported) onClose();
-      }}>
-        <label className="field-label">Employee number<input className="field" name="staffId" required minLength={2} placeholder="MB-1500" /></label>
+        setModalError(result?.error || fallback?.error || "Could not add that employee. Please check the fields and try again.");
+        return;
+      }
+      setData(result.snapshot);
+      if (!result.imported) {
+        const skipReason = result.skippedDetails?.[0]?.reason;
+        setModalError(skipReason || result.error || "This employee already exists in the directory.");
+        return;
+      }
+      onAdded(`Added ${firstName} ${lastName}`.trim() + " to the employee directory.");
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Could not reach the server. Please try again.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Modal title="Add an employee" onClose={onClose}>
+      <form className="grid gap-3 md:grid-cols-2" onSubmit={handleSubmit}>
+        {modalError && (
+          <p className="rounded-xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-3 py-2 text-sm text-[var(--danger)] md:col-span-2" role="alert">
+            {modalError}
+          </p>
+        )}
+        <label className="field-label">Employee number<input className="field" name="staffId" placeholder="MB-1500 (auto if blank)" /></label>
         <label className="field-label">Work email<input className="field" name="email" type="email" required placeholder="name@company.com" /></label>
         <label className="field-label">First name<input className="field" name="firstName" required /></label>
         <label className="field-label">Last name<input className="field" name="lastName" required /></label>
         <label className="field-label">Position<input className="field" name="title" required minLength={2} placeholder="Teller" /></label>
         <label className="field-label">Department
-          <select className="field" name="unitId" required>{data.units.filter((unit) => !unit.archived).map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}</select>
+          {activeUnits.length > 0 ? (
+            <select className="field" name="unitId" defaultValue={activeUnits[0]?.id ?? ""}>
+              {activeUnits.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
+            </select>
+          ) : (
+            <input className="field" name="unitId" placeholder="e.g. Operations" defaultValue="Head Office" />
+          )}
         </label>
         <label className="field-label">Workspace role
           <select className="field" name="role" defaultValue="employee">
@@ -473,7 +572,10 @@ function AddEmployee({ onClose, onError }: { onClose: () => void; onError: (mess
           </select>
         </label>
         <label className="inline-flex items-center gap-2 text-sm md:col-span-2"><input type="checkbox" name="invite" defaultChecked /> Prepare a registration link</label>
-        <button className="btn w-fit" disabled={pending}>{pending ? "Saving…" : "Add employee"}</button>
+        <div className="flex items-center gap-2 md:col-span-2">
+          <button type="submit" className="btn w-fit" disabled={pending}>{pending ? "Saving…" : "Add employee"}</button>
+          <button type="button" className="btn ghost w-fit" disabled={pending} onClick={onClose}>Cancel</button>
+        </div>
       </form>
     </Modal>
   );

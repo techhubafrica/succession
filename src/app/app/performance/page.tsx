@@ -1,18 +1,32 @@
 "use client";
 
 import { useState } from "react";
-import { LineTabs } from "@/components/workspace/console";
 import { PerformanceScreen } from "@/components/workspace/performance-screen";
 import { Stage } from "@/components/workspace/stage";
 import { AssessmentDesk } from "@/components/workspace/suite-screens";
 
 export default function Page() {
-  const [tab, setTab] = useState("desk");
+  const [view, setView] = useState<"assessments" | "scorecard">("assessments");
   return (
     <div className="console-page">
-      <LineTabs value={tab} onChange={setTab} tabs={[{ id: "desk", label: "Assessment desk" }, { id: "score", label: "Scorecard" }]} />
-      <Stage tab={tab}>
-        {tab === "desk" ? <AssessmentDesk /> : <PerformanceScreen />}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <button
+          type="button"
+          className={view === "assessments" ? "btn slim" : "btn ghost slim"}
+          onClick={() => setView("assessments")}
+        >
+          Assessment &amp; Evaluation
+        </button>
+        <button
+          type="button"
+          className={view === "scorecard" ? "btn slim" : "btn ghost slim"}
+          onClick={() => setView("scorecard")}
+        >
+          KPI &amp; Appraisal Scorecard
+        </button>
+      </div>
+      <Stage tab={view}>
+        {view === "assessments" ? <AssessmentDesk /> : <PerformanceScreen />}
       </Stage>
     </div>
   );

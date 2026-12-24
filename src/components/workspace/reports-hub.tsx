@@ -256,7 +256,7 @@ export function WorkspaceReportsView() {
     {
       id: "succession",
       title: "Succession Planning Report",
-      meta: `${roles.length} critical positions`,
+      meta: `${roles.length} strategic roles`,
       tone: "blue" as const,
       icon: <GitBranch size={16} />,
     },
@@ -500,9 +500,9 @@ export function PlatformReportsView() {
   const planParts = useMemo(
     () =>
       [
-        { name: "Enterprise", value: orgs.filter((o) => o.plan === "enterprise").length, color: "#2563EB" },
-        { name: "Growth", value: orgs.filter((o) => o.plan === "growth").length, color: "#22C55E" },
-        { name: "Trial", value: orgs.filter((o) => o.plan === "trial").length, color: "#8B5CF6" },
+        { name: "Comprehensive", value: orgs.filter((o) => o.plan === "comprehensive").length, color: "#2563EB" },
+        { name: "Premium", value: orgs.filter((o) => o.plan === "premium").length, color: "#22C55E" },
+        { name: "Standard", value: orgs.filter((o) => o.plan === "standard").length, color: "#8B5CF6" },
       ].filter((p) => p.value > 0),
     [orgs],
   );

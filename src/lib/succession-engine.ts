@@ -73,41 +73,111 @@ function placeOf(snapshot: Snapshot, unitId: string, kind: string) {
     .find((unit) => unit?.kind === kind);
 }
 
+function tokenizeTerms(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !["and", "the", "for", "with", "head", "lead", "senior", "junior", "officer", "manager"].includes(w));
+}
+
+/**
+ * Matches a candidate's recorded skills, approved competencies, and credentials against a role's requirements & title,
+ * enabling cross-department AI successor discovery based on real competency fit.
+ */
+export function matchCompetenciesForRole(
+  snapshot: Snapshot,
+  role: CriticalRole,
+  person: Person,
+): { matched: string[]; total: number; score: number } {
+  const reqs = role.requirements ?? [];
+  const personSkills = (person.skills ?? []).map((s) => s.toLowerCase().trim()).filter(Boolean);
+  const personRatings = (snapshot.competencyRatings ?? []).filter(
+    (r) => r.personId === person.id && (r.level === "intermediate" || r.level === "advanced" || r.level === "expert"),
+  );
+  const matched: string[] = [];
+
+  if (reqs.length > 0) {
+    for (const req of reqs) {
+      const reqLabelLower = req.label.toLowerCase();
+      const reqTokens = tokenizeTerms(req.label);
+      const hasRating = personRatings.some(
+        (r) => r.key === req.key || r.key.toLowerCase() === req.key.toLowerCase(),
+      );
+      const hasCredential =
+        req.kind === "qualification" &&
+        person.credentials.some((c) => c.key === req.key && (c.status === "valid" || c.status === "expiring"));
+      const hasSkill = personSkills.some(
+        (skill) =>
+          skill.includes(reqLabelLower) ||
+          reqLabelLower.includes(skill) ||
+          reqTokens.some((tok) => skill.includes(tok)),
+      );
+      if (hasRating || hasCredential || hasSkill) {
+        matched.push(req.label);
+      }
+    }
+    const pct = Math.round((matched.length / reqs.length) * 100);
+    return { matched, total: reqs.length, score: pct };
+  }
+
+  // Fallback when role has no explicit requirements yet: compare skills against role title/description
+  const roleTokens = tokenizeTerms(`${role.title} ${role.description ?? ""}`);
+  for (const rawSkill of person.skills ?? []) {
+    const low = rawSkill.toLowerCase();
+    if (roleTokens.some((tok) => low.includes(tok) || tok.includes(low))) {
+      matched.push(rawSkill);
+    }
+  }
+  const score = matched.length > 0 ? Math.min(95, 50 + matched.length * 15) : 0;
+  return { matched, total: Math.max(matched.length, 1), score };
+}
+
 export function matchSuccessor(snapshot: Snapshot, role: CriticalRole) {
   return snapshot.people
     .filter((person) => person.id !== role.holderId && person.status === "active")
     .map((person) => {
       const box = snapshot.nineBox.find((row) => row.personId === person.id);
-      let score = 16;
+      const unitName = snapshot.units.find((u) => u.id === person.unitId)?.name ?? "Other department";
+      const isCrossDept = person.unitId !== role.unitId;
+      let score = 18;
       const reasons: string[] = [];
-      if (box?.performance === "high") { score += 22; reasons.push("High performance on the 9-box."); }
+
+      // Competency & skill alignment across ALL departments
+      const compMatch = matchCompetenciesForRole(snapshot, role, person);
+      if (compMatch.matched.length > 0) {
+        score += Math.min(28, 10 + Math.round(compMatch.score * 0.2));
+        reasons.push(
+          `${isCrossDept ? `Cross-department competency match (${unitName})` : "Competency match"}: ${compMatch.matched.slice(0, 3).join(", ")}.`,
+        );
+      }
+
+      if (box?.performance === "high") { score += 20; reasons.push("High performance on the 9-box."); }
       else if (box?.performance === "medium") { score += 10; reasons.push("Solid performance."); }
-      if (box?.potential === "high") { score += 16; reasons.push("High potential."); }
+      if (box?.potential === "high") { score += 15; reasons.push("High potential."); }
       const line = ancestorsOf(snapshot, person.unitId);
       if (person.unitId === role.unitId) {
-        score += 18;
-        reasons.push("Sits in the same unit as the chair.");
+        score += 10;
+        reasons.push("Sits in the same unit as the strategic role.");
       } else if (line.includes(role.unitId)) {
-        score += 12;
-        reasons.push("Already inside this chair’s tree.");
+        score += 8;
+        reasons.push("Inside this strategic role's reporting tree.");
       } else {
         const personRegion = placeOf(snapshot, person.unitId, "region");
         const roleRegion = placeOf(snapshot, role.unitId, "region");
         if (personRegion && roleRegion && personRegion.id === roleRegion.id) {
-          score += 8;
-          reasons.push("Same region, so the handover stays local.");
+          score += 6;
+          reasons.push(`Cross-department candidate from ${unitName} (same region).`);
         } else {
-          score -= 8;
-          reasons.push("They sit outside this region.");
+          reasons.push(`Cross-department candidate from ${unitName} eligible via competencies.`);
         }
       }
       if (person.supervisorId && person.supervisorId === role.holderId) {
-        score += 8;
-        reasons.push("Already reports to the person in the chair.");
+        score += 6;
+        reasons.push("Reports directly to the current holder.");
       }
       const gaps = credentialGaps(person);
       if (gaps.some((gap) => gap.status === "expired" || gap.status === "missing")) {
-        score -= 30;
+        score -= 26;
         reasons.push(`Blocked by ${gaps.map((gap) => gap.label).join(", ")}.`);
       } else if (person.credentials.length) {
         score += 10;
@@ -126,21 +196,21 @@ export function matchSuccessor(snapshot: Snapshot, role: CriticalRole) {
       }
       const hasKpis = (snapshot.kpis ?? []).some((k) => k.personId === person.id);
       const hasAppraisals = (snapshot.appraisals ?? []).some((a) => a.personId === person.id);
-      const hasActivity = Boolean(box || completedTasks.length > 0 || hasKpis || hasAppraisals || kudos > 0);
+      const hasActivity = Boolean(box || completedTasks.length > 0 || hasKpis || hasAppraisals || kudos > 0 || compMatch.matched.length > 0);
       if (!hasActivity) {
         score = Math.min(score, 32);
-        reasons.push("Awaiting recorded platform activity (tasks, KPIs, or assessments).");
+        reasons.push("Awaiting recorded platform activity (tasks, KPIs, skills, or assessments).");
       }
       const mobility = person.mobility?.toLowerCase() ?? "";
-      const unitName = snapshot.units.find((unit) => unit.id === role.unitId)?.name.toLowerCase() ?? "";
-      if (mobility && unitName && mobility.split(/[^a-z]+/).some((word) => word.length > 3 && unitName.includes(word))) {
+      const roleUnitName = snapshot.units.find((unit) => unit.id === role.unitId)?.name.toLowerCase() ?? "";
+      if (mobility && roleUnitName && mobility.split(/[^a-z]+/).some((word) => word.length > 3 && roleUnitName.includes(word))) {
         score += 6;
         reasons.push(`Mobility note matches ${snapshot.units.find((unit) => unit.id === role.unitId)?.name}.`);
       }
-      return { person, score: Math.max(0, Math.min(98, score)), reasons };
+      return { person, score: Math.max(0, Math.min(98, score)), reasons, crossDepartment: isCrossDept, matchedCompetencies: compMatch.matched };
     })
     .sort((a, b) => b.score - a.score)
-    .slice(0, 4);
+    .slice(0, 6);
 }
 
 const LANE_RANK = { ready_now: 0, ready_1_2: 1, ready_3_5: 2 } as const;
@@ -323,6 +393,8 @@ export type CandidateFactor = {
 export type SuccessionCandidateEvaluation = {
   person: Person;
   unitName: string;
+  crossDepartment: boolean;
+  matchedCompetencies: string[];
   onSlate: boolean;
   provisional: boolean;
   aiMatchScore: number;
@@ -445,49 +517,59 @@ export function evaluateSuccessionCandidates(
 
   const scored: SuccessionCandidateEvaluation[] = eligiblePeople.map((person) => {
     const unitName = snapshot.units.find((u) => u.id === person.unitId)?.name ?? "Organisation";
+    const crossDepartment = person.unitId !== role.unitId;
+    const compMatch = matchCompetenciesForRole(snapshot, role, person);
     const slateEntry = role.successors.find((s) => s.personId === person.id);
     const onSlate = Boolean(slateEntry);
     const provisional = Boolean(slateEntry?.provisional);
     const personalVerified = verifiedSet.has(person.id);
     const factors: CandidateFactor[] = [];
 
-    // 1. Organisational & AI match signals
+    // 1. Organisational, cross-department & competency match signals
     const box = snapshot.nineBox.find((row) => row.personId === person.id);
     let aiMatch = 22;
     const matchNotes: string[] = [];
+    if (compMatch.matched.length > 0) {
+      aiMatch += Math.min(26, 8 + Math.round(compMatch.score * 0.2));
+      matchNotes.push(
+        `${crossDepartment ? "Cross-dept competencies" : "Matching competencies"}: ${compMatch.matched.slice(0, 3).join(", ")}`,
+      );
+    }
     if (box?.performance === "high") {
-      aiMatch += 22;
+      aiMatch += 20;
       matchNotes.push("High 9-box performance");
     } else if (box?.performance === "medium") {
-      aiMatch += 11;
+      aiMatch += 10;
       matchNotes.push("Solid 9-box performance");
     }
     if (box?.potential === "high") {
-      aiMatch += 15;
+      aiMatch += 14;
       matchNotes.push("High leadership potential");
     } else if (box?.potential === "medium") {
       aiMatch += 7;
-    } else if (person.potential >= 4) {
-      aiMatch += 12;
-      matchNotes.push(`Potential rated ${person.potential}/5`);
+    } else if (person.potential >= 3) {
+      aiMatch += 10;
+      matchNotes.push(`Potential rated ${person.potential}/3`);
     }
 
     const line = ancestorsOf(snapshot, person.unitId);
     if (person.unitId === role.unitId) {
-      aiMatch += 18;
+      aiMatch += 10;
       matchNotes.push(`Same unit (${unitName})`);
     } else if (line.includes(role.unitId)) {
-      aiMatch += 12;
+      aiMatch += 8;
       matchNotes.push("Inside the position's reporting tree");
     } else {
       const personRegion = placeOf(snapshot, person.unitId, "region");
       if (personRegion && roleRegion && personRegion.id === roleRegion.id) {
-        aiMatch += 8;
-        matchNotes.push("Same region for seamless handover");
+        aiMatch += 6;
+        matchNotes.push(`Cross-department from ${unitName} (same region)`);
+      } else {
+        matchNotes.push(`Cross-department from ${unitName}`);
       }
     }
     if (person.supervisorId && person.supervisorId === role.holderId) {
-      aiMatch += 9;
+      aiMatch += 6;
       matchNotes.push("Reports directly to current holder");
     }
     const mobility = person.mobility?.toLowerCase() ?? "";
@@ -497,7 +579,7 @@ export function evaluateSuccessionCandidates(
     }
     const aiMatchScore = Math.max(10, Math.min(98, aiMatch));
     factors.push({
-      label: "AI Role & Place Match",
+      label: crossDepartment ? "Cross-Dept Competency & Role Match" : "AI Role & Competency Match",
       score: aiMatchScore,
       detail: matchNotes.length ? matchNotes.join(" · ") : "Active employee in scope",
       tone: aiMatchScore >= 75 ? "strong" : aiMatchScore >= 52 ? "good" : "watch",
@@ -732,6 +814,8 @@ export function evaluateSuccessionCandidates(
     return {
       person,
       unitName,
+      crossDepartment,
+      matchedCompetencies: compMatch.matched,
       onSlate,
       provisional,
       aiMatchScore,

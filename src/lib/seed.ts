@@ -92,7 +92,7 @@ export function createSeed(): Snapshot {
       country: "Ghana",
       timezone: "Africa/Accra",
       size: "200–500",
-      plan: "growth",
+      plan: "premium",
       brand: {
         brandName: "Meridian Bank",
         logoDataUrl: "/brand/meridian-mark.jpg",
@@ -544,7 +544,7 @@ export function createCleanSnapshot(): Snapshot {
       country: "Ghana",
       timezone: "Africa/Accra",
       size: "1–50",
-      plan: "enterprise",
+      plan: "comprehensive",
       brand: {},
       terms: {},
       welcome: "Add your organisation structure and invite your team to begin.",

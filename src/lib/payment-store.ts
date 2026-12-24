@@ -112,7 +112,7 @@ function normalizeTxRow(row: Record<string, unknown>): PaymentTransactionRecord 
     rawProv === "rushpay" || rawProv === "stripe" || rawProv === "paypal" || rawProv === "flutterwave"
       ? rawProv
       : "paystack";
-  const planId: PlanTierId = String(row.plan_id ?? row.planId ?? "growth").trim() || "growth";
+  const planId: PlanTierId = String(row.plan_id ?? row.planId ?? "premium").trim() || "premium";
   const billingCycle: BillingCycle =
     String(row.billing_cycle ?? row.billingCycle) === "annual" ? "annual" : "monthly";
   const rawStatusVal = String(row.status ?? "pending");

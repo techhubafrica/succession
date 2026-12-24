@@ -709,6 +709,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       objective: r.objective,
       status: r.status,
       positionIds: r.position_ids ?? [],
+      indicators: Array.isArray(r.indicators) ? r.indicators : [],
       openedOn: r.opened_on,
       approvedOn: r.approved_on ?? undefined,
     })),
@@ -832,7 +833,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
             industry: snapshot.tenant.sectorLabel || "Enterprise",
             type: snapshot.tenant.settings?.type || "Organisation",
             country: snapshot.tenant.country || "Ghana",
-            plan: snapshot.tenant.plan || "trial",
+            plan: snapshot.tenant.plan || "standard",
             status: "pending",
             seats: 25,
             usedSeats: 0,
@@ -1390,10 +1391,21 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
     await deleteMissing(client, "succession_cycles", snapshot.cycles.map((c) => c.id), "organization_id = $1", [primaryId]);
     for (const c of snapshot.cycles) {
       await client.query(
-        `INSERT INTO succession_cycles (id, organization_id, name, period, objective, status, position_ids, opened_on, approved_on)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-         ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status, position_ids=EXCLUDED.position_ids, approved_on=EXCLUDED.approved_on`,
-        [c.id, primaryId, c.name, c.period, c.objective, c.status, JSON.stringify(c.positionIds ?? []), c.openedOn, c.approvedOn ?? null],
+        `INSERT INTO succession_cycles (id, organization_id, name, period, objective, status, position_ids, indicators, opened_on, approved_on)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, period=EXCLUDED.period, objective=EXCLUDED.objective, status=EXCLUDED.status, position_ids=EXCLUDED.position_ids, indicators=EXCLUDED.indicators, approved_on=EXCLUDED.approved_on`,
+        [
+          c.id,
+          primaryId,
+          c.name,
+          c.period,
+          c.objective,
+          c.status,
+          JSON.stringify(c.positionIds ?? []),
+          JSON.stringify(c.indicators ?? []),
+          c.openedOn,
+          c.approvedOn ?? null,
+        ],
       );
     }
 

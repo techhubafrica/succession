@@ -63,7 +63,7 @@ export function LeaveScreen() {
   const visible = data.requests.filter((request) => people.some((person) => person.id === request.personId) || request.steps.some((step) => step.assigneeId === user.personId));
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
-  const [tab, setTab] = useState("Tracker");
+  const [tab, setTab] = useState("Request");
   const [typeKey, setTypeKey] = useState(data.leaveTypes[0]?.key ?? "annual");
   const [selectedDelegations, setSelectedDelegations] = useState<string[]>([]);
   const [selectedLeaves, setSelectedLeaves] = useState<string[]>([]);
@@ -97,14 +97,23 @@ export function LeaveScreen() {
     });
   }, [asOfToday, currentYear, data.balances, data.leaveTypes, me]);
 
-  async function apply(result: { ok: boolean; error?: string; snapshot?: typeof data }, okMessage?: string) {
-    if (!result.ok || !result.snapshot) {
-      setError(result.error ?? "Something blocked that.");
+  async function apply(
+    pending: Promise<{ ok: boolean; error?: string; snapshot?: typeof data }> | { ok: boolean; error?: string; snapshot?: typeof data },
+    okMessage?: string,
+  ) {
+    try {
+      const result = await pending;
+      if (!result.ok || !result.snapshot) {
+        setError(result.error ?? "Something blocked that.");
+        setSavedMsg("");
+      } else {
+        setError("");
+        setData(result.snapshot);
+        if (okMessage) setSavedMsg(okMessage);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not complete leave action.");
       setSavedMsg("");
-    } else {
-      setError("");
-      setData(result.snapshot);
-      if (okMessage) setSavedMsg(okMessage);
     }
   }
 

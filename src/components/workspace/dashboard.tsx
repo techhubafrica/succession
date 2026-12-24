@@ -246,7 +246,7 @@ export function Dashboard() {
       rows: [
         ["Organisation", orgName, unitFilter === "all" ? "All Units" : activeUnits.find((u) => u.id === unitFilter)?.name ?? unitFilter],
         ["Total Active Employees", headcount, statusFilter],
-        ["Succession Coverage", `${health.coverage}%`, `${scopedRoles.length} critical chairs`],
+        ["Succession Coverage", `${health.coverage}%`, `${scopedRoles.length} strategic roles`],
         ["Single Points of Failure", gaps.length, "No ready-now successor"],
         ["Weighted Performance", score ? formatScore(score) : "N/A", `${kpis.length} KPIs`],
         ["Open Leave Requests", openLeave.length, "Active queue"],
@@ -260,24 +260,34 @@ export function Dashboard() {
     if (decision === "declined" && comment.trim().length < 3) return;
     setActionBusy(id);
     setActionMsg("");
-    const result = await decideLeaveAction(id, decision, comment);
-    setActionBusy(null);
-    if (!result.ok || !result.snapshot) setActionMsg(result.error ?? "Action failed.");
-    else {
-      setData(result.snapshot);
-      setActionMsg(`Leave request ${decision}.`);
+    try {
+      const result = await decideLeaveAction(id, decision, comment);
+      if (!result.ok || !result.snapshot) setActionMsg(result.error ?? "Action failed.");
+      else {
+        setData(result.snapshot);
+        setActionMsg(`Leave request ${decision}.`);
+      }
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : "Action failed.");
+    } finally {
+      setActionBusy(null);
     }
   }
 
   async function quickDecideAi(id: string, status: "approved" | "rejected") {
     setActionBusy(id);
     setActionMsg("");
-    const result = await decideAiAction(id, status);
-    setActionBusy(null);
-    if (!result.ok || !result.snapshot) setActionMsg(result.error ?? "Action failed.");
-    else {
-      setData(result.snapshot);
-      setActionMsg(`AutoPilot draft ${status}.`);
+    try {
+      const result = await decideAiAction(id, status);
+      if (!result.ok || !result.snapshot) setActionMsg(result.error ?? "Action failed.");
+      else {
+        setData(result.snapshot);
+        setActionMsg(`AutoPilot draft ${status}.`);
+      }
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : "Action failed.");
+    } finally {
+      setActionBusy(null);
     }
   }
 
@@ -432,7 +442,7 @@ export function Dashboard() {
             value: can(user.role, "succession.view") ? (scopedRoles.length ? `${health.coverage}%` : "0%") : "—",
             icon: <ShieldCheck size={20} />,
             tone: "green",
-            trend: `${health.critical} critical`,
+            trend: `${health.critical} strategic`,
             trendTone: health.coverage >= 75 ? "up" : "flat",
           },
           {

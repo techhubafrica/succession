@@ -26,7 +26,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { deleteEntriesAction, deleteEntryAction } from "@/lib/actions";
+import { addDevelopmentPlanAction, deleteEntriesAction, deleteEntryAction } from "@/lib/actions";
 import { AuthenticatorCard } from "@/components/workspace/mfa-card";
 import {
   acknowledgeOrgPolicyAction,
@@ -63,7 +63,7 @@ import { Bars, Donut, Face, HBars, HqArt, LineTabs, Modal, PageHead, Panel, Prog
 import { useProfile } from "@/components/workspace/person-sheet";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
-import type { OrgHat, OrgPolicy, OrgPolicyCategory, OrgSettings, Snapshot } from "@/lib/types";
+import type { CycleIndicator, CycleIndicatorCategory, OrgHat, OrgPolicy, OrgPolicyCategory, OrgSettings, Snapshot } from "@/lib/types";
 
 const POLICY_CATEGORY_LABEL: Record<OrgPolicyCategory, string> = {
   hr_conduct: "HR & Conduct",
@@ -128,22 +128,34 @@ function useSave() {
   const { setData } = useWorkspace();
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
+  const [busy, setBusy] = useState(false);
   async function run(
     pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot },
     message = "Saved.",
   ) {
-    const result = await pending;
-    if (!result.ok || !result.snapshot) {
-      setError(result.error ?? "Could not save.");
+    setBusy(true);
+    setError("");
+    setSavedMsg("");
+    try {
+      const result = await pending;
+      if (!result.ok || !result.snapshot) {
+        setError(result.error ?? "Could not save.");
+        setSavedMsg("");
+        return false;
+      }
+      setError("");
+      setData(result.snapshot);
+      setSavedMsg(message);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Action failed. Please try again.");
       setSavedMsg("");
       return false;
+    } finally {
+      setBusy(false);
     }
-    setError("");
-    setData(result.snapshot);
-    setSavedMsg(message);
-    return true;
   }
-  return { error, savedMsg, run };
+  return { error, savedMsg, busy, run };
 }
 
 export function OrganisationScreen() {
@@ -860,9 +872,14 @@ export function OrganisationScreen() {
               <p className="text-sm text-[var(--muted)]">{data.tenant.welcome}</p>
             </div>
           </Panel>
-          <Panel title="Brand studio">
-            <p className="text-sm text-[var(--muted)]">Colours, sidebar theme, fonts, and the welcome line live in Brand studio. The logo and cover update immediately for everyone in {orgName}.</p>
-            <Link href="/app/brand" className="btn mt-4">Open Brand studio</Link>
+          <Panel title="Company Setup">
+            <p className="text-sm text-[var(--muted)]">Colours, sidebar theme, fonts, system configuration, and the welcome line live in Company Setup. Changes update immediately for everyone in {orgName}.</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Link href="/app/company-setup" className="btn">Open Company Setup</Link>
+              {user.role === "institution_admin" && (
+                <Link href="/app/white-label" className="btn ghost">White Labelling &amp; DNS</Link>
+              )}
+            </div>
           </Panel>
         </div>
       )}
@@ -909,7 +926,7 @@ export function OrganisationScreen() {
 
 export function PositionsScreen() {
   const { data, user, orgName, tx } = useWorkspace();
-  const { error, savedMsg, run } = useSave();
+  const { error, savedMsg, busy, run } = useSave();
   const roles = rolesInScope(data, user);
   const [query, setQuery] = useState("");
   const [criticality, setCriticality] = useState("all");
@@ -936,8 +953,8 @@ export function PositionsScreen() {
     <div className="console-page studio-page">
       <PageHead
         icon={<Briefcase size={22} />}
-        title="Positions & Critical Roles"
-        subtitle="A position can exist without a succession plan. Strategic chairs carry their own requirements."
+        title="Position & Strategic roles"
+        subtitle="A position can exist without a succession plan. Strategic roles carry their own requirements."
         actions={(
           <>
             <ExportMenu
@@ -970,11 +987,11 @@ export function PositionsScreen() {
       {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
       <StatTiles items={[
         { label: "Total Positions", value: String(roles.length), tone: "blue" },
-        { label: "Critical Positions", value: String(strategic), tone: "red" },
+        { label: "Strategic Roles", value: String(strategic), tone: "red" },
         { label: "Coverage", value: roles.length ? `${Math.round((covered / roles.length) * 100)}%` : "—", tone: "green" },
         { label: "At Risk", value: String(atRisk), tone: "amber" },
       ]} />
-      <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "all", label: "All positions" }, { id: "strategic", label: "Critical" }, { id: "risk", label: "At risk" }]} />
+      <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "all", label: "All positions" }, { id: "strategic", label: "Strategic" }, { id: "risk", label: "At risk" }]} />
       <div className="filter-row">
         <input className="field max-w-xs" placeholder="Search positions" aria-label="Search positions" value={query} onChange={(event) => setQuery(event.target.value)} />
         <select className="field max-w-xs" aria-label="Criticality" value={criticality} onChange={(event) => setCriticality(event.target.value)}>
@@ -1155,8 +1172,8 @@ export function PositionsScreen() {
           <input className="field" name="impact" type="number" min={1} max={5} defaultValue={3} aria-label="Impact" />
           <input className="field" name="vacancy" type="number" min={1} max={5} defaultValue={2} aria-label="Vacancy risk" />
           <input className="field" name="retirement" type="number" min={1} max={5} defaultValue={1} aria-label="Retirement risk" />
-          <input className="field md:col-span-2" name="replacement" placeholder="How the chair would be covered" aria-label="Replacement" />
-          <button className="btn w-fit">Save position</button>
+          <input className="field md:col-span-2" name="replacement" placeholder="How the strategic role would be covered" aria-label="Replacement" />
+          <button type="submit" className="btn w-fit" disabled={busy}>{busy ? "Saving…" : "Save position"}</button>
         </form>
         </Modal>
       )}
@@ -1166,7 +1183,7 @@ export function PositionsScreen() {
 
 export function CompetencyScreen() {
   const { data, user, orgName, tx } = useWorkspace();
-  const { error, savedMsg, run } = useSave();
+  const { error, savedMsg, busy, run } = useSave();
   const [category, setCategory] = useState("all");
   const [tab, setTab] = useState("competencies");
   const [adding, setAdding] = useState(false);
@@ -1186,8 +1203,8 @@ export function CompetencyScreen() {
     <div className="console-page studio-page">
       <PageHead
         icon={<Library size={22} />}
-        title="Competency Framework"
-        subtitle="Proficiency is basic, intermediate, advanced, or expert, scored against a position."
+        title="Required Competencies"
+        subtitle="Proficiency is basic, intermediate, advanced, or expert, scored against each strategic role."
         actions={(
           <>
             <ExportMenu
@@ -1363,7 +1380,7 @@ export function CompetencyScreen() {
             <input className="field" name="name" placeholder="Competency" aria-label="Competency" required />
             <input className="field" name="category" placeholder="Category" aria-label="Category" />
             <input className="field" name="description" placeholder="What good looks like" aria-label="Description" />
-            <button className="btn w-fit">Add to this organisation</button>
+            <button type="submit" className="btn w-fit" disabled={busy}>{busy ? "Saving…" : "Add to this organisation"}</button>
             {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
           </form>
         </Modal>
@@ -1372,21 +1389,66 @@ export function CompetencyScreen() {
   );
 }
 
+const DEFAULT_CYCLE_INDICATORS: CycleIndicator[] = [
+  { id: "ind-skill", label: "Has required technical & role skills", category: "skill", required: true },
+  { id: "ind-comp", label: "Meets required competency proficiency", category: "competency", required: true },
+  { id: "ind-lead", label: "Demonstrated leadership readiness", category: "leadership", required: true },
+];
+
 export function CycleBar() {
   const { data, user } = useWorkspace();
-  const { error, savedMsg, run } = useSave();
+  const { error, savedMsg, busy, run } = useSave();
   const [selectedCycles, setSelectedCycles] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
+  const [newIndicators, setNewIndicators] = useState<CycleIndicator[]>(DEFAULT_CYCLE_INDICATORS);
+  const [indText, setIndText] = useState("");
+  const [indCat, setIndCat] = useState<CycleIndicatorCategory>("skill");
   const conflicts = successionConflicts(data);
   const review = canReviewPlan(data, user);
   const approve = canApprovePlan(data, user);
   const edit = canEditSuite(data, user);
   const validCycles = selectedCycles.filter((id) => data.cycles.some((c) => c.id === id));
+
+  function evaluateIndicatorForRole(roleId: string, indicator: CycleIndicator): { met: boolean; detail: string } {
+    const role = data.roles.find((r) => r.id === roleId);
+    if (!role || role.successors.length === 0) return { met: false, detail: "No successor nominated" };
+    const candidates = role.successors
+      .map((s) => data.people.find((p) => p.id === s.personId))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p));
+    if (indicator.category === "skill") {
+      const ok = candidates.some((p) => (p.skills ?? []).length > 0);
+      return { met: ok, detail: ok ? `${candidates.filter((p) => (p.skills ?? []).length > 0).length}/${candidates.length} have recorded skills` : "Skills not recorded yet" };
+    }
+    if (indicator.category === "competency") {
+      const ok = candidates.some((p) =>
+        (data.competencyRatings ?? []).some((r) => r.personId === p.id && r.roleId === role.id && (r.level === "advanced" || r.level === "expert")),
+      );
+      return { met: ok, detail: ok ? "Competency bar met" : "Pending competency assessment" };
+    }
+    if (indicator.category === "qualification") {
+      const ok = candidates.some((p) => p.credentials.some((c) => c.status === "valid"));
+      return { met: ok, detail: ok ? "Valid qualifications on file" : "Check qualifications" };
+    }
+    if (indicator.category === "leadership") {
+      const ok = candidates.some((p) => p.potential === 3 || p.leadershipPotential === "high");
+      return { met: ok, detail: ok ? "High leadership potential" : "Developing leadership" };
+    }
+    if (indicator.category === "performance") {
+      const ok = candidates.some((p) =>
+        data.appraisals.some((a) => a.personId === p.id && (a.finalScore ?? a.managerScore ?? 0) >= 3.5) ||
+        data.nineBox.some((b) => b.personId === p.id && b.performance === "high"),
+      );
+      return { met: ok, detail: ok ? "Strong performance record" : "Review performance data" };
+    }
+    const ok = candidates.some((p) => (p.history?.length ?? 0) > 0 || (p.priorEmployment?.length ?? 0) > 0);
+    return { met: ok, detail: ok ? "Relevant experience logged" : "Add work history" };
+  }
+
   return (
     <section className="space-y-3">
       <div className="suite-card">
-        <h2 className="font-semibold">Planning cycles</h2>
-        <p className="mt-1 text-sm text-[var(--muted)]">A cycle selects positions and an objective. Approving the plan does not appoint anyone.</p>
+        <h2 className="font-semibold">Planning cycles &amp; readiness indicators</h2>
+        <p className="mt-1 text-sm text-[var(--muted)]">A cycle selects strategic roles, an objective, and readiness indicators (whether candidates have the required skills, competencies, qualifications, and performance). Approving the plan does not appoint anyone.</p>
         {savedMsg && <p className="mt-2 text-sm text-[var(--success)]">{savedMsg}</p>}
         {edit && data.cycles.length > 0 && (
           <div className="mt-3">
@@ -1408,7 +1470,9 @@ export function CycleBar() {
           </div>
         )}
         <ul className="mt-3 space-y-3">
-          {data.cycles.map((cycle) => (
+          {data.cycles.map((cycle) => {
+            const inds = cycle.indicators ?? [];
+            return (
             <li key={cycle.id} className="rounded-2xl border border-[var(--line)] p-3">
               <div className="flex flex-wrap items-center gap-2">
                 {edit && (
@@ -1425,17 +1489,40 @@ export function CycleBar() {
                 <span className="text-xs text-[var(--muted)]">{cycle.period}</span>
               </div>
               <p className="mt-1 text-sm">{cycle.objective}</p>
-              <p className="mt-1 text-xs text-[var(--muted)]">{cycle.positionIds.map((id) => data.roles.find((role) => role.id === id)?.title ?? id).join(" · ")}</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {edit && cycle.status === "draft" && <button type="button" className="btn slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "open" }), "Nominations opened.")}>Open nominations</button>}
-                {review && cycle.status === "open" && <button type="button" className="btn slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "in_review" }), "Sent for approval.")}>Send to approval</button>}
-                {review && cycle.status === "in_review" && <button type="button" className="btn ghost slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "open", comment: "Returned for another nomination pass." }), "Returned to open.")}>Return</button>}
-                {approve && cycle.status === "in_review" && <button type="button" className="btn slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "approved" }), "Succession plan approved.")}>Approve plan</button>}
-                {edit && cycle.status === "approved" && <button type="button" className="btn ghost slim" onClick={() => run(saveCycleAction({ id: cycle.id, status: "archived" }), "Cycle archived.")}>Archive</button>}
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Strategic roles: {cycle.positionIds.map((id) => data.roles.find((role) => role.id === id)?.title ?? id).join(" · ") || "None linked yet"}
+              </p>
+              {inds.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {inds.map((ind) => {
+                    const checks = cycle.positionIds.map((pid) => evaluateIndicatorForRole(pid, ind));
+                    const metCount = checks.filter((c) => c.met).length;
+                    const allMet = checks.length > 0 && metCount === checks.length;
+                    return (
+                      <span
+                        key={ind.id}
+                        className={`pill text-[0.7rem] ${allMet ? "ok" : metCount > 0 ? "info" : "wait"}`}
+                        title={checks[0]?.detail}
+                      >
+                        {allMet ? "✓ " : "• "}
+                        {ind.label}
+                        {checks.length > 0 ? ` (${metCount}/${checks.length})` : ""}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {edit && cycle.status === "draft" && <button type="button" className="btn slim" disabled={busy} onClick={() => void run(saveCycleAction({ id: cycle.id, status: "open" }), "Nominations opened.")}>Open nominations</button>}
+                {review && cycle.status === "open" && <button type="button" className="btn slim" disabled={busy} onClick={() => void run(saveCycleAction({ id: cycle.id, status: "in_review" }), "Sent for approval.")}>Send to approval</button>}
+                {review && cycle.status === "in_review" && <button type="button" className="btn ghost slim" disabled={busy} onClick={() => void run(saveCycleAction({ id: cycle.id, status: "open", comment: "Returned for another nomination pass." }), "Returned to open.")}>Return</button>}
+                {approve && cycle.status === "in_review" && <button type="button" className="btn slim" disabled={busy} onClick={() => void run(saveCycleAction({ id: cycle.id, status: "approved" }), "Succession plan approved.")}>Approve plan</button>}
+                {edit && cycle.status === "approved" && <button type="button" className="btn ghost slim" disabled={busy} onClick={() => void run(saveCycleAction({ id: cycle.id, status: "archived" }), "Cycle archived.")}>Archive</button>}
                 {edit && (
                   <button
                     type="button"
                     className="btn ghost slim"
+                    disabled={busy}
                     onClick={() => {
                       if (window.confirm(`Delete planning cycle "${cycle.name}"?`)) {
                         void run(deleteEntryAction("cycle", cycle.id), "Planning cycle deleted.");
@@ -1447,15 +1534,28 @@ export function CycleBar() {
                 )}
               </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
         {edit && (
           <form className="mt-4 grid gap-2 md:grid-cols-2" onSubmit={async (event) => {
             event.preventDefault();
             const formEl = event.currentTarget;
             const form = new FormData(formEl);
-            const ok = await run(await saveCycleAction({ name: String(form.get("name")), period: String(form.get("period")), objective: String(form.get("objective")), positionIds: form.getAll("position").map(String) }), "Planning cycle created.");
-            if (ok) formEl.reset();
+            const ok = await run(
+              saveCycleAction({
+                name: String(form.get("name")),
+                period: String(form.get("period")),
+                objective: String(form.get("objective")),
+                positionIds: form.getAll("position").map(String),
+                indicators: newIndicators,
+              }),
+              "Planning cycle created.",
+            );
+            if (ok) {
+              formEl.reset();
+              setNewIndicators(DEFAULT_CYCLE_INDICATORS);
+            }
           }}>
             <input className="field" name="name" placeholder="Plan name" aria-label="Plan name" required />
             <input className="field" name="period" placeholder="Period" aria-label="Period" defaultValue={data.tenant.settings?.planningPeriod} />
@@ -1465,14 +1565,60 @@ export function CycleBar() {
                 <label key={role.id} className="inline-flex items-center gap-2"><input type="checkbox" name="position" value={role.id} />{role.title}</label>
               ))}
             </div>
-            <button className="btn w-fit">Create plan</button>
+            <div className="md:col-span-2 space-y-2 rounded-xl border border-[var(--line)] bg-[var(--bg)]/40 p-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+                Readiness Indicators (Does the person have the skill etc. for the role?)
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {newIndicators.map((ind) => (
+                  <span key={ind.id} className="pill info inline-flex items-center gap-1.5 text-xs">
+                    <span>{ind.label}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${ind.label}`}
+                      onClick={() => setNewIndicators((prev) => prev.filter((i) => i.id !== ind.id))}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <select className="field max-w-[9rem] text-xs" value={indCat} onChange={(e) => setIndCat(e.target.value as CycleIndicatorCategory)}>
+                  <option value="skill">Skill</option>
+                  <option value="competency">Competency</option>
+                  <option value="qualification">Qualification</option>
+                  <option value="experience">Experience</option>
+                  <option value="performance">Performance</option>
+                  <option value="leadership">Leadership</option>
+                </select>
+                <input
+                  className="field flex-1 min-w-[180px] text-xs"
+                  value={indText}
+                  onChange={(e) => setIndText(e.target.value)}
+                  placeholder="Add indicator (e.g. Has credit analysis skill)"
+                />
+                <button
+                  type="button"
+                  className="btn ghost slim"
+                  onClick={() => {
+                    if (indText.trim().length < 2) return;
+                    setNewIndicators((prev) => [...prev, { id: `ind-${Date.now()}`, label: indText.trim(), category: indCat, required: true }]);
+                    setIndText("");
+                  }}
+                >
+                  + Add Indicator
+                </button>
+              </div>
+            </div>
+            <button type="submit" className="btn w-fit" disabled={busy}>{busy ? "Creating…" : "Create plan"}</button>
           </form>
         )}
         {error && <p className="mt-2 text-sm text-[var(--danger)]">{error}</p>}
       </div>
       <div className="suite-card">
         <h2 className="font-semibold">Succession conflicts</h2>
-        <p className="mt-1 text-sm text-[var(--muted)]">One person can be considered for more than one position. When that happens, the slate shows the clash so two chairs do not assume the same name.</p>
+        <p className="mt-1 text-sm text-[var(--muted)]">One person can be considered for more than one strategic role. When that happens, the slate shows the clash so two strategic roles do not assume the same name.</p>
         <ul className="mt-3 space-y-2 text-sm">
           {conflicts.map((row) => (
             <li key={row.personId}><span className="font-semibold">{fullName(data.people.find((person) => person.id === row.personId))}</span> is named for {row.posts.map((post) => `${post.title} (${BAND[post.readiness] ?? post.readiness})`).join("; ")}.</li>
@@ -1633,14 +1779,20 @@ export function ReadinessScreen() {
 
 export function DevelopmentScreen() {
   const { data, user, orgName, tx } = useWorkspace();
-  const { error, savedMsg, run } = useSave();
+  const { error, savedMsg, busy, run } = useSave();
   const people = peopleInScope(data, user);
+  const roles = rolesInScope(data, user);
   const plans = data.developmentPlans.filter((plan) => people.some((person) => person.id === plan.personId) || plan.personId === user.personId);
+  const gaps = useMemo(() => competencyGaps(data), [data]);
   const featuredRoleId = plans[0]?.roleId;
   const featuredRoleTitle = data.roles.find((r) => r.id === featuredRoleId)?.title;
   const featuredRolePlans = featuredRoleId ? plans.filter((plan) => plan.roleId === featuredRoleId) : [];
   const edit = can(user.role, "succession.edit") || user.role === "supervisor";
-  const [tab, setTab] = useState("team");
+  const [tab, setTab] = useState("readiness");
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [prefillPersonId, setPrefillPersonId] = useState(people[0]?.id ?? "");
+  const [prefillRoleId, setPrefillRoleId] = useState(roles[0]?.id ?? "");
+  const [prefillTitle, setPrefillTitle] = useState("");
   const [selectedPlans, setSelectedPlans] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
   const grouped = new Map<string, typeof plans>();
@@ -1662,14 +1814,14 @@ export function DevelopmentScreen() {
       <PageHead
         icon={<GraduationCap size={22} />}
         title="Development Plans"
-        subtitle="An individual plan says what the person still has to learn. Completing it does not promote them."
+        subtitle="The things we need to get them ready — skills, training, mentorship, certifications, and assignments to close readiness gaps."
         actions={(
           <>
             <ExportMenu
               getData={() => ({
                 filename: `${orgName}-development-plans`,
                 sheetName: "Development Plans",
-                headers: ["Employee", "Target Position", "Kind", "Activity", "Status", "Progress %", "Due", "Feedback"],
+                headers: ["Employee", "Target Strategic Role", "Kind", "What Is Needed", "Status", "Progress %", "Due", "Feedback"],
                 rows: visiblePlans.map((plan) => [
                   fullName(data.people.find((p) => p.id === plan.personId)),
                   data.roles.find((r) => r.id === plan.roleId)?.title ?? "",
@@ -1682,18 +1834,168 @@ export function DevelopmentScreen() {
                 ]),
               })}
             />
-            <Link href="/app/succession" className="btn">{tx("Create Plan")}</Link>
+            {edit && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setPrefillPersonId(people[0]?.id ?? "");
+                  setPrefillRoleId(roles[0]?.id ?? "");
+                  setPrefillTitle("");
+                  setAddModalOpen(true);
+                }}
+              >
+                <Plus size={15} /> {tx("Add What's Needed")}
+              </button>
+            )}
           </>
         )}
       />
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
-      <LineTabs value={tab} onChange={setTab} tabs={[{ id: "mine", label: "My Plans" }, { id: "team", label: "Team" }, { id: "progress", label: "Progress" }]} />
+      <LineTabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { id: "readiness", label: "What We Need (Readiness)" },
+          { id: "mine", label: "My Plans" },
+          { id: "team", label: "Team" },
+          { id: "progress", label: "Progress" },
+        ]}
+      />
       <StatTiles items={[
-        { label: "Plans in view", value: String(visiblePlans.length), tone: "blue" },
+        { label: "Things Needed", value: String(visiblePlans.length), tone: "blue" },
         { label: "In progress", value: String(visiblePlans.filter((plan) => plan.status === "in_progress").length), tone: "amber" },
         { label: "Completed", value: String(visiblePlans.filter((plan) => plan.status === "completed").length), tone: "green" },
-        { label: "Waiting", value: String(visiblePlans.filter((plan) => plan.status === "planned").length), tone: "teal" },
+        { label: "Open Gaps to Close", value: String(gaps.length), tone: gaps.length ? "amber" : "teal" },
       ]} />
+
+      {tab === "readiness" && (
+        <Panel
+          title="The Things We Need to Get Them Ready"
+          icon={<GraduationCap size={15} />}
+          extra={<span className={`pill ${gaps.length ? "wait" : "ok"}`}>{gaps.length} skill / competency gap{gaps.length === 1 ? "" : "s"}</span>}
+        >
+          {gaps.length > 0 ? (
+            <div className="overflow-auto">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Successor</th>
+                    <th>Target Strategic Role</th>
+                    <th>What They Need</th>
+                    <th>Current → Required</th>
+                    {edit && <th>Action</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {gaps.map((gap) => {
+                    const person = data.people.find((p) => p.id === gap.personId);
+                    return (
+                      <tr key={`${gap.personId}-${gap.roleId}-${gap.gap}`}>
+                        <td>
+                          <span className="inline-flex items-center gap-2">
+                            <Face name={fullName(person)} src={person?.avatarDataUrl} size={28} />
+                            <span className="font-semibold">{fullName(person)}</span>
+                          </span>
+                        </td>
+                        <td>{gap.role}</td>
+                        <td className="font-medium">{gap.gap}</td>
+                        <td>
+                          <span className="pill wait capitalize">{gap.actual}</span> → <span className="pill ok capitalize">{gap.required}</span>
+                        </td>
+                        {edit && (
+                          <td>
+                            <button
+                              type="button"
+                              className="btn ghost slim"
+                              onClick={() => {
+                                setPrefillPersonId(gap.personId);
+                                setPrefillRoleId(gap.roleId);
+                                setPrefillTitle(`Close ${gap.gap} gap (${gap.actual} → ${gap.required})`);
+                                setAddModalOpen(true);
+                              }}
+                            >
+                              <Plus size={13} /> Add Plan
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-sm text-[var(--muted)]">
+              No unaddressed competency gaps detected on current slates. Use <strong>Add What&apos;s Needed</strong> above to log training, mentorship, certifications, or leadership assignments to get employees ready.
+            </p>
+          )}
+        </Panel>
+      )}
+
+      {addModalOpen && edit && (
+        <Modal title="Add What's Needed to Get Them Ready" onClose={() => !busy && setAddModalOpen(false)}>
+          <form
+            className="grid gap-3"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              const ok = await run(
+                addDevelopmentPlanAction(
+                  String(form.get("roleId")),
+                  String(form.get("personId")),
+                  String(form.get("kind")) as "training" | "mentorship" | "certification" | "assignment",
+                  String(form.get("title")),
+                ),
+                "Development item added to readiness plan.",
+              );
+              if (ok) setAddModalOpen(false);
+            }}
+          >
+            {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
+            <label className="field-label">
+              Employee / Successor
+              <select className="field" name="personId" defaultValue={prefillPersonId} required>
+                {people.filter((p) => p.status !== "separated").map((p) => (
+                  <option key={p.id} value={p.id}>{fullName(p)} · {p.title}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field-label">
+              Target Strategic Role
+              <select className="field" name="roleId" defaultValue={prefillRoleId} required>
+                {roles.map((r) => (
+                  <option key={r.id} value={r.id}>{r.title}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field-label">
+              Development Type
+              <select className="field" name="kind" defaultValue="training">
+                <option value="training">Training Programme</option>
+                <option value="mentorship">Executive Mentorship / Shadowing</option>
+                <option value="certification">Certification / Qualification</option>
+                <option value="assignment">Stretch / Leadership Assignment</option>
+              </select>
+            </label>
+            <label className="field-label">
+              What do we need to get them ready?
+              <input
+                className="field"
+                name="title"
+                required
+                minLength={3}
+                defaultValue={prefillTitle}
+                placeholder="e.g. Complete Advanced Risk Certification & shadow Head of Operations"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" className="btn ghost slim" disabled={busy} onClick={() => setAddModalOpen(false)}>Cancel</button>
+              <button type="submit" className="btn slim" disabled={busy}>{busy ? "Saving…" : "Save to Plan"}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
       <div className="grid gap-3 md:grid-cols-2">
         {visibleGroups.map(([personId, rows], idx) => {
           const person = data.people.find((item) => item.id === personId);
@@ -2012,28 +2314,86 @@ export function TrainingScreen() {
 
 export function CareerScreen() {
   const { data, user, orgName, tx } = useWorkspace();
-  const { error, savedMsg, run } = useSave();
+  const { error, savedMsg, busy, run } = useSave();
   const people = peopleInScope(data, user);
+  const activePeople = people.filter((p) => p.status !== "separated");
   const edit = canEditSuite(data, user);
   const me = data.people.find((person) => person.id === user.personId);
   const featured = data.paths.find((path) => path.rungs.some((rung) => rung.title === me?.title)) ?? data.paths[0];
   const currentLevel = featured?.rungs.find((rung) => rung.title === me?.title)?.level ?? featured?.rungs[0]?.level;
   const next = featured?.rungs.find((rung) => rung.level === (currentLevel ?? 0) + 1);
-  const [pathTab, setPathTab] = useState("mine");
+  const [pathTab, setPathTab] = useState("progression");
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
   const validPaths = selectedPaths.filter((id) => data.paths.some((p) => p.id === id));
+
+  const progressionRows = useMemo(() => {
+    return activePeople.map((person) => {
+      const promotionsCount = data.promotions.filter((p) => p.personId === person.id && p.status === "approved").length;
+      const roleMoves = Math.max(0, (person.history?.length ?? 1) - 1);
+      const completedDev = data.developmentPlans.filter((d) => d.personId === person.id && d.status === "completed").length;
+      const activeDev = data.developmentPlans.filter((d) => d.personId === person.id && d.status !== "completed").length;
+      const completedTraining = data.courses.reduce(
+        (sum, c) => sum + c.enrolments.filter((e) => e.personId === person.id && e.attendance === "completed").length,
+        0,
+      );
+      const readyNowRoles = data.roles.filter((r) =>
+        r.successors.some((s) => s.personId === person.id && s.readiness === "ready_now" && !s.provisional),
+      ).length;
+      const matchedPath = data.paths.find((path) =>
+        path.rungs.some((r) => r.title.toLowerCase() === person.title.toLowerCase()),
+      );
+      const currentRung = matchedPath?.rungs.find((r) => r.title.toLowerCase() === person.title.toLowerCase());
+      const nextRung = matchedPath?.rungs.find((r) => r.level === (currentRung?.level ?? 0) + 1);
+
+      const progressSignals = promotionsCount * 2 + roleMoves + completedDev + completedTraining + readyNowRoles * 2;
+      const status: "progressing" | "on_track" | "stagnant" =
+        progressSignals >= 2 ? "progressing" : progressSignals >= 1 || activeDev > 0 ? "on_track" : "stagnant";
+      const summaryParts = [
+        promotionsCount > 0 ? `${promotionsCount} promotion${promotionsCount === 1 ? "" : "s"}` : null,
+        roleMoves > 0 ? `${roleMoves} role move${roleMoves === 1 ? "" : "s"}` : null,
+        completedDev > 0 ? `${completedDev} dev plan${completedDev === 1 ? "" : "s"} done` : null,
+        completedTraining > 0 ? `${completedTraining} training completed` : null,
+        readyNowRoles > 0 ? "Ready-now successor" : null,
+      ].filter(Boolean);
+
+      return {
+        person,
+        status,
+        nextStep: nextRung?.title ?? person.aspirations ?? "Define next career step",
+        evidence: summaryParts.length ? summaryParts.join(" · ") : activeDev > 0 ? `${activeDev} active development plan(s)` : "No recorded progression activity yet",
+      };
+    });
+  }, [activePeople, data.courses, data.developmentPlans, data.paths, data.promotions, data.roles]);
+
+  const progressingCount = progressionRows.filter((r) => r.status === "progressing").length;
+  const onTrackCount = progressionRows.filter((r) => r.status === "on_track").length;
+  const stagnantCount = progressionRows.filter((r) => r.status === "stagnant").length;
+
   return (
     <div className="console-page studio-page">
       <PageHead
         icon={<Route size={22} />}
-        title="Career Paths"
-        subtitle="A path shows a possible progression. It is not a promise of promotion."
+        title="Career Progression"
+        subtitle="Is the person's career progressing? Track role growth, promotions, completed development, training, and next career rungs."
         actions={(
           <>
             <ExportMenu
               getData={() =>
-                pathTab === "people"
+                pathTab === "progression"
+                  ? {
+                      filename: `${orgName}-career-progression`,
+                      sheetName: "Career Progression",
+                      headers: ["Employee", "Current Title", "Progressing?", "Evidence", "Next Step"],
+                      rows: progressionRows.map((r) => [
+                        fullName(r.person),
+                        r.person.title,
+                        r.status === "progressing" ? "Yes — Progressing" : r.status === "on_track" ? "On Track" : "Needs Attention",
+                        r.evidence,
+                        r.nextStep,
+                      ]),
+                    }
+                  : pathTab === "people"
                   ? {
                       filename: `${orgName}-aspirations`,
                       sheetName: "Aspirations",
@@ -2057,7 +2417,62 @@ export function CareerScreen() {
         )}
       />
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
-      <LineTabs value={pathTab} onChange={setPathTab} tabs={[{ id: "mine", label: "My path" }, { id: "paths", label: "All paths" }, { id: "people", label: "Aspirations" }]} />
+      <StatTiles items={[
+        { label: "Progressing", value: String(progressingCount), tone: "green" },
+        { label: "On Track", value: String(onTrackCount), tone: "blue" },
+        { label: "Needs Attention", value: String(stagnantCount), tone: stagnantCount ? "amber" : "teal" },
+        { label: "Career Tracks", value: String(data.paths.length), tone: "teal" },
+      ]} />
+      <LineTabs
+        value={pathTab}
+        onChange={setPathTab}
+        tabs={[
+          { id: "progression", label: "Is Career Progressing?" },
+          { id: "mine", label: "My progression" },
+          { id: "paths", label: "All paths" },
+          { id: "people", label: "Aspirations" },
+        ]}
+      />
+      {pathTab === "progression" && (
+        <Panel title="Career Progression Tracker — Is the Person's Career Progressing?" icon={<Route size={15} />}>
+          <div className="overflow-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Current Role</th>
+                  <th>Career Progressing?</th>
+                  <th>Progression Evidence</th>
+                  <th>Next Rung / Goal</th>
+                </tr>
+              </thead>
+              <tbody>
+                {progressionRows.map((row) => (
+                  <tr key={row.person.id}>
+                    <td>
+                      <span className="inline-flex items-center gap-2">
+                        <Face name={fullName(row.person)} src={row.person.avatarDataUrl} size={28} />
+                        <span className="font-semibold">{fullName(row.person)}</span>
+                      </span>
+                    </td>
+                    <td className="text-[var(--muted)]">{row.person.title}</td>
+                    <td>
+                      <span className={`pill ${row.status === "progressing" ? "ok" : row.status === "on_track" ? "info" : "wait"}`}>
+                        {row.status === "progressing" ? "Yes · Progressing" : row.status === "on_track" ? "On Track" : "Stagnant · Review"}
+                      </span>
+                    </td>
+                    <td className="text-sm text-[var(--muted)]">{row.evidence}</td>
+                    <td className="text-sm font-medium">{row.nextStep}</td>
+                  </tr>
+                ))}
+                {progressionRows.length === 0 && (
+                  <tr><td colSpan={5} className="py-8 text-center text-sm text-[var(--muted)]">No active employees in view yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
       {pathTab === "mine" && !featured && (
         <div className="panel text-sm text-[var(--muted)]">
           No career paths have been published yet. HR or management can add structured progression tracks under All paths.
@@ -2177,7 +2592,7 @@ export function CareerScreen() {
           <input className="field" name="name" placeholder="Path name" aria-label="Path name" required />
           <select className="field" name="familyId" aria-label="Family">{data.families.map((family) => <option key={family.id} value={family.id}>{family.name}</option>)}</select>
           <textarea className="field" name="titles" placeholder={"One title per line\nAssistant Manager\nManager\nDirector"} aria-label="Titles" />
-          <button className="btn w-fit">Save path</button>
+          <button type="submit" className="btn w-fit" disabled={busy}>{busy ? "Saving…" : "Save path"}</button>
           {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
         </form>
       )}
@@ -2311,33 +2726,47 @@ export function SecurityScreen() {
 
 export function AssessmentDesk() {
   const { data, user, orgName, tx } = useWorkspace();
-  const { error, savedMsg, run } = useSave();
+  const { error, savedMsg, busy, run } = useSave();
   const people = peopleInScope(data, user);
-  const [category, setCategory] = useState("all");
   const [selectedAssessments, setSelectedAssessments] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
-  const rows = data.assessments.filter((row) => people.some((person) => person.id === row.personId) && (category === "all" || (row.category ?? "performance") === category));
-  const categories = ["performance", "competency", "leadership", "potential", "experience", "qualifications", "development"];
+
+  const ASSESSMENT_TABS = [
+    { id: "qualifications_experience", label: "Qualifications & experience", categories: ["qualifications", "experience"] as const, defaultCategory: "qualifications" },
+    { id: "performance", label: "Performance", categories: ["performance"] as const, defaultCategory: "performance" },
+    { id: "competence", label: "Competence", categories: ["competency"] as const, defaultCategory: "competency" },
+    { id: "leadership", label: "Leadership readiness", categories: ["leadership"] as const, defaultCategory: "leadership" },
+    { id: "potential", label: "Potential", categories: ["potential"] as const, defaultCategory: "potential" },
+    { id: "development", label: "Development", categories: ["development"] as const, defaultCategory: "development" },
+  ] as const;
+
+  type AssessmentTabId = (typeof ASSESSMENT_TABS)[number]["id"];
+  const [tab, setTab] = useState<AssessmentTabId>("qualifications_experience");
+  const activeTabDef = ASSESSMENT_TABS.find((t) => t.id === tab) ?? ASSESSMENT_TABS[0];
+
+  const scopedAssessments = data.assessments.filter((row) => people.some((person) => person.id === row.personId));
+  const shown = scopedAssessments.filter((row) =>
+    (activeTabDef.categories as readonly string[]).includes(row.category ?? "performance"),
+  );
+  const categories = ["qualifications", "experience", "performance", "competency", "leadership", "potential", "development"];
   const review = canReviewPlan(data, user);
   const canDel = user.role !== "auditor" && user.role !== "employee" && user.role !== "super_admin";
-  const validSelected = selectedAssessments.filter((id) => rows.some((r) => r.id === id));
-  const [desk, setDesk] = useState("team");
-  const mine = rows.filter((row) => row.personId === user.personId);
-  const shown = desk === "mine" ? mine : desk === "results" ? rows.filter((row) => row.status === "approved") : rows;
+  const validSelected = selectedAssessments.filter((id) => shown.some((r) => r.id === id));
+
   return (
     <section className="console-page studio-page">
       <PageHead
         icon={<ClipboardCheck size={22} />}
-        title="Assessments"
-        subtitle="Each record stays evidence for one person and one method."
+        title="Assessment & Evaluation"
+        subtitle="Evaluate every employee across qualifications & experience, performance, competence, leadership readiness, potential, and development."
         actions={(
           <>
             <ExportMenu
               getData={() => ({
-                filename: `${orgName}-assessments`,
+                filename: `${orgName}-assessments-${tab}`,
                 sheetName: "Assessments",
                 headers: ["Employee", "Category", "Method", "Score", "Assessor", "Status", "Evidence", "Date"],
-                rows: rows.map((row) => [
+                rows: shown.map((row) => [
                   fullName(data.people.find((p) => p.id === row.personId)),
                   row.category ?? "performance",
                   row.kind,
@@ -2349,46 +2778,80 @@ export function AssessmentDesk() {
                 ]),
               })}
             />
-            {review && <button type="button" className="btn" onClick={() => document.getElementById("new-assessment")?.scrollIntoView({ behavior: "smooth" })}>{tx("+ New Assessment")}</button>}
+            {user.role !== "auditor" && user.role !== "employee" && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => document.getElementById("new-assessment")?.scrollIntoView({ behavior: "smooth" })}
+              >
+                {tx("+ New Assessment")}
+              </button>
+            )}
           </>
         )}
       />
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
-      <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "mine", label: "My Assessments" }, { id: "team", label: "Team" }, { id: "templates", label: "Templates" }, { id: "results", label: "Results" }]} />
-      {desk === "templates" ? (
-        <div className="grid gap-3 md:grid-cols-2">
-          {categories.map((item) => <article key={item} className="panel"><h2 className="font-semibold capitalize">{item}</h2><p className="mt-1 text-sm text-[var(--muted)]">Use this category when you submit a new assessment.</p></article>)}
-        </div>
-      ) : (
-        <div className="grid gap-3">
-          {shown.map((row) => {
-            const person = data.people.find((item) => item.id === row.personId);
-            return (
-              <article key={row.id} className="panel flex flex-wrap items-center gap-3">
-                <Face name={fullName(person)} size={40} />
-                <div className="min-w-0 flex-1">
-                  <h2 className="font-semibold capitalize">{row.category ?? row.kind}</h2>
-                  <p className="text-sm text-[var(--muted)]">{fullName(person)} · due {row.date}</p>
-                </div>
-                <span className={`pill ${row.status === "approved" ? "ok" : row.status === "submitted" ? "wait" : ""}`}>{row.status ?? "recorded"}</span>
-              </article>
-            );
-          })}
-          {shown.length === 0 && <p className="text-sm text-[var(--muted)]">Nothing in this tab.</p>}
-        </div>
+      <LineTabs
+        value={tab}
+        onChange={(next) => setTab(next as AssessmentTabId)}
+        tabs={ASSESSMENT_TABS.map((t) => ({ id: t.id, label: t.label }))}
+      />
+
+      <StatTiles items={[
+        { label: activeTabDef.label, value: String(shown.length), tone: "blue" },
+        { label: "Approved", value: String(shown.filter((r) => r.status === "approved").length), tone: "green" },
+        { label: "Pending Review", value: String(shown.filter((r) => r.status === "submitted").length), tone: "amber" },
+        { label: "All Evaluations", value: String(scopedAssessments.length), tone: "teal" },
+      ]} />
+
+      {tab === "qualifications_experience" && (
+        <Panel title="Recorded Qualifications & Work Experience">
+          <div className="overflow-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Position</th>
+                  <th>Qualifications / Credentials</th>
+                  <th>Experience History</th>
+                </tr>
+              </thead>
+              <tbody>
+                {people.filter((p) => p.status !== "separated").slice(0, 12).map((person) => (
+                  <tr key={person.id}>
+                    <td>
+                      <span className="inline-flex items-center gap-2">
+                        <Face name={fullName(person)} src={person.avatarDataUrl} size={28} />
+                        <span className="font-semibold">{fullName(person)}</span>
+                      </span>
+                    </td>
+                    <td className="text-[var(--muted)]">{person.title}</td>
+                    <td className="text-sm">
+                      {person.credentials.length > 0
+                        ? person.credentials.map((c) => `${c.label} (${c.status})`).join(", ")
+                        : person.education?.length
+                          ? person.education.map((e) => `${e.qualification} (${e.year})`).join(", ")
+                          : "—"}
+                    </td>
+                    <td className="text-sm text-[var(--muted)]">
+                      {person.history?.length
+                        ? person.history.map((h) => `${h.title} (${h.from})`).join(" → ")
+                        : `Hired ${person.hiredOn}`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
       )}
-      <StatTiles items={categories.slice(0, 4).map((item) => ({ label: item, value: String(data.assessments.filter((row) => (row.category ?? "performance") === item && people.some((person) => person.id === row.personId)).length), tone: "blue" as const }))} />
-      <div className="filter-row">
-        {["all", ...categories].map((item) => (
-          <button key={item} type="button" className={category === item ? "btn slim" : "btn ghost slim"} onClick={() => setCategory(item)}>{item}</button>
-        ))}
-      </div>
-      {canDel && rows.length > 0 && (
+
+      {canDel && shown.length > 0 && (
         <BulkActionBar
           selectedCount={validSelected.length}
-          totalCount={rows.length}
-          allSelected={validSelected.length === rows.length}
-          onToggleAll={() => setSelectedAssessments(validSelected.length === rows.length ? [] : rows.map((r) => r.id))}
+          totalCount={shown.length}
+          allSelected={validSelected.length === shown.length}
+          onToggleAll={() => setSelectedAssessments(validSelected.length === shown.length ? [] : shown.map((r) => r.id))}
           onClear={() => setSelectedAssessments([])}
           deleting={deleting}
           onDelete={async () => {
@@ -2400,10 +2863,22 @@ export function AssessmentDesk() {
           }}
         />
       )}
-      {desk !== "templates" && (
+
       <div className="suite-card overflow-auto">
         <table className="data-table">
-          <thead><tr>{canDel && <th style={{ width: 36 }} aria-label="Select" />}<th>Employee</th><th>Category</th><th>Method</th><th>Score</th><th>Assessor</th><th>Status</th><th>Evidence</th><th></th></tr></thead>
+          <thead>
+            <tr>
+              {canDel && <th style={{ width: 36 }} aria-label="Select" />}
+              <th>Employee</th>
+              <th>Category</th>
+              <th>Method</th>
+              <th>Score</th>
+              <th>Assessor</th>
+              <th>Status</th>
+              <th>Evidence</th>
+              <th />
+            </tr>
+          </thead>
           <tbody>
             {shown.map((row) => (
               <tr key={row.id}>
@@ -2418,21 +2893,22 @@ export function AssessmentDesk() {
                     />
                   </td>
                 )}
-                <td>{fullName(data.people.find((person) => person.id === row.personId))}</td>
-                <td>{row.category ?? "performance"}</td>
+                <td className="font-semibold">{fullName(data.people.find((person) => person.id === row.personId))}</td>
+                <td className="capitalize">{row.category ?? "performance"}</td>
                 <td>{row.kind}</td>
-                <td>{row.score}</td>
+                <td className="font-semibold">{row.score} / 5</td>
                 <td>{row.assessor ?? "—"}</td>
-                <td>{row.status ?? "recorded"}</td>
+                <td><span className={`pill ${row.status === "approved" ? "ok" : row.status === "submitted" ? "wait" : "muted"}`}>{row.status ?? "recorded"}</span></td>
                 <td>{row.evidence || row.notes}</td>
                 <td>
                   <span className="inline-flex items-center gap-1.5">
-                    {review && row.status === "submitted" && <button type="button" className="btn slim" onClick={() => run(decideAssessmentAction(row.id, "approved"), "Assessment approved.")}>Approve</button>}
+                    {review && row.status === "submitted" && <button type="button" className="btn slim" disabled={busy} onClick={() => void run(decideAssessmentAction(row.id, "approved"), "Assessment approved.")}>Approve</button>}
                     {canDel && (
                       <button
                         type="button"
                         className="icon-btn grid"
                         aria-label="Delete assessment"
+                        disabled={busy}
                         onClick={() => {
                           if (window.confirm("Delete this assessment?")) {
                             void run(deleteEntryAction("assessment", row.id), "Assessment deleted.");
@@ -2446,36 +2922,46 @@ export function AssessmentDesk() {
                 </td>
               </tr>
             ))}
+            {shown.length === 0 && (
+              <tr>
+                <td colSpan={canDel ? 9 : 8} className="py-8 text-center text-sm text-[var(--muted)]">
+                  No {activeTabDef.label.toLowerCase()} evaluations recorded yet. Use the form below to submit one.
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
-      )}
+
       {user.role !== "auditor" && user.role !== "employee" && (
-        <form id="new-assessment" className="suite-card grid gap-2 md:grid-cols-2" onSubmit={async (event) => {
+        <form key={tab} id="new-assessment" className="suite-card grid gap-2 md:grid-cols-2" onSubmit={async (event) => {
           event.preventDefault();
           const formEl = event.currentTarget;
           const form = new FormData(formEl);
-          const ok = await run(await saveAssessmentAction({
-            personId: String(form.get("personId")),
-            roleId: String(form.get("roleId") || "") || undefined,
-            category: String(form.get("category")),
-            kind: String(form.get("kind")),
-            score: Number(form.get("score")),
-            notes: String(form.get("notes")),
-            evidence: String(form.get("evidence")),
-          }), "Evaluation submitted.");
+          const ok = await run(
+            saveAssessmentAction({
+              personId: String(form.get("personId")),
+              roleId: String(form.get("roleId") || "") || undefined,
+              category: String(form.get("category")),
+              kind: String(form.get("kind")),
+              score: Number(form.get("score")),
+              notes: String(form.get("notes")),
+              evidence: String(form.get("evidence")),
+            }),
+            "Evaluation submitted.",
+          );
           if (ok) formEl.reset();
         }}>
-          <h2 className="font-semibold md:col-span-2">Record an evaluation</h2>
+          <h2 className="font-semibold md:col-span-2">Record a {activeTabDef.label} Evaluation</h2>
           <p className="text-sm text-[var(--muted)] md:col-span-2">{data.tenant.settings?.assessmentMethod}</p>
           <select className="field" name="personId" aria-label="Employee">{people.map((person) => <option key={person.id} value={person.id}>{fullName(person)}</option>)}</select>
-          <select className="field" name="roleId" aria-label="Position"><option value="">No target position</option>{data.roles.map((role) => <option key={role.id} value={role.id}>{role.title}</option>)}</select>
-          <select className="field" name="category" aria-label="Category">{categories.map((item) => <option key={item} value={item}>{item}</option>)}</select>
+          <select className="field" name="roleId" aria-label="Strategic role"><option value="">No target strategic role</option>{data.roles.map((role) => <option key={role.id} value={role.id}>{role.title}</option>)}</select>
+          <select className="field" name="category" aria-label="Category" defaultValue={activeTabDef.defaultCategory}>{categories.map((item) => <option key={item} value={item}>{item}</option>)}</select>
           <input className="field" name="kind" placeholder="Method name, for example manager review" aria-label="Method" />
           <input className="field" name="score" type="number" min={1} max={5} step={0.1} defaultValue={3} aria-label="Score" />
           <input className="field" name="evidence" placeholder="Evidence" aria-label="Evidence" />
           <textarea className="field md:col-span-2" name="notes" placeholder="Comments" aria-label="Comments" />
-          <button className="btn w-fit">Submit for approval</button>
+          <button type="submit" className="btn w-fit" disabled={busy}>{busy ? "Submitting…" : "Submit for approval"}</button>
         </form>
       )}
       {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
@@ -2510,7 +2996,7 @@ export function SuccessionReports() {
       <PageHead
         icon={<BarChart3 size={22} />}
         title="Reports & Analytics"
-        subtitle="Succession coverage, leadership pipeline, and retirement risk across critical chairs."
+        subtitle="Succession coverage, leadership pipeline, and retirement risk across strategic roles."
         actions={(
           <>
             <ExportMenu
@@ -2536,7 +3022,7 @@ export function SuccessionReports() {
       />
       <StatTiles items={[
         { label: "Coverage", value: `${health.coverage}%`, tone: "green" },
-        { label: "Critical without ready now", value: String(uncovered.length), tone: "red" },
+        { label: "Strategic roles without ready now", value: String(uncovered.length), tone: "red" },
         { label: "Competency gaps", value: String(gaps.length), tone: "amber" },
         { label: "Conflicts", value: String(conflicts.length), tone: "blue" },
       ]} />
@@ -2553,8 +3039,8 @@ export function SuccessionReports() {
       </div>
       <div className="grid gap-3 lg:grid-cols-2">
         <article className="suite-card">
-          <h2 className="font-semibold">Critical positions without a ready-now successor</h2>
-          <ul className="mt-2 space-y-1 text-sm">{uncovered.map((role) => <li key={role.id}>{role.title}</li>)}{uncovered.length === 0 && <li>Every critical chair in view has a ready-now name.</li>}</ul>
+          <h2 className="font-semibold">Strategic roles without a ready-now successor</h2>
+          <ul className="mt-2 space-y-1 text-sm">{uncovered.map((role) => <li key={role.id}>{role.title}</li>)}{uncovered.length === 0 && <li>Every strategic role in view has a ready-now name.</li>}</ul>
         </article>
         <article className="suite-card">
           <h2 className="font-semibold">Retirement risk</h2>

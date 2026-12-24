@@ -618,6 +618,70 @@ export type OrgPolicy = {
   updatedBy: string;
 };
 
+export type DecisionScopeLevel =
+  | "organization"
+  | "country"
+  | "region"
+  | "branch"
+  | "department"
+  | "team";
+
+export type DecisionDomain =
+  | "all"
+  | "succession"
+  | "promotions"
+  | "leave"
+  | "assessments"
+  | "development";
+
+export type DecisionMaker = {
+  id: string;
+  level: DecisionScopeLevel;
+  unitId?: string;
+  unitName?: string;
+  personId?: string;
+  userId?: string;
+  personName: string;
+  title: string;
+  domains: DecisionDomain[];
+  canFinalApprove: boolean;
+};
+
+export type SuccessionApprovalStep = {
+  id: string;
+  order: number;
+  label: string;
+  role: ApproverRole;
+  decisionMakerId?: string;
+  approverName?: string;
+};
+
+export type DnsRecordItem = {
+  id: string;
+  type: "CNAME" | "A" | "TXT";
+  host: string;
+  value: string;
+  ttl: string;
+  purpose: string;
+  verified: boolean;
+  observedValue?: string;
+};
+
+export type WhiteLabelConfig = {
+  serviceModel: "managed_service" | "self_owned";
+  subdomainSlug?: string;
+  customDomain?: string;
+  verificationToken?: string;
+  dnsStatus: "not_configured" | "pending_dns" | "verified" | "error";
+  sslStatus: "pending" | "active";
+  dnsCheckedAt?: string;
+  dnsLastMessage?: string;
+  dnsRecords?: DnsRecordItem[];
+  hidePlatformBranding?: boolean;
+  customSupportEmail?: string;
+  customFooterText?: string;
+};
+
 export type OrgSettings = {
   type: string;
   industry: string;
@@ -630,6 +694,9 @@ export type OrgSettings = {
   retentionYears: number;
   assessmentMethod: string;
   policies?: OrgPolicy[];
+  decisionMakers?: DecisionMaker[];
+  successionChain?: SuccessionApprovalStep[];
+  whiteLabel?: WhiteLabelConfig;
 };
 
 export type OrgHat =
@@ -651,6 +718,21 @@ export type HatGrant = { userId: string; hats: OrgHat[] };
 export type JobFamily = { id: string; name: string; description: string };
 export type JobGrade = { id: string; name: string; level: number; familyId: string };
 export type CompetencyItem = { id: string; key: string; name: string; category: string; description: string; source: "template" | "organisation" };
+export type CycleIndicatorCategory =
+  | "skill"
+  | "competency"
+  | "experience"
+  | "qualification"
+  | "performance"
+  | "leadership";
+
+export type CycleIndicator = {
+  id: string;
+  label: string;
+  category: CycleIndicatorCategory;
+  required: boolean;
+};
+
 export type SuccessionCycle = {
   id: string;
   name: string;
@@ -658,6 +740,7 @@ export type SuccessionCycle = {
   objective: string;
   status: "draft" | "open" | "in_review" | "approved" | "archived";
   positionIds: string[];
+  indicators?: CycleIndicator[];
   openedOn: string;
   approvedOn?: string;
 };

@@ -1,5 +1,5 @@
-import { BrandScreen } from "@/components/workspace/brand-screen";
+import { CompanySetupScreen } from "@/components/workspace/company-setup-screen";
 
 export default function Page() {
-  return <BrandScreen />;
+  return <CompanySetupScreen />;
 }

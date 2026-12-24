@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion, useScroll, useSpring } from "framer-motion";
 import {
-  AlertTriangle, Award, BarChart3, Bell, BookOpen, Briefcase, Building2, CalendarDays, Check, CheckCircle2, ClipboardCheck, Copy, ExternalLink, FileBarChart2, FileText, Flag, Gauge, GitBranch, GraduationCap, HeartPulse,
+  AlertTriangle, Award, BarChart3, Bell, BookOpen, Briefcase, Building2, CalendarDays, Check, CheckCircle2, ClipboardCheck, Copy, ExternalLink, FileBarChart2, FileText, Flag, Gauge, GitBranch, Globe2, GraduationCap, HeartPulse,
   ChevronDown, CreditCard, Inbox, Info, KeyRound, LayoutDashboard, Library, LifeBuoy, ListChecks, Lock, LogOut, Mail, MapPin, Megaphone, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, ShieldAlert, SlidersHorizontal, Sparkles, Sun, UserCheck, Users, Workflow, Wrench, X,
 } from "lucide-react";
 import { AssistantPanel } from "@/components/assistant/panel";
@@ -73,6 +73,8 @@ const ICONS: Record<string, typeof LayoutDashboard> = {
   "app.invites": Mail,
   "app.messages": MessageSquare,
   "app.brand": Palette,
+  "app.companySetup": Palette,
+  "app.whiteLabel": Globe2,
   "app.governance": ScrollText,
   "app.admin": FileText,
 };
@@ -80,14 +82,14 @@ const ICONS: Record<string, typeof LayoutDashboard> = {
 const GROUPS: { label: string; items: Item[] }[] = [
   { label: "nav.suite", items: [
     { href: "/app", key: "mod.dashboard" },
-    { href: "/app/tasks", key: "mod.tasks" },
     { href: "/app/organisation", key: "mod.organisation" },
     { href: "/app/org", key: "mod.structure", perm: "org.manage", also: "people.view" },
-    { href: "/app/people", key: "mod.employees", perm: "people.view" },
     { href: "/app/positions", key: "mod.positions", perm: "succession.view" },
     { href: "/app/competencies", key: "mod.competency", perm: "succession.view" },
-    { href: "/app/succession", key: "mod.succession" },
     { href: "/app/talent", key: "mod.talent", perm: "people.view" },
+    { href: "/app/tasks", key: "mod.tasks" },
+    { href: "/app/people", key: "mod.employees", perm: "people.view" },
+    { href: "/app/succession", key: "mod.succession" },
     { href: "/app/performance", key: "mod.assessment", perm: "kpi.view" },
     { href: "/app/readiness", key: "mod.readiness" },
     { href: "/app/development", key: "mod.development" },
@@ -101,6 +103,8 @@ const GROUPS: { label: string; items: Item[] }[] = [
     { href: "/app/settings", key: "mod.settings" },
   ]},
   { label: "nav.tools", items: [
+    { href: "/app/company-setup", key: "app.companySetup", perm: "brand.edit" },
+    { href: "/app/white-label", key: "app.whiteLabel", perm: "brand.edit" },
     { href: "/app/leave", key: "app.leave", perm: "leave.request", also: "audit.view" },
     { href: "/app/invites", key: "app.invites", perm: "invites.manage", also: "people.edit" },
     { href: "/app/messages", key: "app.messages", perm: "messages.use" },
@@ -110,7 +114,6 @@ const GROUPS: { label: string; items: Item[] }[] = [
     { href: "/app/okr", key: "app.okr", perm: "kpi.view" },
     { href: "/app/wellbeing", key: "app.wellbeing" },
     { href: "/app/governance", key: "app.governance", perm: "governance.view" },
-    { href: "/app/brand", key: "app.brand", perm: "brand.edit" },
     { href: "/app/admin", key: "app.admin", perm: "people.edit" },
   ]},
 ];
@@ -134,6 +137,7 @@ const PLATFORM: { label: string; items: Item[] }[] = [
 ];
 
 function allowed(role: Parameters<typeof can>[0], item: Item) {
+  if (item.key === "app.whiteLabel") return role === "institution_admin";
   if (!item.perm) return true;
   if (can(role, item.perm)) return true;
   if (item.also && can(role, item.also)) return true;
@@ -1073,7 +1077,7 @@ export function Shell({ children }: { children: ReactNode }) {
                   );
                 }
               }
-              const requiredEnt = user.role !== "super_admin" ? requiredEntitlementForPath(path) : null;
+              const requiredEnt = user.role !== "super_admin" && path !== "/app/white-label" ? requiredEntitlementForPath(path) : null;
               if (requiredEnt && !hasPlanFeature(requiredEnt.key)) {
                 return (
                   <section className="mx-auto max-w-2xl rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-7 text-center shadow-lg sm:p-10">

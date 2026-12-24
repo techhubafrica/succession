@@ -2498,7 +2498,7 @@ export async function registerAction(input: {
           industry: resolvedSectorName,
           type: resolvedSectorGroup,
           country: countryName,
-          plan: "trial",
+          plan: "standard",
           status: "pending",
           seats,
           usedSeats: 0,
@@ -2531,7 +2531,7 @@ export async function registerAction(input: {
       // First/blank workspace initialization
       draft.tenant.id = tenantId;
       draft.tenant.name = orgName;
-      draft.tenant.plan = "trial";
+      draft.tenant.plan = "standard";
       draft.tenant.country = countryName;
       draft.tenant.sectorLabel = resolvedSectorName;
       draft.tenant.sectorTags = [customSectorClean ? customSectorClean.toLowerCase().replace(/[^a-z0-9]+/g, "-") : sector.slug];
@@ -2623,7 +2623,7 @@ export async function registerAction(input: {
         industry: resolvedSectorName,
         type: resolvedSectorGroup,
         country: countryName,
-        plan: "trial",
+        plan: "standard",
         status: "pending",
         seats,
         usedSeats: personId ? 1 : 0,
