@@ -85,11 +85,16 @@ export async function POST(request: Request) {
           (user.personId && p.id === user.personId && p.status !== "separated") ||
           (emailClean && p.email.toLowerCase() === emailClean && p.status !== "separated"),
       );
+      if (existingPerson && existingPerson.id !== user.personId) {
+        throw new Error(
+          "Your work email is already in this organisation's directory. Ask HR or your administrator for your signed invitation link to link your account.",
+        );
+      }
       const personId = existingPerson?.id ?? `p-${stamp}`;
-      if (existingPerson) {
-        existingPerson.title = titleClean || existingPerson.title;
-        existingPerson.role = effectiveRole;
-      } else {
+      if (!existingPerson) {
+        if (targetOrg.usedSeats >= targetOrg.seats) {
+          throw new Error("This organisation has reached its current seat capacity. Ask your administrator to invite you or upgrade the plan.");
+        }
         let seq = 1001 + draft.people.length;
         let staffId = `EMP-${seq}`;
         while (draft.people.some((p) => p.staffId.toLowerCase() === staffId.toLowerCase())) {
@@ -111,6 +116,9 @@ export async function POST(request: Request) {
           skills: [],
           credentials: [],
         });
+      } else {
+        existingPerson.title = titleClean || existingPerson.title;
+        existingPerson.role = effectiveRole;
       }
 
       user.personId = personId;
@@ -139,7 +147,6 @@ export async function POST(request: Request) {
         const activeHeadcount = draft.people.filter((p) => p.status !== "separated").length;
         targetOrg.usedSeats = Math.max(targetOrg.usedSeats, activeHeadcount);
       }
-      targetOrg.seats = Math.max(targetOrg.seats, targetOrg.usedSeats);
 
       // Notify company admins & HR
       const companyAdmins = draft.users.filter(

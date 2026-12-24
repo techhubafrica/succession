@@ -26,7 +26,7 @@ export function SettingsScreen() {
   const person = data.people.find((row) => row.id === user.personId);
   const placement = useMemo(() => resolvePlacement(data, person, pack), [data, pack, person]);
   const admin = can(user.role, "brand.edit");
-  const canConfigureEmail = can(user.role, "org.manage") || user.role === "institution_admin";
+  const canConfigureEmail = can(user.role, "mail.manage") || user.role === "institution_admin";
   const [welcome, setWelcome] = useState(data.tenant.welcome);
   const [name, setName] = useState(data.tenant.brand.brandName || data.tenant.name);
   const [displayName, setDisplayName] = useState(account?.displayName ?? user.displayName);

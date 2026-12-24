@@ -5,7 +5,12 @@ import type { SessionUser } from "./types";
 const COOKIE = "aegis_session";
 
 function secret() {
-  return process.env.AEGIS_SESSION_SECRET ?? "aegis-dev-session-secret-change-me";
+  const configured = process.env.AEGIS_SESSION_SECRET?.trim();
+  if (configured && configured.length >= 24) return configured;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("AEGIS_SESSION_SECRET must be configured with at least 24 characters in production.");
+  }
+  return configured || "aegis-dev-session-secret-change-me";
 }
 
 function sign(payload: string) {
@@ -47,6 +52,7 @@ export function decodeSession(token?: string): SessionUser | null {
       ...(data.loginOrigin ? { loginOrigin: data.loginOrigin } : {}),
       ...(data.impersonation ? { impersonation: data.impersonation } : {}),
       ...(typeof data.lastActive === "number" ? { lastActive: data.lastActive } : {}),
+      ...(typeof data.sv === "number" ? { sv: data.sv } : {}),
     };
   } catch {
     return null;

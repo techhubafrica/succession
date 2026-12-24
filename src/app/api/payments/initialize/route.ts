@@ -1,5 +1,8 @@
+import { randomBytes } from "crypto";
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
+import { publicOriginFromRequest } from "@/lib/seo";
+import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
 import { readStore } from "@/lib/store";
 import { isValidEmail } from "@/lib/mail-types";
 import {
@@ -24,6 +27,14 @@ const VALID_PROVIDERS: PaymentProvider[] = ["rushpay", "paystack", "stripe", "pa
 
 export async function POST(request: Request) {
   try {
+    const ip = clientIpFromRequest(request);
+    const rl = checkRateLimit(`pay-init:${ip}`, { limit: 12, windowMs: 15 * 60_000 });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: `Too many checkout attempts. Please wait ${rl.retryAfterSec}s.` },
+        { status: 429, headers: { "Cache-Control": "no-store, max-age=0", "Retry-After": String(rl.retryAfterSec) } },
+      );
+    }
     const body = await request.json().catch(() => ({}));
     const rawProv = String(body?.provider ?? "paystack").toLowerCase() as PaymentProvider;
     const provider: PaymentProvider = VALID_PROVIDERS.includes(rawProv) ? rawProv : "paystack";
@@ -71,22 +82,14 @@ export async function POST(request: Request) {
     const session = await getSession();
     const snapshot = await readStore();
     const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
-    const orgId = session && session.role !== "super_admin" ? primaryOrgId : String(body?.orgId ?? "");
+    const orgId = session && session.role !== "super_admin" ? primaryOrgId : "";
     const orgName =
       orgNameInput ||
       (session && session.role !== "super_admin" ? snapshot.tenant.brand.brandName || snapshot.tenant.name : "");
 
-    const configuredOrigin = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || "").trim().replace(/\/+$/, "");
-    let origin = configuredOrigin;
-    if (!origin) {
-      try {
-        origin = new URL(request.url).origin;
-      } catch {
-        origin = "https://succession.techhubafrica.org";
-      }
-    }
+    const origin = publicOriginFromRequest(request);
 
-    const reference = `AEG-${provider.slice(0, 2).toUpperCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    const reference = `AEG-${provider.slice(0, 2).toUpperCase()}-${randomBytes(8).toString("hex").toUpperCase()}`;
 
     // Convert plan price into the selected gateway's settlement currency automatically!
     const currency = gw.currency.toUpperCase();

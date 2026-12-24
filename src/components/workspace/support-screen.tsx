@@ -182,10 +182,12 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
     }
   }, [activeId, tickets]);
 
-  // Live poll every 4 seconds for real-time two-way texting & access approvals
+  // Live poll every 15 seconds with in-flight guard to avoid overlapping DB reads
   useEffect(() => {
+    let inFlight = false;
     const poll = () => {
-      if (document.visibilityState !== "visible") return;
+      if (inFlight || document.visibilityState !== "visible") return;
+      inFlight = true;
       void syncWorkspaceSnapshotAction()
         .then((res) => {
           if (res.ok && "impersonationEnded" in res && res.impersonationEnded) {
@@ -195,9 +197,12 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
           }
           if (res.ok && res.snapshot) setData(res.snapshot);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false;
+        });
     };
-    const id = window.setInterval(poll, 4000);
+    const id = window.setInterval(poll, 15_000);
     return () => window.clearInterval(id);
   }, [router, setData]);
 

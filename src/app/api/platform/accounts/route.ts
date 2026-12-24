@@ -3,6 +3,7 @@ import { getPool, isDatabaseConfigured } from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { hashPassword } from "@/lib/password";
 import { portalCodeFor } from "@/lib/portal";
+import { canonicalAppOrigin } from "@/lib/seo";
 import { appendAudit, readStore, updateStore } from "@/lib/store";
 import {
   formatAccountExpiry,
@@ -166,9 +167,11 @@ export async function GET() {
       { headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   } catch (error) {
+    const msg = error instanceof Error ? error.message : "Could not load accounts.";
+    const status = /sign in required/i.test(msg) ? 401 : /access|required|allow|read-only/i.test(msg) ? 403 : 400;
     return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : "Could not load accounts." },
-      { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
+      { ok: false, error: msg },
+      { status, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   }
 }
@@ -201,7 +204,7 @@ export async function POST(request: Request) {
       const testNotes = String(payload?.testNotes ?? "").trim().slice(0, 300);
       const expiresAtIso = normalizeExpiryInput(payload?.expiresAt ? String(payload.expiresAt) : undefined);
       const sendEmail = Boolean(payload?.sendEmail);
-      const origin = String(payload?.origin ?? "").trim().replace(/\/+$/, "");
+      const origin = canonicalAppOrigin();
 
       if (displayName.length < 2) {
         return NextResponse.json({ ok: false, error: "Enter the user's full name." }, { status: 400 });
@@ -718,9 +721,11 @@ export async function POST(request: Request) {
       { headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   } catch (error) {
+    const msg = error instanceof Error ? error.message : "Account action failed.";
+    const status = /sign in required/i.test(msg) ? 401 : /access|required|allow|read-only/i.test(msg) ? 403 : 400;
     return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : "Account action failed." },
-      { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
+      { ok: false, error: msg },
+      { status, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   }
 }

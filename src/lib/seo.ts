@@ -4,24 +4,58 @@ export const SITE_URL = "https://succession.techhubafrica.org";
 export const OG_IMAGE_URL = `${SITE_URL}/brand/og-techhubafrica.jpg?v=3`;
 export const BRAND_ICON_URL = `${SITE_URL}/brand/techhubafrica-icon.jpg?v=3`;
 
-export function publicOriginFromRequest(request: { headers: Headers; url: string }): string {
-  const fwdHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const hostHeader = request.headers.get("host")?.split(",")[0]?.trim();
-  const isLocal = (h?: string) => !h || /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(h);
+const ALLOWED_PROD_HOSTS = new Set<string>([
+  "succession.techhubafrica.org",
+  "www.succession.techhubafrica.org",
+]);
 
-  const chosenHost = !isLocal(fwdHost) ? fwdHost : !isLocal(hostHeader) ? hostHeader : undefined;
-  if (chosenHost) {
-    const fwdProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-    const proto = fwdProto === "http" || fwdProto === "https" ? fwdProto : "https";
-    return `${proto}://${chosenHost}`;
+function allowedHosts(): Set<string> {
+  const set = new Set(ALLOWED_PROD_HOSTS);
+  for (const raw of [process.env.APP_URL, process.env.NEXT_PUBLIC_APP_URL]) {
+    if (!raw) continue;
+    try {
+      set.add(new URL(raw).host.toLowerCase());
+    } catch {
+      // ignore invalid env url
+    }
   }
-  const envUrl = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  return set;
+}
+
+/** Canonical server-controlled application origin (never accepts untrusted client input). */
+export function canonicalAppOrigin(): string {
+  const envUrl = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || "").trim().replace(/\/+$/, "");
   if (envUrl && /^https?:\/\//i.test(envUrl)) return envUrl;
-  if (process.env.NODE_ENV === "production") return SITE_URL;
+  return SITE_URL;
+}
+
+export function publicOriginFromRequest(request: { headers: Headers; url: string }): string {
+  const allowed = allowedHosts();
+  const fwdHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim().toLowerCase();
+  const hostHeader = request.headers.get("host")?.split(",")[0]?.trim().toLowerCase();
+
+  // Only accept explicitly allowlisted hosts to prevent Host Header Injection / Open Redirect
+  const matchedHost =
+    (fwdHost && allowed.has(fwdHost) ? fwdHost : undefined) ||
+    (hostHeader && allowed.has(hostHeader) ? hostHeader : undefined);
+
+  if (matchedHost) {
+    const fwdProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+    const proto = fwdProto === "http" || fwdProto === "https" ? fwdProto : "https";
+    return `${proto}://${matchedHost}`;
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    return canonicalAppOrigin();
+  }
+
+  // In local development, allow localhost / 127.0.0.1
+  const localHost = hostHeader && /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(hostHeader) ? hostHeader : undefined;
+  if (localHost) return `http://${localHost}`;
   try {
     return new URL(request.url).origin;
   } catch {
-    return SITE_URL;
+    return canonicalAppOrigin();
   }
 }
 

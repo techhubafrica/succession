@@ -20,9 +20,13 @@ const inFlightVerifications = new Map<
 
 function addPeriodIso(cycle: "monthly" | "annual"): string {
   const d = new Date();
-  if (cycle === "annual") d.setUTCFullYear(d.getUTCFullYear() + 1);
-  else d.setUTCMonth(d.getUTCMonth() + 1);
-  return d.toISOString().slice(0, 10);
+  const year = d.getUTCFullYear() + (cycle === "annual" ? 1 : 0);
+  const rawMonth = d.getUTCMonth() + (cycle === "monthly" ? 1 : 0);
+  const targetYear = year + Math.floor(rawMonth / 12);
+  const targetMonth = rawMonth % 12;
+  const maxDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const safeDay = Math.min(d.getUTCDate(), maxDay);
+  return new Date(Date.UTC(targetYear, targetMonth, safeDay)).toISOString().slice(0, 10);
 }
 
 export async function applySubscriptionFulfillment(tx: PaymentTransactionRecord) {

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getSession } from "@/lib/session";
 import {
   checkDomainDnsAction,
   composeAndSendEmailAction,
@@ -28,6 +29,10 @@ const RATE_LIMITED_MAIL_ACTIONS = new Set([
 
 export async function POST(request: Request) {
   try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ ok: false, error: "Sign in required." }, { status: 401, headers: { "Cache-Control": "no-store, max-age=0" } });
+    }
     const body = await request.json().catch(() => ({}));
     const scope: MailScope = body?.scope === "platform" ? "platform" : "institution";
     const action = String(body?.action ?? "");

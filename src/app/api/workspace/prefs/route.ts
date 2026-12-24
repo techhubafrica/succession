@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getPool, isDatabaseConfigured } from "@/lib/db";
-import { getSession } from "@/lib/session";
-import { updateStore } from "@/lib/store";
+import { clearSession, getSession } from "@/lib/session";
+import { readStore, updateStore } from "@/lib/store";
+import { isAccountExpired } from "@/lib/suite";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,14 @@ export async function POST(request: Request) {
     const session = await getSession();
     if (!session) {
       return NextResponse.json({ ok: false, error: "Sign in required." }, { status: 401 });
+    }
+    const snap = await readStore();
+    const account = snap.users.find((u) => u.id === session.id);
+    const linked = account?.personId ? snap.people.find((p) => p.id === account.personId) : undefined;
+    const revoked = typeof account?.sessionVersion === "number" && (session.sv ?? 0) < account.sessionVersion;
+    if (!account || account.blocked || isAccountExpired(account) || linked?.status === "separated" || revoked) {
+      await clearSession();
+      return NextResponse.json({ ok: false, error: "Session closed or account unavailable." }, { status: 401 });
     }
     const body = (await request.json().catch(() => ({}))) as {
       mode?: string;

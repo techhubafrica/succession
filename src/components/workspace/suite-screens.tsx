@@ -162,7 +162,7 @@ export function OrganisationScreen() {
     retentionYears: 7,
     assessmentMethod: "Each position keeps its own evidence.",
   };
-  const edit = can(user.role, "org.manage") || user.role === "institution_admin";
+  const edit = can(user.role, "org.settings") || user.role === "institution_admin";
   const canManagePolicies = edit || user.role === "hr";
   const [tab, setTab] = useState("profile");
   const [mediaError, setMediaError] = useState("");

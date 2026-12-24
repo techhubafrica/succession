@@ -2,7 +2,7 @@ import { answerAboutTree, rolesInScope, visiblePulses } from "./cascade";
 import { closingBalance, suggestCoverage } from "./leave-engine";
 import { formatScore, gradeFromScore, rag, weightedScore } from "./performance-engine";
 import { can } from "./permissions";
-import { fullName, peopleInScope, TODAY } from "./scope";
+import { fullName, peopleInScope, todayIso } from "./scope";
 import { credentialGaps, isSinglePoint, matchSuccessor, successionHealth } from "./succession-engine";
 import { PLATFORM_LABEL, hasPlatformPermission, resolvePlatformConfig } from "./suite";
 import type { AiItem, PlatformAccount, SessionUser, Snapshot } from "./types";
@@ -130,9 +130,10 @@ export function computeDashboardInsights(
   if (user.role === "super_admin") {
     const orgs = snapshot.platformOrgs ?? [];
     const insights: AiInsight[] = [];
-    const soon = addDays(TODAY, 60);
-    const lapsed = orgs.filter((o) => o.renewsOn && o.renewsOn < TODAY);
-    const dueSoon = orgs.filter((o) => o.renewsOn && o.renewsOn >= TODAY && o.renewsOn <= soon);
+    const nowIso = todayIso();
+    const soon = addDays(nowIso, 60);
+    const lapsed = orgs.filter((o) => o.renewsOn && o.renewsOn < nowIso);
+    const dueSoon = orgs.filter((o) => o.renewsOn && o.renewsOn >= nowIso && o.renewsOn <= soon);
     const highUsage = orgs.filter((o) => o.seats > 0 && o.usedSeats / o.seats >= 0.85);
     const openTickets = (snapshot.tickets ?? []).filter((t) => t.status !== "closed");
     const urgentTickets = openTickets.filter((t) => t.priority === "high" || t.priority === "urgent" || t.status === "waiting");
@@ -747,9 +748,10 @@ function answerPlatformQuery(
   const account = snapshot.users.find((u) => u.id === user.id);
   const duty = PLATFORM_LABEL[account?.platformRole ?? "super_admin"];
   const cfg = resolvePlatformConfig(snapshot.platformConfig);
-  const soon = addDays(TODAY, 60);
-  const lapsed = orgs.filter((o) => o.renewsOn && o.renewsOn < TODAY);
-  const dueSoon = orgs.filter((o) => o.renewsOn && o.renewsOn >= TODAY && o.renewsOn <= soon);
+  const nowIso = todayIso();
+  const soon = addDays(nowIso, 60);
+  const lapsed = orgs.filter((o) => o.renewsOn && o.renewsOn < nowIso);
+  const dueSoon = orgs.filter((o) => o.renewsOn && o.renewsOn >= nowIso && o.renewsOn <= soon);
   const totalSeats = orgs.reduce((sum, o) => sum + o.seats, 0);
   const usedSeats = orgs.reduce((sum, o) => sum + o.usedSeats, 0);
   const seatPct = totalSeats ? Math.round((usedSeats / totalSeats) * 100) : 0;
@@ -1183,7 +1185,8 @@ export function answerAssistantQuery(
     const activeSet = user.role === "employee" || /\bmy task/.test(q) ? myTasks : scopedTasks;
     const completed = activeSet.filter((t) => t.status === "completed");
     const open = activeSet.filter((t) => t.status !== "completed");
-    const overdue = open.filter((t) => Boolean(t.dueDate && t.dueDate < TODAY));
+    const nowIso = todayIso();
+    const overdue = open.filter((t) => Boolean(t.dueDate && t.dueDate < nowIso));
     const onTimeDone = completed.filter((t) => t.onTime !== false).length;
     const rate = activeSet.length ? Math.round((completed.length / activeSet.length) * 100) : 0;
     const topLines = open.slice(0, 4).map((t) => {
@@ -1401,7 +1404,7 @@ export function answerAssistantQuery(
         type,
         hiredOn: me.hiredOn,
         year: row?.year ?? year,
-        asOf: TODAY,
+        asOf: todayIso(),
         opening: row?.opening ?? 0,
         carried: row?.carried ?? 0,
         used: row?.used ?? 0,

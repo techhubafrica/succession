@@ -3,6 +3,7 @@ import { z } from "zod";
 import { superiorUserIdsForUnit, syncOrgRelationships } from "@/lib/org-sync";
 import { hashPassword } from "@/lib/password";
 import { portalCodeFor } from "@/lib/portal";
+import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
 import { clearSession } from "@/lib/session";
 import { appendAudit, updateStore } from "@/lib/store";
 import type { Snapshot } from "@/lib/types";
@@ -38,6 +39,14 @@ function addNotice(snapshot: Snapshot, userId: string, title: string, body: stri
  */
 export async function POST(request: Request) {
   try {
+    const ip = clientIpFromRequest(request);
+    const rl = checkRateLimit(`auth-accept-invite:${ip}`, { limit: 15, windowMs: 15 * 60_000 });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: `Too many invite attempts. Please wait ${rl.retryAfterSec}s.` },
+        { status: 429, headers: { "Cache-Control": "no-store, max-age=0", "Retry-After": String(rl.retryAfterSec) } },
+      );
+    }
     const raw = await request.json().catch(() => null);
     const parsed = joinSchema.safeParse(raw);
     if (!parsed.success) {

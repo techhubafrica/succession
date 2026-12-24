@@ -37,7 +37,10 @@ import { translatePhrase } from "../src/lib/i18n-phrases";
 import { buildPortalProfile, findPortalProfile, orgPortalCodeFor, portalCodeFor, validatePortalLoginBinding } from "../src/lib/portal";
 import { buildCsvString, buildXlsxBytes } from "../src/lib/export";
 import { decodeSession, encodeSession } from "../src/lib/session";
-import { DEMO_PASSWORD, PLATFORM_ADMIN_EMAIL, verifyPassword } from "../src/lib/password";
+import { DEMO_PASSWORD, PLATFORM_ADMIN_EMAIL, hashPassword, verifyPassword } from "../src/lib/password";
+import { canAssignRole } from "../src/lib/permissions";
+import { validateImageDataUrl } from "../src/lib/media";
+import { publicOriginFromRequest } from "../src/lib/seo";
 import { autoLinkPersonalAccountsOnImport, superiorUserIdsForUnit, syncOrgRelationships } from "../src/lib/org-sync";
 import { buildOtpAuthUri, generateBackupCodes, generateTotpCode, generateTotpSecret, verifyTotpCode } from "../src/lib/totp";
 import { generateQrMatrix, gfMul, qrToSvgDataUrl } from "../src/lib/qr";
@@ -1084,16 +1087,15 @@ test("clean empty workspace reports zero active organisations and workforce impo
   snap.people.push(...imported);
 
   const links = autoLinkPersonalAccountsOnImport(snap, imported, "org-meridian", "Meridian Bank");
-  assert.equal(links.length, 2);
+  assert.equal(links.length, 1, "only exact email matches should auto-link; name-only substring matches must be rejected");
   const kwesiUser = snap.users.find((u) => u.id === "user-personal-email")!;
   assert.equal(kwesiUser.personId, "p-imp-1");
   assert.equal(kwesiUser.linkedOrgId, "org-meridian");
   assert.equal(kwesiUser.pendingOrgName, undefined);
 
   const adjoaUser = snap.users.find((u) => u.id === "user-personal-name")!;
-  assert.equal(adjoaUser.personId, "p-imp-2");
-  assert.equal(adjoaUser.linkedOrgId, "org-meridian");
-  assert.equal(adjoaUser.role, "supervisor");
+  assert.equal(adjoaUser.personId, undefined);
+  assert.equal(adjoaUser.linkedOrgId, undefined, "name-only personal account must not be auto-linked");
 });
 
 test("FX currency converter converts plan cards between GHS, USD, EUR, and GBP accurately", () => {
@@ -1851,4 +1853,66 @@ test("resolvePlacement extracts country, region, branch, department, team, and o
   assert.equal(orgWide.orgWideFallback, true);
   assert.ok(orgWide.country.length > 0);
   assert.ok(orgWide.organisation.length > 0);
+});
+
+test("security audit remediations: random per-user salts, role hierarchy, SVG/magic-byte validation, host allowlist, and strict snapshot scoping", () => {
+  // 1. Per-user random password salts
+  const h1 = hashPassword("SuperSecret!2026");
+  const h2 = hashPassword("SuperSecret!2026");
+  assert.notEqual(h1, h2, "identical passwords must produce distinct salted hashes");
+  assert.equal(verifyPassword("SuperSecret!2026", h1), true);
+  assert.equal(verifyPassword("SuperSecret!2026", h2), true);
+
+  // 2. Role hierarchy prevents vertical privilege escalation
+  assert.equal(canAssignRole("supervisor", "employee"), true);
+  assert.equal(canAssignRole("supervisor", "hr"), false);
+  assert.equal(canAssignRole("branch_manager", "hr"), false);
+  assert.equal(canAssignRole("branch_manager", "branch_manager"), false);
+  assert.equal(canAssignRole("branch_manager", "supervisor"), true);
+  assert.equal(canAssignRole("hr", "institution_admin"), false);
+  assert.equal(canAssignRole("institution_admin", "hr"), true);
+  assert.equal(canAssignRole("institution_admin", "super_admin"), false);
+
+  // 3. Case-insensitive SVG rejection + magic-byte enforcement
+  assert.equal(validateImageDataUrl("data:image/SVG+xml;base64,PHN2Zz48L3N2Zz4=", "Logo").ok, false);
+  assert.equal(validateImageDataUrl("data:image/png;base64,bm90LWEtcG5nLWZpbGUtYXQtYWxs", "Logo").ok, false);
+  // Real 1x1 PNG magic header
+  const pngHeaderB64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]).toString("base64");
+  assert.equal(validateImageDataUrl(`data:image/png;base64,${pngHeaderB64}`, "Logo").ok, true);
+
+  // 4. Host header injection blocked by publicOriginFromRequest
+  const evilHeaders = new Headers({ "x-forwarded-host": "evil.attacker.com", host: "evil.attacker.com" });
+  const prevEnv = process.env.NODE_ENV;
+  (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+  try {
+    const resolved = publicOriginFromRequest({ headers: evilHeaders, url: "http://localhost:3313/app" });
+    assert.equal(resolved, "https://succession.techhubafrica.org");
+  } finally {
+    (process.env as Record<string, string | undefined>).NODE_ENV = prevEnv;
+  }
+
+  // 5. sanitizeSnapshotForClient strips invite tokens, other users' DMs/notices, leads, and rival orgs for basic employees
+  const snap = createSeed();
+  snap.invites.push({
+    id: "inv-secret-hr",
+    token: "secret-hr-invite-token",
+    email: "new.hr@meridian.bank",
+    role: "hr",
+    status: "pending",
+    createdAt: "2026-12-20T00:00:00Z",
+  });
+  snap.messages.push({
+    id: "dm-private-exec",
+    fromUserId: "user-admin",
+    toUserId: "user-p-akosua",
+    body: "Confidential board salary notes",
+    at: "2026-12-20T00:00:00Z",
+    read: false,
+  });
+  const empUser = snap.users.find((u) => u.role === "employee")!;
+  const safeEmp = sanitizeSnapshotForClient(snap, empUser);
+  assert.equal(safeEmp.invites.length, 0, "basic employee must never receive pending invite tokens");
+  assert.ok(!safeEmp.messages.some((m) => m.id === "dm-private-exec"), "basic employee must not receive other users' DMs");
+  assert.equal(safeEmp.leads.length, 0, "workspace snapshot must strip marketing leads");
+  assert.ok(safeEmp.users.every((u) => u.passwordHash === "" && !u.mfaSecret && !u.mfaBackupCodes));
 });

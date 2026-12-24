@@ -1,3 +1,5 @@
+import { can } from "./permissions";
+import { managedUnitIds, peopleInScope } from "./scope";
 import {
   DEFAULT_PUBLIC_CONTACT,
   DEFAULT_SOCIAL_LINKS,
@@ -262,23 +264,99 @@ export function sanitizeUsersForClient(users: Snapshot["users"], currentUserId?:
   });
 }
 
-/** Strips sensitive secrets and internal platform notes from a Snapshot before returning to a client session. */
+/**
+ * Strips secrets, internal notes, raw invite tokens, other users' private messages/notices,
+ * and out-of-scope HR PII before returning a Snapshot to a client session.
+ */
 export function sanitizeSnapshotForClient(
   snapshot: Snapshot,
-  session?: { id?: string; role?: string } | null,
+  session?: Partial<SessionUser> | null,
 ): Snapshot {
   const isPlatform = session?.role === "super_admin";
-  const base = isPlatform ? redactForPlatform(snapshot, session?.id) : snapshot;
+  if (isPlatform) {
+    return redactForPlatform(snapshot, session?.id);
+  }
+
+  const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
+  const role: Role = session?.role ?? "employee";
+  const userId = session?.id ?? "";
+  const fullSession: SessionUser = {
+    id: userId,
+    username: session?.username ?? "",
+    displayName: session?.displayName ?? "",
+    role,
+    personId: session?.personId,
+  };
+
+  const scopedPeople = peopleInScope(snapshot, fullSession);
+  const scopedIds = new Set(scopedPeople.map((p) => p.id));
+  const managedUnits = managedUnitIds(snapshot, fullSession);
+  const orgWideHr = role === "institution_admin" || role === "hr" || role === "auditor";
+  const canViewInvites = can(role, "invites.manage") || can(role, "people.edit") || role === "institution_admin";
+  const canViewAudit = can(role, "audit.view");
+
+  // Keep only the current user's own organisation entry in platformOrgs (never leak other companies)
+  const ownPlatformOrgs = (snapshot.platformOrgs ?? []).filter(
+    (o) => o.id === primaryOrgId || o.id === snapshot.tenant.id,
+  );
+
+  // Scope invites strictly to managers/HR within their managed units
+  const safeInvites = canViewInvites
+    ? (snapshot.invites ?? []).filter((inv) => !managedUnits || !inv.unitId || managedUnits.has(inv.unitId))
+    : [];
+
+  // Scope messages strictly to conversations involving the signed-in user
+  const safeMessages = userId
+    ? (snapshot.messages ?? []).filter(
+        (m) =>
+          m.fromUserId === userId ||
+          m.toUserId === userId ||
+          (session?.personId && m.toUserId === `person:${session.personId}`),
+      )
+    : [];
+
+  // Scope notifications strictly to the signed-in user
+  const safeNotices = userId ? (snapshot.notices ?? []).filter((n) => n.userId === userId) : [];
+
+  // Scope support tickets strictly to this organisation or created by this user, stripping internalNotes
+  const safeTickets = (snapshot.tickets ?? [])
+    .filter((t) => t.orgId === primaryOrgId || t.orgId === snapshot.tenant.id || (userId && t.createdByUserId === userId))
+    .map((t) => {
+      const { internalNotes: _in, ...rest } = t;
+      void _in;
+      return { ...rest, internalNotes: [] };
+    });
+
+  // Scope sensitive HR records to peopleInScope
+  const inScopePerson = (personId?: string) => orgWideHr || (Boolean(personId) && scopedIds.has(personId as string));
+
+  // Filter out platform-staff accounts from workspace user lists and strip all secrets
+  const visibleUsers = sanitizeUsersForClient(
+    snapshot.users.filter((u) => !u.platformRole || u.id === userId),
+    userId,
+  );
+
   return {
-    ...base,
-    users: sanitizeUsersForClient(base.users, session?.id),
-    tickets: isPlatform
-      ? base.tickets
-      : (base.tickets ?? []).map((t) => {
-          const { internalNotes: _in, ...rest } = t;
-          void _in;
-          return { ...rest, internalNotes: [] };
-        }),
+    ...snapshot,
+    users: visibleUsers,
+    invites: safeInvites,
+    messages: safeMessages,
+    notices: safeNotices,
+    tickets: safeTickets,
+    leads: [],
+    sessions: userId ? (snapshot.sessions ?? []).filter((s) => s.userId === userId) : [],
+    platformOrgs: ownPlatformOrgs,
+    audit: canViewAudit ? snapshot.audit : [],
+    appraisals: (snapshot.appraisals ?? []).filter((a) => inScopePerson(a.personId)),
+    pips: (snapshot.pips ?? []).filter((p) => inScopePerson(p.personId)),
+    wellbeing: (snapshot.wellbeing ?? []).filter((w) => inScopePerson(w.personId)),
+    feedback360: (snapshot.feedback360 ?? []).filter((f) => inScopePerson(f.subjectId) || f.raterId === session?.personId),
+    requests: (snapshot.requests ?? []).filter((r) => inScopePerson(r.personId)),
+    balances: (snapshot.balances ?? []).filter((b) => inScopePerson(b.personId)),
+    kpis: (snapshot.kpis ?? []).filter((k) => inScopePerson(k.personId)),
+    tasks: (snapshot.tasks ?? []).filter(
+      (t) => inScopePerson(t.assigneePersonId) || (userId && t.assignedByUserId === userId),
+    ),
   };
 }
 

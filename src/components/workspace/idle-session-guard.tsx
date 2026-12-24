@@ -192,7 +192,7 @@ export function IdleSessionGuard() {
     const onVisibility = () => {
       if (document.visibilityState === "visible") checkIdle();
     };
-    window.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("focus", checkIdle);
 
     return () => {
@@ -201,7 +201,7 @@ export function IdleSessionGuard() {
         window.removeEventListener(evt, recordActivity);
       }
       window.removeEventListener("storage", onStorage);
-      window.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", checkIdle);
     };
   }, [activityKey, fallbackLoginUrl, logoutKey, recordActivity, timeoutMs, triggerLogout, warningWindowSec]);

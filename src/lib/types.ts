@@ -230,6 +230,8 @@ export type User = {
   expiresAt?: string;
   /** Optional Platform Admin note for a testing account. */
   testNotes?: string;
+  /** Monotonic server-side session revocation counter; incremented on password/role/MFA change or logout-all. */
+  sessionVersion?: number;
 };
 
 export type LeaveType = {
@@ -909,5 +911,7 @@ export type SessionUser = {
   personId?: string;
   loginOrigin?: string;
   lastActive?: number;
+  /** Session revocation version matching User.sessionVersion. */
+  sv?: number;
   impersonation?: SupportImpersonation;
 };

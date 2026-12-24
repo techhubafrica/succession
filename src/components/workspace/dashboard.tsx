@@ -219,7 +219,7 @@ export function Dashboard() {
       who: data.tenant.name,
       title: cycle.status === "approved" ? "Succession plan approved" : "Succession cycle in motion",
       detail: cycle.name,
-      at: cycle.approvedOn ?? "2026-12-02",
+      at: cycle.approvedOn ?? asOfToday,
       href: "/app/succession",
       place: true as const,
     })),
@@ -647,7 +647,7 @@ export function Dashboard() {
             <ul className="spotlight-facts">
               <li><span>Headquarters</span><b>{settings?.locations?.slice(0, 2).join(", ") || data.tenant.country}</b></li>
               <li><span>Industry</span><b>{settings?.industry ?? data.tenant.sectorLabel}</b></li>
-              <li><span>Planning year</span><b>{settings?.planningPeriod?.replace("FY", "") ?? "2026"}</b></li>
+              <li><span>Planning year</span><b>{settings?.planningPeriod?.replace("FY", "") ?? String(currentYear)}</b></li>
             </ul>
           </div>
           <Link href="/app/organisation" className="btn">{tx("View organisation profile")} →</Link>
@@ -696,7 +696,7 @@ export function Dashboard() {
       </div>
 
       {pack.widgets.includes("balances") && me && (
-        <Panel title={`${t("leave")} balances · 2026`}>
+        <Panel title={`${t("leave")} balances · ${currentYear}`}>
           <div className="grid gap-3 sm:grid-cols-3">
             {balances.map(([name, days]) => (
               <div key={String(name)} className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] p-4">

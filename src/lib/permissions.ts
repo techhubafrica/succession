@@ -17,6 +17,8 @@ const ALL = [
   "succession.view",
   "succession.edit",
   "org.manage",
+  "org.settings",
+  "mail.manage",
   "brand.edit",
   "audit.view",
   "ai.review",
@@ -95,6 +97,8 @@ const MATRIX: Record<Role, Permission[]> = {
     "succession.view",
     "succession.edit",
     "org.manage",
+    "org.settings",
+    "mail.manage",
     "ai.review",
     "workflow.edit",
     "audit.view",
@@ -115,4 +119,29 @@ export function can(role: Role, permission: Permission) {
 
 export function permissionsFor(role: Role) {
   return MATRIX[role];
+}
+
+export const ROLE_RANK: Record<Role, number> = {
+  employee: 1,
+  auditor: 2,
+  supervisor: 3,
+  branch_manager: 4,
+  regional_director: 5,
+  hr: 6,
+  institution_admin: 7,
+  super_admin: 8,
+};
+
+/**
+ * Enforces strict vertical role hierarchy:
+ * - Only `institution_admin` (or `super_admin`) may assign `hr` or `institution_admin`.
+ * - Non-admins may only assign roles strictly below their own rank (never equal or higher).
+ * - Nobody in a workspace may ever assign `super_admin`.
+ */
+export function canAssignRole(actorRole: Role, targetRole: Role): boolean {
+  if (targetRole === "super_admin") return false;
+  if (actorRole === "super_admin") return true;
+  if (actorRole === "institution_admin") return true;
+  if (targetRole === "institution_admin" || targetRole === "hr") return false;
+  return ROLE_RANK[actorRole] > ROLE_RANK[targetRole];
 }

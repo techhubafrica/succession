@@ -1,6 +1,21 @@
 import type { NextConfig } from "next";
 import path from "path";
 
+const CSP_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data: https:",
+  "connect-src 'self' https:",
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self' https:",
+].join("; ");
+
+const isDev = process.env.NODE_ENV !== "production";
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   outputFileTracingRoot: path.join(__dirname),
@@ -16,6 +31,7 @@ const nextConfig: NextConfig = {
         source: "/(.*)",
         headers: [
           { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
+          { key: "Content-Security-Policy", value: CSP_POLICY },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -29,6 +45,12 @@ const nextConfig: NextConfig = {
           { key: "Cache-Control", value: "no-store, private, max-age=0" },
         ],
       },
+      {
+        source: "/api/:path*",
+        headers: [
+          { key: "Cache-Control", value: "no-store, private, max-age=0" },
+        ],
+      },
     ];
   },
   experimental: {
@@ -37,10 +59,7 @@ const nextConfig: NextConfig = {
       allowedOrigins: [
         "succession.techhubafrica.org",
         "www.succession.techhubafrica.org",
-        "localhost:3000",
-        "127.0.0.1:3000",
-        "localhost:3313",
-        "127.0.0.1:3313",
+        ...(isDev ? ["localhost:3000", "127.0.0.1:3000", "localhost:3313", "127.0.0.1:3313"] : []),
       ],
     },
   },

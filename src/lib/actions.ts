@@ -9,7 +9,10 @@ import { autoLinkPersonalAccountsOnImport, superiorUserIdsForUnit, syncOrgRelati
 import { compareEmployeeAgainstDirectory } from "./sheets";
 import { readPaymentConfig } from "./payment-store";
 import { resolvePlanForTenant } from "./payment-types";
-import { can } from "./permissions";
+import { can, canAssignRole } from "./permissions";
+import { validateImageDataUrl } from "./media";
+import { canonicalAppOrigin } from "./seo";
+import { checkRateLimit } from "./rate-limit";
 import { getPack } from "./packs";
 import { sectorBySlug } from "./sectors";
 import {
@@ -45,7 +48,25 @@ import {
 } from "./totp";
 import type { DirectMessage, Role, SessionUser, Snapshot, User, WorkflowRule } from "./types";
 
-const attempts = new Map<string, { count: number; until?: number }>();
+const MAX_ATTEMPT_BUCKETS = 4000;
+const attempts = new Map<string, { count: number; until?: number; updatedAt?: number }>();
+
+function setAttempt(key: string, entry: { count: number; until?: number }) {
+  const now = Date.now();
+  if (attempts.size >= MAX_ATTEMPT_BUCKETS) {
+    for (const [k, v] of attempts.entries()) {
+      if ((v.until && v.until <= now) || (v.updatedAt && now - v.updatedAt > 60 * 60_000)) {
+        attempts.delete(k);
+      }
+      if (attempts.size < MAX_ATTEMPT_BUCKETS * 0.75) break;
+    }
+    if (attempts.size >= MAX_ATTEMPT_BUCKETS) {
+      const firstKey = attempts.keys().next().value;
+      if (firstKey) attempts.delete(firstKey);
+    }
+  }
+  attempts.set(key, { ...entry, updatedAt: now });
+}
 
 function sanitizeLoginOrigin(raw: unknown): string | undefined {
   const value = String(raw ?? "").trim();
@@ -61,14 +82,25 @@ function sessionUser(user: User, loginOrigin?: string): SessionUser {
     displayName: user.displayName,
     role: user.role,
     personId: user.personId,
+    sv: user.sessionVersion ?? 0,
     ...(loginOrigin ? { loginOrigin } : {}),
   };
 }
 
-function accountClosed(snapshot: Snapshot, user: { id: string; personId?: string }) {
+function accountClosed(snapshot: Snapshot, user: { id: string; personId?: string; sv?: number }) {
   const account = snapshot.users.find((row) => row.id === user.id);
-  const linked = snapshot.people.find((row) => row.id === user.personId);
-  return Boolean(!account || account.blocked || isAccountExpired(account) || linked?.status === "separated");
+  const linked = snapshot.people.find((row) => row.id === (account?.personId ?? user.personId));
+  const revoked = typeof account?.sessionVersion === "number" && (user.sv ?? 0) < account.sessionVersion;
+  return Boolean(!account || account.blocked || isAccountExpired(account) || linked?.status === "separated" || revoked);
+}
+
+function isOrgSuspendedForUser(snapshot: Snapshot, account?: User): boolean {
+  if (!account || account.platformRole || account.role === "super_admin") return false;
+  const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
+  const org = (snapshot.platformOrgs ?? []).find(
+    (o) => o.id === (account.linkedOrgId || primaryOrgId) || o.id === primaryOrgId,
+  );
+  return org?.status === "suspended";
 }
 
 async function actor() {
@@ -83,9 +115,19 @@ async function actor() {
         `This testing account expired on ${formatAccountExpiry(account?.expiresAt)} and has been automatically disabled.`,
       );
     }
-    throw new Error("This account is closed. The institution has removed your access.");
+    throw new Error("This account session is closed or expired. Please sign in again.");
   }
-  return session;
+  if (isOrgSuspendedForUser(snapshot, account)) {
+    await clearSession();
+    throw new Error("This organisation's workspace has been suspended. Contact platform support.");
+  }
+  // Always synchronize session role & personId from authoritative live DB record
+  return {
+    ...session,
+    role: account!.role,
+    personId: account!.personId,
+    displayName: account!.displayName,
+  };
 }
 
 function person(snapshot: Snapshot, id?: string) {
@@ -131,7 +173,7 @@ export async function loginAction(formData: FormData) {
     const count = Math.max(priorDbAttempts, priorMemAttempts) + 1;
     const lockedNow = count >= maxAttempts;
     const lockUntilMs = lockedNow ? Date.now() + lockMinutes * 60_000 : undefined;
-    attempts.set(username, { count, until: lockUntilMs });
+    setAttempt(username, { count, until: lockUntilMs });
     if (user) {
       await updateStore((draft) => {
         const target = draft.users.find((row) => row.id === user.id);
@@ -190,6 +232,9 @@ export async function loginAction(formData: FormData) {
   if (user.blocked || linked?.status === "separated") {
     return { ok: false, error: "This account is closed. Access has been suspended by an administrator." };
   }
+  if (isOrgSuspendedForUser(snapshot, user)) {
+    return { ok: false, error: "This organisation's workspace is currently suspended. Contact platform support." };
+  }
   const isPlatformStaff = Boolean(user.platformRole);
   if (door === "platform" && !isPlatformStaff) {
     return { ok: false, error: "Restricted access. Platform administrator or monitor credentials required." };
@@ -232,7 +277,7 @@ export async function loginAction(formData: FormData) {
       const mfaCount = priorMfaAttempts + 1;
       const lockedNow = mfaCount >= maxAttempts;
       const lockUntilMs = lockedNow ? Date.now() + lockMinutes * 60_000 : undefined;
-      attempts.set(username, { count: mfaCount, until: lockUntilMs });
+      setAttempt(username, { count: mfaCount, until: lockUntilMs });
       await updateStore((draft) => {
         const target = draft.users.find((row) => row.id === user.id);
         if (target) {
@@ -286,6 +331,12 @@ export async function logoutAction() {
   const redirectTo =
     sanitizeLoginOrigin(session?.loginOrigin) ??
     (session?.role === "super_admin" ? "/admin" : "/login");
+  if (session?.id) {
+    await updateStore((draft) => {
+      const u = draft.users.find((row) => row.id === session.id);
+      if (u) u.sessionVersion = (u.sessionVersion ?? 0) + 1;
+    }).catch(() => undefined);
+  }
   await clearSession();
   return { redirectTo };
 }
@@ -299,23 +350,21 @@ export async function requestPasswordResetAction(input: {
   if (!isValidEmail(email)) {
     return { ok: false, error: "Enter a valid email address." };
   }
+  const rl = checkRateLimit(`reset-req:${email}`, { limit: 5, windowMs: 15 * 60_000 });
+  if (!rl.allowed) {
+    return { ok: false, error: `Too many reset requests. Try again in ${rl.retryAfterSec}s.` };
+  }
   const snapshot = await readStore();
   const user = snapshot.users.find(
     (u) => u.email.toLowerCase() === email || u.username.toLowerCase() === email,
   );
   if (!user) {
-    return {
-      ok: false,
-      notFound: true,
-      error: "You don't have an account with this email address. Please check the email and try again.",
-    };
+    // Uniform anti-enumeration response so attackers cannot discover valid emails
+    return { ok: true, email };
   }
   const linked = snapshot.people.find((row) => row.id === user.personId);
   if (user.blocked || isAccountExpired(user) || linked?.status === "separated") {
-    return {
-      ok: false,
-      error: "This account has been suspended, expired, or closed. Contact your administrator for assistance.",
-    };
+    return { ok: true, email };
   }
 
   const returnTo =
@@ -327,10 +376,8 @@ export async function requestPasswordResetAction(input: {
     ttlMinutes: 30,
   });
 
-  const baseOrigin =
-    String(input.origin ?? "").trim().replace(/\/+$/, "") ||
-    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") ||
-    "https://succession.techhubafrica.org";
+  // Always derive reset URL from server-controlled origin (never untrusted client input)
+  const baseOrigin = canonicalAppOrigin();
   const resetUrl = `${baseOrigin}/reset-password/${rawToken}`;
 
   const isPlatformStaff = Boolean(user.platformRole);
@@ -447,6 +494,7 @@ export async function completePasswordResetAction(input: {
       throw new Error("This account has been suspended, expired, or closed.");
     }
     target.passwordHash = hashPassword(nextPass);
+    target.sessionVersion = (target.sessionVersion ?? 0) + 1;
     target.failedAttempts = 0;
     target.lockedUntil = undefined;
     updatedEmail = target.email.toLowerCase();
@@ -525,6 +573,7 @@ export async function submitLeaveAction(input: z.infer<typeof leaveSchema>) {
     const steps = buildSteps({ ...pack, workflow: draft.tenant.workflow?.length ? draft.tenant.workflow : pack.workflow }, self, draft.people, type.key, check.days, draft.units);
     createdId = `lv-${Date.now()}`;
     const prompt = pack.handoff[type.key] ?? pack.handoff.default;
+    const autoApproved = steps.length === 0;
     draft.requests.unshift({
       id: createdId,
       personId: self.id,
@@ -537,11 +586,21 @@ export async function submitLeaveAction(input: z.infer<typeof leaveSchema>) {
       handoff: { [type.key]: parsed.data.handoff || prompt },
       relieverId: parsed.data.relieverId,
       attachmentName: parsed.data.attachmentName,
-      status: steps.length ? "in_review" : "approved",
+      status: autoApproved ? "approved" : "in_review",
+      balancePosted: autoApproved,
       steps,
       submittedAt: new Date().toISOString(),
       pauseKpi: type.protected || pack.protectedLeaveKeys.includes(type.key),
     });
+    if (autoApproved) {
+      const year = Number(parsed.data.start.slice(0, 4));
+      let bal = draft.balances.find((b) => b.personId === self.id && b.typeKey === type.key && b.year === year);
+      if (!bal) {
+        bal = { personId: self.id, typeKey: type.key, year, opening: type.entitlement, carried: 0, used: 0, encashed: 0 };
+        draft.balances.push(bal);
+      }
+      bal.used = Math.round((bal.used + check.days) * 100) / 100;
+    }
     const cover = suggestCoverage(draft, self, parsed.data.start, parsed.data.end)[0];
     if (cover) {
       draft.ai.unshift({
@@ -566,7 +625,7 @@ export async function submitLeaveAction(input: z.infer<typeof leaveSchema>) {
   }).catch((error: Error) => ({ error: error.message }) as const);
 
   if ("error" in snapshot && snapshot.error) return { ok: false, error: snapshot.error };
-  return { ok: true, snapshot: snapshot as Snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot as Snapshot, session) };
 }
 
 export async function decideLeaveAction(requestId: string, decision: "approved" | "declined", comment: string) {
@@ -604,7 +663,7 @@ export async function decideLeaveAction(requestId: string, decision: "approved" 
       if (nextUser) notice(draft, nextUser.id, "Leave reached your step", "A request is waiting in your queue.", "/app/leave");
       appendAudit(draft, { actor: me ? `${me.firstName} ${me.lastName}` : session.displayName, action: decision === "approved" ? "LEAVE_APPROVED" : "LEAVE_DECLINED", entity: `leave:${request.id}`, after: request.status });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not decide." };
   }
@@ -623,7 +682,7 @@ export async function nudgeLeaveAction(requestId: string) {
       if (holder) notice(draft, holder.id, "A gentle nudge", `${session.displayName} asked for a look at their leave.`, "/app/leave");
       appendAudit(draft, { actor: session.displayName, action: "LEAVE_NUDGED", entity: `leave:${request.id}` });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not nudge." };
   }
@@ -649,7 +708,7 @@ export async function confirmReturnAction(requestId: string) {
       });
       appendAudit(draft, { actor: session.displayName, action: "LEAVE_RETURN_CONFIRMED", entity: `leave:${request.id}` });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not confirm." };
   }
@@ -668,7 +727,7 @@ export async function updateKpiAction(kpiId: string, actual: number) {
       kpi.actual = actual;
       appendAudit(draft, { actor: session.displayName, action: "KPI_ACTUAL_UPDATED", entity: `kpi:${kpi.id}`, after: String(actual) });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not update." };
   }
@@ -711,7 +770,7 @@ export async function advanceAppraisalAction(appraisalId: string, score: number 
       }
       appendAudit(draft, { actor: session.displayName, action: "APPRAISAL_ADVANCED", entity: `appraisal:${appraisal.id}`, after: appraisal.stage });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not advance." };
   }
@@ -737,7 +796,7 @@ export async function runAutopilotScanAction() {
         });
       }
     });
-    return { ok: true as const, snapshot, createdCount };
+    return { ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session), createdCount };
   } catch (error) {
     return { ok: false as const, error: error instanceof Error ? error.message : "Could not run AutoPilot scan." };
   }
@@ -797,7 +856,7 @@ export async function decideAiAction(id: string, status: "approved" | "rejected"
         after: item.summary,
       });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not decide." };
   }
@@ -822,9 +881,8 @@ const brandSchema = z.object({
 function validBrandImage(value: string | undefined, label: string) {
   if (!value) return null;
   if (value.startsWith("/brand/")) return null;
-  if (!value.startsWith("data:image/")) return `${label} must be a PNG, JPEG or WebP.`;
-  if (value.includes("svg")) return `SVG files are refused for ${label.toLowerCase()}. Export a PNG.`;
-  return null;
+  const check = validateImageDataUrl(value, label, 1_800_000);
+  return check.ok ? null : check.error;
 }
 
 export async function saveBrandAction(input: z.infer<typeof brandSchema>) {
@@ -869,7 +927,7 @@ export async function saveBrandAction(input: z.infer<typeof brandSchema>) {
     }
     appendAudit(draft, { actor: session.displayName, action: "BRAND_PUBLISHED", entity: "tenant", after: draft.tenant.name });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 export async function saveTermsAction(terms: Record<string, string>) {
@@ -879,7 +937,7 @@ export async function saveTermsAction(terms: Record<string, string>) {
     draft.tenant.terms = terms;
     appendAudit(draft, { actor: session.displayName, action: "TERMS_UPDATED", entity: "tenant" });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 export async function savePrefsAction(prefs: { mode?: "light" | "dark"; locale?: "en" | "fr" | "es" | "pt" | "de" | "ar" | "sw" | "ha" | "yo" | "zh"; density?: "compact" | "comfortable" | "spacious" }) {
@@ -912,10 +970,15 @@ export async function assignHeadAction(unitId: string, personId: string) {
   if (!can(session.role, "org.manage")) return { ok: false, error: "You cannot change who leads a unit." };
   try {
     const snapshot = await updateStore((draft) => {
+      const managed = managedUnitIds(draft, session);
       const unit = draft.units.find((item) => item.id === unitId && !item.archived);
       if (!unit) throw new Error("That part of the organisation was not found.");
+      if (managed && !managed.has(unit.id)) throw new Error("That unit is outside your authorized scope.");
       const next = personId ? draft.people.find((item) => item.id === personId && item.status !== "separated") : undefined;
       if (personId && !next) throw new Error("Choose an active person who is in the institution.");
+      if (next && !peopleInScope(draft, session).some((p) => p.id === next.id)) {
+        throw new Error("Choose a lead inside your authorized scope.");
+      }
       const before = draft.people.find((item) => item.id === unit.headId);
       unit.headId = next?.id;
       const tree = unitTreeIds(draft, unit.id);
@@ -932,7 +995,7 @@ export async function assignHeadAction(unitId: string, personId: string) {
         after: next ? `${next.firstName} ${next.lastName}` : "vacant",
       });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {
     return fail(error);
   }
@@ -950,6 +1013,9 @@ export async function createInvitesAction(input: {
   const session = await actor();
   if (!can(session.role, "invites.manage") && !can(session.role, "people.edit")) return { ok: false, error: "You cannot invite people from this role." };
   if (!STAFF_ROLES.includes(input.role)) return { ok: false, error: "Choose a staff role that exists in this institution." };
+  if (!canAssignRole(session.role, input.role)) {
+    return { ok: false, error: `Your role cannot invite users with the "${input.role.replaceAll("_", " ")}" role.` };
+  }
   const emails = [...new Set(input.emails.map((email) => email.trim().toLowerCase()).filter((email) => isValidEmail(email)))];
   if (!emails.length) return { ok: false, error: "Add at least one valid work email." };
 
@@ -1006,8 +1072,8 @@ export async function createInvitesAction(input: {
   let fromEmail = "";
   let durationMs = 0;
   let mailReady = false;
-  const origin = (input.origin ?? "").trim().replace(/\/+$/, "");
-  if (input.sendEmails !== false && origin && preparedRows.length > 0) {
+  const origin = canonicalAppOrigin();
+  if (input.sendEmails !== false && preparedRows.length > 0) {
     try {
       const orgName = snapshot.tenant.brand.brandName || snapshot.tenant.name;
       const defaults = { senderName: orgName, contactEmail: snapshot.tenant.settings?.contactEmail || "" };
@@ -1069,9 +1135,7 @@ export async function sendSinglePersonInviteAction(input: { personId: string; or
     return { ok: false, error: "You cannot send invitations from this role." };
   }
   const personId = String(input.personId ?? "").trim();
-  const origin = (input.origin ?? "").trim().replace(/\/+$/, "");
   if (!personId) return { ok: false, error: "Select an employee to invite." };
-  if (!origin) return { ok: false, error: "Missing application origin URL for invitation link." };
 
   try {
     let targetEmail = "";
@@ -1143,9 +1207,10 @@ export async function sendSinglePersonInviteAction(input: { personId: string; or
     }
 
     const pack = getPack(snapshot.tenant.packSlug);
+    const safeOrigin = canonicalAppOrigin();
     const content = buildInviteEmail({
       orgName,
-      inviteUrl: `${origin}/join/${targetToken}`,
+      inviteUrl: `${safeOrigin}/join/${targetToken}`,
       roleLabel: pack.roleTitles[targetRole] ?? targetRole,
       title: targetTitle,
       personName: targetName,
@@ -1190,13 +1255,12 @@ export async function sendSinglePersonInviteAction(input: { personId: string; or
   }
 }
 
-export async function resendPendingInvitesAction(input: { inviteIds?: string[]; sendAll?: boolean; origin: string }) {
+export async function resendPendingInvitesAction(input: { inviteIds?: string[]; sendAll?: boolean; origin?: string }) {
   const session = await actor();
   if (!can(session.role, "invites.manage") && !can(session.role, "people.edit")) {
     return { ok: false, error: "You cannot send invitations from this role." };
   }
-  const origin = (input.origin ?? "").trim().replace(/\/+$/, "");
-  if (!origin) return { ok: false, error: "Missing application origin URL for invitation links." };
+  const origin = canonicalAppOrigin();
 
   const snapshot = await readStore();
   const managed = managedUnitIds(snapshot, session);
@@ -1293,7 +1357,7 @@ export async function markInvitesSentAction(ids: string[]) {
     }
     appendAudit(draft, { actor: session.displayName, action: "INVITES_SENT", entity: "people", after: `${ids.length} links` });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 const joinSchema = z.object({
@@ -1441,7 +1505,7 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
     const redirectTo = user?.portalCode
       ? `/portal/${user.portalCode}?joined=1&username=${encodeURIComponent(user.username)}`
       : `/login?joined=1&username=${encodeURIComponent(parsed.data.username.trim().toLowerCase())}`;
-    return { ok: true, snapshot, redirectTo };
+    return { ok: true, redirectTo };
   } catch (error) {
     return fail(error);
   }
@@ -1450,24 +1514,38 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
 export async function createUnitAction(name: string, parentId: string, kind: string) {
   const session = await actor();
   if (!can(session.role, "org.manage")) return { ok: false, error: "You cannot change the organisation." };
-  const snapshot = await updateStore((draft) => {
-    draft.units.push({ id: `u-${Date.now()}`, parentId, name, kind });
-    appendAudit(draft, { actor: session.displayName, action: "UNIT_CREATED", entity: "org", after: name });
-  });
-  return { ok: true, snapshot };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const managed = managedUnitIds(draft, session);
+      if (managed && (!parentId || !managed.has(parentId))) {
+        throw new Error("You can only add units under your own authorized branch or region.");
+      }
+      draft.units.push({ id: `u-${Date.now()}`, parentId, name: name.trim(), kind: kind.trim() || "department" });
+      appendAudit(draft, { actor: session.displayName, action: "UNIT_CREATED", entity: "org", after: name });
+    });
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
 }
 
 export async function renameUnitAction(id: string, name: string) {
   const session = await actor();
   if (!can(session.role, "org.manage")) return { ok: false, error: "You cannot change the organisation." };
-  const snapshot = await updateStore((draft) => {
-    const unit = draft.units.find((u) => u.id === id);
-    if (!unit) throw new Error("Unit not found.");
-    const before = unit.name;
-    unit.name = name;
-    appendAudit(draft, { actor: session.displayName, action: "UNIT_RENAMED", entity: `unit:${id}`, before, after: name });
-  });
-  return { ok: true, snapshot };
+  try {
+    const snapshot = await updateStore((draft) => {
+      const managed = managedUnitIds(draft, session);
+      const unit = draft.units.find((u) => u.id === id);
+      if (!unit) throw new Error("Unit not found.");
+      if (managed && !managed.has(unit.id)) throw new Error("That unit is outside your authorized scope.");
+      const before = unit.name;
+      unit.name = name.trim();
+      appendAudit(draft, { actor: session.displayName, action: "UNIT_RENAMED", entity: `unit:${id}`, before, after: name });
+    });
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
 }
 
 export async function mergeUnitsAction(sourceId: string, targetId: string) {
@@ -1475,9 +1553,13 @@ export async function mergeUnitsAction(sourceId: string, targetId: string) {
   if (!can(session.role, "org.manage")) return { ok: false, error: "You cannot merge units." };
   try {
     const snapshot = await updateStore((draft) => {
+      const managed = managedUnitIds(draft, session);
       const source = draft.units.find((u) => u.id === sourceId);
       const target = draft.units.find((u) => u.id === targetId);
       if (!source || !target || source.id === target.id) throw new Error("Choose two different units.");
+      if (managed && (!managed.has(source.id) || !managed.has(target.id))) {
+        throw new Error("Both units must be within your authorized scope to merge.");
+      }
       const moved = draft.people.filter((p) => p.unitId === source.id);
       moved.forEach((p) => (p.unitId = target.id));
       draft.units.forEach((u) => {
@@ -1495,7 +1577,7 @@ export async function mergeUnitsAction(sourceId: string, targetId: string) {
       source.archived = true;
       appendAudit(draft, { actor: session.displayName, action: "UNIT_MERGED", entity: `unit:${source.id}`, after: `${moved.length} people moved to ${target.name}` });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not merge." };
   }
@@ -1651,11 +1733,14 @@ export async function importPeopleAction(
     return { ok: false, error: "Import is for a platform admin, HR, or a branch manager." };
   }
   if (!rows.length) return { ok: false, error: "The file has no employee rows." };
+  if (rows.length > 1000) return { ok: false, error: "Import batches are limited to 1,000 rows at a time. Split larger files into smaller uploads." };
   const errors: string[] = [];
   const parsedRows: z.infer<typeof importRow>[] = [];
   rows.forEach((row, index) => {
     const cleanRole = row.role?.trim().toLowerCase().replace(/\s+/g, "_") || undefined;
-    const normalizedRole = cleanRole && IMPORT_ROLES.has(cleanRole as Role) ? cleanRole : undefined;
+    const candidateRole = cleanRole && IMPORT_ROLES.has(cleanRole as Role) ? (cleanRole as Role) : undefined;
+    // Prevent vertical privilege escalation via employee import: downgrade disallowed roles to employee
+    const normalizedRole = candidateRole && canAssignRole(session.role, candidateRole) ? candidateRole : undefined;
     const parsed = importRow.safeParse({
       ...row,
       email: row.email?.trim().toLowerCase(),
@@ -2001,8 +2086,9 @@ export async function registerAction(input: {
   if (input.password.length < minPasswordLen) {
     return { ok: false, error: `Use at least ${minPasswordLen} characters.` };
   }
-  if (input.logoDataUrl && (!input.logoDataUrl.startsWith("data:image/") || input.logoDataUrl.includes("svg"))) {
-    return { ok: false, error: "Logo must be a PNG, JPEG or WebP." };
+  if (input.logoDataUrl) {
+    const logoCheck = validateImageDataUrl(input.logoDataUrl, "Logo", 1_800_000);
+    if (!logoCheck.ok) return { ok: false, error: logoCheck.error };
   }
   const accountType = input.accountType === "personal" ? "personal" : "institution";
   const personalCategory =
@@ -2085,38 +2171,40 @@ export async function registerAction(input: {
           (p) => p.email.toLowerCase() === emailClean && p.status !== "separated",
         );
 
-        let staffId = existingPerson?.staffId ?? "";
-        const personId = existingPerson?.id ?? `p-${stamp}`;
-
+        // Security: never allow unauthenticated self-registration to hijack an existing unactivated employee record by email.
+        // Existing employees in the directory must activate via their signed invitation link.
         if (existingPerson) {
-          existingPerson.firstName = firstName;
-          existingPerson.lastName = lastName;
-          if (titleClean) existingPerson.title = titleClean;
-          if (phoneClean) existingPerson.phone = phoneClean;
-        } else {
-          let seq = 1001 + draft.people.length;
-          staffId = `EMP-${seq}`;
-          while (draft.people.some((p) => p.staffId.toLowerCase() === staffId.toLowerCase())) {
-            seq += 1;
-            staffId = `EMP-${seq}`;
-          }
-          draft.people.push({
-            id: personId,
-            staffId,
-            firstName,
-            lastName,
-            email: emailClean,
-            title: titleClean,
-            unitId,
-            role: chosenPersonalRole,
-            hiredOn: today,
-            status: "active",
-            potential: 2,
-            skills: [],
-            credentials: [],
-            ...(phoneClean ? { phone: phoneClean } : {}),
-          });
+          throw new Error(
+            "Your work email is already in this organisation's employee directory. Ask your administrator or HR for your personal invitation link to activate your account.",
+          );
         }
+
+        let seq = 1001 + draft.people.length;
+        let staffId = `EMP-${seq}`;
+        while (draft.people.some((p) => p.staffId.toLowerCase() === staffId.toLowerCase())) {
+          seq += 1;
+          staffId = `EMP-${seq}`;
+        }
+        const personId = `p-${stamp}`;
+        if (matchedOrg && matchedOrg.usedSeats >= matchedOrg.seats) {
+          throw new Error("This organisation has reached its current seat capacity. Ask your administrator to invite you or upgrade the plan.");
+        }
+        draft.people.push({
+          id: personId,
+          staffId,
+          firstName,
+          lastName,
+          email: emailClean,
+          title: titleClean,
+          unitId,
+          role: chosenPersonalRole,
+          hiredOn: today,
+          status: "active",
+          potential: 2,
+          skills: [],
+          credentials: [],
+          ...(phoneClean ? { phone: phoneClean } : {}),
+        });
 
         const newUser: User = {
           id: `user-${stamp}`,
@@ -2147,7 +2235,6 @@ export async function registerAction(input: {
             const activeHeadcount = draft.people.filter((p) => p.status !== "separated").length;
             matchedOrg.usedSeats = Math.max(matchedOrg.usedSeats, activeHeadcount);
           }
-          matchedOrg.seats = Math.max(matchedOrg.seats, matchedOrg.usedSeats);
         }
 
         const detailLines = [
@@ -2197,7 +2284,7 @@ export async function registerAction(input: {
       const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
       const joinedOrg = snapshot.platformOrgs?.find((o) => o.id === input.joinOrgId || o.id === primaryOrgId);
       const requiresSubscription = joinedOrg?.status === "pending";
-      return { ok: true, snapshot, requiresSubscription };
+      return { ok: true, requiresSubscription };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : "Could not join the organisation." };
     }
@@ -2330,7 +2417,7 @@ export async function registerAction(input: {
 
       const createdUser = snapshot.users.find((u) => u.username === normalizedUser);
       if (createdUser) await setSession(sessionUser(createdUser));
-      return { ok: true, snapshot, requiresSubscription: false };
+      return { ok: true, requiresSubscription: false };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : "Could not create your personal account." };
     }
@@ -2367,16 +2454,84 @@ export async function registerAction(input: {
         throw new Error("Self-registration is currently disabled by the platform administrator.");
       }
       const platformConflict = draft.users.some(
-        (u) => (Boolean(u.platformRole) || u.role === "super_admin") && u.username.toLowerCase() === normalizedUser,
+        (u) => u.username.toLowerCase() === normalizedUser || (!u.blocked && u.email.toLowerCase() === input.email.trim().toLowerCase()),
       );
       if (platformConflict) {
-        throw new Error("That username is reserved. Please choose another username.");
+        throw new Error("That username or email is already registered. Please sign in or choose another.");
       }
       const stamp = Date.now();
       const tenantId = `ten-${stamp}`;
       const countryName = input.country?.trim() || "Headquarters";
+      const platformStaff = draft.users.filter((u) => Boolean(u.platformRole) || u.role === "super_admin");
+      const existingWorkspaceUsers = draft.users.filter(
+        (u) => !u.platformRole && u.role !== "super_admin" && !u.blocked && (!u.personalCategory || Boolean(u.linkedOrgId)),
+      );
+      const hasActivePrimaryWorkspace = existingWorkspaceUsers.length > 0 || draft.people.some((p) => p.status !== "separated");
+
+      // Safe annual renewal date (avoids invalid Feb 29 on non-leap years)
+      const renewDate = new Date();
+      const targetYear = renewDate.getUTCFullYear() + 1;
+      const targetMonth = renewDate.getUTCMonth();
+      const maxDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+      const safeDay = Math.min(renewDate.getUTCDate(), maxDay);
+      const renewsOn = new Date(Date.UTC(targetYear, targetMonth, safeDay)).toISOString().slice(0, 10);
+
+      if (hasActivePrimaryWorkspace) {
+        // CRITICAL DATA PROTECTION: Never wipe an existing live organisation's users or data!
+        // Register the new organisation cleanly in platformOrgs without disturbing existing workspace records.
+        const newAdmin: User = {
+          id: `user-${stamp}`,
+          username: normalizedUser,
+          email: input.email.trim(),
+          passwordHash: hashPassword(input.password),
+          role: "institution_admin",
+          displayName: adminLabel,
+          failedAttempts: 0,
+          portalCode: portalCodeFor(normalizedUser, { orgName, displayName: adminLabel }),
+          linkedOrgId: tenantId,
+        };
+        draft.users.push(newAdmin);
+        draft.platformOrgs = draft.platformOrgs ?? [];
+        draft.platformOrgs.unshift({
+          id: tenantId,
+          name: orgName,
+          industry: resolvedSectorName,
+          type: resolvedSectorGroup,
+          country: countryName,
+          plan: "trial",
+          status: "pending",
+          seats,
+          usedSeats: 0,
+          renewsOn,
+          contact: input.email.trim(),
+          locations: [countryName],
+          logoUrl: input.logoDataUrl || undefined,
+          units: [{ id: `${tenantId}-root`, parentId: null, name: orgName, kind: "organisation", headcount: 0, lead: adminLabel }],
+          members: [],
+        });
+        draft.hats.push({ userId: newAdmin.id, hats: ["org_admin", "executive"] });
+        for (const admin of platformStaff) {
+          notice(
+            draft,
+            admin.id,
+            `New organisation registered · ${orgName}`,
+            `${orgName} (${resolvedSectorName}, ${countryName}) created a new ${accountType} organisation pending subscription.`,
+            `/app/platform/organisations?org=${tenantId}`,
+          );
+        }
+        appendAudit(draft, {
+          actor: adminLabel,
+          action: "PLATFORM_ORG_REGISTERED",
+          entity: tenantId,
+          after: `${orgName} · ${resolvedSectorName} (${accountType})`,
+        });
+        return;
+      }
+
+      // First/blank workspace initialization
       draft.tenant.id = tenantId;
       draft.tenant.name = orgName;
+      draft.tenant.plan = "trial";
       draft.tenant.country = countryName;
       draft.tenant.sectorLabel = resolvedSectorName;
       draft.tenant.sectorTags = [customSectorClean ? customSectorClean.toLowerCase().replace(/[^a-z0-9]+/g, "-") : sector.slug];
@@ -2403,7 +2558,7 @@ export async function registerAction(input: {
         contactPhone: input.phone?.trim() || "",
         locations: [countryName],
         financialYearStart: "01-01",
-        planningPeriod: "FY2026",
+        planningPeriod: `FY${new Date().getUTCFullYear()}`,
         approvalOwner: "executive",
         retentionYears: 7,
         assessmentMethod: "Each position keeps its own evidence. The workspace does not impose one scoring formula.",
@@ -2444,8 +2599,7 @@ export async function registerAction(input: {
         draft.people = [];
       }
 
-      const platformStaff = draft.users.filter((u) => Boolean(u.platformRole) || u.role === "super_admin");
-      // Preserve pending personal accounts awaiting their employer to join Aegis so workforce import can auto-link them!
+      // Preserve pending personal accounts awaiting their employer to join Aegis
       const pendingPersonalUsers = draft.users.filter(
         (u) => !u.platformRole && u.role !== "super_admin" && !u.blocked && Boolean(u.personalCategory) && !u.linkedOrgId,
       );
@@ -2473,13 +2627,14 @@ export async function registerAction(input: {
         status: "pending",
         seats,
         usedSeats: personId ? 1 : 0,
-        renewsOn: `${new Date().getFullYear() + 1}-${new Date().toISOString().slice(5, 10)}`,
+        renewsOn,
         contact: input.email.trim(),
         locations: [countryName],
         logoUrl: input.logoDataUrl || undefined,
         units: [{ id: `${tenantId}-root`, parentId: null, name: orgName, kind: "organisation", headcount: personId ? 1 : 0, lead: personId ? adminLabel : "" }],
         members: personId ? [{ id: personId, name: adminLabel, title: input.jobTitle?.trim() || "Institution Administrator", unitId: `${tenantId}-root` }] : [],
       });
+      draft.tasks = [];
       draft.balances = [];
       draft.requests = [];
       draft.objectives = [];
@@ -2532,7 +2687,7 @@ export async function registerAction(input: {
     });
     const user = snapshot.users.find((u) => u.username === normalizedUser);
     if (user) await setSession(sessionUser(user));
-    return { ok: true, snapshot, requiresSubscription: true };
+    return { ok: true, requiresSubscription: true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not open the workspace." };
   }
@@ -2573,7 +2728,7 @@ export async function saveWorkflowAction(rules: WorkflowRule[]) {
     draft.tenant.workflow = rules;
     appendAudit(draft, { actor: session.displayName, action: "WORKFLOW_PUBLISHED", entity: "leave", after: `${rules.length} rules` });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 function fail(error: unknown) {
@@ -2581,7 +2736,7 @@ function fail(error: unknown) {
 }
 
 function canApproveSuccession(role: Role) {
-  return role === "hr" || role === "institution_admin" || role === "super_admin";
+  return role === "hr" || role === "institution_admin";
 }
 
 export async function nominateSuccessorAction(roleId: string, personId: string, note: string) {
@@ -2601,7 +2756,7 @@ export async function nominateSuccessorAction(roleId: string, personId: string, 
       else role.successors.push({ personId, readiness: "ready_3_5", provisional: true, note: note || "Nominated. Readiness waits on an approved assessment." });
       appendAudit(draft, { actor: session.displayName, action: "SUCCESSOR_NOMINATED", entity: `role:${roleId}`, after: nominee.firstName });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) { return fail(error); }
 }
 
@@ -2627,7 +2782,7 @@ export async function addRequirementAction(roleId: string, label: string, kind: 
       });
       appendAudit(draft, { actor: session.displayName, action: "REQUIREMENT_ADDED", entity: `role:${roleId}`, after: name });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) { return fail(error); }
 }
 
@@ -2662,7 +2817,7 @@ export async function rateCompetencyAction(roleId: string, personId: string, key
       }
       appendAudit(draft, { actor: session.displayName, action: "COMPETENCY_RATED", entity: `role:${roleId}`, after: `${key} ${level}` });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) { return fail(error); }
 }
 
@@ -2684,7 +2839,7 @@ export async function approveAssessmentAction(roleId: string, personId: string) 
       if (owner) notice(draft, owner.id, "Assessment approved", `${role.title} competencies were approved.`, "/app/succession");
       appendAudit(draft, { actor: session.displayName, action: "ASSESSMENT_APPROVED", entity: `role:${roleId}`, after: person.firstName });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) { return fail(error); }
 }
 
@@ -2709,7 +2864,7 @@ export async function applyReadinessAction(roleId: string, personId: string) {
       row.developmentPlan = result.gaps.map((gap) => `${gap.label}: ${gap.actual} → ${gap.required}`).join(". ");
       appendAudit(draft, { actor: session.displayName, action: "READINESS_RECORDED", entity: `role:${roleId}`, after: `${person.firstName} ${result.readiness}` });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) { return fail(error); }
 }
 
@@ -2732,7 +2887,7 @@ export async function addDevelopmentPlanAction(roleId: string, personId: string,
     if (owner) notice(draft, owner.id, "Development plan", title.trim(), "/app/succession");
     appendAudit(draft, { actor: session.displayName, action: "DEVELOPMENT_PLANNED", entity: `role:${roleId}`, after: title.trim() });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 export async function advanceDevelopmentAction(id: string) {
@@ -2746,7 +2901,7 @@ export async function advanceDevelopmentAction(id: string) {
       plan.status = plan.progress >= 100 ? "completed" : "in_progress";
       appendAudit(draft, { actor: session.displayName, action: "DEVELOPMENT_UPDATED", entity: `plan:${id}`, after: `${plan.progress}%` });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) { return fail(error); }
 }
 
@@ -2778,7 +2933,7 @@ export async function appointPersonAction(roleId: string, personId: string) {
       if (owner) notice(draft, owner.id, "Appointment", appointment.note, "/app/succession");
       appendAudit(draft, { actor: session.displayName, action: "APPOINTMENT_APPROVED", entity: `role:${roleId}`, after: person.firstName });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) { return fail(error); }
 }
 
@@ -2790,7 +2945,7 @@ export async function addTransferAction(roleId: string, personId: string, task: 
     draft.transfers.unshift({ id: `tt-${Date.now()}`, roleId, personId, task: task.trim(), done: false });
     appendAudit(draft, { actor: session.displayName, action: "TRANSFER_ADDED", entity: `role:${roleId}`, after: task });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 export async function toggleTransferAction(id: string) {
@@ -2821,7 +2976,7 @@ export async function giveKudoAction(toId: string, badge: string, message: strin
     if (owner) notice(draft, owner.id, "You were recognised", message, "/app/talent");
     appendAudit(draft, { actor: session.displayName, action: "RECOGNITION_GIVEN", entity: `person:${toId}`, after: badge });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 export async function addDelegationAction(toId: string, start: string, end: string, scope: string) {
@@ -2831,7 +2986,7 @@ export async function addDelegationAction(toId: string, start: string, end: stri
     draft.delegations.unshift({ id: `dg-${Date.now()}`, fromId: session.personId!, toId, start, end, scope });
     appendAudit(draft, { actor: session.displayName, action: "LEAVE_DELEGATED", entity: "delegation", after: scope });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 export async function respondSurveyAction(surveyId: string, score: number, comment: string) {
@@ -2844,7 +2999,7 @@ export async function respondSurveyAction(surveyId: string, score: number, comme
     if (mine) { mine.score = score; mine.comment = comment; }
     else survey.responses.push({ personId: session.personId!, score, comment });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 export async function addWellbeingAction(kind: "pulse" | "indicator" | "anonymous", body: string) {
@@ -2854,7 +3009,7 @@ export async function addWellbeingAction(kind: "pulse" | "indicator" | "anonymou
     draft.wellbeing.unshift({ id: `w-${Date.now()}`, personId: kind === "anonymous" ? undefined : session.personId, kind, body, at: new Date().toISOString() });
     appendAudit(draft, { actor: kind === "anonymous" ? "Anonymous" : session.displayName, action: "WELLBEING_NOTED", entity: "wellbeing" });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 export async function decidePromotionAction(id: string, status: "approved" | "declined") {
@@ -2866,7 +3021,7 @@ export async function decidePromotionAction(id: string, status: "approved" | "de
     row.status = status;
     appendAudit(draft, { actor: session.displayName, action: status === "approved" ? "PROMOTION_APPROVED" : "PROMOTION_DECLINED", entity: `promotion:${id}` });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 export async function moveNineBoxAction(personId: string, performance: "low" | "medium" | "high", potential: "low" | "medium" | "high") {
@@ -2878,7 +3033,7 @@ export async function moveNineBoxAction(personId: string, performance: "low" | "
     else { box.performance = performance; box.potential = potential; }
     appendAudit(draft, { actor: session.displayName, action: "NINE_BOX_MOVED", entity: `person:${personId}`, after: `${performance}/${potential}` });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 export async function addGoalAction(title: string, pillar: string) {
@@ -2888,7 +3043,7 @@ export async function addGoalAction(title: string, pillar: string) {
     draft.goals.unshift({ id: `g-${Date.now()}`, personId: session.personId!, title, pillar, category: "LEARNING_GROWTH", year: 2026, status: "active" });
     appendAudit(draft, { actor: session.displayName, action: "GOAL_CREATED", entity: "goal", after: title });
   });
-  return { ok: true, snapshot };
+  return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
 function canInvite(role: Role) {
@@ -2975,7 +3130,7 @@ export async function inviteDirectoryAction(input: { unitId?: string; audience: 
     let durationMs = 0;
     let mailReady = false;
     let finalSnapshot = snapshot;
-    const origin = (input.origin ?? "").trim().replace(/\/+$/, "");
+    const origin = canonicalAppOrigin();
     if (origin && preparedRows.length > 0) {
       try {
         const orgName = snapshot.tenant.brand.brandName || snapshot.tenant.name;
@@ -3084,10 +3239,18 @@ export async function updatePersonAction(input: {
         target.email = nextEmail;
       }
       if (input.role && STAFF_ROLES.includes(input.role)) {
-        if ((target.role === "institution_admin" || input.role === "institution_admin") && session.role !== "institution_admin") {
-          throw new Error("Only an Institution Admin can change executive admin roles.");
+        if (input.role !== target.role) {
+          if (target.id === session.personId && session.role !== "institution_admin") {
+            throw new Error("You cannot change your own role.");
+          }
+          if (!canAssignRole(session.role, input.role)) {
+            throw new Error(`Your role cannot assign the "${input.role.replaceAll("_", " ")}" role.`);
+          }
+          if ((target.role === "institution_admin" || target.role === "hr") && session.role !== "institution_admin") {
+            throw new Error("Only an Institution Admin can change executive or HR roles.");
+          }
+          target.role = input.role;
         }
-        target.role = input.role;
       }
       if (input.status && ["active", "probation", "leave", "separated"].includes(input.status)) {
         target.status = input.status;
@@ -3114,10 +3277,14 @@ export async function updatePersonAction(input: {
       if (linkedUser) {
         linkedUser.displayName = `${target.firstName} ${target.lastName}`.trim();
         linkedUser.email = target.email;
-        if (target.role !== "super_admin") linkedUser.role = target.role;
+        if (target.role !== "super_admin" && linkedUser.role !== target.role) {
+          linkedUser.role = target.role;
+          linkedUser.sessionVersion = (linkedUser.sessionVersion ?? 0) + 1;
+        }
         if (target.status === "separated") {
           linkedUser.blocked = true;
           linkedUser.blockedReason = "Separated from institution";
+          linkedUser.sessionVersion = (linkedUser.sessionVersion ?? 0) + 1;
         } else if (linkedUser.blocked && linkedUser.blockedReason?.toLowerCase().includes("removed")) {
           linkedUser.blocked = false;
           linkedUser.blockedReason = undefined;
@@ -3150,10 +3317,8 @@ export async function updateProfileAction(input: {
   const name = input.displayName?.trim();
   if (name && name.length < 2) return { ok: false, error: "Use the name people should see." };
   if (input.avatarDataUrl) {
-    if (input.avatarDataUrl.length > 380_000) return { ok: false, error: "Choose a smaller photo." };
-    if (!input.avatarDataUrl.startsWith("data:image/") || input.avatarDataUrl.includes("svg")) {
-      return { ok: false, error: "Profile photo must be a PNG, JPEG, or WebP image." };
-    }
+    const imgCheck = validateImageDataUrl(input.avatarDataUrl, "Profile photo", 380_000);
+    if (!imgCheck.ok) return { ok: false, error: imgCheck.error };
   }
   const currentStore = await readStore();
   const minPass = Math.max(6, resolvePlatformConfig(currentStore.platformConfig).passwordMinLength || 8);
@@ -3167,6 +3332,7 @@ export async function updateProfileAction(input: {
       if (input.nextPassword) {
         if (!input.currentPassword || !verifyPassword(input.currentPassword, account.passwordHash)) throw new Error("The current password does not match.");
         account.passwordHash = hashPassword(input.nextPassword);
+        account.sessionVersion = (account.sessionVersion ?? 0) + 1;
       }
       const linked = draft.people.find((row) => row.id === account.personId);
       if (name) {
@@ -3340,7 +3506,7 @@ export async function separatePersonAction(personId: string) {
       draft.invites = (draft.invites ?? []).filter((invite) => invite.email.toLowerCase() !== target.email.toLowerCase() || invite.status === "registered");
       appendAudit(draft, { actor: session.displayName, action: "PERSON_REMOVED", entity: `person:${target.id}`, after: target.email });
     });
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {
     return fail(error);
   }
@@ -3545,34 +3711,47 @@ function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKi
     draft.invites = (draft.invites ?? []).filter((invite) => invite.email.toLowerCase() !== target.email.toLowerCase() || invite.status === "registered");
   } else if (kind === "position") {
     if (!can(session.role, "succession.edit")) throw new Error("You cannot delete positions.");
+    const managed = managedUnitIds(draft, session);
+    const roleRow = draft.roles.find((r) => r.id === id);
+    if (managed && roleRow && !managed.has(roleRow.unitId)) throw new Error("That position is outside your authorized scope.");
     draft.roles = draft.roles.filter((r) => r.id !== id);
     draft.competencyRatings = (draft.competencyRatings ?? []).filter((r) => r.roleId !== id);
     draft.developmentPlans = (draft.developmentPlans ?? []).filter((p) => p.roleId !== id);
     draft.appointments = (draft.appointments ?? []).filter((a) => a.roleId !== id);
+    draft.transfers = (draft.transfers ?? []).filter((t) => t.roleId !== id);
+    draft.readinessLog = (draft.readinessLog ?? []).filter((l) => l.roleId !== id);
     draft.cycles = (draft.cycles ?? []).map((c) => ({ ...c, positionIds: c.positionIds.filter((pid) => pid !== id) }));
   } else if (kind === "competency") {
-    if (!can(session.role, "succession.edit") && !can(session.role, "org.manage")) throw new Error("You cannot delete competencies.");
+    if (session.role !== "institution_admin" && session.role !== "hr") throw new Error("Only HR and administrators can delete competencies.");
     draft.competencies = (draft.competencies ?? []).filter((c) => c.id !== id);
   } else if (kind === "cycle") {
-    if (!can(session.role, "succession.edit")) throw new Error("You cannot delete planning cycles.");
+    if (session.role !== "institution_admin" && session.role !== "hr") throw new Error("Only HR and administrators can delete planning cycles.");
     draft.cycles = (draft.cycles ?? []).filter((c) => c.id !== id);
   } else if (kind === "developmentPlan") {
     if (!can(session.role, "succession.edit") && session.role !== "supervisor") throw new Error("You cannot delete development plans.");
+    const planRow = (draft.developmentPlans ?? []).find((p) => p.id === id);
+    if (planRow && !peopleInScope(draft, session).some((p) => p.id === planRow.personId)) {
+      throw new Error("That development plan is outside your authorized scope.");
+    }
     draft.developmentPlans = (draft.developmentPlans ?? []).filter((p) => p.id !== id);
   } else if (kind === "course") {
-    if (!can(session.role, "succession.edit") && !can(session.role, "people.edit")) throw new Error("You cannot delete training programmes.");
+    if (session.role !== "institution_admin" && session.role !== "hr") throw new Error("Only HR and administrators can delete training programmes.");
     draft.courses = (draft.courses ?? []).filter((c) => c.id !== id);
   } else if (kind === "careerPath") {
-    if (!can(session.role, "succession.edit") && !can(session.role, "org.manage")) throw new Error("You cannot delete career paths.");
+    if (session.role !== "institution_admin" && session.role !== "hr") throw new Error("Only HR and administrators can delete career paths.");
     draft.paths = (draft.paths ?? []).filter((p) => p.id !== id);
   } else if (kind === "assessment") {
     if (session.role === "auditor" || session.role === "employee" || session.role === "super_admin") throw new Error("You cannot delete assessments.");
+    const aRow = (draft.assessments ?? []).find((a) => a.id === id);
+    if (aRow && !peopleInScope(draft, session).some((p) => p.id === aRow.personId)) {
+      throw new Error("That assessment is outside your authorized scope.");
+    }
     draft.assessments = (draft.assessments ?? []).filter((a) => a.id !== id);
   } else if (kind === "family") {
-    if (!can(session.role, "org.manage")) throw new Error("You cannot delete job families.");
+    if (session.role !== "institution_admin" && session.role !== "hr") throw new Error("Only HR and administrators can delete job families.");
     draft.families = (draft.families ?? []).filter((f) => f.id !== id);
   } else if (kind === "grade") {
-    if (!can(session.role, "org.manage")) throw new Error("You cannot delete job grades.");
+    if (session.role !== "institution_admin" && session.role !== "hr") throw new Error("Only HR and administrators can delete job grades.");
     draft.grades = (draft.grades ?? []).filter((g) => g.id !== id);
   } else if (kind === "ai") {
     if (!can(session.role, "ai.review")) throw new Error("You cannot delete AI drafts.");
@@ -3599,7 +3778,7 @@ export async function deleteEntriesAction(kind: DeletableKind, ids: string[]) {
         entity: `${kind}:${uniqueIds.length === 1 ? uniqueIds[0] : `${uniqueIds.length} items`}`,
       });
     });
-    return { ok: true, snapshot, deleted: uniqueIds.length };
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session), deleted: uniqueIds.length };
   } catch (error) {
     return fail(error);
   }

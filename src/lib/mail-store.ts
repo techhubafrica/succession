@@ -21,13 +21,35 @@ if (typeof window !== "undefined") {
 const JSON_FILE = path.join(process.cwd(), "data", "mail-configs.json");
 const ENC_PREFIX = "enc:v1:";
 
-function mailCipherKey(): Buffer {
-  const secret =
-    process.env.AEGIS_MAIL_SECRET ||
-    process.env.SESSION_SECRET ||
-    process.env.DATABASE_URL ||
-    "aegis-mail-config-local-key-v1";
+function deriveCipherKey(secret: string): Buffer {
   return createHash("sha256").update(secret).digest();
+}
+
+function mailCipherKey(): Buffer {
+  const primary =
+    process.env.AEGIS_ENCRYPTION_KEY?.trim() ||
+    process.env.AEGIS_MAIL_SECRET?.trim() ||
+    process.env.AEGIS_SESSION_SECRET?.trim() ||
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.DATABASE_URL?.trim();
+  if (primary) return deriveCipherKey(primary);
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("AEGIS_ENCRYPTION_KEY or AEGIS_SESSION_SECRET must be set in production.");
+  }
+  return deriveCipherKey("aegis-mail-config-local-key-v1");
+}
+
+function fallbackCipherKeys(): Buffer[] {
+  const candidates = [
+    process.env.AEGIS_ENCRYPTION_KEY?.trim(),
+    process.env.AEGIS_MAIL_SECRET?.trim(),
+    process.env.AEGIS_SESSION_SECRET?.trim(),
+    process.env.SESSION_SECRET?.trim(),
+    process.env.DATABASE_URL?.trim(),
+    "aegis-mail-config-local-key-v1",
+  ].filter((v): v is string => Boolean(v));
+  const unique = Array.from(new Set(candidates));
+  return unique.map(deriveCipherKey);
 }
 
 export function sealMailSecret(plain: string): string {
@@ -43,17 +65,23 @@ export function sealMailSecret(plain: string): string {
 export function unsealMailSecret(stored: string): string {
   if (!stored) return "";
   if (!stored.startsWith(ENC_PREFIX)) return stored;
-  try {
-    const parts = stored.slice(ENC_PREFIX.length).split(":");
-    if (parts.length !== 3) return "";
-    const [ivB64, tagB64, dataB64] = parts;
-    const decipher = createDecipheriv("aes-256-gcm", mailCipherKey(), Buffer.from(ivB64, "base64"));
-    decipher.setAuthTag(Buffer.from(tagB64, "base64"));
-    const decrypted = Buffer.concat([decipher.update(Buffer.from(dataB64, "base64")), decipher.final()]);
-    return decrypted.toString("utf8");
-  } catch {
-    return "";
+  const parts = stored.slice(ENC_PREFIX.length).split(":");
+  if (parts.length !== 3) return "";
+  const [ivB64, tagB64, dataB64] = parts;
+  const iv = Buffer.from(ivB64, "base64");
+  const tag = Buffer.from(tagB64, "base64");
+  const data = Buffer.from(dataB64, "base64");
+  for (const key of fallbackCipherKeys()) {
+    try {
+      const decipher = createDecipheriv("aes-256-gcm", key, iv);
+      decipher.setAuthTag(tag);
+      const decrypted = Buffer.concat([decipher.update(data), decipher.final()]);
+      return decrypted.toString("utf8");
+    } catch {
+      // try legacy key candidate for seamless rotation
+    }
   }
+  return "";
 }
 
 export function defaultMailConfig(

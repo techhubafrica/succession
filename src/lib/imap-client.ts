@@ -49,7 +49,11 @@ function friendlyImapError(err: unknown, host: string): string {
 }
 
 function quoteImapString(val: string): string {
-  return `"${String(val).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  const s = String(val);
+  if (/[\r\n\0]/.test(s)) {
+    throw new Error("Invalid control characters in IMAP credentials.");
+  }
+  return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
 export function decodeRfc2047(input: string): string {

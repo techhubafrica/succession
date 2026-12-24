@@ -44,7 +44,11 @@ async function authorizeMailScope(scope: MailScope, requireWrite = false) {
   if (!session) throw new Error("Sign in required.");
   const snapshot = await readStore();
   const user = snapshot.users.find((row) => row.id === session.id);
-  if (!user || user.blocked || isAccountExpired(user)) throw new Error("Account is unavailable.");
+  const linked = user?.personId ? snapshot.people.find((p) => p.id === user.personId) : undefined;
+  const sessionRevoked = typeof user?.sessionVersion === "number" && (session.sv ?? 0) < user.sessionVersion;
+  if (!user || user.blocked || isAccountExpired(user) || linked?.status === "separated" || sessionRevoked) {
+    throw new Error("Account is unavailable.");
+  }
 
   if (scope === "platform") {
     if (user.role !== "super_admin" || !user.platformRole) {
@@ -67,8 +71,8 @@ async function authorizeMailScope(scope: MailScope, requireWrite = false) {
     };
   }
 
-  // Institution scope — strictly isolated to this specific institution only
-  const isAllowed = can(session.role, "org.manage") || session.role === "institution_admin";
+  // Institution scope — strictly isolated to Institution Admin and HR (not branch/regional managers)
+  const isAllowed = can(user.role, "mail.manage") || user.role === "institution_admin";
   if (!isAllowed) {
     throw new Error("Institution email settings are reserved for institution administrators and HR.");
   }

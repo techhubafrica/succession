@@ -1,6 +1,6 @@
 import { visiblePulses } from "./cascade";
 import { rag, weightedScore } from "./performance-engine";
-import { TODAY } from "./scope";
+import { todayIso } from "./scope";
 import { hasReadyNow } from "./succession-engine";
 import type { Person, SessionUser, Snapshot } from "./types";
 
@@ -81,7 +81,7 @@ export type CredentialFlag = {
   dueIn: number | null;
 };
 
-export function credentialFlags(people: Person[], asOf = TODAY): CredentialFlag[] {
+export function credentialFlags(people: Person[], asOf = todayIso()): CredentialFlag[] {
   const flags: CredentialFlag[] = [];
   for (const person of people) {
     for (const credential of person.credentials) {
@@ -127,7 +127,7 @@ export function reviewStages(snapshot: Snapshot, people: Person[]) {
   };
 }
 
-export function waitingLeave(snapshot: Snapshot, people: Person[], asOf = TODAY) {
+export function waitingLeave(snapshot: Snapshot, people: Person[], asOf = todayIso()) {
   const ids = new Set(people.map((person) => person.id));
   return snapshot.requests
     .filter((request) => ids.has(request.personId) && ["submitted", "in_review", "in_progress"].includes(request.status))

@@ -13,8 +13,9 @@ export async function GET(request: Request) {
       dirParam === "sent" || dirParam === "received" ? dirParam : "all";
     const search = url.searchParams.get("search") ?? "";
     const result = await listMailMessagesAction(scope, direction, search);
+    const errStatus = !result.ok && /sign in required|unavailable/i.test(result.error) ? 401 : !result.ok && /reserved|required|access/i.test(result.error) ? 403 : 400;
     return NextResponse.json(result, {
-      status: result.ok ? 200 : 400,
+      status: result.ok ? 200 : errStatus,
       headers: { "Cache-Control": "no-store, max-age=0" },
     });
   } catch (error) {

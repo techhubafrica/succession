@@ -314,6 +314,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       ...(testInstitutionName ? { testInstitutionName } : {}),
       ...(expiresAt ? { expiresAt } : {}),
       ...(testNotes ? { testNotes } : {}),
+      sessionVersion: asNum(u.session_version, 0),
     };
   });
 
@@ -989,9 +990,9 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
         `INSERT INTO users (
           id, organization_id, person_id, username, email, password_hash, role, display_name,
           failed_attempts, locked_until, portal_code, avatar_data_url, blocked, blocked_reason,
-          platform_role, mfa_enabled, prefs, hats, notice_prefs
+          platform_role, mfa_enabled, prefs, hats, notice_prefs, session_version
         ) VALUES (
-          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19
+          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20
         )
         ON CONFLICT (id) DO UPDATE SET
           organization_id=EXCLUDED.organization_id, person_id=EXCLUDED.person_id,
@@ -1001,7 +1002,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
           avatar_data_url=EXCLUDED.avatar_data_url, blocked=EXCLUDED.blocked,
           blocked_reason=EXCLUDED.blocked_reason, platform_role=EXCLUDED.platform_role,
           mfa_enabled=EXCLUDED.mfa_enabled, prefs=EXCLUDED.prefs, hats=EXCLUDED.hats,
-          notice_prefs=EXCLUDED.notice_prefs`,
+          notice_prefs=EXCLUDED.notice_prefs, session_version=EXCLUDED.session_version`,
         [
           u.id,
           u.platformRole ? null : primaryId,
@@ -1035,6 +1036,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
           }),
           JSON.stringify(hatsByUser.get(u.id) ?? []),
           noticePrefByUser.has(u.id) ? JSON.stringify(noticePrefByUser.get(u.id)) : null,
+          asNum(u.sessionVersion, 0),
         ],
       );
     }
@@ -1468,7 +1470,9 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
       );
     }
 
-    const validMessages = (snapshot.messages ?? []).filter((m) => userOrgMap.has(m.fromUserId) && userOrgMap.has(m.toUserId));
+    const validMessages = (snapshot.messages ?? []).filter(
+      (m) => userOrgMap.has(m.fromUserId) && (userOrgMap.has(m.toUserId) || m.toUserId.startsWith("person:")),
+    );
     await deleteMissing(client, "direct_messages", validMessages.map((m) => m.id), "organization_id = $1", [primaryId]);
     for (const m of validMessages) {
       await client.query(

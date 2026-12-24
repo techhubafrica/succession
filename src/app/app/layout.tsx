@@ -45,24 +45,36 @@ export default async function Layout({ children }: { children: React.ReactNode }
   if (typeof session.lastActive === "number" && Date.now() - session.lastActive > idleLimitMs + 30_000) {
     redirect("/api/auth/logout?timeout=1");
   }
-  const snapshot = session.role === "super_admin" ? redactForPlatform(stored) : stored;
+  const snapshot = session.role === "super_admin" ? redactForPlatform(stored, session.id) : stored;
   const account = snapshot.users.find((user) => user.id === session.id);
-  const linked = snapshot.people.find((person) => person.id === session.personId);
+  const linked = snapshot.people.find((person) => person.id === (account?.personId ?? session.personId));
   const accountExpired = isAccountExpired(account);
-  if (!account || account.blocked || accountExpired || linked?.status === "separated") {
+  const sessionRevoked = typeof account?.sessionVersion === "number" && (session.sv ?? 0) < account.sessionVersion;
+  if (!account || account.blocked || accountExpired || linked?.status === "separated" || sessionRevoked) {
     redirect(accountExpired ? "/api/auth/logout?next=/login?expired=1" : "/api/auth/logout?next=/login?closed=1");
   }
-  if (session.role === "institution_admin" && !session.impersonation && !account.isTestAccount) {
+  const effectiveSession = {
+    ...session,
+    role: account.role,
+    personId: account.personId,
+    displayName: account.displayName,
+  };
+  if (effectiveSession.role !== "super_admin" && !effectiveSession.impersonation && !account.isTestAccount) {
     const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
-    const primaryOrg = snapshot.platformOrgs?.find((o) => o.id === primaryOrgId || o.id === snapshot.tenant.id);
-    if (primaryOrg?.status === "pending") {
+    const primaryOrg = snapshot.platformOrgs?.find(
+      (o) => o.id === (account.linkedOrgId || primaryOrgId) || o.id === primaryOrgId || o.id === snapshot.tenant.id,
+    );
+    if (primaryOrg?.status === "suspended") {
+      redirect("/api/auth/logout?next=/login?closed=1");
+    }
+    if (primaryOrg?.status === "pending" && effectiveSession.role === "institution_admin") {
       redirect("/subscribe");
     }
   }
   const activePlan = resolvePlanForTenant(paymentCfg.plans, stored.tenant.plan);
-  const safeSnapshot = sanitizeSnapshotForClient(snapshot, session);
+  const safeSnapshot = sanitizeSnapshotForClient(snapshot, effectiveSession);
   return (
-    <WorkspaceProvider snapshot={safeSnapshot} user={session} activePlan={activePlan}>
+    <WorkspaceProvider snapshot={safeSnapshot} user={effectiveSession} activePlan={activePlan}>
       <Shell>{children}</Shell>
     </WorkspaceProvider>
   );

@@ -104,7 +104,7 @@ export function PeopleScreen() {
     }
   }
 
-  const roster = showFormer ? [...active, ...former] : active;
+  const roster = status === "separated" ? former : showFormer ? [...active, ...former] : active;
   const pageSize = 8;
   const pages = Math.max(1, Math.ceil(roster.length / pageSize));
   const safePage = Math.min(page, pages - 1);

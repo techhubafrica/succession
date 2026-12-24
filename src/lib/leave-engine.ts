@@ -167,15 +167,27 @@ export function validateLeave(input: {
   );
   if (clash) errors.push("Those dates overlap another leave request.");
   if (input.type.paid) {
-    const balance = input.snapshot.balances.find((b) => b.personId === input.person.id && b.typeKey === input.type.key && b.year === Number(input.start.slice(0, 4)));
+    const reqYear = Number(input.start.slice(0, 4));
+    const balance = input.snapshot.balances.find((b) => b.personId === input.person.id && b.typeKey === input.type.key && b.year === reqYear);
+    const pendingDays = input.snapshot.requests
+      .filter(
+        (r) =>
+          r.id !== input.ignoreId &&
+          r.personId === input.person.id &&
+          r.typeKey === input.type.key &&
+          Number(r.start.slice(0, 4)) === reqYear &&
+          !r.balancePosted &&
+          ["in_review", "submitted", "approved", "in_progress"].includes(r.status),
+      )
+      .reduce((sum, r) => sum + (Number(r.days) || 0), 0);
     const available = closingBalance({
       type: input.type,
       hiredOn: input.person.hiredOn,
-      year: Number(input.start.slice(0, 4)),
+      year: reqYear,
       asOf: input.asOf,
       opening: balance?.opening ?? 0,
       carried: balance?.carried ?? 0,
-      used: balance?.used ?? 0,
+      used: (balance?.used ?? 0) + pendingDays,
       encashed: balance?.encashed ?? 0,
     });
     if (days > available) errors.push(`Balance is ${available} days. This request needs ${days}.`);
@@ -189,7 +201,7 @@ export function validateLeave(input: {
         input.snapshot.people.find((p) => p.id === r.personId)?.unitId === input.person.unitId &&
         overlaps(r.start, r.end, input.start, input.end),
     ).length;
-    const staff = input.snapshot.people.filter((p) => p.unitId === input.person.unitId && p.status !== "leave").length;
+    const staff = input.snapshot.people.filter((p) => p.unitId === input.person.unitId && p.status !== "leave" && p.status !== "separated").length;
     if (staff - off - 1 < blackout.minStaff) {
       errors.push(`${blackout.reason} Minimum staffing would fall below ${blackout.minStaff}.`);
     }
@@ -224,7 +236,7 @@ export type CoverageSuggestion = {
 
 export function suggestCoverage(snapshot: Snapshot, person: Person, start: string, end: string): CoverageSuggestion[] {
   return snapshot.people
-    .filter((candidate) => candidate.id !== person.id && candidate.status !== "leave")
+    .filter((candidate) => candidate.id !== person.id && candidate.status !== "leave" && candidate.status !== "separated")
     .map((candidate) => {
       const reasons: string[] = [];
       let score = 40;

@@ -1,10 +1,11 @@
-import { scryptSync, timingSafeEqual } from "crypto";
+import { randomBytes, scryptSync, timingSafeEqual } from "crypto";
 
-const SALT = "aegis-demo-salt-v1";
+const LEGACY_DEMO_SALT = "aegis-demo-salt-v1";
 
-export function hashPassword(password: string) {
-  const hash = scryptSync(password, SALT, 32).toString("hex");
-  return `scrypt$${SALT}$${hash}`;
+export function hashPassword(password: string, explicitSalt?: string) {
+  const salt = explicitSalt || randomBytes(16).toString("hex");
+  const hash = scryptSync(password, salt, 32).toString("hex");
+  return `scrypt$${salt}$${hash}`;
 }
 
 export function verifyPassword(password: string, stored: string) {
@@ -17,7 +18,10 @@ export function verifyPassword(password: string, stored: string) {
 }
 
 export const DEMO_PASSWORD = "Admin123!";
-export const DEMO_PASSWORD_HASH = hashPassword(DEMO_PASSWORD);
+export const DEMO_PASSWORD_HASH = hashPassword(DEMO_PASSWORD, LEGACY_DEMO_SALT);
 
 export const PLATFORM_ADMIN_EMAIL = "events@techhubafrica.org";
-export const PLATFORM_ADMIN_PASSWORD_HASH = hashPassword(PLATFORM_ADMIN_EMAIL);
+export const PLATFORM_ADMIN_PASSWORD_HASH = hashPassword(
+  process.env.AEGIS_BOOTSTRAP_ADMIN_PASSWORD || PLATFORM_ADMIN_EMAIL,
+  LEGACY_DEMO_SALT,
+);

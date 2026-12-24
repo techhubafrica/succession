@@ -5,6 +5,8 @@ import { appendAudit, readStore, updateStore } from "./store";
 import { checkDbHealth, type DbHealth } from "./db";
 import { clearSession, getSession, setSession } from "./session";
 import { can } from "./permissions";
+import { validateImageDataUrl } from "./media";
+import { peopleInScope, todayIso } from "./scope";
 import { hashPassword } from "./password";
 import { portalCodeFor } from "./portal";
 import { sanitizePublicContact, sanitizeSocialLinks } from "./social";
@@ -24,7 +26,6 @@ import {
   resolvePlatformConfig,
   sanitizeSnapshotForClient,
 } from "./suite";
-import { todayIso } from "./scope";
 import type {
   AnnouncementAudience,
   AnnouncementSeverity,
@@ -50,17 +51,35 @@ async function gate() {
   if (!session) throw new Error("Sign in required.");
   const snapshot = await readStore();
   const account = snapshot.users.find((row) => row.id === session.id);
-  const linked = session.personId ? snapshot.people.find((row) => row.id === session.personId) : undefined;
-  if (!account || account.blocked || isAccountExpired(account) || linked?.status === "separated") {
+  const linked = (account?.personId ?? session.personId)
+    ? snapshot.people.find((row) => row.id === (account?.personId ?? session.personId))
+    : undefined;
+  const revoked = typeof account?.sessionVersion === "number" && (session.sv ?? 0) < account.sessionVersion;
+  if (!account || account.blocked || isAccountExpired(account) || linked?.status === "separated" || revoked) {
     await clearSession();
     if (isAccountExpired(account)) {
       throw new Error(
         `This testing account expired on ${formatAccountExpiry(account?.expiresAt)} and has been automatically disabled.`,
       );
     }
-    throw new Error("This account is closed. Access has been suspended.");
+    throw new Error("This account session is closed or expired. Please sign in again.");
   }
-  return session;
+  if (!account.platformRole && account.role !== "super_admin") {
+    const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
+    const org = (snapshot.platformOrgs ?? []).find(
+      (o) => o.id === (account.linkedOrgId || primaryOrgId) || o.id === primaryOrgId,
+    );
+    if (org?.status === "suspended") {
+      await clearSession();
+      throw new Error("This organisation's workspace has been suspended. Contact platform support.");
+    }
+  }
+  return {
+    ...session,
+    role: account.role,
+    personId: account.personId,
+    displayName: account.displayName,
+  };
 }
 
 function notice(snapshot: Snapshot, userId: string, title: string, body: string, href?: string) {
@@ -89,24 +108,21 @@ function platformActor(snapshot: Snapshot, userId: string, required?: PlatformPe
 export async function saveOrgMediaAction(input: { logoDataUrl?: string; coverDataUrl?: string }) {
   const session = await gate();
   return updateStore((draft) => {
-    if (!can(session.role, "org.manage") && session.role !== "institution_admin") throw new Error("Organisation settings are for the organisation administrator and HR.");
-    function accept(value: string | undefined, label: string) {
-      if (!value) return;
-      if (!value.startsWith("data:image/") || value.includes("svg")) throw new Error(`${label} must be a PNG, JPEG, or WebP.`);
-      if (value.length > 1_800_000) throw new Error(`${label} is too large. Use a smaller photo.`);
-    }
-    accept(input.logoDataUrl, "The logo");
-    accept(input.coverDataUrl, "The cover photo");
+    if (!can(session.role, "org.settings") && session.role !== "institution_admin") throw new Error("Organisation settings are for the organisation administrator and HR.");
+    const logoCheck = validateImageDataUrl(input.logoDataUrl, "The logo", 1_800_000);
+    if (!logoCheck.ok) throw new Error(logoCheck.error);
+    const coverCheck = validateImageDataUrl(input.coverDataUrl, "The cover photo", 1_800_000);
+    if (!coverCheck.ok) throw new Error(coverCheck.error);
     if (input.logoDataUrl) draft.tenant.brand.logoDataUrl = input.logoDataUrl;
     if (input.coverDataUrl) draft.tenant.brand.coverDataUrl = input.coverDataUrl;
     appendAudit(draft, { actor: session.displayName, action: "ORG_MEDIA_SAVED", entity: "tenant", after: draft.tenant.name });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function saveOrgSettingsAction(input: OrgSettings) {
   const session = await gate();
   return updateStore((draft) => {
-    if (!can(session.role, "org.manage") && session.role !== "institution_admin") throw new Error("Organisation settings are for the organisation administrator and HR.");
+    if (!can(session.role, "org.settings") && session.role !== "institution_admin") throw new Error("Organisation settings are for the organisation administrator and HR.");
     const existingPolicies = draft.tenant.settings?.policies ?? [];
     draft.tenant.settings = {
       ...input,
@@ -165,7 +181,7 @@ export async function saveOrgPolicyAction(input: {
   requiresAcknowledgement: boolean;
 }) {
   const session = await gate();
-  if (!can(session.role, "org.manage") && session.role !== "institution_admin" && session.role !== "hr") {
+  if (!can(session.role, "org.settings") && session.role !== "institution_admin" && session.role !== "hr") {
     return { ok: false as const, error: "Only administrators and HR can create or update organisation policies." };
   }
   const title = String(input.title ?? "").trim();
@@ -246,7 +262,7 @@ export async function saveOrgPolicyAction(input: {
 
 export async function deleteOrgPolicyAction(policyId: string) {
   const session = await gate();
-  if (!can(session.role, "org.manage") && session.role !== "institution_admin" && session.role !== "hr") {
+  if (!can(session.role, "org.settings") && session.role !== "institution_admin" && session.role !== "hr") {
     return { ok: false as const, error: "Only administrators and HR can delete organisation policies." };
   }
   return updateStore((draft) => {
@@ -299,7 +315,7 @@ export async function addFamilyAction(name: string, description: string) {
     if (label.length < 2) throw new Error("Name the job family.");
     draft.families.push({ id: `fam-${Date.now()}`, name: label, description: description.trim() });
     appendAudit(draft, { actor: session.displayName, action: "JOB_FAMILY_ADDED", entity: "family", after: label });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function addGradeAction(name: string, level: number, familyId: string) {
@@ -309,7 +325,7 @@ export async function addGradeAction(name: string, level: number, familyId: stri
     if (!draft.families.some((family) => family.id === familyId)) throw new Error("Choose a job family.");
     draft.grades.push({ id: `grade-${Date.now()}`, name: name.trim() || `Level ${level}`, level: Math.min(20, Math.max(1, level)), familyId });
     appendAudit(draft, { actor: session.displayName, action: "JOB_GRADE_ADDED", entity: "grade", after: name });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function savePositionAction(input: {
@@ -367,7 +383,7 @@ export async function savePositionAction(input: {
       });
     }
     appendAudit(draft, { actor: session.displayName, action: "POSITION_SAVED", entity: `role:${title}`, after: input.criticality });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function addCompetencyAction(input: { name: string; category: string; description: string }) {
@@ -387,7 +403,7 @@ export async function addCompetencyAction(input: { name: string; category: strin
     };
     draft.competencies.push(item);
     appendAudit(draft, { actor: session.displayName, action: "COMPETENCY_ADDED", entity: item.id, after: name });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function saveCycleAction(input: { id?: string; name?: string; period?: string; objective?: string; positionIds?: string[]; status?: "draft" | "open" | "in_review" | "approved" | "archived"; comment?: string }) {
@@ -425,7 +441,7 @@ export async function saveCycleAction(input: { id?: string; name?: string; perio
       openedOn: new Date().toISOString().slice(0, 10),
     });
     appendAudit(draft, { actor: session.displayName, action: "SUCCESSION_PLAN_OPENED", entity: "cycle", after: name });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function setReadinessAction(roleId: string, personId: string, band: "ready_now" | "ready_1_2" | "ready_3_5" | "not_ready", note: string) {
@@ -452,7 +468,7 @@ export async function setReadinessAction(roleId: string, personId: string, band:
       actor: session.displayName,
     });
     appendAudit(draft, { actor: session.displayName, action: "READINESS_SET", entity: `${roleId}:${personId}`, after: band });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function rankSuccessorAction(roleId: string, personId: string, rank: number) {
@@ -464,7 +480,7 @@ export async function rankSuccessorAction(roleId: string, personId: string, rank
     if (!row) throw new Error("That nomination is not on the slate.");
     row.rank = Math.min(9, Math.max(1, Math.round(rank)));
     appendAudit(draft, { actor: session.displayName, action: "SUCCESSOR_RANKED", entity: `${roleId}:${personId}`, after: String(row.rank) });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function saveCourseAction(input: { title: string; category: string; provider: string; startsOn: string; endsOn: string; budget: number; seats: number }) {
@@ -486,7 +502,7 @@ export async function saveCourseAction(input: { title: string; category: string;
     };
     draft.courses.unshift(course);
     appendAudit(draft, { actor: session.displayName, action: "TRAINING_REGISTERED", entity: course.id, after: title });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function enrolTrainingAction(courseId: string, personId: string) {
@@ -501,7 +517,7 @@ export async function enrolTrainingAction(courseId: string, personId: string) {
     const account = draft.users.find((user) => user.personId === personId);
     if (account) notice(draft, account.id, "Training enrolment", `You are enrolled on ${course.title}.`, "/app/training");
     appendAudit(draft, { actor: session.displayName, action: "TRAINING_ENROLLED", entity: courseId, after: personId });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function markAttendanceAction(courseId: string, personId: string, attendance: "enrolled" | "attended" | "completed" | "absent", score?: number) {
@@ -514,7 +530,7 @@ export async function markAttendanceAction(courseId: string, personId: string, a
     row.attendance = attendance;
     if (score != null && !Number.isNaN(score)) row.score = Math.min(5, Math.max(1, score));
     appendAudit(draft, { actor: session.displayName, action: "TRAINING_ATTENDANCE", entity: courseId, after: `${personId} ${attendance}` });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function savePathAction(name: string, familyId: string, titles: string) {
@@ -530,16 +546,20 @@ export async function savePathAction(name: string, familyId: string, titles: str
       rungs: rungs.map((title, index) => ({ level: index + 1, title, gradeId: draft.grades[index]?.id ?? draft.grades[0]?.id ?? "g1" })),
     });
     appendAudit(draft, { actor: session.displayName, action: "CAREER_PATH_ADDED", entity: "path", after: name });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function saveAssessmentAction(input: { personId: string; roleId?: string; category: string; kind: string; score: number; notes: string; evidence: string }) {
   const session = await gate();
   return updateStore((draft) => {
-    if (session.role === "super_admin" || session.role === "auditor") throw new Error("Auditors and platform staff do not score employees.");
+    if (session.role === "super_admin" || session.role === "auditor" || session.role === "employee") {
+      throw new Error("Only supervisors, managers, HR, and administrators can submit employee assessments.");
+    }
     const categories = ["performance", "competency", "leadership", "potential", "experience", "qualifications", "development"] as const;
     const category = categories.find((item) => item === input.category) ?? "performance";
-    if (!draft.people.some((person) => person.id === input.personId)) throw new Error("Choose an employee in this organisation.");
+    if (!peopleInScope(draft, session).some((person) => person.id === input.personId)) {
+      throw new Error("Choose an employee inside your authorized scope.");
+    }
     draft.assessments.unshift({
       id: `as-${Date.now()}`,
       personId: input.personId,
@@ -554,7 +574,7 @@ export async function saveAssessmentAction(input: { personId: string; roleId?: s
       status: "submitted",
     });
     appendAudit(draft, { actor: session.displayName, action: "ASSESSMENT_SUBMITTED", entity: input.personId, after: category });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function decideAssessmentAction(id: string, status: "approved" | "draft") {
@@ -565,7 +585,7 @@ export async function decideAssessmentAction(id: string, status: "approved" | "d
     if (!row) throw new Error("That assessment is not on file.");
     row.status = status;
     appendAudit(draft, { actor: session.displayName, action: "ASSESSMENT_DECIDED", entity: id, after: status });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function saveNoticePrefAction(pref: Omit<NoticePref, "userId">) {
@@ -576,7 +596,7 @@ export async function saveNoticePrefAction(pref: Omit<NoticePref, "userId">) {
     if (index >= 0) draft.noticePrefs[index] = next;
     else draft.noticePrefs.push(next);
     appendAudit(draft, { actor: session.displayName, action: "NOTICE_PREFS_SAVED", entity: session.id, after: next.email ? "email on" : "email off" });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function setHatsAction(userId: string, hats: OrgHat[]) {
@@ -589,7 +609,7 @@ export async function setHatsAction(userId: string, hats: OrgHat[]) {
     if (grant) grant.hats = unique;
     else draft.hats.push({ userId, hats: unique });
     appendAudit(draft, { actor: session.displayName, action: "HATS_UPDATED", entity: userId, after: unique.join(", ") });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function transferPersonAction(personId: string, unitId: string, title: string, supervisorId?: string) {
@@ -627,7 +647,7 @@ export async function transferPersonAction(personId: string, unitId: string, tit
       notes: `Transfer into ${unit.name}. This records the move. It is not an appointment.`,
     });
     appendAudit(draft, { actor: session.displayName, action: "EMPLOYEE_TRANSFERRED", entity: personId, before: previous, after: `${person.title} · ${unit.name}` });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 export async function addDevelopmentFeedbackAction(id: string, feedback: string, progress: number) {
@@ -641,7 +661,7 @@ export async function addDevelopmentFeedbackAction(id: string, feedback: string,
     if (plan.progress >= 100) plan.status = "completed";
     else if (plan.progress > 0) plan.status = "in_progress";
     appendAudit(draft, { actor: session.displayName, action: "DEVELOPMENT_FEEDBACK", entity: id, after: String(plan.progress) });
-  }).then((snapshot) => ({ ok: true as const, snapshot })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 const ORG_STATUSES = ["pending", "active", "suspended"] as const;
@@ -947,8 +967,16 @@ export async function platformDeleteOrgsAction(ids: string[]) {
 }
 
 export async function getDbHealthAction(): Promise<DbHealth> {
-  await gate();
-  return checkDbHealth();
+  const session = await gate();
+  const stored = await readStore();
+  platformActor(stored, session.id, "platform.dashboard");
+  const raw = await checkDbHealth();
+  return {
+    ...raw,
+    host: undefined,
+    port: undefined,
+    error: raw.error ? "Database health check failed." : undefined,
+  };
 }
 
 export async function createSupportTicketAction(input: {
@@ -1018,7 +1046,7 @@ export async function createSupportTicketAction(input: {
       after: `${subject} (${priority})`,
     });
   })
-    .then((snapshot) => ({ ok: true as const, snapshot, ticketId: createdId }))
+    .then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session), ticketId: createdId }))
     .catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
@@ -1194,7 +1222,7 @@ export async function replySupportTicketAction(input: { ticketId: string; body: 
       }
       return {
         ok: true as const,
-        snapshot: isPlatform ? redactForPlatform(snapshot) : snapshot,
+        snapshot: isPlatform ? redactForPlatform(snapshot, session.id) : sanitizeSnapshotForClient(snapshot, session),
       };
     })
     .catch((error: Error) => ({ ok: false as const, error: error.message }));
@@ -1206,7 +1234,11 @@ export async function markSupportTicketReadAction(ticketId: string) {
   const myRole: "user" | "platform_admin" = isPlatform ? "platform_admin" : "user";
   return updateStore((draft) => {
     const ticket = draft.tickets.find((t) => t.id === ticketId);
-    if (ticket && Array.isArray(ticket.messages)) {
+    const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+    const ownsTicket =
+      isPlatform ||
+      Boolean(ticket && (ticket.orgId === primaryOrgId || ticket.orgId === draft.tenant.id || ticket.createdByUserId === session.id));
+    if (ticket && ownsTicket && Array.isArray(ticket.messages)) {
       for (const msg of ticket.messages) {
         if (msg.senderRole !== myRole) msg.read = true;
       }
@@ -1219,7 +1251,7 @@ export async function markSupportTicketReadAction(ticketId: string) {
   })
     .then((snapshot) => ({
       ok: true as const,
-      snapshot: isPlatform ? redactForPlatform(snapshot) : snapshot,
+      snapshot: isPlatform ? redactForPlatform(snapshot, session.id) : sanitizeSnapshotForClient(snapshot, session),
     }))
     .catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
@@ -1361,10 +1393,19 @@ export async function platformUpdateStaffAction(input: {
     }
     if (input.platformRole !== undefined) {
       if (!VALID_PLATFORM_ROLES.includes(input.platformRole)) throw new Error("Invalid platform role.");
+      const actorUser = draft.users.find((u) => u.id === session.id);
+      if (actorUser?.platformRole !== "super_admin" && (input.platformRole === "super_admin" || target.platformRole === "super_admin")) {
+        throw new Error("Only a Super Administrator can assign or modify Super Administrator accounts.");
+      }
       target.platformRole = input.platformRole;
       target.platformPermissions = sanitizePlatformPermissions(input.platformRole, input.permissions ?? target.platformPermissions);
+      target.sessionVersion = (target.sessionVersion ?? 0) + 1;
       changes.push(`role=${input.platformRole}`);
     } else if (input.permissions !== undefined && target.platformRole) {
+      const actorUser = draft.users.find((u) => u.id === session.id);
+      if (actorUser?.platformRole !== "super_admin" && target.platformRole === "super_admin") {
+        throw new Error("Only a Super Administrator can modify another Super Administrator's permissions.");
+      }
       target.platformPermissions = sanitizePlatformPermissions(target.platformRole, input.permissions);
       changes.push(`${target.platformPermissions.length} perms`);
     }
@@ -1601,7 +1642,7 @@ export async function acknowledgeAnnouncementAction(id: string) {
   })
     .then((snapshot) => ({
       ok: true as const,
-      snapshot: isPlatform ? redactForPlatform(snapshot) : snapshot,
+      snapshot: isPlatform ? redactForPlatform(snapshot, session.id) : sanitizeSnapshotForClient(snapshot, session),
     }))
     .catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
@@ -1756,7 +1797,7 @@ export async function respondSupportAccessAction(input: {
       after: `${req.requestedByAdminName} (${req.durationMinutes}m)`,
     });
   })
-    .then((snapshot) => ({ ok: true as const, snapshot }))
+    .then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) }))
     .catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
@@ -1810,7 +1851,7 @@ export async function revokeSupportAccessAction(ticketId: string) {
   })
     .then((snapshot) => ({
       ok: true as const,
-      snapshot: isPlatform ? redactForPlatform(snapshot) : snapshot,
+      snapshot: isPlatform ? redactForPlatform(snapshot, session.id) : sanitizeSnapshotForClient(snapshot, session),
     }))
     .catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
@@ -2052,8 +2093,17 @@ export async function platformSupportAccountToolAction(input: {
     platformActor(draft, session.id, "platform.support.assist");
     const ticket = draft.tickets.find((t) => t.id === input.ticketId);
     if (!ticket) throw new Error("Support ticket not found.");
+    const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
     const target = draft.users.find((u) => u.id === input.targetUserId && !u.platformRole);
     if (!target) throw new Error("Target workspace user not found.");
+    const isTicketOwner = ticket.createdByUserId === target.id || ticket.accessRequest?.targetUserId === target.id;
+    const sameOrg =
+      ticket.orgId === primaryOrgId ||
+      ticket.orgId === draft.tenant.id ||
+      (target.linkedOrgId && target.linkedOrgId === ticket.orgId);
+    if (!isTicketOwner && !sameOrg) {
+      throw new Error("Target user does not belong to this support ticket's organisation.");
+    }
 
     const nowIso = new Date().toISOString();
     if (!Array.isArray(ticket.messages)) ticket.messages = [];

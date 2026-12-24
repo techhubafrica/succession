@@ -5,7 +5,8 @@ import { getPublicMailConfig, institutionMailScopeKey } from "@/lib/mail-store";
 import { isValidEmail } from "@/lib/mail-types";
 import { buildInviteEmail, sendBatchMailForScope } from "@/lib/mailer";
 import { getPack } from "@/lib/packs";
-import { can } from "@/lib/permissions";
+import { can, canAssignRole } from "@/lib/permissions";
+import { canonicalAppOrigin } from "@/lib/seo";
 import { managedUnitIds, matchesInviteAudience, peopleInScope } from "@/lib/scope";
 import { getSession } from "@/lib/session";
 import { readStore, updateStore } from "@/lib/store";
@@ -155,15 +156,18 @@ export async function POST(request: Request) {
     };
 
     const action = body.action;
-    const origin = (body.origin || new URL(request.url).origin || "").trim().replace(/\/+$/, "");
-    if (!origin) {
-      return NextResponse.json({ ok: false, error: "Missing application origin URL for invitation links." }, { status: 400 });
-    }
+    const origin = canonicalAppOrigin();
 
     const snapshot = await readStore();
     const account = snapshot.users.find((u) => u.id === session.id);
-    if (!account || account.blocked || isAccountExpired(account)) {
+    const linked = account?.personId ? snapshot.people.find((p) => p.id === account.personId) : undefined;
+    const revoked = typeof account?.sessionVersion === "number" && (session.sv ?? 0) < account.sessionVersion;
+    if (!account || account.blocked || isAccountExpired(account) || linked?.status === "separated" || revoked) {
       return NextResponse.json({ ok: false, error: "Your account is closed or expired." }, { status: 403 });
+    }
+    const effectiveSession = { ...session, role: account.role, personId: account.personId, displayName: account.displayName };
+    if (!can(effectiveSession.role, "invites.manage") && !can(effectiveSession.role, "people.edit")) {
+      return NextResponse.json({ ok: false, error: "You cannot send invitations from this role." }, { status: 403 });
     }
 
     const managed = managedUnitIds(snapshot, session);
@@ -306,6 +310,12 @@ export async function POST(request: Request) {
       }
     } else if (action === "direct") {
       const role: Role = body.role && STAFF_ROLES.includes(body.role) ? body.role : "employee";
+      if (!canAssignRole(account.role, role)) {
+        return NextResponse.json(
+          { ok: false, error: `Your role cannot invite users with the "${role.replaceAll("_", " ")}" role.` },
+          { status: 403 },
+        );
+      }
       const emails = [...new Set((body.emails ?? []).map((e) => String(e).trim().toLowerCase()).filter((e) => isValidEmail(e)))];
       if (!emails.length) {
         return NextResponse.json({ ok: false, error: "Add at least one valid email address." }, { status: 400 });

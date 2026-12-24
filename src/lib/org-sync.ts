@@ -296,8 +296,8 @@ export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
 
 /**
  * Matches newly imported employee rows against existing unlinked personal user accounts
- * (by email, or by full name when their manually-entered pendingOrgName matches this organisation).
- * Automatically links matching personal accounts to the institution's workspace & employee record.
+ * strictly by exact email address (never loose name/substring matching, and never auto-elevating
+ * privileges above employee without explicit admin approval).
  */
 export function autoLinkPersonalAccountsOnImport(
   draft: Snapshot,
@@ -306,11 +306,10 @@ export function autoLinkPersonalAccountsOnImport(
   orgName: string,
 ): { user: User; person: Person }[] {
   const linked: { user: User; person: Person }[] = [];
-  const normalizedOrg = orgName.trim().toLowerCase();
 
   for (const person of importedPeople) {
     const emailLower = person.email.trim().toLowerCase();
-    const fullNameLower = `${person.firstName} ${person.lastName}`.trim().toLowerCase();
+    if (!emailLower) continue;
 
     const matchedUser = draft.users.find((u) => {
       if (u.platformRole || u.role === "super_admin" || u.blocked) return false;
@@ -318,13 +317,7 @@ export function autoLinkPersonalAccountsOnImport(
         // Already linked to an active employee record
         return false;
       }
-      if (emailLower && u.email.trim().toLowerCase() === emailLower) return true;
-      if (fullNameLower && u.displayName.trim().toLowerCase() === fullNameLower) {
-        const pending = u.pendingOrgName?.trim().toLowerCase() ?? "";
-        if (!pending) return false;
-        return pending === normalizedOrg || normalizedOrg.includes(pending) || pending.includes(normalizedOrg);
-      }
-      return false;
+      return u.email.trim().toLowerCase() === emailLower;
     });
 
     if (!matchedUser) continue;
@@ -333,8 +326,9 @@ export function autoLinkPersonalAccountsOnImport(
     matchedUser.linkedOrgId = orgId;
     matchedUser.pendingOrgName = undefined;
     matchedUser.pendingJobTitle = undefined;
-    if (person.role && person.role !== "super_admin" && person.role !== "institution_admin") {
-      matchedUser.role = person.role;
+    // Never auto-elevate privileges during import; keep existing role or default to employee
+    if (!matchedUser.role || matchedUser.role === "super_admin") {
+      matchedUser.role = "employee";
     }
     matchedUser.portalCode = portalCodeFor(matchedUser.username, {
       orgName,

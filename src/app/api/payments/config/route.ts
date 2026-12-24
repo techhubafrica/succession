@@ -47,9 +47,11 @@ export async function GET() {
       { headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   } catch (error) {
+    const msg = error instanceof Error ? error.message : "Could not load payment settings.";
+    const status = /sign in required/i.test(msg) ? 401 : /access|required|allow/i.test(msg) ? 403 : 400;
     return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : "Could not load payment settings." },
-      { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
+      { ok: false, error: msg },
+      { status, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   }
 }
@@ -280,9 +282,11 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ok: false, error: "Unsupported billing action." }, { status: 400 });
   } catch (error) {
+    const msg = error instanceof Error ? error.message : "Could not update payment settings.";
+    const status = /sign in required/i.test(msg) ? 401 : /access|required|allow/i.test(msg) ? 403 : 400;
     return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : "Could not update payment settings." },
-      { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } },
+      { ok: false, error: msg },
+      { status, headers: { "Cache-Control": "no-store, max-age=0" } },
     );
   }
 }
