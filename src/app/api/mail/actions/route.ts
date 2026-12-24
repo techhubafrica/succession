@@ -12,7 +12,7 @@ import {
   sendTestEmailAction,
   syncInboxAction,
   testImapConnectionAction,
-} from "@/lib/mail-actions";
+} from "@/lib/mail-actions.server";
 import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
 import type { MailScope } from "@/lib/mail-types";
 

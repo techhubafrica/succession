@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { registerAction } from "@/lib/actions";
+import { registerAction } from "@/lib/actions.server";
 import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";

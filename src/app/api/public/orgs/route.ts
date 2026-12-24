@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { searchRegisteredOrgsAction } from "@/lib/actions";
+import { searchRegisteredOrgsAction } from "@/lib/actions.server";
 
 export const dynamic = "force-dynamic";
 

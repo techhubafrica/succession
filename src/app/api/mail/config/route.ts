@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getMailConfigAction } from "@/lib/mail-actions";
+import { getMailConfigAction } from "@/lib/mail-actions.server";
 import type { MailScope } from "@/lib/mail-types";
 
 export const dynamic = "force-dynamic";

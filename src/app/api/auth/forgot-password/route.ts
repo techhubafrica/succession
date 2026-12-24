@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requestPasswordResetAction } from "@/lib/actions";
+import { requestPasswordResetAction } from "@/lib/actions.server";
 import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";

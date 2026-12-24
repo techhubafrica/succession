@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { importPeopleAction } from "@/lib/actions";
+import { importPeopleAction } from "@/lib/actions.server";
 import { getSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
