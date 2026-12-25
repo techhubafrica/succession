@@ -420,6 +420,8 @@ export function SuccessionScreen() {
               approve={approve}
               focusPersonId={focusPersonId}
               onSave={apply}
+              onOpenNominate={() => switchStep("nominate")}
+              onOpenSelector={() => switchStep("selector")}
               onNext={() => switchStep("readiness")}
             />
           ) : (
@@ -1094,6 +1096,8 @@ function Assess({
   approve,
   focusPersonId,
   onSave,
+  onOpenNominate,
+  onOpenSelector,
   onNext,
 }: {
   role: CriticalRole;
@@ -1101,116 +1105,255 @@ function Assess({
   approve: boolean;
   focusPersonId?: string;
   onSave: (result: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot }) => void;
+  onOpenNominate?: () => void;
+  onOpenSelector?: () => void;
   onNext?: () => void;
 }) {
   const { data } = useWorkspace();
-  const nominees = role.successors
-    .map((row) => data.people.find((person) => person.id === row.personId))
-    .filter((person): person is NonNullable<typeof person> => Boolean(person));
-  const otherEmployees = data.people.filter(
-    (p) => p.status !== "separated" && p.id !== role.holderId && !nominees.some((n) => n.id === p.id),
-  );
-  const [personId, setPersonId] = useState(focusPersonId || nominees[0]?.id || "");
+  const shortlisted = role.successors
+    .map((row, idx) => {
+      const candidate = data.people.find((p) => p.id === row.personId && p.status !== "separated");
+      if (!candidate) return null;
+      return { successor: row, person: candidate, rank: row.rank ?? idx + 1 };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+  const [personId, setPersonId] = useState(focusPersonId || shortlisted[0]?.person.id || "");
   useEffect(() => {
-    if (focusPersonId) setPersonId(focusPersonId);
-  }, [focusPersonId]);
-  const person =
-    nominees.find((item) => item.id === personId) ??
-    otherEmployees.find((item) => item.id === personId) ??
-    nominees[0];
-  const ratings = (data.competencyRatings ?? []).filter((rating) => rating.roleId === role.id && rating.personId === person?.id);
+    if (focusPersonId && shortlisted.some((s) => s.person.id === focusPersonId)) {
+      setPersonId(focusPersonId);
+    } else if (!shortlisted.some((s) => s.person.id === personId)) {
+      setPersonId(shortlisted[0]?.person.id ?? "");
+    }
+  }, [focusPersonId, personId, shortlisted]);
+
+  const activeEntry = shortlisted.find((item) => item.person.id === personId) ?? shortlisted[0];
+  const person = activeEntry?.person;
   const competencies = (role.requirements ?? []).filter((item) => item.kind === "competency");
+  const qualifications = (role.requirements ?? []).filter((item) => item.kind === "qualification");
+  const ratings = (data.competencyRatings ?? []).filter((rating) => rating.roleId === role.id && rating.personId === person?.id);
   const allRatedApproved =
     competencies.length > 0 &&
     competencies.every((req) => ratings.some((r) => r.key === req.key && r.status === "approved"));
 
-  if (!person) {
+  if (shortlisted.length === 0 || !person) {
     return (
-      <div className="glass space-y-3 rounded-2xl p-5">
-        <p className="text-sm text-[var(--muted)]">
-          No candidate is on the slate for <strong>{role.title}</strong> yet. Nominate someone in Step 03, pick a candidate in Step 04 AI Selector, or select any employee below to nominate and assess immediately.
+      <div className="glass space-y-3 rounded-2xl border border-dashed border-[var(--line)] p-6 text-center">
+        <p className="text-sm font-semibold text-[var(--ink)]">
+          No shortlisted candidates to assess for {role.title} yet.
         </p>
-        {edit && otherEmployees.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              className="field max-w-sm"
-              defaultValue=""
-              onChange={(e) => {
-                const picked = e.target.value;
-                if (!picked) return;
-                setPersonId(picked);
-                void nominateSuccessorAction(role.id, picked, "Added directly during competency assessment.").then(onSave);
-              }}
-            >
-              <option value="" disabled>Pick an employee to nominate &amp; assess…</option>
-              {otherEmployees.map((emp) => (
-                <option key={emp.id} value={emp.id}>
-                  {fullName(emp)} — {emp.title}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+        <p className="mx-auto max-w-lg text-xs text-[var(--muted)]">
+          Only candidates shortlisted on this strategic role&apos;s slate appear here. Nominate successors in Step 03 or select finalists with the AI Selector in Step 04 first.
+        </p>
+        <div className="flex flex-wrap justify-center gap-2 pt-1">
+          {onOpenNominate && (
+            <button type="button" className="btn slim" onClick={onOpenNominate}>
+              Go to 03 Nominate →
+            </button>
+          )}
+          {onOpenSelector && (
+            <button type="button" className="btn ghost slim" onClick={onOpenSelector}>
+              Open 04 AI Selector →
+            </button>
+          )}
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-[var(--muted)]">
-        {approve
-          ? "Rate each competency against the strategic role. As Admin/HR, your ratings are approved automatically."
-          : "Rate each competency against the strategic role. Manager ratings save as drafts for HR/Executive approval."}
-      </p>
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="field-label min-w-[240px] max-w-sm flex-1">
-          Candidate being assessed
-          <select className="field" value={person.id} onChange={(event) => setPersonId(event.target.value)}>
-            <optgroup label={`On Slate (${nominees.length})`}>
-              {nominees.map((item) => <option key={item.id} value={item.id}>{fullName(item)} — {item.title}</option>)}
-            </optgroup>
-            {otherEmployees.length > 0 && (
-              <optgroup label="Other Employees">
-                {otherEmployees.map((item) => <option key={item.id} value={item.id}>{fullName(item)} — {item.title}</option>)}
-              </optgroup>
-            )}
-          </select>
-        </label>
-        {allRatedApproved && (
-          <span className="pill ok mb-1">✓ All competencies rated &amp; approved</span>
-        )}
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-base font-bold text-[var(--ink)]">
+            Shortlisted Candidates for {role.title} ({shortlisted.length})
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--muted)]">
+            {approve
+              ? "Click a shortlisted candidate card below to assess their competencies. As Admin/HR, your ratings are approved automatically."
+              : "Click a shortlisted candidate card below to assess their competencies. Manager ratings save as drafts for HR/Executive approval."}
+          </p>
+        </div>
       </div>
-      <div className="grid gap-3">
-        {competencies.map((requirement) => {
-          const rating = ratings.find((item) => item.key === requirement.key);
+
+      {/* Shortlisted Candidate Cards Grid (replaces dropdown) */}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {shortlisted.map(({ person: cand, successor, rank }) => {
+          const isSelected = cand.id === person.id;
+          const candRatings = (data.competencyRatings ?? []).filter(
+            (r) => r.roleId === role.id && r.personId === cand.id,
+          );
+          const ratedCount = competencies.filter((req) => candRatings.some((r) => r.key === req.key)).length;
+          const approvedCount = competencies.filter((req) =>
+            candRatings.some((r) => r.key === req.key && r.status === "approved"),
+          ).length;
+          const pct = competencies.length > 0 ? Math.round((ratedCount / competencies.length) * 100) : 0;
+          const complete = competencies.length > 0 && approvedCount === competencies.length;
+          const unitName = data.units.find((u) => u.id === cand.unitId)?.name ?? "Organisation";
+          const assessmentPreview = assessSuccessor(role, cand, data.competencyRatings ?? []);
+
           return (
-            <article key={requirement.key} className="glass flex flex-wrap items-center justify-between gap-3 p-4">
+            <button
+              key={cand.id}
+              type="button"
+              onClick={() => setPersonId(cand.id)}
+              aria-pressed={isSelected}
+              className={`group flex flex-col justify-between rounded-2xl border-2 p-4 text-left transition ${
+                isSelected
+                  ? "border-[var(--primary)] bg-[color-mix(in_oklab,var(--primary)_9%,var(--surface))] shadow-md"
+                  : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--primary)]/50 hover:shadow-sm"
+              }`}
+            >
               <div>
-                <p className="font-semibold">{requirement.label}</p>
-                <p className="text-sm text-[var(--muted)]">Required {requirement.required === "required" ? "Required" : LEVEL_LABEL[requirement.required]} · {rating ? `${LEVEL_LABEL[rating.level]} · ${rating.status}` : "Not rated"}</p>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Face name={fullName(cand)} src={cand.avatarDataUrl} sex={cand.sex} size={46} />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-md bg-[var(--bg)] px-1.5 py-0.5 text-[0.65rem] font-bold text-[var(--muted)]">
+                          #{rank}
+                        </span>
+                        <p className="truncate text-sm font-bold text-[var(--ink)]">{fullName(cand)}</p>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-[var(--muted)]">{cand.title}</p>
+                      <p className="truncate text-[0.7rem] font-medium text-[var(--primary)]">{unitName}</p>
+                    </div>
+                  </div>
+                  {isSelected && (
+                    <span className="pill ok shrink-0 text-[0.65rem]">Assessing</span>
+                  )}
+                </div>
+
+                {successor.note && (
+                  <p className="mt-2.5 line-clamp-2 text-xs text-[var(--muted)]">{successor.note}</p>
+                )}
               </div>
-              {edit && (
-                <select className="field max-w-[12rem]" aria-label={requirement.label} value={rating?.level ?? ""} onChange={(event) => rateCompetencyAction(role.id, person.id, requirement.key, event.target.value as CompetencyLevel).then(onSave)}>
-                  <option value="" disabled>Choose a level</option>
-                  {LEVELS.map((level) => <option key={level} value={level}>{LEVEL_LABEL[level]}</option>)}
-                </select>
-              )}
-            </article>
+
+              <div className="mt-3.5 space-y-2 border-t border-[var(--line)] pt-2.5">
+                <div className="flex items-center justify-between gap-2 text-[0.72rem]">
+                  <span className="font-semibold text-[var(--ink)]">
+                    {competencies.length > 0
+                      ? `${ratedCount}/${competencies.length} competencies rated`
+                      : "No competency criteria yet"}
+                  </span>
+                  <span className={`pill text-[0.66rem] ${complete ? "ok" : ratedCount > 0 ? "info" : "wait"}`}>
+                    {complete
+                      ? `✓ ${assessmentPreview.fit}% fit`
+                      : ratedCount > 0
+                        ? `${approvedCount}/${competencies.length} approved`
+                        : "Pending"}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--line)]">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${pct}%`,
+                      background: complete ? "var(--accent)" : "var(--primary)",
+                    }}
+                  />
+                </div>
+              </div>
+            </button>
           );
         })}
       </div>
-      <article className="glass p-4 text-sm">
-        <p className="font-semibold">Qualifications on the register</p>
-        <ul className="mt-2 space-y-1">
-          {(role.requirements ?? []).filter((item) => item.kind === "qualification").map((item) => {
-            const credential = person.credentials.find((row) => row.key === item.key);
-            return <li key={item.key}>{item.label}: {credential ? credential.status : "not held"}</li>;
+
+      {/* Active Shortlisted Candidate Competency Assessment Workspace */}
+      <div className="space-y-4 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-3.5">
+          <div className="flex items-center gap-3">
+            <Face name={fullName(person)} src={person.avatarDataUrl} sex={person.sex} size={44} />
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--primary)]">
+                Competency Assessment · {role.title}
+              </p>
+              <h3 className="text-base font-bold text-[var(--ink)]">
+                {fullName(person)} <span className="font-normal text-[var(--muted)]">· {person.title}</span>
+              </h3>
+            </div>
+          </div>
+          {allRatedApproved ? (
+            <span className="pill ok">✓ All competencies rated &amp; approved</span>
+          ) : (
+            <span className="pill wait">
+              {ratings.length}/{competencies.length} rated
+            </span>
+          )}
+        </div>
+
+        <div className="grid gap-3">
+          {competencies.map((requirement) => {
+            const rating = ratings.find((item) => item.key === requirement.key);
+            return (
+              <article key={requirement.key} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--bg)]/45 p-4">
+                <div>
+                  <p className="font-semibold text-sm">{requirement.label}</p>
+                  <p className="mt-0.5 text-xs text-[var(--muted)]">
+                    Required: <strong className="text-[var(--ink)]">{requirement.required === "required" ? "Required" : LEVEL_LABEL[requirement.required]}</strong>
+                    {" · "}
+                    Current:{" "}
+                    <span className={rating?.status === "approved" ? "font-semibold text-[var(--success)]" : "font-medium"}>
+                      {rating ? `${LEVEL_LABEL[rating.level]} (${rating.status})` : "Not rated yet"}
+                    </span>
+                  </p>
+                </div>
+                {edit && (
+                  <select
+                    className="field max-w-[13rem]"
+                    aria-label={requirement.label}
+                    value={rating?.level ?? ""}
+                    onChange={(event) =>
+                      rateCompetencyAction(role.id, person.id, requirement.key, event.target.value as CompetencyLevel).then(onSave)
+                    }
+                  >
+                    <option value="" disabled>Choose a level…</option>
+                    {LEVELS.map((level) => (
+                      <option key={level} value={level}>{LEVEL_LABEL[level]}</option>
+                    ))}
+                  </select>
+                )}
+              </article>
+            );
           })}
-        </ul>
-      </article>
-      <div className="flex flex-wrap items-center gap-2">
-        {approve && !allRatedApproved && <button className="btn" onClick={() => approveAssessmentAction(role.id, person.id).then(onSave)}>Approve this assessment</button>}
-        {onNext && <button type="button" className="btn slim" onClick={onNext}>Continue to 06 Readiness →</button>}
+          {competencies.length === 0 && (
+            <p className="text-sm text-[var(--muted)]">
+              Add competency requirements in Step 02 Strategic Roles to rate {person.firstName}.
+            </p>
+          )}
+        </div>
+
+        {qualifications.length > 0 && (
+          <article className="rounded-2xl border border-[var(--line)] bg-[var(--bg)]/45 p-4 text-sm">
+            <p className="font-semibold">Qualifications on the employee register</p>
+            <ul className="mt-2 space-y-1 text-xs">
+              {qualifications.map((item) => {
+                const credential = person.credentials.find((row) => row.key === item.key);
+                return (
+                  <li key={item.key} className="flex items-center justify-between gap-2">
+                    <span>{item.label}</span>
+                    <span className={`pill ${credential?.status === "valid" ? "ok" : "wait"}`}>
+                      {credential ? credential.status : "not held"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </article>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          {approve && !allRatedApproved && competencies.length > 0 && (
+            <button type="button" className="btn" onClick={() => approveAssessmentAction(role.id, person.id).then(onSave)}>
+              Approve {person.firstName}&apos;s Assessment
+            </button>
+          )}
+          {onNext && (
+            <button type="button" className="btn slim" onClick={onNext}>
+              Continue to 06 Readiness →
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -3955,14 +3955,15 @@ export async function assignTaskAction(input: {
   try {
     let createdCount = 0;
     const snapshot = await updateStore((draft) => {
-      const scoped = peopleInScope(draft, session).filter((p) => p.status !== "separated");
-      const scopedMap = new Map(scoped.map((p) => [p.id, p]));
+      // Allow superiors/managers/admins to assign tasks across all active staff & leadership positions
+      const activePool = draft.people.filter((p) => p.status !== "separated");
+      const activeMap = new Map(activePool.map((p) => [p.id, p]));
       const targets = requestedIds
-        .map((id) => scopedMap.get(id))
+        .map((id) => activeMap.get(id))
         .filter((p): p is NonNullable<typeof p> => Boolean(p));
 
       if (targets.length === 0) {
-        throw new Error("Selected employee(s) are not active within your management scope.");
+        throw new Error("Selected employee(s) are not active in the organisation.");
       }
 
       if (!Array.isArray(draft.tasks)) draft.tasks = [];

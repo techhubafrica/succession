@@ -16,15 +16,36 @@ import {
   Sparkles,
   Trash2,
   Users,
+  X,
 } from "lucide-react";
 import { assignTaskAction, deleteTaskAction, updateTaskStatusAction } from "@/lib/actions";
 import { useBackgroundJobs } from "@/components/workspace/background-jobs";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { Face, LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
+import { FlashBanner } from "@/components/workspace/flash-banner";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { useWorkspace } from "@/components/workspace/state";
+import { ROLE_DISPLAY } from "@/lib/portal";
 import { fullName, peopleInScope } from "@/lib/scope";
 import type { AssignedTask, Role, TaskCategory, TaskPriority, TaskStatus } from "@/lib/types";
+
+const ASSIGNABLE_ROLE_GROUPS: Array<{ id: Role; label: string; plural: string }> = [
+  { id: "institution_admin", label: "Org Admin", plural: "Organization Admins" },
+  { id: "hr", label: "HR", plural: "HR Team" },
+  { id: "regional_director", label: "Regional Director", plural: "Regional Directors" },
+  { id: "branch_manager", label: "Branch Manager", plural: "Branch Managers" },
+  { id: "supervisor", label: "Supervisor", plural: "Supervisors" },
+  { id: "employee", label: "Employee", plural: "Employees" },
+  { id: "auditor", label: "Auditor", plural: "Auditors" },
+];
+
+const MANAGER_ROLES = new Set<Role>([
+  "institution_admin",
+  "hr",
+  "regional_director",
+  "branch_manager",
+  "supervisor",
+]);
 
 const SUPERIOR_ROLES: Role[] = [
   "institution_admin",
@@ -67,6 +88,12 @@ export function TasksScreen() {
     () => peopleInScope(data, user).filter((p) => p.status !== "separated"),
     [data, user],
   );
+  // Superiors can assign tasks to any active position/person across the organisation (admins, regional directors, branch managers, supervisors, staff)
+  const allActivePeople = useMemo(
+    () => data.people.filter((p) => p.status !== "separated"),
+    [data.people],
+  );
+  const assignPool = canAssign ? allActivePeople : scopedPeople;
   const scopedPersonIds = useMemo(() => new Set(scopedPeople.map((p) => p.id)), [scopedPeople]);
   const allTasks = useMemo(() => data.tasks ?? [], [data.tasks]);
 
@@ -95,6 +122,7 @@ export function TasksScreen() {
   const [priority, setPriority] = useState<TaskPriority>("normal");
   const [dueDate, setDueDate] = useState("");
   const [unitFilter, setUnitFilter] = useState("");
+  const [roleFilter, setRoleFilter] = useState<Role | "all" | "managers">("all");
   const [assigneeSearch, setAssigneeSearch] = useState("");
   const [selectedAssignees, setSelectedAssignees] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -109,19 +137,31 @@ export function TasksScreen() {
 
   const assignablePeople = useMemo(() => {
     const q = assigneeSearch.trim().toLowerCase();
-    return scopedPeople
+    return assignPool
       .filter((p) => {
         if (unitFilter && p.unitId !== unitFilter) return false;
+        if (roleFilter === "managers" && !MANAGER_ROLES.has(p.role)) return false;
+        if (roleFilter !== "all" && roleFilter !== "managers" && p.role !== roleFilter) return false;
         if (!q) return true;
-        return `${p.firstName} ${p.lastName} ${p.title} ${p.email}`.toLowerCase().includes(q);
+        const unitName = data.units.find((u) => u.id === p.unitId)?.name ?? "";
+        const roleName = ROLE_DISPLAY[p.role] ?? p.role;
+        return `${p.firstName} ${p.lastName} ${p.title} ${p.email} ${roleName} ${unitName}`.toLowerCase().includes(q);
       })
       .sort((a, b) => fullName(a).localeCompare(fullName(b)));
-  }, [assigneeSearch, scopedPeople, unitFilter]);
+  }, [assignPool, assigneeSearch, data.units, roleFilter, unitFilter]);
+
+  function toggleGroupIds(ids: string[]) {
+    if (ids.length === 0) return;
+    const allIn = ids.every((id) => selectedAssignees.includes(id));
+    setSelectedAssignees((prev) =>
+      allIn ? prev.filter((id) => !ids.includes(id)) : [...new Set([...prev, ...ids])],
+    );
+  }
 
   const activeUnits = useMemo(() => {
-    const unitIds = new Set(scopedPeople.map((p) => p.unitId));
+    const unitIds = new Set(assignPool.map((p) => p.unitId));
     return data.units.filter((u) => !u.archived && unitIds.has(u.id));
-  }, [data.units, scopedPeople]);
+  }, [assignPool, data.units]);
 
   const visibleList = useMemo(() => {
     const source = tab === "mine" ? myTasks : tab === "org" && canSeeOrgAll ? allTasks : teamTasks;
@@ -310,17 +350,11 @@ export function TasksScreen() {
         </p>
       </div>
 
-      {feedback && (
-        <div
-          className={`rounded-2xl border px-4 py-2.5 text-sm font-medium ${
-            feedback.tone === "ok"
-              ? "border-[var(--success)]/35 bg-[var(--success)]/10 text-[var(--success)]"
-              : "border-[var(--danger)]/35 bg-[var(--danger)]/10 text-[var(--danger)]"
-          }`}
-        >
-          {feedback.text}
-        </div>
-      )}
+      <FlashBanner
+        tone={feedback?.tone === "err" ? "error" : "success"}
+        message={feedback?.text ?? ""}
+        onClose={() => setFeedback(null)}
+      />
 
       {/* Assign Task Drawer / Panel for Superiors */}
       {canAssign && showAssignForm && (
@@ -386,13 +420,13 @@ export function TasksScreen() {
                 />
               </label>
               <label className="field-label">
-                Filter Employees by Unit / Branch
+                Filter by Unit / Department
                 <select
                   className="field"
                   value={unitFilter}
                   onChange={(e) => setUnitFilter(e.target.value)}
                 >
-                  <option value="">All units in my scope ({scopedPeople.length} staff)</option>
+                  <option value="">All units ({assignPool.length} staff)</option>
                   {activeUnits.map((u) => (
                     <option key={u.id} value={u.id}>
                       {u.name}
@@ -400,35 +434,126 @@ export function TasksScreen() {
                   ))}
                 </select>
               </label>
+              <label className="field-label md:col-span-2">
+                Filter by Position / Role
+                <select
+                  className="field"
+                  value={roleFilter}
+                  onChange={(e) => setRoleFilter(e.target.value as Role | "all" | "managers")}
+                >
+                  <option value="all">All Positions &amp; Roles ({assignPool.length})</option>
+                  <option value="managers">
+                    All Leadership &amp; Managers ({assignPool.filter((p) => MANAGER_ROLES.has(p.role)).length})
+                  </option>
+                  {ASSIGNABLE_ROLE_GROUPS.map((g) => {
+                    const count = assignPool.filter((p) => p.role === g.id).length;
+                    return (
+                      <option key={g.id} value={g.id}>
+                        {g.plural} ({count})
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
             </div>
 
-            {/* Multi-select staff picker */}
-            <div className="space-y-2 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Quick-Assign by Role / Position Group + Multi-select Individual Picker */}
+            <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] p-3.5">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--primary)]">
+                    Quick-Assign by Position / Role Group
+                  </span>
+                  {selectedAssignees.length > 0 && (
+                    <button
+                      type="button"
+                      className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--danger)]"
+                      onClick={() => setSelectedAssignees([])}
+                    >
+                      Clear all ({selectedAssignees.length})
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(() => {
+                    const managerIds = assignPool.filter((p) => MANAGER_ROLES.has(p.role)).map((p) => p.id);
+                    const allManagersOn = managerIds.length > 0 && managerIds.every((id) => selectedAssignees.includes(id));
+                    return managerIds.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => toggleGroupIds(managerIds)}
+                        className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                          allManagersOn
+                            ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                            : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--primary)]/60"
+                        }`}
+                      >
+                        {allManagersOn ? "✓ " : "+ "}All Managers &amp; Admins ({managerIds.length})
+                      </button>
+                    ) : null;
+                  })()}
+                  {ASSIGNABLE_ROLE_GROUPS.map((group) => {
+                    const groupIds = assignPool.filter((p) => p.role === group.id).map((p) => p.id);
+                    if (groupIds.length === 0) return null;
+                    const allIn = groupIds.every((id) => selectedAssignees.includes(id));
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        onClick={() => toggleGroupIds(groupIds)}
+                        className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                          allIn
+                            ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                            : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--primary)]/60"
+                        }`}
+                      >
+                        {allIn ? "✓ " : "+ "}{group.plural} ({groupIds.length})
+                      </button>
+                    );
+                  })}
+                  {assignPool.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => toggleGroupIds(assignPool.map((p) => p.id))}
+                      className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                        assignPool.every((p) => selectedAssignees.includes(p.id))
+                          ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                          : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--primary)]/60"
+                      }`}
+                    >
+                      {assignPool.every((p) => selectedAssignees.includes(p.id)) ? "✓ " : "+ "}Everyone ({assignPool.length})
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2.5">
                 <span className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
-                  Assign To ({selectedAssignees.length} selected)
+                  Or Pick Specific Individuals ({selectedAssignees.length} selected)
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="search-field !min-w-[14rem]">
+                  <div className="search-field min-w-[14rem] flex-1 sm:w-64">
                     <Search size={14} className="search-field-icon" />
                     <input
                       value={assigneeSearch}
                       onChange={(e) => setAssigneeSearch(e.target.value)}
-                      placeholder="Search staff..."
+                      placeholder="Search by name, role, unit…"
                     />
+                    {assigneeSearch && (
+                      <button
+                        type="button"
+                        className="search-field-clear"
+                        aria-label="Clear staff search"
+                        onClick={() => setAssigneeSearch("")}
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
                   </div>
                   <button
                     type="button"
                     className="btn ghost slim"
-                    onClick={() => {
-                      const ids = assignablePeople.map((p) => p.id);
-                      const allIn = ids.length > 0 && ids.every((id) => selectedAssignees.includes(id));
-                      setSelectedAssignees(
-                        allIn
-                          ? selectedAssignees.filter((id) => !ids.includes(id))
-                          : [...new Set([...selectedAssignees, ...ids])],
-                      );
-                    }}
+                    onClick={() => toggleGroupIds(assignablePeople.map((p) => p.id))}
                   >
                     {assignablePeople.length > 0 && assignablePeople.every((p) => selectedAssignees.includes(p.id))
                       ? "Clear Filtered"
@@ -437,10 +562,11 @@ export function TasksScreen() {
                 </div>
               </div>
 
-              <div className="grid max-h-52 gap-2 overflow-y-auto pt-1 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid max-h-56 gap-2 overflow-y-auto pt-1 sm:grid-cols-2 lg:grid-cols-3">
                 {assignablePeople.map((person) => {
                   const checked = selectedAssignees.includes(person.id);
                   const unitName = data.units.find((u) => u.id === person.unitId)?.name ?? "";
+                  const roleLabel = ROLE_DISPLAY[person.role] ?? person.role.replaceAll("_", " ");
                   return (
                     <button
                       key={person.id}
@@ -456,9 +582,14 @@ export function TasksScreen() {
                           : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--primary)]/50"
                       }`}
                     >
-                      <Face name={fullName(person)} src={person.avatarDataUrl} size={30} />
+                      <Face name={fullName(person)} src={person.avatarDataUrl} sex={person.sex} size={32} />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-semibold text-[var(--ink)]">{fullName(person)}</p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate text-xs font-semibold text-[var(--ink)]">{fullName(person)}</p>
+                          <span className="shrink-0 rounded-md bg-[var(--bg)] px-1.5 py-0.5 text-[0.6rem] font-bold text-[var(--primary)]">
+                            {roleLabel}
+                          </span>
+                        </div>
                         <p className="truncate text-[0.68rem] text-[var(--muted)]">
                           {person.title}{unitName ? ` · ${unitName}` : ""}
                         </p>
@@ -523,13 +654,23 @@ export function TasksScreen() {
           ))}
         </div>
 
-        <div className="search-field min-w-[15rem] flex-1 sm:max-w-xs">
+        <div className="search-field min-w-[16rem] flex-1 sm:max-w-sm">
           <Search size={15} className="search-field-icon" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search tasks, assignee, unit..."
+            placeholder="Search tasks, assignee, unit…"
           />
+          {search && (
+            <button
+              type="button"
+              className="search-field-clear"
+              aria-label="Clear task search"
+              onClick={() => setSearch("")}
+            >
+              <X size={13} />
+            </button>
+          )}
         </div>
       </div>
 
