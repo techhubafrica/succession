@@ -360,9 +360,10 @@ export function computeDashboardInsights(
  * Strictly adheres to Aegis governance: drafts only — never declines leave, never promotes, never disciplines.
  */
 export function generateAutopilotDrafts(snapshot: Snapshot, session: SessionUser): AiItem[] {
-  if (session.role === "super_admin") return [];
-  const people = peopleInScope(snapshot, session).filter((p) => p.status !== "separated");
-  const roles = rolesInScope(snapshot, session);
+  const people = (session.role === "super_admin" ? snapshot.people : peopleInScope(snapshot, session)).filter(
+    (p) => p.status !== "separated",
+  );
+  const roles = session.role === "super_admin" ? snapshot.roles : rolesInScope(snapshot, session);
   const existingKeys = new Set(
     snapshot.ai
       .filter((item) => item.status === "pending")
@@ -403,11 +404,11 @@ export function generateAutopilotDrafts(snapshot: Snapshot, session: SessionUser
     });
   }
 
-  // 2. Succession bench recommendations for critical chairs without ready-now cover
+  // 2. Succession bench recommendations for strategic roles without ready-now cover
   const exposedRoles = roles
-    .filter((role) => isSinglePoint(role) || (role.impact >= 3 && role.successors.length === 0))
+    .filter((role) => isSinglePoint(role) || role.successors.length === 0 || !role.successors.some((s) => !s.provisional && s.readiness === "ready_now"))
     .sort((a, b) => b.impact * b.vacancy - a.impact * a.vacancy);
-  for (const role of exposedRoles.slice(0, 4)) {
+  for (const role of exposedRoles.slice(0, 5)) {
     const candidates = matchSuccessor(snapshot, role).filter(
       (c) => !role.successors.some((s) => s.personId === c.person.id),
     );
@@ -416,14 +417,15 @@ export function generateAutopilotDrafts(snapshot: Snapshot, session: SessionUser
     const dedupe = `successor:${role.id}:${best.person.id}`;
     if (existingKeys.has(dedupe)) continue;
     existingKeys.add(dedupe);
+    const dept = snapshot.units.find((u) => u.id === best.person.unitId)?.name ?? "Organisation";
     created.push({
       id: `ai-suc-${stamp}-${created.length + 1}`,
       kind: "successor",
-      title: `Bench candidate for ${role.title}`,
-      summary: `Nominate ${fullName(best.person)} (${best.person.title}) onto the ${role.title} succession slate (${best.score}% fit).`,
-      reasoning: best.reasons.length ? best.reasons : ["Strong internal alignment with unit and role requirements."],
+      title: `${best.crossDepartment ? "Cross-dept " : ""}Bench candidate for ${role.title}`,
+      summary: `Nominate ${fullName(best.person)} (${best.person.title} · ${dept}) onto the ${role.title} succession slate (${best.score}% competency fit).`,
+      reasoning: best.reasons.length ? best.reasons : ["Strong internal competency alignment across departments."],
       confidence: best.score,
-      sources: ["Critical positions", "9-Box", "Hierarchy", "Credentials"],
+      sources: ["Strategic roles", "Competencies", "9-Box", "Credentials"],
       status: "pending",
       relatedId: role.id,
       suggestion: { personId: best.person.id },

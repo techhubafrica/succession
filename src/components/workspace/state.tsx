@@ -40,6 +40,16 @@ export function useOptionalTx() {
   return value?.tx ?? ((text: string) => text);
 }
 
+export function useOptionalPersonSex(name: string): "male" | "female" | undefined {
+  const value = useContext(Ctx);
+  if (!value || !name.trim()) return undefined;
+  const target = name.trim().toLowerCase();
+  const matched = value.data.people.find(
+    (p) => `${p.firstName} ${p.lastName}`.trim().toLowerCase() === target,
+  );
+  return matched?.sex;
+}
+
 export function WorkspaceProvider({
   snapshot,
   user,

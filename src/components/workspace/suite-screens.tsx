@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -55,7 +55,7 @@ import {
 import { can, permissionsFor } from "@/lib/permissions";
 import { fullName, peopleInScope, todayIso } from "@/lib/scope";
 import { rolesInScope } from "@/lib/cascade";
-import { HAT_LABEL, canApprovePlan, canEditSuite, canReviewPlan, competencyGaps, defaultNoticePref, hatsFor, successionConflicts } from "@/lib/suite";
+import { HAT_LABEL, canApprovePlan, canEditSuite, canReviewPlan, competencyGaps, defaultNoticePref, hatsFor, isDirectSuccessionApprover, successionConflicts } from "@/lib/suite";
 import { successionHealth } from "@/lib/succession-engine";
 import { motion } from "framer-motion";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
@@ -129,6 +129,19 @@ function useSave() {
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!savedMsg) return;
+    const t = window.setTimeout(() => setSavedMsg(""), 5000);
+    return () => window.clearTimeout(t);
+  }, [savedMsg]);
+
+  useEffect(() => {
+    if (!error) return;
+    const t = window.setTimeout(() => setError(""), 6000);
+    return () => window.clearTimeout(t);
+  }, [error]);
+
   async function run(
     pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot },
     message = "Saved.",
@@ -1405,7 +1418,7 @@ export function CycleBar() {
   const [indCat, setIndCat] = useState<CycleIndicatorCategory>("skill");
   const conflicts = successionConflicts(data);
   const review = canReviewPlan(data, user);
-  const approve = canApprovePlan(data, user);
+  const approve = canApprovePlan(data, user) || isDirectSuccessionApprover(data, user);
   const edit = canEditSuite(data, user);
   const validCycles = selectedCycles.filter((id) => data.cycles.some((c) => c.id === id));
 
@@ -1485,7 +1498,13 @@ export function CycleBar() {
                   />
                 )}
                 <p className="font-semibold">{cycle.name}</p>
-                <span className="pill">{cycle.status.replaceAll("_", " ")}</span>
+                <span className={`pill ${cycle.status === "approved" ? "ok" : cycle.status === "in_review" ? "wait" : "info"}`}>
+                  {cycle.status === "approved"
+                    ? "Approved"
+                    : cycle.status === "in_review"
+                      ? "Pending HR / Exec Approval"
+                      : cycle.status.replaceAll("_", " ")}
+                </span>
                 <span className="text-xs text-[var(--muted)]">{cycle.period}</span>
               </div>
               <p className="mt-1 text-sm">{cycle.objective}</p>

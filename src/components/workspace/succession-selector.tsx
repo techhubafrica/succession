@@ -72,6 +72,20 @@ export function PositionSuccessionPicker({
   const [impact, setImpact] = useState(4);
   const [vacancy, setVacancy] = useState(3);
   const [description, setDescription] = useState("");
+  const [selectedSuggestedKeys, setSelectedSuggestedKeys] = useState<string[]>([]);
+  const [queuedCustom, setQueuedCustom] = useState<
+    Array<{
+      key: string;
+      title: string;
+      unitId: string;
+      unitName: string;
+      holderId?: string;
+      criticality: "strategic" | "operational" | "specialist";
+      impact: number;
+      vacancy: number;
+      description?: string;
+    }>
+  >([]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
 
@@ -82,7 +96,7 @@ export function PositionSuccessionPicker({
   const suggestedPositions = useMemo(() => {
     const existingKeys = new Set(roles.map((r) => `${r.title.trim().toLowerCase()}::${r.unitId}`));
     const seen = new Set<string>();
-    const out: { title: string; unitId: string; unitName: string; holderId: string; holderName: string }[] = [];
+    const out: { key: string; title: string; unitId: string; unitName: string; holderId: string; holderName: string }[] = [];
     for (const p of activePeople) {
       const cleanTitle = p.title?.trim();
       if (!cleanTitle) continue;
@@ -90,6 +104,7 @@ export function PositionSuccessionPicker({
       if (existingKeys.has(key) || seen.has(key)) continue;
       seen.add(key);
       out.push({
+        key,
         title: cleanTitle,
         unitId: p.unitId,
         unitName: activeUnits.find((u) => u.id === p.unitId)?.name ?? "Organisation",
@@ -97,7 +112,7 @@ export function PositionSuccessionPicker({
         holderName: fullName(p),
       });
     }
-    return out.slice(0, 8);
+    return out.slice(0, 16);
   }, [activePeople, activeUnits, roles]);
 
   function openModal() {
@@ -109,12 +124,102 @@ export function PositionSuccessionPicker({
     setImpact(4);
     setVacancy(3);
     setDescription("");
+    setSelectedSuggestedKeys([]);
+    setQueuedCustom([]);
     setModalOpen(true);
   }
 
-  async function handleCreatePosition(event: React.FormEvent) {
+  function toggleSuggested(key: string) {
+    setSelectedSuggestedKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+    );
+    setErr("");
+  }
+
+  function queueCustomPosition() {
+    const clean = title.trim();
+    if (clean.length < 2) {
+      setErr("Enter a position title (at least 2 characters) to add it to the list.");
+      return;
+    }
+    const resolvedUnit = unitId || activeUnits[0]?.id || "";
+    const unitName = activeUnits.find((u) => u.id === resolvedUnit)?.name ?? "Organisation";
+    const key = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    setQueuedCustom((prev) => [
+      ...prev,
+      {
+        key,
+        title: clean,
+        unitId: resolvedUnit,
+        unitName,
+        holderId: holderId || undefined,
+        criticality,
+        impact,
+        vacancy,
+        description: description.trim() || undefined,
+      },
+    ]);
+    setTitle("");
+    setHolderId("");
+    setDescription("");
+    setErr("");
+  }
+
+  async function handleCreatePositions(event: React.FormEvent) {
     event.preventDefault();
-    if (!title.trim() || saving) return;
+    if (saving) return;
+
+    const batch: Array<{
+      title: string;
+      unitId?: string;
+      holderId?: string;
+      criticality: "strategic" | "operational" | "specialist";
+      impact: number;
+      vacancy: number;
+      description?: string;
+    }> = [];
+
+    for (const key of selectedSuggestedKeys) {
+      const match = suggestedPositions.find((p) => p.key === key);
+      if (match) {
+        batch.push({
+          title: match.title,
+          unitId: match.unitId,
+          holderId: match.holderId,
+          criticality: "strategic",
+          impact: 4,
+          vacancy: 3,
+        });
+      }
+    }
+    for (const item of queuedCustom) {
+      batch.push({
+        title: item.title,
+        unitId: item.unitId,
+        holderId: item.holderId,
+        criticality: item.criticality,
+        impact: item.impact,
+        vacancy: item.vacancy,
+        description: item.description,
+      });
+    }
+    if (title.trim().length >= 2) {
+      batch.push({
+        title: title.trim(),
+        unitId: unitId || activeUnits[0]?.id,
+        holderId: holderId || undefined,
+        criticality,
+        impact,
+        vacancy,
+        description: description.trim() || undefined,
+      });
+    }
+
+    if (batch.length === 0) {
+      setErr("Select one or more existing positions above, or type a new strategic role title.");
+      return;
+    }
+
     setSaving(true);
     setErr("");
     try {
@@ -124,30 +229,27 @@ export function PositionSuccessionPicker({
         credentials: "same-origin",
         cache: "no-store",
         body: JSON.stringify({
-          action: "createPosition",
-          title: title.trim(),
-          unitId: unitId || activeUnits[0]?.id,
-          holderId: holderId || undefined,
-          criticality,
-          impact,
-          vacancy,
-          description: description.trim() || undefined,
+          action: "createPositionsBatch",
+          positions: batch,
         }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.ok || !json?.snapshot || !json?.roleId) {
-        setErr(json?.error || "Could not add this position for succession.");
+        setErr(json?.error || "Could not add those strategic positions.");
         setSaving(false);
         return;
       }
       setSaving(false);
       setModalOpen(false);
-      onPositionCreated(json.roleId, json.snapshot, json.message || "Position added for AI succession planning.");
+      onPositionCreated(json.roleId, json.snapshot, json.message || "Strategic positions added for succession planning.");
     } catch {
       setErr("Could not reach the succession service. Please try again.");
       setSaving(false);
     }
   }
+
+  const totalPendingCount =
+    selectedSuggestedKeys.length + queuedCustom.length + (title.trim().length >= 2 ? 1 : 0);
 
   const activeHolder = activeRole?.holderId ? data.people.find((p) => p.id === activeRole.holderId) : undefined;
   const activeUnit = activeRole ? data.units.find((u) => u.id === activeRole.unitId) : undefined;
@@ -206,7 +308,7 @@ export function PositionSuccessionPicker({
                 onClick={openModal}
                 className="btn ghost slim !min-h-[40px] !rounded-xl"
               >
-                <Plus size={15} /> Choose / Add Position
+                <Plus size={15} /> Add Strategic Roles
               </button>
             )}
             {activeRole && (
@@ -220,6 +322,30 @@ export function PositionSuccessionPicker({
             )}
           </div>
         </div>
+        {roles.length > 1 && (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[var(--line)] pt-3">
+            <span className="text-[0.68rem] font-bold uppercase tracking-wider text-[var(--muted)] mr-1">
+              Strategic Roles ({roles.length}):
+            </span>
+            {roles.map((r) => {
+              const isSelected = r.id === activeRole?.id;
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => onSelectRole(r.id)}
+                  className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                    isSelected
+                      ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                      : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--primary)]/50"
+                  }`}
+                >
+                  {r.title} ({r.successors.length})
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {modalOpen && (
@@ -227,50 +353,94 @@ export function PositionSuccessionPicker({
           onClose={() => {
             if (!saving) setModalOpen(false);
           }}
-          title="Choose a Position for Succession"
+          title="Add One or Multiple Strategic Positions for Succession"
+          wide
         >
         <div className="space-y-4">
           <p className="text-sm text-[var(--muted)]">
-            Pick an existing job role from your organisation or enter any position below. Aegis AI will automatically create its competency profile and evaluate the best candidates.
+            Select as many existing workforce positions as you want and/or queue multiple custom strategic roles below. Aegis AI automatically builds each position&apos;s competency profile.
           </p>
 
           {suggestedPositions.length > 0 && (
             <div className="space-y-2">
-              <p className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
-                Quick-Pick From Existing Workforce Positions
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                  Multi-Select From Existing Workforce Positions ({selectedSuggestedKeys.length} selected)
+                </p>
+                <div className="flex gap-2 text-xs">
+                  <button
+                    type="button"
+                    className="font-semibold text-[var(--primary)] hover:underline"
+                    onClick={() => setSelectedSuggestedKeys(suggestedPositions.map((p) => p.key))}
+                  >
+                    Select all
+                  </button>
+                  {selectedSuggestedKeys.length > 0 && (
+                    <button
+                      type="button"
+                      className="text-[var(--muted)] hover:underline"
+                      onClick={() => setSelectedSuggestedKeys([])}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {suggestedPositions.map((pos) => {
+                  const picked = selectedSuggestedKeys.includes(pos.key);
+                  return (
+                    <button
+                      key={pos.key}
+                      type="button"
+                      onClick={() => toggleSuggested(pos.key)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                        picked
+                          ? "border-[var(--primary)] bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] text-[var(--primary)]"
+                          : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--primary)]/50"
+                      }`}
+                    >
+                      {picked ? <Check size={12} /> : <Briefcase size={12} />}
+                      <span>{pos.title}</span>
+                      <span className="text-[var(--muted)]">· {pos.unitName}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {queuedCustom.length > 0 && (
+            <div className="space-y-1.5 rounded-2xl border border-[var(--line)] bg-[var(--bg)]/50 p-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--primary)]">
+                Queued Custom Strategic Positions ({queuedCustom.length})
               </p>
               <div className="flex flex-wrap gap-1.5">
-                {suggestedPositions.map((pos) => (
-                  <button
-                    key={`${pos.title}-${pos.unitId}`}
-                    type="button"
-                    onClick={() => {
-                      setTitle(pos.title);
-                      setUnitId(pos.unitId);
-                      setHolderId(pos.holderId);
-                      setErr("");
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                      title === pos.title && unitId === pos.unitId
-                        ? "border-[var(--primary)] bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] text-[var(--primary)]"
-                        : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--primary)]/50"
-                    }`}
+                {queuedCustom.map((item) => (
+                  <span
+                    key={item.key}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--primary)]/35 bg-[var(--surface)] px-3 py-1 text-xs font-semibold"
                   >
-                    <Briefcase size={12} />
-                    <span>{pos.title}</span>
-                    <span className="text-[var(--muted)]">· {pos.unitName}</span>
-                  </button>
+                    <span>{item.title} · {item.unitName}</span>
+                    <button
+                      type="button"
+                      className="text-[var(--muted)] hover:text-[var(--danger)]"
+                      aria-label={`Remove ${item.title}`}
+                      onClick={() => setQueuedCustom((prev) => prev.filter((q) => q.key !== item.key))}
+                    >
+                      ×
+                    </button>
+                  </span>
                 ))}
               </div>
             </div>
           )}
 
-          <form onSubmit={handleCreatePosition} className="space-y-3">
+          <form onSubmit={handleCreatePositions} className="space-y-3">
             <label className="field-label">
-              Position Title
+              Custom Position Title {selectedSuggestedKeys.length > 0 || queuedCustom.length > 0 ? "(optional — add more)" : ""}
               <input
                 className="field"
-                required
                 value={title}
                 placeholder="e.g., Head of Operations, Branch Manager, Chief Finance Officer"
                 onChange={(e) => {
@@ -368,26 +538,36 @@ export function PositionSuccessionPicker({
               </p>
             )}
 
-            <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
               <button
                 type="button"
-                disabled={saving}
-                onClick={() => setModalOpen(false)}
+                disabled={saving || title.trim().length < 2}
+                onClick={queueCustomPosition}
                 className="btn ghost slim"
               >
-                Cancel
+                <Plus size={14} /> Add Another Position to Batch
               </button>
-              <button type="submit" disabled={saving || title.trim().length < 2} className="btn slim">
-                {saving ? (
-                  <>
-                    <Loader2 size={14} className="animate-spin" /> Setting up AI profile…
-                  </>
-                ) : (
-                  <>
-                    <Sparkles size={14} /> Designate Position &amp; Run AI
-                  </>
-                )}
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setModalOpen(false)}
+                  className="btn ghost slim"
+                >
+                  Cancel
+                </button>
+                <button type="submit" disabled={saving || totalPendingCount === 0} className="btn slim">
+                  {saving ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" /> Adding {totalPendingCount} position{totalPendingCount === 1 ? "" : "s"}…
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={14} /> Add {totalPendingCount || 1} Strategic Position{totalPendingCount === 1 ? "" : "s"}
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </form>
         </div>
@@ -410,7 +590,7 @@ export function SuccessionRandomSelector({
   role: CriticalRole;
   edit: boolean;
   onCommitted: (snapshot: Snapshot, message: string) => void;
-  onNavigateStep?: (step: "assess" | "readiness" | "appoint") => void;
+  onNavigateStep?: (step: "assess" | "readiness" | "appoint", focusPersonId?: string) => void;
 }) {
   const { data, user } = useWorkspace();
   const openProfile = useProfile();
@@ -614,8 +794,8 @@ export function SuccessionRandomSelector({
     }
   }
 
-  async function handleCommitWinner() {
-    if (!result || committing) return;
+  async function handleCommitWinner(): Promise<boolean> {
+    if (!result || committing) return false;
     setCommitting(true);
     setCommitError("");
     try {
@@ -637,15 +817,29 @@ export function SuccessionRandomSelector({
       if (!res.ok || !json?.ok || !json?.snapshot) {
         setCommitError(json?.error || "Could not save the selected successor to the slate.");
         setCommitting(false);
-        return;
+        return false;
       }
       setCommitting(false);
       setCommittedId(result.winner.person.id);
       onCommitted(json.snapshot, json.message || "Selected successor saved as #1 on the slate.");
+      return true;
     } catch {
       setCommitError("Could not reach the succession service. Please try again.");
       setCommitting(false);
+      return false;
     }
+  }
+
+  async function handleProceedWithWinner(targetStep: "assess" | "readiness" | "appoint") {
+    if (!result || !onNavigateStep) return;
+    const winnerId = result.winner.person.id;
+    const alreadyOnSlate =
+      committedId === winnerId || role.successors.some((s) => s.personId === winnerId);
+    if (!alreadyOnSlate && edit) {
+      const saved = await handleCommitWinner();
+      if (!saved) return;
+    }
+    onNavigateStep(targetStep, winnerId);
   }
 
   const holder = role.holderId ? data.people.find((p) => p.id === role.holderId) : undefined;
@@ -1111,10 +1305,20 @@ export function SuccessionRandomSelector({
 
                 {onNavigateStep && (
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" className="btn ghost slim" onClick={() => onNavigateStep("assess")}>
-                      Open Assessment
+                    <button
+                      type="button"
+                      className="btn slim"
+                      disabled={committing}
+                      onClick={() => void handleProceedWithWinner("assess")}
+                    >
+                      {committing ? "Saving to slate…" : `Assess ${result.winner.person.firstName} →`}
                     </button>
-                    <button type="button" className="btn ghost slim" onClick={() => onNavigateStep("appoint")}>
+                    <button
+                      type="button"
+                      className="btn ghost slim"
+                      disabled={committing}
+                      onClick={() => void handleProceedWithWinner("appoint")}
+                    >
                       Go to Appoint
                     </button>
                   </div>

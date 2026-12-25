@@ -18,8 +18,8 @@
   --radius: 22px;
   --glass: 18px;
   --shadow: 0 24px 60px rgba(23, 38, 32, 0.08);
-  --font-display: var(--font-syne);
-  --font-body: var(--font-outfit);
+  --font-display: var(--font-urbanist);
+  --font-body: var(--font-epilogue);
   --pad: 1rem;
   color-scheme: light;
 }
@@ -49,7 +49,7 @@ body {
   min-height: 100vh;
   background: var(--bg);
   color: var(--ink);
-  font-family: var(--font-body), "Outfit", sans-serif;
+  font-family: var(--font-body), "Epilogue", system-ui, sans-serif;
   text-rendering: optimizeLegibility;
   overflow-x: clip;
   -webkit-text-size-adjust: 100%;
@@ -94,9 +94,9 @@ label:has(input[type="file"]) { cursor: pointer; }
   box-shadow: var(--shadow);
 }
 .display {
-  font-family: var(--font-display), sans-serif;
-  letter-spacing: -0.045em;
-  line-height: 0.96;
+  font-family: var(--font-display), "Urbanist", system-ui, sans-serif;
+  letter-spacing: -0.03em;
+  line-height: 1.02;
 }
 .kicker {
   letter-spacing: 0.18em;
@@ -1505,14 +1505,14 @@ input[type="color"] {
 .studio {
   background: var(--bg) !important;
   color: var(--ink);
-  font-family: var(--font-jakarta), var(--font-outfit), sans-serif;
+  font-family: var(--font-body), var(--font-epilogue), system-ui, sans-serif;
 }
 .studio[data-bg="mesh"],
 .studio[data-bg="texture"],
 .studio[data-bg="solid"] { background: var(--bg) !important; }
 .studio .display {
-  font-family: var(--font-jakarta), var(--font-outfit), sans-serif;
-  letter-spacing: -0.03em;
+  font-family: var(--font-display), var(--font-urbanist), system-ui, sans-serif;
+  letter-spacing: -0.025em;
   font-weight: 700;
   line-height: 1.15;
 }

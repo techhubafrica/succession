@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { Download, MoreVertical, Plus, Search, UserMinus } from "lucide-react";
 import { Face, Modal, PageHead, StatTiles } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { FlashBanner } from "@/components/workspace/flash-banner";
 import { ImportPanel } from "@/components/workspace/import-panel";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { deleteEntriesAction, importPeopleAction, separatePersonAction } from "@/lib/actions";
@@ -173,16 +174,8 @@ export function PeopleScreen() {
         )}
       />
 
-      {savedMsg && (
-        <p className="rounded-xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm font-medium text-[var(--success)]" role="status">
-          {savedMsg}
-        </p>
-      )}
-      {error && (
-        <p className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2 text-sm text-[var(--danger)]" role="alert">
-          {error}
-        </p>
-      )}
+      <FlashBanner tone="success" message={savedMsg} onClose={() => setSavedMsg("")} />
+      <FlashBanner tone="error" message={error} onClose={() => setError("")} />
 
       <StatTiles
         variant="accent-bar"
@@ -345,7 +338,7 @@ export function PeopleScreen() {
                     )}
                     <td>
                       <button type="button" className="block rounded-full transition hover:scale-105" onClick={() => openProfile(person.id)}>
-                        <Face name={fullName(person)} src={person.avatarDataUrl} size={40} />
+                        <Face name={fullName(person)} src={person.avatarDataUrl} sex={person.sex} size={40} />
                       </button>
                     </td>
                     <td>
@@ -463,6 +456,8 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
     const form = new FormData(event.currentTarget);
     const firstName = String(form.get("firstName") ?? "").trim();
     const lastName = String(form.get("lastName") ?? "").trim();
+    const sexRaw = String(form.get("sex") ?? "").trim();
+    const sex = sexRaw === "male" || sexRaw === "female" ? sexRaw : undefined;
     const email = String(form.get("email") ?? "").trim();
     const staffId = String(form.get("staffId") ?? "").trim();
     const title = String(form.get("title") ?? "").trim();
@@ -489,6 +484,7 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
             staffId: staffId || undefined,
             firstName,
             lastName,
+            sex,
             email,
             title,
             unitId: unitId || "General",
@@ -506,6 +502,7 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
           staffId: staffId || undefined,
           firstName,
           lastName,
+          sex,
           email,
           title,
           unitId: unitId || "General",
@@ -546,6 +543,13 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
         <label className="field-label">Work email<input className="field" name="email" type="email" required placeholder="name@company.com" /></label>
         <label className="field-label">First name<input className="field" name="firstName" required /></label>
         <label className="field-label">Last name<input className="field" name="lastName" required /></label>
+        <label className="field-label">Sex
+          <select className="field" name="sex" defaultValue="">
+            <option value="">Select sex…</option>
+            <option value="male">Male</option>
+            <option value="female">Female</option>
+          </select>
+        </label>
         <label className="field-label">Position<input className="field" name="title" required minLength={2} placeholder="Teller" /></label>
         <label className="field-label">Department
           {activeUnits.length > 0 ? (

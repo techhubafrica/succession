@@ -326,7 +326,7 @@ export function Home() {
               >
                 <span className="h-2.5 w-2.5 rounded-full bg-[var(--primary)] animate-pulse shadow-[0_0_12px_var(--primary)]" />
                 <span className="text-xs font-semibold tracking-wide sm:text-sm">
-                  Now supporting 21+ institutional sectors
+                  AI-Powered Succession Planning &amp; Workforce Continuity
                 </span>
               </motion.div>
 
@@ -336,10 +336,10 @@ export function Home() {
                 transition={{ duration: 0.65, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
                 className="display text-4xl font-extrabold leading-[1.06] tracking-tight text-white sm:text-6xl lg:text-7xl"
               >
-                One platform. Every institution.
+                Build leadership that lasts.
                 <br />
                 <span className="bg-gradient-to-r from-amber-400 via-[#F59E0B] to-emerald-300 bg-clip-text text-transparent">
-                  Zero succession gaps.
+                  Never leave a strategic role uncovered.
                 </span>
               </motion.h1>
 
@@ -381,9 +381,9 @@ export function Home() {
                 className="mt-10 grid max-w-xl grid-cols-3 gap-3 sm:gap-4"
               >
                 {[
-                  { value: "6+", label: "Flagship packs" },
-                  { value: "21+", label: "Working sectors" },
-                  { value: "100%", label: "Human approval" },
+                  { value: "9-Step", label: "Succession lifecycle" },
+                  { value: "Cross-Dept", label: "AI successor matching" },
+                  { value: "100%", label: "Human-approved decisions" },
                 ].map((stat) => (
                   <div
                     key={stat.label}

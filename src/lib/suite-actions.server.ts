@@ -16,6 +16,7 @@ import {
   canApprovePlan,
   canEditSuite,
   canReviewPlan,
+  isDirectSuccessionApprover,
   defaultNoticePref,
   formatAccountExpiry,
   hasPlatformPermission,
@@ -138,10 +139,12 @@ export async function saveOrgSettingsAction(input: OrgSettings) {
       policies: input.policies ?? existing?.policies ?? [],
       decisionMakers: input.decisionMakers ?? existing?.decisionMakers ?? [],
       successionChain: input.successionChain ?? existing?.successionChain,
+      defaultCycleIndicators: input.defaultCycleIndicators ?? existing?.defaultCycleIndicators,
       whiteLabel: input.whiteLabel ?? existing?.whiteLabel,
     };
     draft.tenant.sectorLabel = input.industry || draft.tenant.sectorLabel;
     draft.tenant.country = input.locations[0] || draft.tenant.country;
+    if (input.timezone) draft.tenant.timezone = input.timezone;
     appendAudit(draft, { actor: session.displayName, action: "ORG_SETTINGS_SAVED", entity: "tenant", after: input.approvalOwner });
   }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
@@ -422,6 +425,7 @@ export async function saveCycleAction(input: {
   objective?: string;
   positionIds?: string[];
   indicators?: CycleIndicator[];
+  saveIndicatorsAsDefault?: boolean;
   status?: "draft" | "open" | "in_review" | "approved" | "archived";
   comment?: string;
 }) {
@@ -431,16 +435,20 @@ export async function saveCycleAction(input: {
       const cycle = draft.cycles.find((row) => row.id === input.id);
       if (!cycle) throw new Error("That plan is not on file.");
       const next = input.status;
+      const directApprover = isDirectSuccessionApprover(draft, session);
       const allowed =
         (cycle.status === "draft" && next === "open" && canEditSuite(draft, session))
-        || (cycle.status === "open" && next === "in_review" && canReviewPlan(draft, session))
-        || (cycle.status === "in_review" && next === "open" && canReviewPlan(draft, session))
-        || (cycle.status === "in_review" && next === "approved" && canApprovePlan(draft, session))
+        || (cycle.status === "open" && next === "in_review" && canEditSuite(draft, session))
+        || (cycle.status === "in_review" && next === "open" && (canReviewPlan(draft, session) || directApprover))
+        || ((cycle.status === "in_review" || cycle.status === "open" || cycle.status === "draft") && next === "approved" && (canApprovePlan(draft, session) || directApprover))
         || (cycle.status === "approved" && next === "archived" && canEditSuite(draft, session));
       if (!allowed) throw new Error("Your role cannot make that decision on this plan.");
       const previous = cycle.status;
       cycle.status = next;
-      if (next === "approved") cycle.approvedOn = new Date().toISOString().slice(0, 10);
+      if (next === "approved") {
+        cycle.approvedOn = new Date().toISOString().slice(0, 10);
+        cycle.approvalRequired = false;
+      }
       appendAudit(draft, { actor: session.displayName, action: "SUCCESSION_PLAN_STATUS", entity: cycle.id, before: previous, after: `${next}${input.comment ? ` · ${input.comment}` : ""}` });
       const hr = draft.users.find((user) => user.role === "hr");
       if (hr) notice(draft, hr.id, "Succession plan updated", `${cycle.name} is now ${next.replaceAll("_", " ")}.`, "/app/succession");
@@ -457,17 +465,64 @@ export async function saveCycleAction(input: {
         required: item.required !== false,
       }))
       .filter((item) => item.label.length >= 2);
+
+    // Save indicators to org settings so they appear as pre-configured options in future cycles
+    if (input.saveIndicatorsAsDefault !== false && cleanIndicators.length > 0) {
+      const settings = ensureTenantSettings(draft);
+      const existing = settings.defaultCycleIndicators ?? [];
+      const merged: CycleIndicator[] = [...existing];
+      for (const ind of cleanIndicators) {
+        if (!merged.some((m) => m.label.toLowerCase() === ind.label.toLowerCase())) {
+          merged.push(ind);
+        }
+      }
+      settings.defaultCycleIndicators = merged.slice(0, 24);
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    // Admin and HR auto-approve their own succession plans; branch/regional managers require HR or Executive approval
+    const autoApproved = isDirectSuccessionApprover(draft, session);
+    const cycleId = `cyc-${Date.now()}`;
     draft.cycles.unshift({
-      id: `cyc-${Date.now()}`,
+      id: cycleId,
       name,
       period: input.period?.trim() || draft.tenant.settings?.planningPeriod || "FY2026",
       objective: input.objective?.trim() || "Identify and prepare successors across departments based on competencies.",
-      status: "draft",
+      status: autoApproved ? "approved" : "in_review",
       positionIds: (input.positionIds ?? []).filter((id) => draft.roles.some((role) => role.id === id)),
       indicators: cleanIndicators,
-      openedOn: new Date().toISOString().slice(0, 10),
+      openedOn: today,
+      approvedOn: autoApproved ? today : undefined,
+      createdByRole: session.role,
+      approvalRequired: !autoApproved,
     });
-    appendAudit(draft, { actor: session.displayName, action: "SUCCESSION_PLAN_OPENED", entity: "cycle", after: `${name} (${cleanIndicators.length} indicators)` });
+
+    if (!autoApproved) {
+      // Notify HR, Institution Admins, and designated Executive decision makers for approval
+      const approverUsers = draft.users.filter(
+        (u) =>
+          !u.blocked &&
+          !u.platformRole &&
+          u.id !== session.id &&
+          (u.role === "hr" || u.role === "institution_admin"),
+      );
+      for (const approver of approverUsers) {
+        notice(
+          draft,
+          approver.id,
+          "Succession plan awaiting approval",
+          `${session.displayName} (${session.role.replaceAll("_", " ")}) submitted "${name}" for HR/Executive approval.`,
+          "/app/succession",
+        );
+      }
+    }
+
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: autoApproved ? "SUCCESSION_PLAN_APPROVED" : "SUCCESSION_PLAN_SUBMITTED",
+      entity: cycleId,
+      after: `${name} (${cleanIndicators.length} indicators · ${autoApproved ? "auto-approved by Admin/HR" : "pending HR/Executive approval"})`,
+    });
   }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
@@ -543,9 +598,12 @@ export async function saveSuccessionChainAction(steps: SuccessionApprovalStep[])
 
 export async function saveWhiteLabelAction(input: {
   serviceModel?: "managed_service" | "self_owned";
+  domainMode?: "techhub_subdomain" | "custom_domain";
   subdomainSlug?: string;
   customDomain?: string;
   hidePlatformBranding?: boolean;
+  customPortalTitle?: string;
+  customLoginHeadline?: string;
   customSupportEmail?: string;
   customFooterText?: string;
 }) {
@@ -610,6 +668,8 @@ export async function saveWhiteLabelAction(input: {
 
     if (
       (input.hidePlatformBranding !== undefined ||
+        input.customPortalTitle !== undefined ||
+        input.customLoginHeadline !== undefined ||
         input.customSupportEmail !== undefined ||
         input.customFooterText !== undefined ||
         input.serviceModel !== undefined) &&
@@ -622,6 +682,10 @@ export async function saveWhiteLabelAction(input: {
     settings.whiteLabel = {
       ...current,
       serviceModel: input.serviceModel ?? current.serviceModel ?? "managed_service",
+      domainMode:
+        input.domainMode ??
+        current.domainMode ??
+        (nextCustomDomain ? "custom_domain" : "techhub_subdomain"),
       subdomainSlug: nextSubdomain,
       customDomain: nextCustomDomain,
       verificationToken: nextToken,
@@ -633,6 +697,14 @@ export async function saveWhiteLabelAction(input: {
         tier === "custom_domain" && input.hidePlatformBranding !== undefined
           ? Boolean(input.hidePlatformBranding)
           : current.hidePlatformBranding ?? false,
+      customPortalTitle:
+        tier === "custom_domain" && input.customPortalTitle !== undefined
+          ? input.customPortalTitle.trim().slice(0, 100)
+          : current.customPortalTitle ?? "",
+      customLoginHeadline:
+        tier === "custom_domain" && input.customLoginHeadline !== undefined
+          ? input.customLoginHeadline.trim().slice(0, 140)
+          : current.customLoginHeadline ?? "",
       customSupportEmail:
         tier === "custom_domain" && input.customSupportEmail !== undefined
           ? input.customSupportEmail.trim().slice(0, 120)

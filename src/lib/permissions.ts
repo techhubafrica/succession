@@ -110,7 +110,7 @@ const MATRIX: Record<Role, Permission[]> = {
   ],
   auditor: ["people.view", "kpi.view", "succession.view", "insights.view", "audit.view", "governance.view", "messages.use"],
   institution_admin: ALL.filter((p) => p !== "tenant.manage"),
-  super_admin: ["tenant.manage", "audit.view"],
+  super_admin: ["tenant.manage", "audit.view", "ai.review"],
 };
 
 export function can(role: Role, permission: Permission) {

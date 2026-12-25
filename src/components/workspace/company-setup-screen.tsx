@@ -5,29 +5,34 @@ import { useState } from "react";
 import {
   Building2,
   Check,
+  Clock,
   Copy,
   ExternalLink,
   Globe2,
   Palette,
+  Plus,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { saveBrandAction, saveTermsAction } from "@/lib/actions";
 import { saveOrgSettingsAction, saveWhiteLabelAction } from "@/lib/suite-actions";
 import { LineTabs, PageHead, Panel, StatTiles, initials } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { FlashBanner } from "@/components/workspace/flash-banner";
 import { contrastRatio, term } from "@/lib/packs";
 import { planDomainTier } from "@/lib/payment-types";
 import { ROLE_DISPLAY, orgPortalCodeFor } from "@/lib/portal";
 import { PLATFORM_BASE_DOMAIN, PLATFORM_DEFAULT_HOST, defaultWhiteLabelConfig } from "@/lib/white-label";
 import { useWorkspace } from "@/components/workspace/state";
-import type { ColorMode, Density, OrgSettings } from "@/lib/types";
+import type { ColorMode, CycleIndicator, CycleIndicatorCategory, Density, OrgSettings } from "@/lib/types";
 
 const KEYS = ["employee", "manager", "unit", "kpi", "leave", "workspace", "goal"];
 
 const PRESETS = [
-  { name: "Aegis System", primary: "#D76909", accent: "#1F8A4C", secondary: "#172620", sidebar: "#172620" },
+  { name: "TechHub Africa", primary: "#D76909", accent: "#1F8A4C", secondary: "#172620", sidebar: "#172620" },
   { name: "Forest Grove", primary: "#14804A", accent: "#D76909", secondary: "#0F291E", sidebar: "#0F291E" },
   { name: "Executive Blue", primary: "#2563EB", accent: "#16A34A", secondary: "#0B1F3A", sidebar: "#0B1F3A" },
   { name: "Royal Indigo", primary: "#4F46E5", accent: "#0EA5E9", secondary: "#1E1B4B", sidebar: "#1E1B4B" },
@@ -36,12 +41,35 @@ const PRESETS = [
 ];
 
 const FONTS = [
-  { label: "Plus Jakarta Sans", value: "var(--font-jakarta)" },
-  { label: "Space Grotesk", value: "var(--font-grotesk)" },
-  { label: "Outfit", value: "var(--font-outfit)" },
-  { label: "IBM Plex Sans", value: "var(--font-plex)" },
-  { label: "Nunito", value: "var(--font-nunito)" },
-  { label: "Fraunces (Editorial)", value: "var(--font-fraunces)" },
+  { label: "Urbanist & Epilogue (TechHub Africa Default)", value: "var(--font-urbanist)", body: "var(--font-epilogue)" },
+  { label: "Plus Jakarta Sans", value: "var(--font-jakarta)", body: "var(--font-jakarta)" },
+  { label: "Space Grotesk", value: "var(--font-grotesk)", body: "var(--font-epilogue)" },
+  { label: "Outfit", value: "var(--font-outfit)", body: "var(--font-outfit)" },
+  { label: "IBM Plex Sans", value: "var(--font-plex)", body: "var(--font-plex)" },
+  { label: "Nunito", value: "var(--font-nunito)", body: "var(--font-nunito)" },
+  { label: "Fraunces (Editorial)", value: "var(--font-fraunces)", body: "var(--font-epilogue)" },
+];
+
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+const CURRENCIES = ["GHS", "USD", "EUR", "GBP", "NGN", "KES", "ZAR", "XOF"];
+
+const TIMEZONES = [
+  "Africa/Accra",
+  "Africa/Lagos",
+  "Africa/Nairobi",
+  "Africa/Johannesburg",
+  "Africa/Cairo",
+  "Europe/London",
+  "Europe/Paris",
+  "America/New_York",
+  "UTC",
+];
+
+const BUILTIN_DEFAULT_INDICATORS: CycleIndicator[] = [
+  { id: "ind-skill", label: "Has required technical & role skills", category: "skill", required: true },
+  { id: "ind-comp", label: "Meets required competency proficiency bar", category: "competency", required: true },
+  { id: "ind-lead", label: "Demonstrated leadership readiness", category: "leadership", required: true },
 ];
 
 export function CompanySetupScreen() {
@@ -56,14 +84,14 @@ export function CompanySetupScreen() {
   const [name, setName] = useState(data.tenant.brand.brandName || data.tenant.name);
   const [welcome, setWelcome] = useState(data.tenant.welcome);
   const [radius, setRadius] = useState(data.tenant.brand.radius ?? "16px");
-  const [fontDisplay, setFontDisplay] = useState(data.tenant.brand.fontDisplay ?? "var(--font-jakarta)");
+  const [fontDisplay, setFontDisplay] = useState(data.tenant.brand.fontDisplay ?? "var(--font-urbanist)");
   const [density, setDensity] = useState<Density>(data.tenant.brand.density ?? "comfortable");
   const [defaultMode, setDefaultMode] = useState<ColorMode>(data.tenant.brand.defaultMode ?? "light");
   const [logoPreview, setLogoPreview] = useState<string>(orgLogo ?? "");
   const [coverPreview, setCoverPreview] = useState<string>(orgCover ?? "");
   const [terms, setTerms] = useState<Record<string, string>>({ ...data.tenant.terms });
 
-  // System & subdomain state
+  // Settings state
   const settings: OrgSettings = data.tenant.settings ?? {
     type: "Organisation",
     industry: data.tenant.sectorLabel || "General",
@@ -76,6 +104,41 @@ export function CompanySetupScreen() {
     retentionYears: 7,
     assessmentMethod: "Evidence-based position readiness assessment.",
   };
+
+  // Profile & operations state
+  const [legalName, setLegalName] = useState(settings.legalName ?? data.tenant.name);
+  const [registrationNumber, setRegistrationNumber] = useState(settings.registrationNumber ?? "");
+  const [taxId, setTaxId] = useState(settings.taxId ?? "");
+  const [website, setWebsite] = useState(settings.website ?? "");
+  const [headquartersAddress, setHeadquartersAddress] = useState(settings.headquartersAddress ?? "");
+  const [foundedYear, setFoundedYear] = useState(settings.foundedYear ?? "");
+  const [missionStatement, setMissionStatement] = useState(settings.missionStatement ?? "");
+  const [orgType, setOrgType] = useState(settings.type ?? "Organisation");
+  const [industry, setIndustry] = useState(settings.industry ?? data.tenant.sectorLabel);
+  const [contactEmail, setContactEmail] = useState(settings.contactEmail ?? "");
+  const [contactPhone, setContactPhone] = useState(settings.contactPhone ?? "");
+  const [locationsText, setLocationsText] = useState((settings.locations ?? []).join(", "));
+  const [currency, setCurrency] = useState(settings.currency ?? "GHS");
+  const [timezone, setTimezone] = useState(settings.timezone ?? data.tenant.timezone ?? "Africa/Accra");
+  const [workingDays, setWorkingDays] = useState<string[]>(settings.workingDays?.length ? settings.workingDays : ["Mon", "Tue", "Wed", "Thu", "Fri"]);
+  const [workingHours, setWorkingHours] = useState(settings.workingHours ?? "08:00 - 17:00");
+  const [dateFormat, setDateFormat] = useState<"DD/MM/YYYY" | "MM/DD/YYYY" | "YYYY-MM-DD">(settings.dateFormat ?? "DD/MM/YYYY");
+
+  // HR & Succession defaults state
+  const [financialYearStart, setFinancialYearStart] = useState(settings.financialYearStart ?? "01-01");
+  const [planningPeriod, setPlanningPeriod] = useState(settings.planningPeriod ?? "FY2026");
+  const [approvalOwner, setApprovalOwner] = useState<"committee" | "executive">(settings.approvalOwner ?? "executive");
+  const [retentionYears, setRetentionYears] = useState(settings.retentionYears ?? 7);
+  const [probationDays, setProbationDays] = useState(settings.probationDays ?? 90);
+  const [noticePeriodDays, setNoticePeriodDays] = useState(settings.noticePeriodDays ?? 30);
+  const [reviewCadence, setReviewCadence] = useState<"quarterly" | "biannual" | "annual">(settings.reviewCadence ?? "quarterly");
+  const [assessmentMethod, setAssessmentMethod] = useState(settings.assessmentMethod ?? "Evidence-based position readiness assessment.");
+  const [defaultIndicators, setDefaultIndicators] = useState<CycleIndicator[]>(
+    settings.defaultCycleIndicators?.length ? settings.defaultCycleIndicators : BUILTIN_DEFAULT_INDICATORS,
+  );
+  const [newIndText, setNewIndText] = useState("");
+  const [newIndCat, setNewIndCat] = useState<CycleIndicatorCategory>("skill");
+
   const wl = settings.whiteLabel ?? defaultWhiteLabelConfig();
   const [subdomainSlug, setSubdomainSlug] = useState(wl.subdomainSlug ?? "");
 
@@ -92,6 +155,7 @@ export function CompanySetupScreen() {
     setBusy(true);
     setError("");
     setNotice("");
+    const selectedFont = FONTS.find((f) => f.value === fontDisplay);
     try {
       const result = await saveBrandAction({
         brandName: name.trim() || data.tenant.name,
@@ -102,7 +166,7 @@ export function CompanySetupScreen() {
         sidebarColor,
         radius,
         fontDisplay,
-        fontBody: fontDisplay,
+        fontBody: selectedFont?.body ?? fontDisplay,
         density,
         defaultMode,
         ...(overrides?.logoDataUrl !== undefined ? { logoDataUrl: overrides.logoDataUrl } : {}),
@@ -116,6 +180,53 @@ export function CompanySetupScreen() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not publish brand settings.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveSettingsBundle(successMessage: string) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const next: OrgSettings = {
+        ...settings,
+        type: orgType.trim() || "Organisation",
+        industry: industry.trim() || data.tenant.sectorLabel,
+        contactEmail: contactEmail.trim(),
+        contactPhone: contactPhone.trim(),
+        locations: locationsText.split(",").map((item) => item.trim()).filter(Boolean),
+        legalName: legalName.trim() || undefined,
+        registrationNumber: registrationNumber.trim() || undefined,
+        taxId: taxId.trim() || undefined,
+        website: website.trim() || undefined,
+        headquartersAddress: headquartersAddress.trim() || undefined,
+        foundedYear: foundedYear.trim() || undefined,
+        missionStatement: missionStatement.trim() || undefined,
+        currency,
+        timezone,
+        workingDays,
+        workingHours: workingHours.trim() || "08:00 - 17:00",
+        dateFormat,
+        financialYearStart: financialYearStart.trim() || "01-01",
+        planningPeriod: planningPeriod.trim() || "FY2026",
+        approvalOwner,
+        retentionYears: Number(retentionYears) || 7,
+        probationDays: Number(probationDays) || 90,
+        noticePeriodDays: Number(noticePeriodDays) || 30,
+        reviewCadence,
+        assessmentMethod: assessmentMethod.trim(),
+        defaultCycleIndicators: defaultIndicators,
+      };
+      const res = await saveOrgSettingsAction(next);
+      if (!res.ok) setError(res.error ?? "Could not save company setup.");
+      else {
+        setData(res.snapshot);
+        setNotice(successMessage);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save company setup.");
     } finally {
       setBusy(false);
     }
@@ -140,6 +251,24 @@ export function CompanySetupScreen() {
     reader.readAsDataURL(file);
   }
 
+  function toggleWorkDay(day: string) {
+    setWorkingDays((prev) =>
+      prev.includes(day) ? (prev.length > 1 ? prev.filter((d) => d !== day) : prev) : [...prev, day],
+    );
+  }
+
+  function addDefaultIndicator() {
+    const label = newIndText.trim();
+    if (label.length < 2) return;
+    if (!defaultIndicators.some((i) => i.label.toLowerCase() === label.toLowerCase())) {
+      setDefaultIndicators((prev) => [
+        ...prev,
+        { id: `ind-${Date.now()}`, label, category: newIndCat, required: true },
+      ]);
+    }
+    setNewIndText("");
+  }
+
   const activeHostDisplay =
     tier === "custom_domain" && wl.customDomain
       ? wl.customDomain
@@ -152,7 +281,7 @@ export function CompanySetupScreen() {
       <PageHead
         icon={<Palette size={22} />}
         title="Company Setup"
-        subtitle="Configure your company brand, visual identity, system settings, terminology, and sign-in portals in one place."
+        subtitle="Configure your company brand, legal & operational profile, HR & succession defaults, terminology, and sign-in portals in one place."
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             {tab === "portals" && (
@@ -177,12 +306,7 @@ export function CompanySetupScreen() {
               </Link>
             )}
             {tab === "brand" && (
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={() => void publishBrand()}
-              >
+              <button type="button" className="btn" disabled={busy} onClick={() => void publishBrand()}>
                 <Sparkles size={15} /> {busy ? tx("Publishing…") : tx("Save Company Brand")}
               </button>
             )}
@@ -192,9 +316,9 @@ export function CompanySetupScreen() {
 
       <StatTiles items={[
         { label: "Active Plan", value: activePlan.name, note: activeHostDisplay, tone: "blue" },
-        { label: "Contrast", value: `${ratio.toFixed(1)}:1`, note: ratio < 3 ? "Deepen the primary" : "Readable on white", tone: ratio < 3 ? "amber" : "green" },
-        { label: "Custom Words", value: String(Object.values(terms).filter((v) => v.trim()).length), tone: "teal" },
-        { label: "Portal Links", value: String(orgAccounts.filter((a) => a.portalCode).length), tone: "green" },
+        { label: "Brand Contrast", value: `${ratio.toFixed(1)}:1`, note: ratio < 3 ? "Deepen the primary" : "Readable on white", tone: ratio < 3 ? "amber" : "green" },
+        { label: "Workweek", value: `${workingDays.length} days`, note: `${currency} · ${timezone}`, tone: "teal" },
+        { label: "Preset Indicators", value: String(defaultIndicators.length), note: `${orgAccounts.filter((a) => a.portalCode).length} portal links`, tone: "green" },
       ]} />
 
       <LineTabs
@@ -202,22 +326,15 @@ export function CompanySetupScreen() {
         onChange={setTab}
         tabs={[
           { id: "brand", label: "Brand & Identity" },
-          { id: "system", label: "System & Governance" },
+          { id: "profile", label: "Company Profile & Operations" },
+          { id: "system", label: "HR & Succession Defaults" },
           { id: "words", label: "Terminology" },
           { id: "portals", label: "Domain & Sign-in Links" },
         ]}
       />
 
-      {error && (
-        <p className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2.5 text-sm text-[var(--danger)]" role="alert">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2.5 text-sm font-medium text-[var(--success)]" role="status">
-          {notice}
-        </p>
-      )}
+      <FlashBanner tone="error" message={error} onClose={() => setError("")} />
+      <FlashBanner tone="success" message={notice} onClose={() => setNotice("")} />
 
       {tab === "brand" && (
         <div className="grid gap-4 lg:grid-cols-[1.05fr_0.95fr]">
@@ -279,11 +396,7 @@ export function CompanySetupScreen() {
                     <input className="mt-2 block w-full text-xs" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const file = e.target.files?.[0]; if (file) handleImageUpload(file, "logo"); }} />
                   </label>
                   {logoPreview && (
-                    <button
-                      type="button"
-                      className="btn ghost slim mt-2"
-                      onClick={() => { setLogoPreview(""); void publishBrand({ logoDataUrl: "" }); }}
-                    >
+                    <button type="button" className="btn ghost slim mt-2" onClick={() => { setLogoPreview(""); void publishBrand({ logoDataUrl: "" }); }}>
                       <Trash2 size={13} /> Remove logo
                     </button>
                   )}
@@ -293,43 +406,18 @@ export function CompanySetupScreen() {
                     <input className="mt-2 block w-full text-xs" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const file = e.target.files?.[0]; if (file) handleImageUpload(file, "cover"); }} />
                   </label>
                   {coverPreview && (
-                    <button
-                      type="button"
-                      className="btn ghost slim mt-2"
-                      onClick={() => { setCoverPreview(""); void publishBrand({ coverDataUrl: "" }); }}
-                    >
+                    <button type="button" className="btn ghost slim mt-2" onClick={() => { setCoverPreview(""); void publishBrand({ coverDataUrl: "" }); }}>
                       <Trash2 size={13} /> Remove cover
                     </button>
                   )}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-2">
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => void publishBrand()}
-                >
+                <button type="button" className="btn" disabled={busy} onClick={() => void publishBrand()}>
                   <Sparkles size={15} /> {busy ? tx("Publishing…") : tx("Save Company Brand")}
                 </button>
-                <button
-                  type="button"
-                  className={defaultMode === "light" ? "btn slim" : "btn ghost slim"}
-                  onClick={() => {
-                    setDefaultMode("light");
-                    void setMode("light");
-                    setNotice("Switched to light mode.");
-                  }}
-                >{tx("Light")}</button>
-                <button
-                  type="button"
-                  className={defaultMode === "dark" ? "btn slim" : "btn ghost slim"}
-                  onClick={() => {
-                    setDefaultMode("dark");
-                    void setMode("dark");
-                    setNotice("Switched to dark mode.");
-                  }}
-                >{tx("Dark")}</button>
+                <button type="button" className={defaultMode === "light" ? "btn slim" : "btn ghost slim"} onClick={() => { setDefaultMode("light"); void setMode("light"); setNotice("Switched to light mode."); }}>{tx("Light")}</button>
+                <button type="button" className={defaultMode === "dark" ? "btn slim" : "btn ghost slim"} onClick={() => { setDefaultMode("dark"); void setMode("dark"); setNotice("Switched to dark mode."); }}>{tx("Dark")}</button>
               </div>
             </div>
           </Panel>
@@ -347,7 +435,7 @@ export function CompanySetupScreen() {
                 )}
                 <div className="min-w-0">
                   <p className="truncate font-semibold" style={{ fontFamily: fontDisplay }}>{name || orgName}</p>
-                  <p className="truncate text-[0.7rem] opacity-75">{data.tenant.sectorLabel}</p>
+                  <p className="truncate text-[0.7rem] opacity-75">{industry || data.tenant.sectorLabel}</p>
                 </div>
               </div>
               {coverPreview && (
@@ -367,68 +455,221 @@ export function CompanySetupScreen() {
         </div>
       )}
 
+      {tab === "profile" && (
+        <div className="space-y-4">
+          <Panel title="Legal Profile, Contact & Headquarters" icon={<Building2 size={15} />}>
+            <form
+              className="grid gap-3 md:grid-cols-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void saveSettingsBundle("Company profile and operational settings saved.");
+              }}
+            >
+              <label className="field-label">Registered Legal Name
+                <input className="field" value={legalName} onChange={(e) => setLegalName(e.target.value)} placeholder="e.g. Meridian Commercial Bank Ltd." />
+              </label>
+              <label className="field-label">Company / Institution Type
+                <input className="field" value={orgType} onChange={(e) => setOrgType(e.target.value)} placeholder="e.g. Financial Institution, Corporate Group, University" />
+              </label>
+              <label className="field-label">Industry / Sector
+                <input className="field" value={industry} onChange={(e) => setIndustry(e.target.value)} />
+              </label>
+              <label className="field-label">Registration / Incorporation Number
+                <input className="field" value={registrationNumber} onChange={(e) => setRegistrationNumber(e.target.value)} placeholder="e.g. CS-123456789" />
+              </label>
+              <label className="field-label">Tax ID / TIN (optional)
+                <input className="field" value={taxId} onChange={(e) => setTaxId(e.target.value)} placeholder="e.g. C0001234567" />
+              </label>
+              <label className="field-label">Year Founded
+                <input className="field" value={foundedYear} onChange={(e) => setFoundedYear(e.target.value)} placeholder="e.g. 2012" />
+              </label>
+              <label className="field-label">Official Contact Email
+                <input className="field" type="email" value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} placeholder="info@yourcompany.com" />
+              </label>
+              <label className="field-label">Official Contact Phone
+                <input className="field" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} placeholder="+233 30 000 0000" />
+              </label>
+              <label className="field-label">Company Website
+                <input className="field" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://www.yourcompany.com" />
+              </label>
+              <label className="field-label">Operating Locations / Countries (comma-separated)
+                <input className="field" value={locationsText} onChange={(e) => setLocationsText(e.target.value)} placeholder="Ghana, Nigeria, Kenya" />
+              </label>
+              <label className="field-label md:col-span-2">Headquarters Street Address
+                <input className="field" value={headquartersAddress} onChange={(e) => setHeadquartersAddress(e.target.value)} placeholder="No. 14 Liberation Road, Airport City, Accra" />
+              </label>
+              <label className="field-label md:col-span-2">Mission Statement / Leadership Vision
+                <textarea className="field min-h-[72px]" value={missionStatement} onChange={(e) => setMissionStatement(e.target.value)} placeholder="Describe your organisation's mission and leadership philosophy…" />
+              </label>
+
+              <div className="md:col-span-2 mt-2 border-t border-[var(--line)] pt-4">
+                <p className="mb-3 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--primary)]">
+                  <Clock size={14} /> Regional &amp; Work Schedule Defaults
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <label className="field-label">Operating Currency
+                    <select className="field" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+                      {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </label>
+                  <label className="field-label">Timezone
+                    <select className="field" value={timezone} onChange={(e) => setTimezone(e.target.value)}>
+                      {TIMEZONES.map((tz) => <option key={tz} value={tz}>{tz}</option>)}
+                    </select>
+                  </label>
+                  <label className="field-label">Working Hours
+                    <input className="field" value={workingHours} onChange={(e) => setWorkingHours(e.target.value)} placeholder="08:00 - 17:00" />
+                  </label>
+                  <label className="field-label">Date Format
+                    <select className="field" value={dateFormat} onChange={(e) => setDateFormat(e.target.value as "DD/MM/YYYY" | "MM/DD/YYYY" | "YYYY-MM-DD")}>
+                      <option value="DD/MM/YYYY">DD/MM/YYYY</option>
+                      <option value="MM/DD/YYYY">MM/DD/YYYY</option>
+                      <option value="YYYY-MM-DD">YYYY-MM-DD</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="mt-3">
+                  <p className="mb-1.5 text-xs font-semibold text-[var(--muted)]">Standard Working Days</p>
+                  <div className="flex flex-wrap gap-2">
+                    {WEEKDAYS.map((day) => {
+                      const active = workingDays.includes(day);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => toggleWorkDay(day)}
+                          className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                            active
+                              ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                              : "border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]"
+                          }`}
+                        >
+                          {day}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="md:col-span-2 pt-2">
+                <button type="submit" className="btn" disabled={busy}>
+                  <Building2 size={15} /> {busy ? "Saving…" : "Save Company Profile & Operations"}
+                </button>
+              </div>
+            </form>
+          </Panel>
+        </div>
+      )}
+
       {tab === "system" && (
-        <Panel title="System & Organisational Configuration" icon={<SlidersHorizontal size={15} />}>
-          <form
-            className="grid gap-3 md:grid-cols-2"
-            onSubmit={async (event) => {
-              event.preventDefault();
-              setBusy(true);
-              setError("");
-              setNotice("");
-              try {
-                const form = new FormData(event.currentTarget);
-                const next: OrgSettings = {
-                  ...settings,
-                  type: String(form.get("type")),
-                  industry: String(form.get("industry")),
-                  contactEmail: String(form.get("email")),
-                  contactPhone: String(form.get("phone")),
-                  locations: String(form.get("locations")).split(",").map((item) => item.trim()).filter(Boolean),
-                  financialYearStart: String(form.get("yearStart")),
-                  planningPeriod: String(form.get("period")),
-                  approvalOwner: String(form.get("owner")) === "committee" ? "committee" : "executive",
-                  retentionYears: Number(form.get("retention")),
-                  assessmentMethod: String(form.get("method")),
-                };
-                const res = await saveOrgSettingsAction(next);
-                if (!res.ok) setError(res.error ?? "Could not save system settings.");
-                else {
-                  setData(res.snapshot);
-                  setNotice("System settings updated for your company.");
-                }
-              } catch (err) {
-                setError(err instanceof Error ? err.message : "Could not save system settings.");
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <label className="field-label">Company / Organisation type<input className="field" name="type" defaultValue={settings.type} /></label>
-            <label className="field-label">Industry / Sector<input className="field" name="industry" defaultValue={settings.industry} /></label>
-            <label className="field-label">Contact email<input className="field" name="email" type="email" defaultValue={settings.contactEmail} /></label>
-            <label className="field-label">Contact phone<input className="field" name="phone" defaultValue={settings.contactPhone} /></label>
-            <label className="field-label md:col-span-2">Locations / Headquarters (comma-separated)<input className="field" name="locations" defaultValue={settings.locations.join(", ")} /></label>
-            <label className="field-label">Financial year start (MM-DD)<input className="field" name="yearStart" defaultValue={settings.financialYearStart} /></label>
-            <label className="field-label">Active planning period<input className="field" name="period" defaultValue={settings.planningPeriod} /></label>
-            <label className="field-label">Final succession plan approver
-              <select className="field" name="owner" defaultValue={settings.approvalOwner}>
-                <option value="executive">Executive management</option>
-                <option value="committee">Succession committee</option>
-              </select>
-            </label>
-            <label className="field-label">Record retention (years)<input className="field" name="retention" type="number" min={1} max={25} defaultValue={settings.retentionYears} /></label>
-            <label className="field-label md:col-span-2">Assessment methodology<textarea className="field" name="method" defaultValue={settings.assessmentMethod} /></label>
-            <div className="md:col-span-2 flex flex-wrap gap-2">
-              <button type="submit" className="btn" disabled={busy}>
-                <Building2 size={15} /> {busy ? "Saving…" : "Save System Setup"}
-              </button>
-              <Link href="/app/workflows" className="btn ghost">
-                Configure Approval Chains &amp; Decision Makers →
-              </Link>
-            </div>
-          </form>
-        </Panel>
+        <div className="space-y-4">
+          <Panel title="HR Policies, Governance & Succession Defaults" icon={<SlidersHorizontal size={15} />}>
+            <form
+              className="grid gap-3 md:grid-cols-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void saveSettingsBundle("HR & Succession governance defaults updated.");
+              }}
+            >
+              <label className="field-label">Financial year start (MM-DD)
+                <input className="field" value={financialYearStart} onChange={(e) => setFinancialYearStart(e.target.value)} />
+              </label>
+              <label className="field-label">Active planning period
+                <input className="field" value={planningPeriod} onChange={(e) => setPlanningPeriod(e.target.value)} />
+              </label>
+              <label className="field-label">Final succession plan approver (for branch/regional plans)
+                <select className="field" value={approvalOwner} onChange={(e) => setApprovalOwner(e.target.value === "committee" ? "committee" : "executive")}>
+                  <option value="executive">Executive management &amp; HR</option>
+                  <option value="committee">Succession committee</option>
+                </select>
+              </label>
+              <label className="field-label">Performance &amp; succession review cadence
+                <select className="field" value={reviewCadence} onChange={(e) => setReviewCadence(e.target.value as "quarterly" | "biannual" | "annual")}>
+                  <option value="quarterly">Quarterly</option>
+                  <option value="biannual">Bi-Annual (Every 6 months)</option>
+                  <option value="annual">Annual</option>
+                </select>
+              </label>
+              <label className="field-label">Default probation period (days)
+                <input className="field" type="number" min={0} max={365} value={probationDays} onChange={(e) => setProbationDays(Number(e.target.value))} />
+              </label>
+              <label className="field-label">Standard resignation / notice period (days)
+                <input className="field" type="number" min={0} max={180} value={noticePeriodDays} onChange={(e) => setNoticePeriodDays(Number(e.target.value))} />
+              </label>
+              <label className="field-label">Audit &amp; HR record retention (years)
+                <input className="field" type="number" min={1} max={25} value={retentionYears} onChange={(e) => setRetentionYears(Number(e.target.value))} />
+              </label>
+              <label className="field-label md:col-span-2">Assessment methodology
+                <textarea className="field" value={assessmentMethod} onChange={(e) => setAssessmentMethod(e.target.value)} />
+              </label>
+
+              {/* Default Readiness Indicators Manager */}
+              <div className="md:col-span-2 space-y-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] p-4">
+                <div>
+                  <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--primary)]">
+                    <ShieldCheck size={14} /> Organisation Default Readiness Indicators
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--muted)]">
+                    Configure the standard candidate readiness indicators here — they automatically appear pre-loaded whenever you create a new Succession Planning Cycle.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <select className="field max-w-[10rem] text-xs" value={newIndCat} onChange={(e) => setNewIndCat(e.target.value as CycleIndicatorCategory)}>
+                    <option value="skill">Skill</option>
+                    <option value="competency">Competency</option>
+                    <option value="qualification">Qualification</option>
+                    <option value="experience">Experience</option>
+                    <option value="performance">Performance</option>
+                    <option value="leadership">Leadership</option>
+                  </select>
+                  <input
+                    className="field flex-1 min-w-[200px] text-xs"
+                    value={newIndText}
+                    onChange={(e) => setNewIndText(e.target.value)}
+                    placeholder="Add standard indicator (e.g. Holds regulatory compliance licence)"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addDefaultIndicator();
+                      }
+                    }}
+                  />
+                  <button type="button" className="btn ghost slim" onClick={addDefaultIndicator}>
+                    <Plus size={13} /> Add Indicator
+                  </button>
+                </div>
+                <ul className="space-y-1.5">
+                  {defaultIndicators.map((ind) => (
+                    <li key={ind.id} className="flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs">
+                      <span className="flex items-center gap-2">
+                        <span className="pill info capitalize">{ind.category}</span>
+                        <span className="font-medium">{ind.label}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="icon-btn grid h-6 w-6"
+                        aria-label={`Remove ${ind.label}`}
+                        onClick={() => setDefaultIndicators((prev) => prev.filter((item) => item.id !== ind.id))}
+                      >
+                        <X size={12} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="md:col-span-2 flex flex-wrap gap-2 pt-1">
+                <button type="submit" className="btn" disabled={busy}>
+                  <SlidersHorizontal size={15} /> {busy ? "Saving…" : "Save HR & Succession Defaults"}
+                </button>
+                <Link href="/app/workflows" className="btn ghost">
+                  Configure Approval Chains &amp; Decision Makers →
+                </Link>
+              </div>
+            </form>
+          </Panel>
+        </div>
       )}
 
       {tab === "words" && (

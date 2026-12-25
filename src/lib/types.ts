@@ -142,11 +142,14 @@ export type EmploymentStint = {
   to?: string;
 };
 
+export type PersonSex = "male" | "female";
+
 export type Person = {
   id: string;
   staffId: string;
   firstName: string;
   lastName: string;
+  sex?: PersonSex;
   email: string;
   title: string;
   unitId: string;
@@ -542,6 +545,15 @@ export type AuditEntry = {
   prevHash: string;
 };
 
+export type MessageAttachment = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  kind: "image" | "document";
+  dataUrl: string;
+};
+
 export type DirectMessage = {
   id: string;
   fromUserId: string;
@@ -549,6 +561,7 @@ export type DirectMessage = {
   body: string;
   at: string;
   read: boolean;
+  attachments?: MessageAttachment[];
 };
 
 export type Invite = {
@@ -669,6 +682,7 @@ export type DnsRecordItem = {
 
 export type WhiteLabelConfig = {
   serviceModel: "managed_service" | "self_owned";
+  domainMode?: "techhub_subdomain" | "custom_domain";
   subdomainSlug?: string;
   customDomain?: string;
   verificationToken?: string;
@@ -678,6 +692,8 @@ export type WhiteLabelConfig = {
   dnsLastMessage?: string;
   dnsRecords?: DnsRecordItem[];
   hidePlatformBranding?: boolean;
+  customPortalTitle?: string;
+  customLoginHeadline?: string;
   customSupportEmail?: string;
   customFooterText?: string;
 };
@@ -693,6 +709,22 @@ export type OrgSettings = {
   approvalOwner: "committee" | "executive";
   retentionYears: number;
   assessmentMethod: string;
+  legalName?: string;
+  registrationNumber?: string;
+  taxId?: string;
+  website?: string;
+  headquartersAddress?: string;
+  foundedYear?: string;
+  missionStatement?: string;
+  currency?: string;
+  timezone?: string;
+  workingDays?: string[];
+  workingHours?: string;
+  dateFormat?: "DD/MM/YYYY" | "MM/DD/YYYY" | "YYYY-MM-DD";
+  probationDays?: number;
+  noticePeriodDays?: number;
+  reviewCadence?: "quarterly" | "biannual" | "annual";
+  defaultCycleIndicators?: CycleIndicator[];
   policies?: OrgPolicy[];
   decisionMakers?: DecisionMaker[];
   successionChain?: SuccessionApprovalStep[];
@@ -743,6 +775,8 @@ export type SuccessionCycle = {
   indicators?: CycleIndicator[];
   openedOn: string;
   approvedOn?: string;
+  createdByRole?: Role;
+  approvalRequired?: boolean;
 };
 export type TrainingCourse = {
   id: string;

@@ -222,6 +222,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     staffId: p.staff_id,
     firstName: p.first_name,
     lastName: p.last_name,
+    sex: p.sex === "male" || p.sex === "female" ? p.sex : undefined,
     email: p.email,
     title: p.title,
     unitId: p.unit_id,
@@ -690,6 +691,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       body: r.body,
       at: r.at,
       read: Boolean(r.read),
+      attachments: Array.isArray(r.attachments) && r.attachments.length ? r.attachments : undefined,
     })),
     prefs,
     families: familiesRes.rows.map((r) => ({ id: r.id, name: r.name, description: r.description })),
@@ -712,6 +714,8 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       indicators: Array.isArray(r.indicators) ? r.indicators : [],
       openedOn: r.opened_on,
       approvedOn: r.approved_on ?? undefined,
+      createdByRole: r.created_by_role ?? undefined,
+      approvalRequired: Boolean(r.approval_required),
     })),
     courses: coursesRes.rows.map((r) => ({
       id: r.id,
@@ -951,16 +955,16 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
     for (const p of snapshot.people) {
       await client.query(
         `INSERT INTO people (
-          id, organization_id, staff_id, first_name, last_name, email, title, unit_id, role,
+          id, organization_id, staff_id, first_name, last_name, sex, email, title, unit_id, role,
           supervisor_id, reviewer_id, hired_on, probation_ends, status, potential,
           skills, credentials, history, phone, aspirations, mobility, avatar_data_url,
           education, prior_employment, documents, leadership_potential, grade_id
         ) VALUES (
-          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27
+          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28
         )
         ON CONFLICT (id) DO UPDATE SET
           organization_id=EXCLUDED.organization_id, staff_id=EXCLUDED.staff_id,
-          first_name=EXCLUDED.first_name, last_name=EXCLUDED.last_name, email=EXCLUDED.email,
+          first_name=EXCLUDED.first_name, last_name=EXCLUDED.last_name, sex=EXCLUDED.sex, email=EXCLUDED.email,
           title=EXCLUDED.title, unit_id=EXCLUDED.unit_id, role=EXCLUDED.role,
           supervisor_id=EXCLUDED.supervisor_id, reviewer_id=EXCLUDED.reviewer_id,
           hired_on=EXCLUDED.hired_on, probation_ends=EXCLUDED.probation_ends,
@@ -971,7 +975,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
           prior_employment=EXCLUDED.prior_employment, documents=EXCLUDED.documents,
           leadership_potential=EXCLUDED.leadership_potential, grade_id=EXCLUDED.grade_id`,
         [
-          p.id, primaryId, p.staffId, p.firstName, p.lastName, p.email, p.title, p.unitId, p.role,
+          p.id, primaryId, p.staffId, p.firstName, p.lastName, p.sex ?? null, p.email, p.title, p.unitId, p.role,
           p.supervisorId ?? null, p.reviewerId ?? null, p.hiredOn, p.probationEnds ?? null,
           p.status, p.potential, JSON.stringify(p.skills ?? []), JSON.stringify(p.credentials ?? []),
           JSON.stringify(p.history ?? []), p.phone ?? null, p.aspirations ?? null, p.mobility ?? null,
@@ -1391,9 +1395,9 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
     await deleteMissing(client, "succession_cycles", snapshot.cycles.map((c) => c.id), "organization_id = $1", [primaryId]);
     for (const c of snapshot.cycles) {
       await client.query(
-        `INSERT INTO succession_cycles (id, organization_id, name, period, objective, status, position_ids, indicators, opened_on, approved_on)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-         ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, period=EXCLUDED.period, objective=EXCLUDED.objective, status=EXCLUDED.status, position_ids=EXCLUDED.position_ids, indicators=EXCLUDED.indicators, approved_on=EXCLUDED.approved_on`,
+        `INSERT INTO succession_cycles (id, organization_id, name, period, objective, status, position_ids, indicators, opened_on, approved_on, created_by_role, approval_required)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, period=EXCLUDED.period, objective=EXCLUDED.objective, status=EXCLUDED.status, position_ids=EXCLUDED.position_ids, indicators=EXCLUDED.indicators, approved_on=EXCLUDED.approved_on, created_by_role=EXCLUDED.created_by_role, approval_required=EXCLUDED.approval_required`,
         [
           c.id,
           primaryId,
@@ -1405,6 +1409,8 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
           JSON.stringify(c.indicators ?? []),
           c.openedOn,
           c.approvedOn ?? null,
+          c.createdByRole ?? null,
+          Boolean(c.approvalRequired),
         ],
       );
     }
@@ -1488,9 +1494,9 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
     await deleteMissing(client, "direct_messages", validMessages.map((m) => m.id), "organization_id = $1", [primaryId]);
     for (const m of validMessages) {
       await client.query(
-        `INSERT INTO direct_messages (id, organization_id, from_user_id, to_user_id, body, at, read) VALUES ($1,$2,$3,$4,$5,$6,$7)
-         ON CONFLICT (id) DO UPDATE SET read=EXCLUDED.read`,
-        [m.id, primaryId, m.fromUserId, m.toUserId, m.body, m.at, Boolean(m.read)],
+        `INSERT INTO direct_messages (id, organization_id, from_user_id, to_user_id, body, at, read, attachments) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         ON CONFLICT (id) DO UPDATE SET read=EXCLUDED.read, attachments=EXCLUDED.attachments`,
+        [m.id, primaryId, m.fromUserId, m.toUserId, m.body, m.at, Boolean(m.read), JSON.stringify(m.attachments ?? [])],
       );
     }
 

@@ -31,6 +31,105 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => ({}));
     const action = String(body?.action ?? "");
 
+    if (action === "createPositionsBatch") {
+      const items = Array.isArray(body?.positions) ? body.positions : [];
+      if (items.length === 0) {
+        return NextResponse.json({ ok: false, error: "Select or enter at least one strategic position." }, { status: 400 });
+      }
+      const band = (val: unknown, fallback: 1 | 2 | 3 | 4 | 5) => {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return fallback;
+        return Math.min(5, Math.max(1, Math.round(n))) as 1 | 2 | 3 | 4 | 5;
+      };
+      const createdRoleIds: string[] = [];
+      let addedCount = 0;
+      let existingCount = 0;
+
+      const snapshot = await updateStore((draft) => {
+        const activeUnits = draft.units.filter((u) => !u.archived);
+        const fallbackUnit = activeUnits.find((u) => !u.parentId) ?? activeUnits[0];
+        if (!fallbackUnit) throw new Error("Create at least one organisational unit before designating positions.");
+        const today = new Date().toISOString().slice(0, 10);
+
+        items.slice(0, 30).forEach((raw: Record<string, unknown>, idx: number) => {
+          const title = String(raw?.title ?? "").trim();
+          if (title.length < 2) return;
+          const unitIdInput = String(raw?.unitId ?? "").trim();
+          const unit = activeUnits.find((u) => u.id === unitIdInput) ?? fallbackUnit;
+          const holderIdInput = String(raw?.holderId ?? "").trim();
+          const holder = holderIdInput
+            ? draft.people.find((p) => p.id === holderIdInput && p.status !== "separated")
+            : undefined;
+          const criticalityRaw = String(raw?.criticality ?? "strategic");
+          const criticality: CriticalRole["criticality"] =
+            criticalityRaw === "operational" || criticalityRaw === "specialist" ? criticalityRaw : "strategic";
+          const impact = band(raw?.impact, 4);
+          const vacancy = band(raw?.vacancy, 3);
+          const retirementRisk = band(raw?.retirementRisk, 2);
+          const description = String(raw?.description ?? "").trim();
+
+          const existing = draft.roles.find(
+            (r) => r.title.trim().toLowerCase() === title.toLowerCase() && r.unitId === unit.id,
+          );
+          if (existing) {
+            createdRoleIds.push(existing.id);
+            existingCount += 1;
+            if (!existing.requirements?.length) {
+              existing.requirements = buildDefaultRequirementsForPosition(title);
+            }
+            if (holder && !existing.holderId) existing.holderId = holder.id;
+            return;
+          }
+
+          const roleId = `cr-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`;
+          createdRoleIds.push(roleId);
+          addedCount += 1;
+          draft.roles.push({
+            id: roleId,
+            title,
+            unitId: unit.id,
+            holderId: holder?.id,
+            impact,
+            vacancy,
+            retirementRisk,
+            criticality,
+            description: description || `Designated for AI-assisted succession planning within ${unit.name}.`,
+            requirements: buildDefaultRequirementsForPosition(title),
+            successors: [],
+            successionHistory: [
+              { at: today, event: `Strategic role designated for succession planning by ${session.displayName}.` },
+            ],
+          });
+        });
+
+        if (createdRoleIds.length === 0) {
+          throw new Error("Enter at least one valid position title (2+ characters).");
+        }
+
+        appendAudit(draft, {
+          actor: session.displayName,
+          action: "SUCCESSION_POSITIONS_BATCH_DESIGNATED",
+          entity: createdRoleIds[0],
+          after: `${addedCount} new strategic role(s) added${existingCount ? `, ${existingCount} already present` : ""}`,
+        });
+      });
+
+      return NextResponse.json(
+        {
+          ok: true,
+          roleId: createdRoleIds[0],
+          roleIds: createdRoleIds,
+          addedCount,
+          message:
+            addedCount > 0
+              ? `Added ${addedCount} strategic position${addedCount === 1 ? "" : "s"} for succession planning with competency profiles.`
+              : `Opened ${existingCount} existing strategic position${existingCount === 1 ? "" : "s"}.`,
+          snapshot: sanitizeSnapshotForClient(snapshot, session),
+        },
+        { headers: { "Cache-Control": "no-store, max-age=0" } },
+      );
+    }
+
     if (action === "createPosition") {
       const title = String(body?.title ?? "").trim();
       const unitIdInput = String(body?.unitId ?? "").trim();

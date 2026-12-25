@@ -4,7 +4,7 @@ import { AlertTriangle, ShieldCheck, Star, Users, X, type LucideIcon } from "luc
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useOptionalTx } from "@/components/workspace/state";
+import { useOptionalPersonSex, useOptionalTx } from "@/components/workspace/state";
 
 const PORTRAITS: Record<string, string> = {
   "selorm adepa": "/portraits/selorm.jpg",
@@ -26,6 +26,29 @@ const PORTRAITS: Record<string, string> = {
   "fatuma ali": "/portraits/fatuma.jpg",
 };
 
+const MALE_PORTRAITS = [
+  "/portraits/selorm.jpg",
+  "/portraits/kwame.jpg",
+  "/portraits/nana.jpg",
+  "/portraits/kofi.jpg",
+  "/portraits/yaw.jpg",
+  "/portraits/kojo.jpg",
+  "/portraits/james.jpg",
+  "/portraits/peter.jpg",
+];
+
+const FEMALE_PORTRAITS = [
+  "/portraits/akosua.jpg",
+  "/portraits/efua.jpg",
+  "/portraits/ama.jpg",
+  "/portraits/abena.jpg",
+  "/portraits/adwoa.jpg",
+  "/portraits/esi.jpg",
+  "/portraits/yaa.jpg",
+  "/portraits/amina.jpg",
+  "/portraits/fatuma.jpg",
+];
+
 const PORTRAIT_POOL = Object.values(PORTRAITS);
 
 export const ORG_MARK = "/brand/meridian-mark.jpg";
@@ -42,7 +65,13 @@ export function portraitFor(name: string) {
   return undefined;
 }
 
-export function realisticPortraitFor(name: string) {
+export function realisticPortraitFor(name: string, sex?: "male" | "female") {
+  if (sex === "male") {
+    return MALE_PORTRAITS[seed(name || "male") % MALE_PORTRAITS.length];
+  }
+  if (sex === "female") {
+    return FEMALE_PORTRAITS[seed(name || "female") % FEMALE_PORTRAITS.length];
+  }
   const direct = portraitFor(name);
   if (direct) return direct;
   if (!name.trim()) return undefined;
@@ -238,8 +267,10 @@ export function Sparkline({
   );
 }
 
-export function Face({ name, src, size = 36, mark = "person" }: { name: string; src?: string; size?: number; mark?: "person" | "place" }) {
-  const photo = src || (mark === "person" ? realisticPortraitFor(name) : undefined);
+export function Face({ name, src, sex, size = 36, mark = "person" }: { name: string; src?: string; sex?: "male" | "female"; size?: number; mark?: "person" | "place" }) {
+  const inferredSex = useOptionalPersonSex(name);
+  const effectiveSex = sex ?? inferredSex;
+  const photo = src || (mark === "person" ? realisticPortraitFor(name, effectiveSex) : undefined);
   if (photo) {
     return (
       /* eslint-disable-next-line @next/next/no-img-element */

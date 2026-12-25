@@ -177,6 +177,13 @@ export function hatsFor(snapshot: Snapshot, userId: string): OrgHat[] {
   return ROLE_HATS[user.role] ?? [];
 }
 
+export function isDirectSuccessionApprover(snapshot: Snapshot, session: SessionUser) {
+  if (session.role === "super_admin" || session.role === "auditor" || session.role === "employee") return false;
+  if (session.role === "institution_admin" || session.role === "hr") return true;
+  const hats = hatsFor(snapshot, session.id);
+  return hats.some((hat) => ["org_admin", "hr_director", "hr_manager", "executive", "succession_committee"].includes(hat));
+}
+
 export function canApprovePlan(snapshot: Snapshot, session: SessionUser) {
   if (session.role === "super_admin" || session.role === "auditor" || session.role === "employee") return false;
   const owner = snapshot.tenant.settings?.approvalOwner ?? "executive";
@@ -187,17 +194,20 @@ export function canApprovePlan(snapshot: Snapshot, session: SessionUser) {
 
 export function canReviewPlan(snapshot: Snapshot, session: SessionUser) {
   if (session.role === "super_admin" || session.role === "auditor") return false;
+  if (session.role === "institution_admin" || session.role === "hr") return true;
   const hats = hatsFor(snapshot, session.id);
-  return hats.some((hat) => hat === "hr_director" || hat === "hr_manager" || hat === "hr_officer" || hat === "assessment_officer");
+  return hats.some((hat) => hat === "hr_director" || hat === "hr_manager" || hat === "hr_officer" || hat === "assessment_officer" || hat === "executive");
 }
 
 export function canEditSuite(snapshot: Snapshot, session: SessionUser) {
   if (session.role === "super_admin" || session.role === "auditor" || session.role === "employee") return false;
   const hats = hatsFor(snapshot, session.id);
-  return hats.some((hat) => ["org_admin", "hr_director", "hr_manager", "hr_officer", "department_head", "training_coordinator", "assessment_officer"].includes(hat))
+  return hats.some((hat) => ["org_admin", "hr_director", "hr_manager", "hr_officer", "department_head", "training_coordinator", "assessment_officer", "executive"].includes(hat))
     || session.role === "hr"
     || session.role === "institution_admin"
-    || session.role === "branch_manager";
+    || session.role === "regional_director"
+    || session.role === "branch_manager"
+    || session.role === "supervisor";
 }
 
 /** One person named on more than one critical chair. */

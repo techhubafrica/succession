@@ -1,8 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { motion } from "framer-motion";
-import { CheckCheck, MailOpen, MessageSquare, Search, Send, Shield, Trash2, Users, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  Check,
+  CheckCheck,
+  Download,
+  FileText,
+  Image as ImageIcon,
+  MessageSquare,
+  Paperclip,
+  Search,
+  Send,
+  Shield,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
 import {
   deleteEntriesAction,
   deleteEntryAction,
@@ -11,49 +25,110 @@ import {
   sendMessageAction,
 } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
-import { Face, LineTabs, Modal, PageHead, ago } from "@/components/workspace/console";
+import { Face, Modal, PageHead, ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { FlashBanner } from "@/components/workspace/flash-banner";
 import { messageRecipients, type MessageAudience } from "@/lib/scope";
 import { useWorkspace } from "@/components/workspace/state";
-import type { DirectMessage } from "@/lib/types";
+import type { DirectMessage, MessageAttachment } from "@/lib/types";
 
-const AUDIENCES: { id: MessageAudience; label: string }[] = [
-  { id: "team", label: "ui.team" },
-  { id: "regional_director", label: "ui.regionalDirectors" },
-  { id: "branch_manager", label: "ui.branchManagers" },
-  { id: "supervisor", label: "ui.supervisors" },
-  { id: "employee", label: "ui.allEmployees" },
-];
+const MAX_FILE_BYTES = 2_600_000; // ~2.6 MB raw (~3.5 MB base64)
+const ACCEPT_FILES =
+  "image/png,image/jpeg,image/webp,image/gif,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv";
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatClock(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function dayLabel(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((today - target) / 86_400_000);
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() !== now.getFullYear() ? "numeric" : undefined });
+}
 
 export function MessagesScreen() {
   const { data, setData, user, copy, tx, orgName } = useWorkspace();
   const isAdmin = user.role === "institution_admin" || user.role === "hr";
-  const [viewMode, setViewMode] = useState<"threads" | "admin">("threads");
+
+  const [viewMode, setViewMode] = useState<"chat" | "admin">("chat");
+  const [filterTab, setFilterTab] = useState<"all" | "unread" | "broadcast">("all");
   const [audience, setAudience] = useState<MessageAudience>("team");
   const [peerId, setPeerId] = useState("");
   const [pickedRecipientIds, setPickedRecipientIds] = useState<string[]>([]);
   const [recipientQuery, setRecipientQuery] = useState("");
   const [body, setBody] = useState("");
+  const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
   const [error, setError] = useState("");
   const [sentNote, setSentNote] = useState("");
   const [pending, setPending] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [openMessage, setOpenMessage] = useState<DirectMessage | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<MessageAttachment | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const chatBottomRef = useRef<HTMLDivElement | null>(null);
 
   const allReachable = useMemo(() => messageRecipients(data, user, "team"), [data, user]);
   const recipients = useMemo(() => messageRecipients(data, user, audience), [audience, data, user]);
-  const filteredRecipients = useMemo(() => {
-    const q = recipientQuery.trim().toLowerCase();
-    if (!q) return recipients;
-    return recipients.filter((row) =>
-      `${row.displayName} ${row.username} ${row.email} ${row.role} ${row.unitName ?? ""} ${row.jobTitle ?? ""}`.toLowerCase().includes(q),
-    );
-  }, [recipientQuery, recipients]);
-
   const messages = useMemo(() => data.messages ?? [], [data.messages]);
-  const totalUnread = messages.filter((m) => m.toUserId === user.id && !m.read).length;
 
+  const totalUnread = useMemo(
+    () => messages.filter((m) => m.toUserId === user.id && !m.read).length,
+    [messages, user.id],
+  );
+
+  // Per-contact metadata (last message, unread count) sorted WhatsApp-style (most recent / unread first)
+  const contactsWithMeta = useMemo(() => {
+    const q = recipientQuery.trim().toLowerCase();
+    const source = filterTab === "broadcast" ? recipients : allReachable;
+    const enriched = source.map((contact) => {
+      const pairMsgs = messages.filter(
+        (m) =>
+          (m.fromUserId === user.id && m.toUserId === contact.id) ||
+          (m.fromUserId === contact.id && m.toUserId === user.id),
+      );
+      // messages are stored newest-first
+      const lastMsg = pairMsgs[0];
+      const unread = pairMsgs.filter((m) => m.fromUserId === contact.id && m.toUserId === user.id && !m.read).length;
+      const lastTime = lastMsg ? new Date(lastMsg.at).getTime() || 0 : 0;
+      const matchedPerson = data.people.find(
+        (p) => contact.id === `person:${p.id}` || data.users.some((u) => u.id === contact.id && u.personId === p.id),
+      );
+      return { contact, lastMsg, unread, lastTime, sex: matchedPerson?.sex };
+    });
+
+    return enriched
+      .filter((entry) => {
+        if (filterTab === "unread" && entry.unread === 0) return false;
+        if (!q) return true;
+        const c = entry.contact;
+        return `${c.displayName} ${c.username} ${c.email} ${c.role} ${c.unitName ?? ""} ${c.jobTitle ?? ""}`
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort((a, b) => {
+        if (b.unread !== a.unread) return b.unread - a.unread;
+        if (b.lastTime !== a.lastTime) return b.lastTime - a.lastTime;
+        return a.contact.displayName.localeCompare(b.contact.displayName);
+      });
+  }, [allReachable, data.people, data.users, filterTab, messages, recipientQuery, recipients, user.id]);
+
+  // Honor ?peer= query parameter or auto-select first active conversation on desktop
   useEffect(() => {
     if (typeof window === "undefined") return;
     const requestedPeer = new URLSearchParams(window.location.search).get("peer");
@@ -66,58 +141,152 @@ export function MessagesScreen() {
     if (peerId && !allReachable.some((row) => row.id === peerId)) setPeerId("");
   }, [peerId, allReachable]);
 
+  // Mark messages from active peer as read automatically when opening their chat
   useEffect(() => {
     if (!peerId) return;
-    const unread = messages.some((message) => message.toUserId === user.id && message.fromUserId === peerId && !message.read);
-    if (!unread) return;
+    const hasUnread = messages.some((m) => m.toUserId === user.id && m.fromUserId === peerId && !m.read);
+    if (!hasUnread) return;
     void markMessagesReadAction(peerId).then((result) => {
       if (result.ok && result.snapshot) setData(result.snapshot);
     });
   }, [messages, peerId, setData, user.id]);
 
+  const activeContact = useMemo(
+    () => contactsWithMeta.find((c) => c.contact.id === peerId) ?? null,
+    [contactsWithMeta, peerId],
+  );
+
+  // Chronological thread (oldest -> newest like WhatsApp)
   const thread = useMemo(
     () =>
       messages
-        .filter((message) => {
+        .filter((m) => {
           if (!peerId) return false;
           return (
-            (message.fromUserId === user.id && message.toUserId === peerId) ||
-            (message.fromUserId === peerId && message.toUserId === user.id)
+            (m.fromUserId === user.id && m.toUserId === peerId) ||
+            (m.fromUserId === peerId && m.toUserId === user.id)
           );
         })
         .slice()
-        .reverse(),
+        .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime()),
     [messages, peerId, user.id],
   );
 
-  const activeList = viewMode === "admin" && isAdmin ? messages : thread;
-  const activeIds = useMemo(() => activeList.map((m) => m.id), [activeList]);
-  const validSelected = useMemo(() => selectedIds.filter((id) => activeIds.includes(id)), [selectedIds, activeIds]);
+  useEffect(() => {
+    chatBottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [peerId, thread.length]);
+
   const validPickedRecipients = useMemo(
     () => pickedRecipientIds.filter((id) => allReachable.some((u) => u.id === id)),
     [allReachable, pickedRecipientIds],
   );
+  const validSelected = useMemo(
+    () => selectedIds.filter((id) => messages.some((m) => m.id === id)),
+    [messages, selectedIds],
+  );
 
-  function toggleOne(id: string) {
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  function userName(id: string) {
+    const foundUser = data.users.find((row) => row.id === id);
+    if (foundUser) return foundUser.displayName;
+    if (id.startsWith("person:")) {
+      const pid = id.slice("person:".length);
+      const person = data.people.find((p) => p.id === pid);
+      if (person) return `${person.firstName} ${person.lastName}`.trim();
+    }
+    return "Unknown";
   }
 
-  function toggleAll() {
-    if (validSelected.length === activeIds.length) setSelectedIds([]);
-    else setSelectedIds(activeIds);
+  function handleAttachFiles(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    setError("");
+    const incoming = Array.from(fileList).slice(0, 5 - pendingAttachments.length);
+    if (incoming.length === 0) {
+      setError("You can attach up to 5 files per message.");
+      return;
+    }
+
+    for (const file of incoming) {
+      if (file.size > MAX_FILE_BYTES) {
+        setError(`"${file.name}" is larger than 2.5 MB. Please choose a smaller file.`);
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result ?? "");
+        if (!dataUrl.startsWith("data:")) return;
+        const mimeType = file.type || dataUrl.slice(5, dataUrl.indexOf(";")) || "application/octet-stream";
+        const item: MessageAttachment = {
+          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name,
+          mimeType,
+          size: file.size,
+          kind: mimeType.startsWith("image/") ? "image" : "document",
+          dataUrl,
+        };
+        setPendingAttachments((prev) => [...prev.slice(0, 4), item]);
+      };
+      reader.readAsDataURL(file);
+    }
   }
 
-  function toggleRecipient(id: string) {
-    setPickedRecipientIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  async function handleSend(options?: { broadcast?: boolean }) {
+    const cleanText = body.trim();
+    if (!cleanText && pendingAttachments.length === 0) return;
+    if (pending) return;
+
+    const targetIds = options?.broadcast
+      ? undefined
+      : filterTab === "broadcast" && validPickedRecipients.length > 0
+        ? validPickedRecipients
+        : peerId
+          ? [peerId]
+          : validPickedRecipients.length > 0
+            ? validPickedRecipients
+            : undefined;
+
+    if (!options?.broadcast && (!targetIds || targetIds.length === 0)) {
+      setError("Choose a person to chat with first.");
+      return;
+    }
+
+    setPending(true);
+    setError("");
+    setSentNote("");
+    try {
+      const result = await sendMessageAction({
+        audience,
+        body: cleanText,
+        toUserIds: targetIds,
+        attachments: pendingAttachments.length ? pendingAttachments : undefined,
+      });
+      if (!result.ok || !result.snapshot) {
+        setError(result.error ?? "Could not send message.");
+      } else {
+        setData(result.snapshot);
+        setBody("");
+        setPendingAttachments([]);
+        if (options?.broadcast || (targetIds && targetIds.length > 1)) {
+          const count = "sentCount" in result && result.sentCount ? result.sentCount : (targetIds?.length ?? recipients.length);
+          setSentNote(`Message sent to ${count} recipient${count === 1 ? "" : "s"}.`);
+        }
+        if (targetIds && targetIds.length === 1) {
+          setPeerId(targetIds[0]);
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send message.");
+    } finally {
+      setPending(false);
+    }
   }
 
-  function toggleAllVisibleRecipients() {
-    const ids = filteredRecipients.map((r) => r.id);
-    const allOn = ids.length > 0 && ids.every((id) => validPickedRecipients.includes(id));
-    if (allOn) {
-      setPickedRecipientIds((prev) => prev.filter((id) => !ids.includes(id)));
-    } else {
-      setPickedRecipientIds((prev) => [...new Set([...prev, ...ids])]);
+  async function handleSingleDelete(id: string) {
+    setError("");
+    const result = await deleteEntryAction("message", id);
+    if (!result.ok || !result.snapshot) setError(result.error ?? "Could not delete message.");
+    else {
+      setData(result.snapshot);
+      setSelectedIds((prev) => prev.filter((item) => item !== id));
     }
   }
 
@@ -133,125 +302,88 @@ export function MessagesScreen() {
     } else {
       setData(result.snapshot);
       setSelectedIds([]);
-    }
-  }
-
-  async function handleSingleDelete(id: string) {
-    setError("");
-    const result = await deleteEntryAction("message", id);
-    if (!result.ok || !result.snapshot) setError(result.error ?? "Could not delete message.");
-    else {
-      setData(result.snapshot);
-      setSelectedIds((prev) => prev.filter((item) => item !== id));
-      if (openMessage?.id === id) setOpenMessage(null);
+      setSentNote(`Deleted ${validSelected.length} message${validSelected.length === 1 ? "" : "s"}.`);
     }
   }
 
   async function handleMarkAllRead() {
     setError("");
     const result = await markAllMessagesReadAction();
-    if (result.ok && result.snapshot) setData(result.snapshot);
-  }
-
-  async function send(options: { toUserIds?: string[]; broadcast?: boolean }) {
-    setPending(true);
-    setError("");
-    setSentNote("");
-    const targetIds = options.broadcast ? undefined : options.toUserIds;
-    const result = await sendMessageAction({
-      audience,
-      body,
-      toUserIds: targetIds,
-    });
-    setPending(false);
-    if (!result.ok || !result.snapshot) {
-      setError(result.error ?? "Could not send.");
-    } else {
+    if (result.ok && result.snapshot) {
       setData(result.snapshot);
-      setBody("");
-      const count = "sentCount" in result && result.sentCount ? result.sentCount : (targetIds?.length ?? recipients.length);
-      setSentNote(`Message sent to ${count} recipient${count === 1 ? "" : "s"}.`);
-      if (targetIds && targetIds.length === 1) {
-        setPeerId(targetIds[0]);
-      }
+      setSentNote("All messages marked as read.");
     }
   }
 
-  const userName = (id: string) => {
-    const foundUser = data.users.find((row) => row.id === id);
-    if (foundUser) return foundUser.displayName;
-    if (id.startsWith("person:")) {
-      const pid = id.slice("person:".length);
-      const person = data.people.find((p) => p.id === pid);
-      if (person) return `${person.firstName} ${person.lastName}`.trim();
+  function snippetFor(msg?: DirectMessage): string {
+    if (!msg) return "Tap to start chatting";
+    const prefix = msg.fromUserId === user.id ? "You: " : "";
+    if (msg.body.trim()) return `${prefix}${msg.body}`;
+    if (msg.attachments?.length) {
+      const first = msg.attachments[0];
+      return `${prefix}${first.kind === "image" ? "📷 Photo" : `📄 ${first.name}`}`;
     }
-    return "Unknown";
-  };
-
-  const effectiveTargetIds = validPickedRecipients.length > 0 ? validPickedRecipients : (peerId ? [peerId] : []);
-  const allVisiblePicked =
-    filteredRecipients.length > 0 && filteredRecipients.every((r) => validPickedRecipients.includes(r.id));
+    return `${prefix}Message`;
+  }
 
   return (
     <div className="console-page studio-page">
       <PageHead
         icon={<MessageSquare size={22} />}
         title={copy("ui.messagesTitle")}
-        subtitle={copy("ui.messagesLead")}
+        subtitle="Instant team messaging with unread badges, photos, and document sharing."
         actions={(
           <>
             <ExportMenu
               getData={() => ({
                 filename: `${orgName}-messages`,
                 sheetName: "Messages",
-                headers: ["Date", "From", "To", "Status", "Message"],
+                headers: ["Date", "From", "To", "Status", "Message", "Attachments"],
                 rows: (viewMode === "admin" && isAdmin ? messages : (thread.length ? thread : messages.filter((m) => m.fromUserId === user.id || m.toUserId === user.id))).map((m) => [
                   m.at,
                   userName(m.fromUserId),
                   userName(m.toUserId),
                   m.read ? "Read" : "Unread",
                   m.body,
+                  (m.attachments ?? []).map((a) => a.name).join(", "),
                 ]),
               })}
             />
-            <button
-              type="button"
-              className="btn ghost slim"
-              disabled={totalUnread === 0}
-              onClick={() => void handleMarkAllRead()}
-            >
-              <CheckCheck size={14} /> {tx("Mark all as read")}{totalUnread > 0 ? ` (${totalUnread})` : ""}
-            </button>
+            {totalUnread > 0 && (
+              <button type="button" className="btn ghost slim" onClick={() => void handleMarkAllRead()}>
+                <CheckCheck size={14} /> Mark all read ({totalUnread})
+              </button>
+            )}
             {isAdmin && (
               <button
                 type="button"
                 className={viewMode === "admin" ? "btn slim" : "btn ghost slim"}
                 onClick={() => {
-                  setViewMode((v) => (v === "admin" ? "threads" : "admin"));
+                  setViewMode((v) => (v === "admin" ? "chat" : "admin"));
                   setSelectedIds([]);
                 }}
               >
-                <Shield size={14} /> {viewMode === "admin" ? tx("Back to threads") : `Manage all (${messages.length})`}
+                <Shield size={14} /> {viewMode === "admin" ? "Back to Chats" : `Moderate All (${messages.length})`}
               </button>
             )}
           </>
         )}
       />
 
-      {error && <p className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2.5 text-sm text-[var(--danger)]" role="alert">{error}</p>}
-      {sentNote && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2.5 text-sm font-medium text-[var(--success)]" role="status">{sentNote}</p>}
+      <FlashBanner tone="error" message={error} onClose={() => setError("")} />
+      <FlashBanner tone="success" message={sentNote} onClose={() => setSentNote("")} />
 
       {viewMode === "admin" && isAdmin ? (
         <section className="panel">
           <div className="panel-head">
             <h2>All Organisation Messages</h2>
-            <span className="text-xs text-[var(--muted)]">Admin moderation: delete single or multiple messages</span>
+            <span className="text-xs text-[var(--muted)]">Admin moderation: review or delete single/multiple messages</span>
           </div>
           <BulkActionBar
             selectedCount={validSelected.length}
             totalCount={messages.length}
             allSelected={messages.length > 0 && validSelected.length === messages.length}
-            onToggleAll={toggleAll}
+            onToggleAll={() => setSelectedIds(validSelected.length === messages.length ? [] : messages.map((m) => m.id))}
             onClear={() => setSelectedIds([])}
             onDelete={() => void handleBulkDelete()}
             deleting={deleting}
@@ -273,22 +405,21 @@ export function MessagesScreen() {
                       type="checkbox"
                       className="mt-1 h-4 w-4 rounded accent-[var(--primary)]"
                       checked={checked}
-                      onChange={() => toggleOne(msg.id)}
+                      onChange={() => setSelectedIds((prev) => prev.includes(msg.id) ? prev.filter((i) => i !== msg.id) : [...prev, msg.id])}
                       aria-label={`Select message from ${userName(msg.fromUserId)}`}
                     />
-                    <button
-                      type="button"
-                      className="min-w-0 flex-1 text-left"
-                      onClick={() => setOpenMessage(msg)}
-                    >
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold">{userName(msg.fromUserId)}</span>
                         <span className="text-xs text-[var(--muted)]">→ {userName(msg.toUserId)}</span>
-                        <span className={`pill ${msg.read ? "muted" : "ok"}`}>{msg.read ? tx("Read") : tx("Unread")}</span>
+                        <span className={`pill ${msg.read ? "muted" : "ok"}`}>{msg.read ? "Read" : "Unread"}</span>
+                        {(msg.attachments?.length ?? 0) > 0 && (
+                          <span className="pill info">{msg.attachments!.length} file{msg.attachments!.length === 1 ? "" : "s"}</span>
+                        )}
                         <span className="ml-auto text-xs text-[var(--muted)]">{ago(msg.at)}</span>
                       </div>
-                      <p className="mt-1.5 line-clamp-2 text-[var(--muted)]">{msg.body}</p>
-                    </button>
+                      <p className="mt-1 text-[var(--muted)]">{msg.body || "(Attachment only)"}</p>
+                    </div>
                     <button
                       type="button"
                       className="icon-btn grid shrink-0"
@@ -304,259 +435,507 @@ export function MessagesScreen() {
           )}
         </section>
       ) : (
-        <>
-          <LineTabs
-            value={audience}
-            onChange={(v) => setAudience(v as MessageAudience)}
-            tabs={AUDIENCES.map((item) => ({ id: item.id, label: copy(item.label) }))}
-          />
-          <div className="message-grid">
-            <aside className="glass p-3">
-              <div className="flex items-center justify-between gap-2 px-1">
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--muted)]">
-                  {copy("ui.recipients")} · {filteredRecipients.length}
-                </p>
-                {filteredRecipients.length > 0 && (
+        /* ==================== WHATSAPP-STYLE SPLIT CHAT WORKSPACE ==================== */
+        <div className="grid min-h-[38rem] overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] shadow-sm lg:grid-cols-[340px_1fr]">
+          {/* LEFT SIDEBAR: CHATS & CONTACTS LIST */}
+          <aside className={`flex flex-col border-r border-[var(--line)] bg-[var(--surface)] ${peerId ? "hidden lg:flex" : "flex"}`}>
+            <div className="space-y-3 border-b border-[var(--line)] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-bold">Chats</h2>
+                <div className="flex items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--bg)] p-0.5 text-[0.72rem]">
                   <button
                     type="button"
-                    className="text-xs font-semibold text-[var(--primary)] hover:underline"
-                    onClick={toggleAllVisibleRecipients}
+                    onClick={() => setFilterTab("all")}
+                    className={`rounded-lg px-2.5 py-1 font-semibold transition ${filterTab === "all" ? "bg-[var(--primary)] text-white" : "text-[var(--muted)]"}`}
                   >
-                    {allVisiblePicked ? tx("Deselect all") : tx("Select recipients")}
+                    All
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => setFilterTab("unread")}
+                    className={`rounded-lg px-2.5 py-1 font-semibold transition ${filterTab === "unread" ? "bg-emerald-600 text-white" : "text-[var(--muted)]"}`}
+                  >
+                    Unread{totalUnread > 0 ? ` (${totalUnread})` : ""}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilterTab("broadcast")}
+                    className={`rounded-lg px-2.5 py-1 font-semibold transition ${filterTab === "broadcast" ? "bg-[var(--primary)] text-white" : "text-[var(--muted)]"}`}
+                  >
+                    Group
+                  </button>
+                </div>
               </div>
-              <label className="icon-field mt-2 block">
+
+              <label className="icon-field block">
                 <Search size={14} />
                 <input
-                  className="field !py-1.5 !text-xs"
-                  placeholder={tx("Search people...")}
+                  className="field !rounded-xl !py-2 !text-xs"
+                  placeholder="Search people or start a chat…"
                   value={recipientQuery}
                   onChange={(e) => setRecipientQuery(e.target.value)}
-                  aria-label="Filter recipients"
+                  aria-label="Search contacts"
                 />
               </label>
-              <p className="mt-1.5 px-1 text-[0.7rem] text-[var(--muted)]">
-                Check one or multiple people to message them directly, or click a name to open their thread.
-              </p>
-              <div className="mt-2 max-h-[24rem] space-y-1 overflow-auto">
-                {filteredRecipients.map((row) => {
-                  const unread = messages.filter((message) => message.fromUserId === row.id && message.toUserId === user.id && !message.read).length;
-                  const checked = validPickedRecipients.includes(row.id);
-                  return (
-                    <div
-                      key={row.id}
-                      className={`flex items-center gap-2 rounded-xl px-2 py-1.5 text-sm transition ${
-                        peerId === row.id
-                          ? "bg-[color-mix(in_oklab,var(--primary)_14%,transparent)]"
-                          : checked
-                            ? "bg-[color-mix(in_oklab,var(--primary)_8%,transparent)]"
-                            : "hover:bg-[color-mix(in_oklab,var(--ink)_4%,transparent)]"
-                      }`}
+
+              {filterTab === "broadcast" && (
+                <div className="space-y-1.5">
+                  <select
+                    className="field !py-1.5 !text-xs"
+                    value={audience}
+                    onChange={(e) => setAudience(e.target.value as MessageAudience)}
+                    aria-label="Broadcast audience"
+                  >
+                    <option value="team">Team / Direct Reach</option>
+                    <option value="regional_director">Regional Directors</option>
+                    <option value="branch_manager">Branch Managers</option>
+                    <option value="supervisor">Supervisors</option>
+                    <option value="employee">All Employees</option>
+                  </select>
+                  <div className="flex items-center justify-between text-[0.7rem] text-[var(--muted)]">
+                    <span>{validPickedRecipients.length} selected for group send</span>
+                    <button
+                      type="button"
+                      className="font-semibold text-[var(--primary)] hover:underline"
+                      onClick={() => {
+                        const visibleIds = contactsWithMeta.map((c) => c.contact.id);
+                        const allOn = visibleIds.every((id) => validPickedRecipients.includes(id));
+                        setPickedRecipientIds(allOn ? [] : visibleIds);
+                      }}
                     >
+                      {contactsWithMeta.length > 0 && contactsWithMeta.every((c) => validPickedRecipients.includes(c.contact.id)) ? "Clear all" : "Select all"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Scrollable Contact / Conversation List */}
+            <div className="flex-1 divide-y divide-[var(--line)]/60 overflow-y-auto max-h-[34rem]">
+              {contactsWithMeta.map(({ contact, lastMsg, unread, sex }) => {
+                const isActive = peerId === contact.id;
+                const isPicked = validPickedRecipients.includes(contact.id);
+                return (
+                  <div
+                    key={contact.id}
+                    className={`flex items-center gap-2.5 px-3.5 py-3 transition cursor-pointer ${
+                      isActive
+                        ? "bg-[color-mix(in_oklab,var(--primary)_12%,var(--surface))]"
+                        : "hover:bg-[color-mix(in_oklab,var(--ink)_4%,transparent)]"
+                    }`}
+                    onClick={() => {
+                      if (filterTab === "broadcast") {
+                        setPickedRecipientIds((prev) =>
+                          prev.includes(contact.id) ? prev.filter((id) => id !== contact.id) : [...prev, contact.id],
+                        );
+                      } else {
+                        setPeerId(contact.id);
+                      }
+                    }}
+                  >
+                    {filterTab === "broadcast" && (
                       <input
                         type="checkbox"
                         className="h-4 w-4 shrink-0 rounded accent-[var(--primary)]"
-                        checked={checked}
-                        onChange={() => toggleRecipient(row.id)}
-                        aria-label={`Select ${row.displayName} as recipient`}
+                        checked={isPicked}
+                        onChange={() => undefined}
+                        aria-label={`Select ${contact.displayName}`}
                       />
-                      <button
-                        type="button"
-                        className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
-                        onClick={() => {
-                          setPeerId(row.id);
-                          setSelectedIds([]);
-                        }}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <Face name={row.displayName} src={row.avatarDataUrl} size={30} />
-                          <span className="min-w-0">
-                            <span className="flex items-center gap-1.5">
-                              <span className="truncate font-medium">{row.displayName}</span>
-                              {row.pendingInvite && (
-                                <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[0.6rem] font-bold text-amber-700 dark:text-amber-300">
-                                  Imported
-                                </span>
-                              )}
-                            </span>
-                            <span className="block truncate text-[0.7rem] text-[var(--muted)]">
-                              {row.jobTitle || row.role.replaceAll("_", " ")}{row.unitName ? ` · ${row.unitName}` : ""}
-                            </span>
-                          </span>
-                        </span>
-                        {unread > 0 && <span className="badge shrink-0">{unread}</span>}
-                      </button>
-                    </div>
-                  );
-                })}
-                {filteredRecipients.length === 0 && <p className="px-2 py-3 text-sm text-[var(--muted)]">{copy("ui.emptyThread")}</p>}
-              </div>
-            </aside>
-            <section className="glass flex min-h-[24rem] flex-col p-4">
-              {validPickedRecipients.length > 0 && (
-                <div className="mb-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_6%,var(--surface))] p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--primary)]">
-                      <Users size={13} />
-                      {tx(`${validPickedRecipients.length} selected`)}
-                    </span>
-                    <button
-                      type="button"
-                      className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
-                      onClick={() => setPickedRecipientIds([])}
-                    >
-                      {tx("Clear")}
-                    </button>
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {validPickedRecipients.map((id) => (
-                      <span
-                        key={id}
-                        className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] px-2.5 py-0.5 text-xs font-medium"
-                      >
-                        {userName(id)}
-                        <button
-                          type="button"
-                          aria-label={`Remove ${userName(id)}`}
-                          onClick={() => toggleRecipient(id)}
-                          className="text-[var(--muted)] hover:text-[var(--danger)]"
+                    )}
+                    {/* Avatar with WhatsApp-style Unread Count Badge directly on profile */}
+                    <div className="relative shrink-0">
+                      <Face name={contact.displayName} src={contact.avatarDataUrl} sex={sex} size={44} />
+                      {unread > 0 && (
+                        <span
+                          className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-600 px-1 text-[0.65rem] font-extrabold text-white shadow ring-2 ring-[var(--surface)]"
+                          aria-label={`${unread} unread message${unread === 1 ? "" : "s"}`}
                         >
-                          <X size={12} />
-                        </button>
-                      </span>
-                    ))}
+                          {unread > 99 ? "99+" : unread}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <p className={`truncate text-sm ${unread > 0 ? "font-bold text-[var(--ink)]" : "font-semibold text-[var(--ink)]"}`}>
+                          {contact.displayName}
+                        </p>
+                        {lastMsg && (
+                          <span className={`shrink-0 text-[0.68rem] ${unread > 0 ? "font-bold text-emerald-600 dark:text-emerald-400" : "text-[var(--muted)]"}`}>
+                            {ago(lastMsg.at)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <p className={`truncate text-xs ${unread > 0 ? "font-semibold text-[var(--ink)]" : "text-[var(--muted)]"}`}>
+                          {snippetFor(lastMsg)}
+                        </p>
+                        {unread > 0 && (
+                          <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 px-1.5 text-[0.65rem] font-bold text-white">
+                            {unread}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
+                );
+              })}
+
+              {contactsWithMeta.length === 0 && (
+                <div className="p-6 text-center text-xs text-[var(--muted)]">
+                  {filterTab === "unread" ? "All caught up! No unread chats." : "No matching colleagues found."}
                 </div>
               )}
-              {peerId && thread.length > 0 && (
-                <BulkActionBar
-                  selectedCount={validSelected.length}
-                  totalCount={thread.length}
-                  allSelected={thread.length > 0 && validSelected.length === thread.length}
-                  onToggleAll={toggleAll}
-                  onClear={() => setSelectedIds([])}
-                  onDelete={() => void handleBulkDelete()}
-                  deleting={deleting}
-                />
-              )}
-              <div className="flex-1 space-y-2">
-                {peerId && thread.length === 0 && <p className="text-sm text-[var(--muted)]">{copy("ui.emptyThread")}</p>}
-                {!peerId && validPickedRecipients.length === 0 && (
-                  <p className="text-sm text-[var(--muted)]">
-                    Select one person to view a conversation, check multiple people to send a direct group message, or broadcast to everyone in the group below.
-                  </p>
-                )}
-                {thread.map((message) => {
-                  const mine = message.fromUserId === user.id;
-                  const checked = validSelected.includes(message.id);
-                  return (
-                    <motion.article
-                      key={message.id}
-                      className={mine ? "bubble mine" : "bubble theirs"}
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <input
-                          type="checkbox"
-                          className="mt-1 h-4 w-4 shrink-0 rounded accent-[var(--primary)]"
-                          checked={checked}
-                          onChange={() => toggleOne(message.id)}
-                          aria-label="Select message"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm leading-relaxed whitespace-pre-wrap">{message.body}</p>
-                          <div className="mt-2 flex flex-wrap items-center justify-between gap-3 text-[0.7rem] opacity-80">
-                            <span>
-                              {mine ? copy("ui.you") : userName(message.fromUserId)} · {ago(message.at)}
+            </div>
+          </aside>
+
+          {/* RIGHT PANE: ACTIVE WHATSAPP-STYLE CHAT THREAD */}
+          <section className={`flex flex-col bg-[color-mix(in_oklab,var(--bg)_65%,var(--surface))] ${!peerId && filterTab !== "broadcast" ? "hidden lg:flex" : "flex"}`}>
+            {filterTab === "broadcast" ? (
+              /* Group / Broadcast Mode Header */
+              <header className="flex items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <span className="grid h-10 w-10 place-items-center rounded-full bg-[color-mix(in_oklab,var(--primary)_14%,var(--surface))] text-[var(--primary)]">
+                    <Users size={18} />
+                  </span>
+                  <div>
+                    <p className="font-bold text-sm">Group / Broadcast Message</p>
+                    <p className="text-xs text-[var(--muted)]">
+                      {validPickedRecipients.length > 0
+                        ? `Sending to ${validPickedRecipients.length} selected colleague${validPickedRecipients.length === 1 ? "" : "s"}`
+                        : `Check people on the left, or broadcast to all ${recipients.length} in this group`}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn ghost slim !text-xs"
+                  onClick={() => {
+                    setFilterTab("all");
+                    setPickedRecipientIds([]);
+                  }}
+                >
+                  Done
+                </button>
+              </header>
+            ) : activeContact ? (
+              /* Direct 1-on-1 Chat Header */
+              <header className="flex items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-4 py-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <button
+                    type="button"
+                    className="icon-btn grid h-8 w-8 lg:hidden"
+                    aria-label="Back to chats"
+                    onClick={() => setPeerId("")}
+                  >
+                    <ArrowLeft size={16} />
+                  </button>
+                  <Face
+                    name={activeContact.contact.displayName}
+                    src={activeContact.contact.avatarDataUrl}
+                    sex={activeContact.sex}
+                    size={40}
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold">{activeContact.contact.displayName}</p>
+                    <p className="truncate text-xs text-[var(--muted)]">
+                      {activeContact.contact.jobTitle || activeContact.contact.role.replaceAll("_", " ")}
+                      {activeContact.contact.unitName ? ` · ${activeContact.contact.unitName}` : ""}
+                    </p>
+                  </div>
+                </div>
+                <span className="hidden text-xs text-[var(--muted)] sm:inline">
+                  {thread.length} message{thread.length === 1 ? "" : "s"}
+                </span>
+              </header>
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center p-10 text-center">
+                <span className="grid h-16 w-16 place-items-center rounded-3xl bg-[color-mix(in_oklab,var(--primary)_12%,var(--surface))] text-[var(--primary)]">
+                  <MessageSquare size={28} />
+                </span>
+                <h3 className="mt-4 text-lg font-bold">Select a conversation</h3>
+                <p className="mt-1 max-w-sm text-sm text-[var(--muted)]">
+                  Click any colleague on the left to open their chat, read unread messages, and share text, photos, or documents.
+                </p>
+              </div>
+            )}
+
+            {/* Chat Messages Stream */}
+            {(activeContact || filterTab === "broadcast") && (
+              <>
+                <div
+                  className="flex-1 space-y-2.5 overflow-y-auto px-4 py-4 max-h-[28rem]"
+                  style={{
+                    backgroundImage:
+                      "radial-gradient(color-mix(in oklab, var(--ink) 5%, transparent) 1px, transparent 1px)",
+                    backgroundSize: "18px 18px",
+                  }}
+                >
+                  {filterTab === "broadcast" ? (
+                    <div className="mx-auto max-w-lg rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 text-center space-y-3">
+                      <p className="text-sm font-semibold">
+                        {validPickedRecipients.length > 0
+                          ? `Ready to message ${validPickedRecipients.length} colleague${validPickedRecipients.length === 1 ? "" : "s"}`
+                          : "Select colleagues on the left or broadcast to everyone in the chosen audience."}
+                      </p>
+                      {validPickedRecipients.length > 0 && (
+                        <div className="flex flex-wrap justify-center gap-1.5">
+                          {validPickedRecipients.map((id) => (
+                            <span key={id} className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--bg)] px-2.5 py-0.5 text-xs font-medium">
+                              {userName(id)}
+                              <button
+                                type="button"
+                                aria-label={`Remove ${userName(id)}`}
+                                onClick={() => setPickedRecipientIds((prev) => prev.filter((item) => item !== id))}
+                              >
+                                <X size={11} />
+                              </button>
                             </span>
-                            <div className="flex items-center gap-3">
-                              <button type="button" className="underline" onClick={() => setOpenMessage(message)}>
-                                {tx("Open")}
+                          ))}
+                        </div>
+                      )}
+                      {recipients.length > 0 && validPickedRecipients.length === 0 && (
+                        <button
+                          type="button"
+                          className="btn ghost slim"
+                          disabled={pending || (!body.trim() && pendingAttachments.length === 0)}
+                          onClick={() => void handleSend({ broadcast: true })}
+                        >
+                          <Users size={14} /> Broadcast to all {recipients.length} in selected group
+                        </button>
+                      )}
+                    </div>
+                  ) : thread.length === 0 ? (
+                    <div className="py-12 text-center">
+                      <span className="inline-block rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-1.5 text-xs text-[var(--muted)]">
+                        Start a conversation with <strong>{activeContact?.contact.displayName}</strong> — send text, images, or documents below.
+                      </span>
+                    </div>
+                  ) : (
+                    thread.map((msg, idx) => {
+                      const mine = msg.fromUserId === user.id;
+                      const prevDay = idx > 0 ? dayLabel(thread[idx - 1].at) : "";
+                      const curDay = dayLabel(msg.at);
+                      const showDayDivider = curDay !== prevDay;
+                      const attachments = msg.attachments ?? [];
+
+                      return (
+                        <div key={msg.id} className="space-y-2">
+                          {showDayDivider && (
+                            <div className="flex justify-center py-1">
+                              <span className="rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 py-0.5 text-[0.68rem] font-semibold text-[var(--muted)] shadow-xs">
+                                {curDay}
+                              </span>
+                            </div>
+                          )}
+                          <div className={`group flex items-end gap-1.5 ${mine ? "justify-end" : "justify-start"}`}>
+                            {mine && (
+                              <button
+                                type="button"
+                                onClick={() => void handleSingleDelete(msg.id)}
+                                title="Delete message"
+                                aria-label="Delete message"
+                                className="mb-1 rounded-full p-1 text-[var(--muted)] opacity-0 transition hover:bg-[var(--danger)]/10 hover:text-[var(--danger)] group-hover:opacity-100"
+                              >
+                                <Trash2 size={13} />
                               </button>
-                              <button type="button" className="underline" onClick={() => void handleSingleDelete(message.id)}>
-                                {copy("ui.delete")}
-                              </button>
+                            )}
+                            <div
+                              className={`max-w-[82%] sm:max-w-[70%] rounded-2xl px-3.5 py-2.5 text-sm shadow-xs ${
+                                mine
+                                  ? "rounded-br-sm bg-emerald-600 text-white"
+                                  : "rounded-bl-sm border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]"
+                              }`}
+                            >
+                              {/* Attachments inside chat bubble */}
+                              {attachments.length > 0 && (
+                                <div className="mb-2 space-y-2">
+                                  {attachments.map((att) =>
+                                    att.kind === "image" ? (
+                                      <button
+                                        key={att.id}
+                                        type="button"
+                                        onClick={() => setLightboxImage(att)}
+                                        className="block overflow-hidden rounded-xl border border-white/15 text-left"
+                                      >
+                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                        <img
+                                          src={att.dataUrl}
+                                          alt={att.name}
+                                          className="max-h-60 w-full rounded-xl object-cover transition hover:opacity-95"
+                                        />
+                                      </button>
+                                    ) : (
+                                      <a
+                                        key={att.id}
+                                        href={att.dataUrl}
+                                        download={att.name}
+                                        className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-xs transition ${
+                                          mine
+                                            ? "border-white/25 bg-white/12 text-white hover:bg-white/20"
+                                            : "border-[var(--line)] bg-[var(--bg)] text-[var(--ink)] hover:border-[var(--primary)]/50"
+                                        }`}
+                                      >
+                                        <FileText size={18} className="shrink-0" />
+                                        <div className="min-w-0 flex-1">
+                                          <p className="truncate font-semibold">{att.name}</p>
+                                          <p className={`text-[0.68rem] ${mine ? "text-white/75" : "text-[var(--muted)]"}`}>
+                                            {formatBytes(att.size)}
+                                          </p>
+                                        </div>
+                                        <Download size={14} className="shrink-0 opacity-80" />
+                                      </a>
+                                    ),
+                                  )}
+                                </div>
+                              )}
+
+                              {msg.body.trim() && (
+                                <p className="whitespace-pre-wrap break-words leading-relaxed">{msg.body}</p>
+                              )}
+
+                              <div className={`mt-1 flex items-center justify-end gap-1 text-[0.65rem] ${mine ? "text-white/80" : "text-[var(--muted)]"}`}>
+                                <span>{formatClock(msg.at) || ago(msg.at)}</span>
+                                {mine && (msg.read ? <CheckCheck size={13} className="text-sky-200" /> : <Check size={13} />)}
+                              </div>
                             </div>
                           </div>
                         </div>
-                      </div>
-                    </motion.article>
-                  );
-                })}
-              </div>
-              <form
-                className="mt-4 grid gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (effectiveTargetIds.length > 0) {
-                    void send({ toUserIds: effectiveTargetIds });
-                  }
-                }}
-              >
-                <textarea
-                  className="field min-h-24"
-                  value={body}
-                  onChange={(event) => setBody(event.target.value)}
-                  placeholder={copy("ui.messagePlaceholder")}
-                />
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    className="btn"
-                    type="submit"
-                    disabled={pending || effectiveTargetIds.length === 0 || body.trim().length < 2}
-                  >
-                    {pending
-                      ? "…"
-                      : validPickedRecipients.length > 1
-                        ? tx(`Send to ${validPickedRecipients.length} selected`)
-                        : effectiveTargetIds.length === 1
-                          ? `${copy("ui.send")} (${userName(effectiveTargetIds[0])})`
-                          : copy("ui.send")}
-                    <Send size={14} />
-                  </button>
-                  <button
-                    className="btn ghost"
-                    type="button"
-                    disabled={pending || recipients.length === 0 || body.trim().length < 2}
-                    onClick={() => void send({ broadcast: true })}
-                  >
-                    {copy("ui.broadcast")} ({recipients.length})
-                  </button>
+                      );
+                    })
+                  )}
+                  <div ref={chatBottomRef} />
                 </div>
-              </form>
-            </section>
-          </div>
-        </>
+
+                {/* Pending Attachment Preview Strip */}
+                {pendingAttachments.length > 0 && (
+                  <div className="flex flex-wrap gap-2 border-t border-[var(--line)] bg-[var(--surface)] px-4 py-2.5">
+                    {pendingAttachments.map((att) => (
+                      <div
+                        key={att.id}
+                        className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--bg)] px-2.5 py-1.5 text-xs"
+                      >
+                        {att.kind === "image" ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img src={att.dataUrl} alt={att.name} className="h-8 w-8 rounded-lg object-cover" />
+                        ) : (
+                          <FileText size={16} className="text-[var(--primary)]" />
+                        )}
+                        <div className="max-w-[140px]">
+                          <p className="truncate font-semibold">{att.name}</p>
+                          <p className="text-[0.65rem] text-[var(--muted)]">{formatBytes(att.size)}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPendingAttachments((prev) => prev.filter((item) => item.id !== att.id))}
+                          aria-label={`Remove ${att.name}`}
+                          className="rounded-full p-0.5 text-[var(--muted)] hover:text-[var(--danger)]"
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* WhatsApp-style Bottom Composer */}
+                <form
+                  className="flex items-end gap-2 border-t border-[var(--line)] bg-[var(--surface)] px-3.5 py-3"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSend();
+                  }}
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept={ACCEPT_FILES}
+                    className="hidden"
+                    onChange={(e) => {
+                      handleAttachFiles(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    multiple
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleAttachFiles(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+                  <button
+                    type="button"
+                    title="Attach document or file"
+                    aria-label="Attach document or file"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[var(--line)] bg-[var(--bg)] text-[var(--muted)] transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                  >
+                    <Paperclip size={17} />
+                  </button>
+                  <button
+                    type="button"
+                    title="Attach photo or image"
+                    aria-label="Attach photo or image"
+                    onClick={() => imageInputRef.current?.click()}
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[var(--line)] bg-[var(--bg)] text-[var(--muted)] transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                  >
+                    <ImageIcon size={17} />
+                  </button>
+
+                  <textarea
+                    rows={1}
+                    className="field max-h-28 min-h-[42px] flex-1 resize-none !rounded-2xl !py-2.5 text-sm"
+                    placeholder={
+                      activeContact
+                        ? `Message ${activeContact.contact.displayName}… (Enter to send)`
+                        : "Type a message or attach photos & documents…"
+                    }
+                    value={body}
+                    onChange={(e) => setBody(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSend();
+                      }
+                    }}
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={pending || (!body.trim() && pendingAttachments.length === 0)}
+                    aria-label="Send message"
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-emerald-600 text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-45"
+                  >
+                    <Send size={17} />
+                  </button>
+                </form>
+              </>
+            )}
+          </section>
+        </div>
       )}
 
-      {openMessage && (
-        <Modal title="Message Details" onClose={() => setOpenMessage(null)}>
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-3.5 text-sm">
-              <div>
-                <p className="font-semibold">
-                  {userName(openMessage.fromUserId)} → {userName(openMessage.toUserId)}
-                </p>
-                <p className="text-xs text-[var(--muted)]">{ago(openMessage.at)}</p>
-              </div>
-              <span className={`pill ${openMessage.read ? "muted" : "ok"}`}>
-                <MailOpen size={12} className="mr-1 inline" />
-                {openMessage.read ? tx("Read") : tx("Unread")}
-              </span>
-            </div>
-            <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-sm leading-relaxed whitespace-pre-wrap">
-              {openMessage.body}
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="button"
-                className="btn ghost slim"
-                style={{ color: "var(--danger, #dc2626)" }}
-                onClick={() => void handleSingleDelete(openMessage.id)}
-              >
-                <Trash2 size={14} /> {tx("Delete")}
+      {/* Full-size Image Preview Lightbox */}
+      {lightboxImage && (
+        <Modal title={lightboxImage.name} wide onClose={() => setLightboxImage(null)}>
+          <div className="space-y-3 text-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={lightboxImage.dataUrl}
+              alt={lightboxImage.name}
+              className="mx-auto max-h-[70vh] rounded-2xl object-contain"
+            />
+            <div className="flex justify-center gap-2">
+              <a href={lightboxImage.dataUrl} download={lightboxImage.name} className="btn slim">
+                <Download size={14} /> Download Image
+              </a>
+              <button type="button" className="btn ghost slim" onClick={() => setLightboxImage(null)}>
+                {tx("Close")}
               </button>
             </div>
           </div>

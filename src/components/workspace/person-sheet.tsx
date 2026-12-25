@@ -106,6 +106,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
   const person = data.people.find((item) => item.id === personId);
   const [editFirst, setEditFirst] = useState(person?.firstName ?? "");
   const [editLast, setEditLast] = useState(person?.lastName ?? "");
+  const [editSex, setEditSex] = useState<"male" | "female" | "">(person?.sex ?? "");
   const [editTitle, setEditTitle] = useState(person?.title ?? "");
   const [editEmail, setEditEmail] = useState(person?.email ?? "");
   const [editPhone, setEditPhone] = useState(person?.phone ?? "");
@@ -119,9 +120,16 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
   useEffect(() => setMounted(true), []);
 
   useEffect(() => {
+    if (!actionMsg) return;
+    const timer = window.setTimeout(() => setActionMsg(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [actionMsg]);
+
+  useEffect(() => {
     if (!person) return;
     setEditFirst(person.firstName);
     setEditLast(person.lastName);
+    setEditSex(person.sex ?? "");
     setEditTitle(person.title);
     setEditEmail(person.email);
     setEditPhone(person.phone ?? "");
@@ -299,6 +307,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
       personId: person.id,
       firstName: editFirst,
       lastName: editLast,
+      sex: editSex,
       title: editTitle,
       email: editEmail,
       phone: editPhone,
@@ -382,7 +391,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
           <div className="flex items-start justify-between gap-4">
             <div className="flex min-w-0 items-center gap-4">
               <div className="shrink-0 rounded-2xl ring-4 ring-[var(--surface)] shadow-md">
-                <Face name={fullName(person)} src={person.avatarDataUrl} size={72} />
+                <Face name={fullName(person)} src={person.avatarDataUrl} sex={person.sex} size={72} />
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -846,6 +855,14 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
               <label className="field-label">
                 Last Name
                 <input className="field" value={editLast} onChange={(e) => setEditLast(e.target.value)} />
+              </label>
+              <label className="field-label">
+                Sex
+                <select className="field" value={editSex} onChange={(e) => setEditSex(e.target.value as "male" | "female" | "")}>
+                  <option value="">Not specified</option>
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                </select>
               </label>
               <label className="field-label">
                 Job Title

@@ -26,7 +26,7 @@ import { generateAutopilotDrafts } from "./ai-engine";
 import type { AssignedTask, CompetencyLevel, DevelopmentPlan, TaskCategory, TaskPriority, TaskStatus } from "./types";
 import { portalCodeFor, validatePortalLoginBinding } from "./portal";
 import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
-import { formatAccountExpiry, isAccountExpired, redactForPlatform, resolvePlatformConfig, sanitizeSnapshotForClient } from "./suite";
+import { formatAccountExpiry, hatsFor, isAccountExpired, redactForPlatform, resolvePlatformConfig, sanitizeSnapshotForClient } from "./suite";
 import { getPublicMailConfig, institutionMailScopeKey } from "./mail-store";
 import { buildInviteEmail, buildPasswordResetEmail, sendBatchMailForScope, sendMailForScope } from "./mailer";
 import { isValidEmail } from "./mail-types";
@@ -44,7 +44,7 @@ import {
   normalizeOtpInput,
   verifyTotpCode,
 } from "./totp";
-import type { DirectMessage, Role, SessionUser, Snapshot, User, WorkflowRule } from "./types";
+import type { DirectMessage, MessageAttachment, PersonSex, Role, SessionUser, Snapshot, User, WorkflowRule } from "./types";
 
 const MAX_ATTEMPT_BUCKETS = 4000;
 const attempts = new Map<string, { count: number; until?: number; updatedAt?: number }>();
@@ -774,13 +774,29 @@ export async function advanceAppraisalAction(appraisalId: string, score: number 
   }
 }
 
+function canRunAutopilot(snapshot: Snapshot, session: SessionUser): boolean {
+  if (
+    can(session.role, "ai.review") ||
+    session.role === "institution_admin" ||
+    session.role === "hr" ||
+    session.role === "super_admin"
+  ) {
+    return true;
+  }
+  const hats = hatsFor(snapshot, session.id);
+  return hats.some((h) =>
+    ["org_admin", "hr_director", "hr_manager", "hr_officer", "executive"].includes(h),
+  );
+}
+
 export async function runAutopilotScanAction() {
   const session = await actor();
-  if (!can(session.role, "ai.review")) {
-    return { ok: false as const, error: "AutoPilot scans are available for HR and administrators." };
-  }
   let createdCount = 0;
   try {
+    const precheck = await readStore();
+    if (!canRunAutopilot(precheck, session)) {
+      return { ok: false as const, error: "AutoPilot scans are available for HR and administrators." };
+    }
     const snapshot = await updateStore((draft) => {
       const fresh = generateAutopilotDrafts(draft, session);
       createdCount = fresh.length;
@@ -802,8 +818,9 @@ export async function runAutopilotScanAction() {
 
 export async function decideAiAction(id: string, status: "approved" | "rejected") {
   const session = await actor();
-  if (!can(session.role, "ai.review")) return { ok: false, error: "AI suggestions wait for HR or an admin." };
   try {
+    const precheck = await readStore();
+    if (!canRunAutopilot(precheck, session)) return { ok: false, error: "AI suggestions wait for HR or an admin." };
     const snapshot = await updateStore((draft) => {
       const item = draft.ai.find((entry) => entry.id === id);
       if (!item || item.status !== "pending") throw new Error("That suggestion is no longer waiting.");
@@ -1586,6 +1603,7 @@ const importRow = z.object({
   staffIdAuto: z.boolean().optional(),
   firstName: z.string().min(1),
   lastName: z.string().optional().default(""),
+  sex: z.enum(["male", "female"]).optional(),
   email: z.string().email(),
   emailAuto: z.boolean().optional(),
   title: z.string().optional().default("Team Member"),
@@ -1739,8 +1757,16 @@ export async function importPeopleAction(
     const candidateRole = cleanRole && IMPORT_ROLES.has(cleanRole as Role) ? (cleanRole as Role) : undefined;
     // Prevent vertical privilege escalation via employee import: downgrade disallowed roles to employee
     const normalizedRole = candidateRole && canAssignRole(session.role, candidateRole) ? candidateRole : undefined;
+    const rawSexVal = typeof row.sex === "string" ? row.sex.trim().toLowerCase() : "";
+    const normalizedSex: PersonSex | undefined =
+      rawSexVal === "male" || rawSexVal === "m"
+        ? "male"
+        : rawSexVal === "female" || rawSexVal === "f"
+          ? "female"
+          : undefined;
     const parsed = importRow.safeParse({
       ...row,
+      sex: normalizedSex,
       email: row.email?.trim().toLowerCase(),
       staffId: row.staffId?.trim() || undefined,
       firstName: row.firstName?.trim(),
@@ -1865,6 +1891,7 @@ export async function importPeopleAction(
           staffId,
           firstName: row.firstName,
           lastName: row.lastName,
+          ...(row.sex ? { sex: row.sex } : {}),
           email,
           title: row.title || "Team Member",
           unitId: found.unit.id,
@@ -2796,11 +2823,12 @@ export async function rateCompetencyAction(roleId: string, personId: string, key
       if (!role || !requirement) throw new Error("That competency is not on this position.");
       draft.competencyRatings = draft.competencyRatings ?? [];
       const existing = draft.competencyRatings.find((item) => item.personId === personId && item.roleId === roleId && item.key === key);
+      const nextStatus: "draft" | "approved" = canApproveSuccession(session.role) ? "approved" : "draft";
       if (existing) {
         existing.level = level;
         existing.assessedOn = new Date().toISOString().slice(0, 10);
         existing.assessor = session.displayName;
-        existing.status = "draft";
+        existing.status = nextStatus;
       } else {
         draft.competencyRatings.push({
           id: `rate-${Date.now()}-${key}`,
@@ -2810,7 +2838,7 @@ export async function rateCompetencyAction(roleId: string, personId: string, key
           level,
           assessedOn: new Date().toISOString().slice(0, 10),
           assessor: session.displayName,
-          status: "draft",
+          status: nextStatus,
         });
       }
       appendAudit(draft, { actor: session.displayName, action: "COMPETENCY_RATED", entity: `role:${roleId}`, after: `${key} ${level}` });
@@ -3205,6 +3233,7 @@ export async function updatePersonAction(input: {
   personId: string;
   firstName?: string;
   lastName?: string;
+  sex?: PersonSex | "";
   title?: string;
   email?: string;
   phone?: string;
@@ -3227,6 +3256,9 @@ export async function updatePersonAction(input: {
 
       if (input.firstName?.trim()) target.firstName = input.firstName.trim();
       if (input.lastName !== undefined) target.lastName = input.lastName.trim();
+      if (input.sex !== undefined) {
+        target.sex = input.sex === "male" || input.sex === "female" ? input.sex : undefined;
+      }
       if (input.title?.trim()) target.title = input.title.trim();
       if (input.phone !== undefined) target.phone = input.phone.trim() || undefined;
       if (input.email?.trim()) {
@@ -3514,11 +3546,65 @@ export async function separatePersonAction(personId: string) {
   }
 }
 
-export async function sendMessageAction(input: { audience: MessageAudience; body: string; toUserId?: string; toUserIds?: string[] }) {
+const ALLOWED_ATTACHMENT_MIME = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "application/pdf",
+  "text/plain",
+  "text/csv",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+]);
+
+function sanitizeMessageAttachments(raw?: MessageAttachment[]): MessageAttachment[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const clean: MessageAttachment[] = [];
+  for (const item of raw.slice(0, 5)) {
+    const name = String(item?.name ?? "").trim().slice(0, 160);
+    const mimeType = String(item?.mimeType ?? "").trim().toLowerCase();
+    const dataUrl = String(item?.dataUrl ?? "");
+    const size = Number(item?.size ?? 0);
+    if (!name || !ALLOWED_ATTACHMENT_MIME.has(mimeType)) continue;
+    if (!dataUrl.startsWith(`data:${mimeType};base64,`) || dataUrl.length > 4_000_000) {
+      throw new Error(`Attachment "${name}" is too large or unsupported (max ~2.8 MB per file).`);
+    }
+    clean.push({
+      id: item.id || `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      mimeType,
+      size: Number.isFinite(size) && size > 0 ? Math.round(size) : Math.round((dataUrl.length * 3) / 4),
+      kind: mimeType.startsWith("image/") ? "image" : "document",
+      dataUrl,
+    });
+  }
+  return clean;
+}
+
+export async function sendMessageAction(input: {
+  audience: MessageAudience;
+  body: string;
+  toUserId?: string;
+  toUserIds?: string[];
+  attachments?: MessageAttachment[];
+}) {
   const session = await actor();
   if (!can(session.role, "messages.use")) return { ok: false, error: "Messaging is not open for this role." };
-  const body = input.body.trim();
-  if (body.length < 2) return { ok: false, error: "Write the message first." };
+  const body = (input.body ?? "").trim();
+  let attachments: MessageAttachment[] = [];
+  try {
+    attachments = sanitizeMessageAttachments(input.attachments);
+  } catch (err) {
+    return fail(err);
+  }
+  if (body.length < 1 && attachments.length === 0) {
+    return { ok: false, error: "Write a message or attach a file first." };
+  }
   let sentCount = 0;
   try {
     const snapshot = await updateStore((draft) => {
@@ -3532,6 +3618,7 @@ export async function sendMessageAction(input: { audience: MessageAudience; body
       if (!targets.length) throw new Error("Nobody in that selection can receive a message from you.");
       draft.messages ??= [];
       const at = new Date().toISOString();
+      const preview = body || (attachments.length === 1 ? `Sent ${attachments[0].kind === "image" ? "an image" : "a file"}: ${attachments[0].name}` : `Sent ${attachments.length} attachments`);
       for (const target of targets) {
         const message: DirectMessage = {
           id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -3540,14 +3627,15 @@ export async function sendMessageAction(input: { audience: MessageAudience; body
           body,
           at,
           read: false,
+          ...(attachments.length ? { attachments } : {}),
         };
         draft.messages.unshift(message);
         if (!target.pendingInvite) {
-          notice(draft, target.id, `Message from ${session.displayName}`, body.slice(0, 140), "/app/messages");
+          notice(draft, target.id, `Message from ${session.displayName}`, preview.slice(0, 140), "/app/messages");
         }
       }
       sentCount = targets.length;
-      appendAudit(draft, { actor: session.displayName, action: "MESSAGE_SENT", entity: "messages", after: `${targets.length} recipient${targets.length === 1 ? "" : "s"}` });
+      appendAudit(draft, { actor: session.displayName, action: "MESSAGE_SENT", entity: "messages", after: `${targets.length} recipient${targets.length === 1 ? "" : "s"}${attachments.length ? ` · ${attachments.length} attachment(s)` : ""}` });
     });
     return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session), sentCount };
   } catch (error) {

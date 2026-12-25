@@ -6,6 +6,7 @@ export type ImportField =
   | "firstName"
   | "lastName"
   | "middleName"
+  | "sex"
   | "email"
   | "title"
   | "unitId"
@@ -22,6 +23,7 @@ export const IMPORT_FIELD_LABELS: Record<ImportField, string> = {
   firstName: "First Name",
   lastName: "Last Name",
   middleName: "Middle / Other Name",
+  sex: "Sex / Gender",
   email: "Work Email",
   title: "Job Title / Position",
   unitId: "Department / Branch / Unit",
@@ -38,6 +40,7 @@ export type ImportDraft = {
   staffIdAuto?: boolean;
   firstName: string;
   lastName: string;
+  sex?: "male" | "female";
   email: string;
   emailAuto?: boolean;
   title: string;
@@ -146,6 +149,15 @@ const HEADER_EXACT: Record<string, ImportField> = {
   othername: "middleName",
   othernames: "middleName",
   mname: "middleName",
+
+  // Sex / Gender
+  sex: "sex",
+  gender: "sex",
+  mf: "sex",
+  malefemale: "sex",
+  biologicalsex: "sex",
+  staffsex: "sex",
+  employeesex: "sex",
 
   // Email
   email: "email",
@@ -936,6 +948,13 @@ export function buildDraftsFromTable(
 
     const hiredOn = raw.hiredOn ? parseExcelDate(raw.hiredOn) : undefined;
     const status = normalizeStatus(raw.status);
+    const rawSex = raw.sex?.trim().toLowerCase() ?? "";
+    const sex: "male" | "female" | undefined =
+      rawSex === "m" || rawSex === "male" || rawSex === "man" || rawSex === "boy" || rawSex === "gentleman" || rawSex === "mr"
+        ? "male"
+        : rawSex === "f" || rawSex === "female" || rawSex === "woman" || rawSex === "girl" || rawSex === "lady" || rawSex === "ms" || rawSex === "mrs" || rawSex === "miss"
+          ? "female"
+          : undefined;
     const phone = raw.phone?.trim() || undefined;
     const supervisorName = raw.supervisor?.trim() || undefined;
     const skills = raw.skills
@@ -950,6 +969,7 @@ export function buildDraftsFromTable(
       staffIdAuto,
       firstName,
       lastName,
+      sex,
       email,
       emailAuto,
       title,
@@ -1581,5 +1601,5 @@ export async function readEmployeeFile(file: File, options?: BuildDraftsOptions)
 }
 
 export function employeeTemplate() {
-  return "staffId,firstName,lastName,email,title,unit,role,phone,hiredOn\nMB-2001,Ama,Serwaa,ama.serwaa@meridian.bank,Teller,Airport City Branch,employee,+233240001122,2026-01-15\n";
+  return "staffId,firstName,lastName,sex,email,title,unit,role,phone,hiredOn\nMB-2001,Ama,Serwaa,female,ama.serwaa@meridian.bank,Teller,Airport City Branch,employee,+233240001122,2026-01-15\nMB-2002,Kwame,Mensah,male,kwame.mensah@meridian.bank,Relationship Officer,Airport City Branch,employee,+233240001123,2026-01-15\n";
 }

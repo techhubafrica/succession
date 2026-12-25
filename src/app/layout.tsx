@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { Fraunces, IBM_Plex_Sans, Literata, Nunito, Outfit, Plus_Jakarta_Sans, Space_Grotesk, Syne } from "next/font/google";
+import { Epilogue, Fraunces, IBM_Plex_Sans, Literata, Nunito, Outfit, Plus_Jakarta_Sans, Space_Grotesk, Syne, Urbanist } from "next/font/google";
 import { SiteLoaders } from "@/components/site-loaders";
 import "./globals.css";
 
+const urbanist = Urbanist({ subsets: ["latin"], weight: ["300", "400", "500", "600", "700", "800", "900"], variable: "--font-urbanist" });
+const epilogue = Epilogue({ subsets: ["latin"], weight: ["300", "400", "500", "600"], variable: "--font-epilogue" });
 const syne = Syne({ subsets: ["latin"], variable: "--font-syne" });
 const outfit = Outfit({ subsets: ["latin"], variable: "--font-outfit" });
 const nunito = Nunito({ subsets: ["latin"], variable: "--font-nunito" });
@@ -63,7 +65,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body className={`${syne.variable} ${outfit.variable} ${nunito.variable} ${fraunces.variable} ${jakarta.variable} ${grotesk.variable} ${plex.variable} ${literata.variable} antialiased`}>
+      <body className={`${urbanist.variable} ${epilogue.variable} ${syne.variable} ${outfit.variable} ${nunito.variable} ${fraunces.variable} ${jakarta.variable} ${grotesk.variable} ${plex.variable} ${literata.variable} antialiased`}>
         <SiteLoaders />
         {children}
       </body>

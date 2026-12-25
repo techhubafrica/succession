@@ -1,14 +1,17 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Inbox, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { decideAiAction, deleteEntriesAction, deleteEntryAction, runAutopilotScanAction } from "@/lib/actions";
 import { answerAssistantQuery, getContextualPrompts } from "@/lib/ai-engine";
+import { can } from "@/lib/permissions";
+import { hatsFor } from "@/lib/suite";
 import { AssistantPanel } from "@/components/assistant/panel";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { FlashBanner } from "@/components/workspace/flash-banner";
 import { useWorkspace } from "@/components/workspace/state";
 
 export function InboxScreen() {
@@ -22,6 +25,15 @@ export function InboxScreen() {
   const [scanMessage, setScanMessage] = useState("");
   const [error, setError] = useState("");
   const panel = useRef<HTMLDivElement>(null);
+  const autoScannedRef = useRef(false);
+  const userHats = hatsFor(data, user.id);
+  const canAutoScan =
+    can(user.role, "ai.review") ||
+    user.role === "institution_admin" ||
+    user.role === "hr" ||
+    user.role === "super_admin" ||
+    userHats.some((h) => ["org_admin", "hr_director", "hr_manager", "hr_officer", "executive"].includes(h));
+
   const pending = data.ai.filter((item) => item.status === "pending");
   const decided = data.ai.filter((item) => item.status !== "pending");
   const shown = tab === "pending" ? pending : tab === "decided" ? decided : data.ai;
@@ -35,25 +47,34 @@ export function InboxScreen() {
     requestAnimationFrame(() => panel.current?.scrollIntoView({ behavior: "smooth", block: "center" }));
   }
 
-  async function handleRunScan() {
+  const handleRunScan = useCallback(async (silent = false) => {
     setScanning(true);
-    setError("");
-    setScanMessage("");
+    if (!silent) {
+      setError("");
+      setScanMessage("");
+    }
     const result = await runAutopilotScanAction();
     setScanning(false);
     if (!result.ok) {
-      setError(result.error ?? "Could not run AutoPilot scan.");
+      if (!silent) setError(result.error ?? "Could not run AutoPilot scan.");
       return;
     }
     setData(result.snapshot);
     if (result.createdCount > 0) {
       setTab("pending");
       setFocus(result.snapshot.ai[0]?.id ?? "");
-      setScanMessage(`AutoPilot scan complete: generated ${result.createdCount} new recommendation${result.createdCount === 1 ? "" : "s"} for review.`);
-    } else {
+      setScanMessage(`AutoPilot generated ${result.createdCount} new recommendation${result.createdCount === 1 ? "" : "s"} for review.`);
+    } else if (!silent) {
       setScanMessage("AutoPilot scan complete: all open leave requests, strategic roles, KPIs, and credentials are up to date.");
     }
-  }
+  }, [setData]);
+
+  // Automatically generate AI suggestions on open for HR and administrators
+  useEffect(() => {
+    if (!canAutoScan || autoScannedRef.current) return;
+    autoScannedRef.current = true;
+    void handleRunScan(true);
+  }, [canAutoScan, handleRunScan]);
 
   return (
     <div className="console-page">
@@ -94,12 +115,8 @@ export function InboxScreen() {
         { id: "decided", label: `Decided (${decided.length})` },
         { id: "all", label: "All" },
       ]} />
-      {scanMessage && (
-        <div className="rounded-2xl border border-[var(--primary)]/30 bg-[color-mix(in_oklab,var(--primary)_10%,var(--surface))] px-4 py-3 text-sm font-medium text-[var(--ink)]">
-          {scanMessage}
-        </div>
-      )}
-      {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
+      <FlashBanner tone="info" message={scanMessage} onClose={() => setScanMessage("")} />
+      <FlashBanner tone="error" message={error} onClose={() => setError("")} />
       <div className="grid gap-4 xl:grid-cols-[1.3fr_.7fr]">
         <Panel title={tab === "decided" ? "Decisions" : "Drafts"} icon={<Sparkles size={15} />}>
           <BulkActionBar

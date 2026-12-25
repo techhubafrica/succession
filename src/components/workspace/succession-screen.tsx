@@ -41,8 +41,10 @@ import {
 import { GitBranch, Plus, ShieldAlert, Users, X } from "lucide-react";
 import { CountUp, Face, Modal, PageHead, Panel } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { FlashBanner } from "@/components/workspace/flash-banner";
 import { CycleBar } from "@/components/workspace/suite-screens";
 import { saveCycleAction } from "@/lib/suite-actions";
+import { isDirectSuccessionApprover } from "@/lib/suite";
 import { Stage } from "@/components/workspace/stage";
 import { useWorkspace } from "@/components/workspace/state";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
@@ -112,10 +114,12 @@ export function SuccessionScreen() {
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
   const [cycleModalOpen, setCycleModalOpen] = useState(false);
+  const [focusPersonId, setFocusPersonId] = useState("");
   const roles = rolesInScope(data, user);
   const health = successionHealth(roles);
   const [roleId, setRoleId] = useState(roles.find((role) => role.id === "cr-finance")?.id ?? roles[0]?.id ?? "");
   const role = roles.find((item) => item.id === roleId) ?? roles[0];
+  const directApprover = isDirectSuccessionApprover(data, user);
 
   async function apply(pending: Promise<{ ok: boolean; error?: string; snapshot?: typeof data }> | { ok: boolean; error?: string; snapshot?: typeof data }) {
     try {
@@ -273,17 +277,30 @@ export function SuccessionScreen() {
       {cycleModalOpen && (
         <NewCycleModal
           roles={roles}
+          units={data.units.filter((u) => !u.archived)}
+          people={activePeople}
+          savedIndicators={data.tenant.settings?.defaultCycleIndicators ?? []}
+          directApprover={directApprover}
           defaultPeriod={data.tenant.settings?.planningPeriod ?? "FY2026"}
           onClose={() => setCycleModalOpen(false)}
+          onRoleCreated={(snapshot, newRoleId) => {
+            setData(snapshot);
+            setRoleId(newRoleId);
+          }}
           onCreated={(snapshot, name) => {
             setData(snapshot);
             setError("");
-            setSavedMsg(`Created succession planning cycle "${name}".`);
+            setSavedMsg(
+              directApprover
+                ? `Succession plan "${name}" created and auto-approved.`
+                : `Succession plan "${name}" submitted for HR / Executive approval.`,
+            );
             setCycleModalOpen(false);
           }}
         />
       )}
-      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
+      <FlashBanner tone="success" message={savedMsg} onClose={() => setSavedMsg("")} />
+      <FlashBanner tone="error" message={error} onClose={() => setError("")} />
       <div className="stepper">
         {["Nominate", "Assess", "Evaluate", "Approve"].map((label, index) => (
           <span key={label} className={index + 1 < stage ? "done" : index + 1 === stage ? "now" : ""}>{index + 1 < stage ? "✓" : index + 1} {label}</span>
@@ -332,14 +349,17 @@ export function SuccessionScreen() {
           );
         })}
       </div>
-      {error && <p className="text-sm text-[var(--danger)]" role="alert">{error}</p>}
       <PositionSuccessionPicker
         roles={roles}
         activeRole={role}
-        onSelectRole={setRoleId}
+        onSelectRole={(id) => {
+          setRoleId(id);
+          setFocusPersonId("");
+        }}
         onPositionCreated={(newRoleId, snapshot, message) => {
           setData(snapshot);
           setRoleId(newRoleId);
+          setFocusPersonId("");
           switchStep("critical");
           setError("");
           setSavedMsg(message);
@@ -358,7 +378,17 @@ export function SuccessionScreen() {
         )}
         {step === "nominate" && (
           role ? (
-            <Nominate role={role} edit={edit} onSave={apply} onOpenSelector={() => switchStep("selector")} onNext={() => switchStep("assess")} />
+            <Nominate
+              role={role}
+              edit={edit}
+              onSave={apply}
+              onOpenSelector={() => switchStep("selector")}
+              onAssessPerson={(pid) => {
+                setFocusPersonId(pid);
+                switchStep("assess");
+              }}
+              onNext={() => switchStep("assess")}
+            />
           ) : (
             <EmptyRoleNotice />
           )
@@ -373,7 +403,10 @@ export function SuccessionScreen() {
                 setError("");
                 setSavedMsg(message);
               }}
-              onNavigateStep={(target) => switchStep(target)}
+              onNavigateStep={(target, pid) => {
+                if (pid) setFocusPersonId(pid);
+                switchStep(target);
+              }}
             />
           ) : (
             <EmptyRoleNotice />
@@ -381,7 +414,14 @@ export function SuccessionScreen() {
         )}
         {step === "assess" && (
           role ? (
-            <Assess role={role} edit={edit} approve={approve} onSave={apply} onNext={() => switchStep("readiness")} />
+            <Assess
+              role={role}
+              edit={edit}
+              approve={approve}
+              focusPersonId={focusPersonId}
+              onSave={apply}
+              onNext={() => switchStep("readiness")}
+            />
           ) : (
             <EmptyRoleNotice />
           )
@@ -442,26 +482,66 @@ function EmptyRoleNotice() {
 
 function NewCycleModal({
   roles,
+  units,
+  people,
+  savedIndicators,
+  directApprover,
   defaultPeriod,
   onClose,
+  onRoleCreated,
   onCreated,
 }: {
   roles: CriticalRole[];
+  units: Snapshot["units"];
+  people: Snapshot["people"];
+  savedIndicators: CycleIndicator[];
+  directApprover: boolean;
   defaultPeriod: string;
   onClose: () => void;
+  onRoleCreated: (snapshot: Snapshot, newRoleId: string) => void;
   onCreated: (snapshot: Snapshot, name: string) => void;
 }) {
   const [name, setName] = useState("");
   const [period, setPeriod] = useState(defaultPeriod);
   const [objective, setObjective] = useState("Identify and prepare successors across departments based on skills and competencies.");
-  const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>(roles.filter((r) => r.impact >= 3).map((r) => r.id));
-  const [indicators, setIndicators] = useState<CycleIndicator[]>([
-    { id: "ind-skill", label: "Has required technical & role skills", category: "skill", required: true },
-    { id: "ind-comp", label: "Meets required competency proficiency bar", category: "competency", required: true },
-    { id: "ind-lead", label: "Demonstrated leadership readiness", category: "leadership", required: true },
-  ]);
+  const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>(roles.map((r) => r.id));
+
+  // Merge org's already-configured indicators with built-in defaults so saved indicators always appear automatically
+  const availableIndicatorBank = useMemo(() => {
+    const merged: Array<{ label: string; category: CycleIndicatorCategory; saved?: boolean }> = [];
+    for (const s of savedIndicators) {
+      if (!merged.some((m) => m.label.toLowerCase() === s.label.toLowerCase())) {
+        merged.push({ label: s.label, category: s.category, saved: true });
+      }
+    }
+    for (const preset of PRESET_CYCLE_INDICATORS) {
+      if (!merged.some((m) => m.label.toLowerCase() === preset.label.toLowerCase())) {
+        merged.push({ label: preset.label, category: preset.category });
+      }
+    }
+    return merged;
+  }, [savedIndicators]);
+
+  const [indicators, setIndicators] = useState<CycleIndicator[]>(() =>
+    savedIndicators.length > 0
+      ? savedIndicators.slice(0, 6)
+      : [
+          { id: "ind-skill", label: "Has required technical & role skills", category: "skill", required: true },
+          { id: "ind-comp", label: "Meets required competency proficiency bar", category: "competency", required: true },
+          { id: "ind-lead", label: "Demonstrated leadership readiness", category: "leadership", required: true },
+        ],
+  );
   const [customIndicator, setCustomIndicator] = useState("");
   const [customCategory, setCustomCategory] = useState<CycleIndicatorCategory>("skill");
+  const [saveIndicatorsAsDefault, setSaveIndicatorsAsDefault] = useState(true);
+
+  // Inline quick-add strategic role inside New Cycle Modal
+  const [showAddRole, setShowAddRole] = useState(roles.length <= 1);
+  const [newRoleTitle, setNewRoleTitle] = useState("");
+  const [newRoleUnitId, setNewRoleUnitId] = useState(units[0]?.id ?? "");
+  const [newRoleHolderId, setNewRoleHolderId] = useState("");
+  const [addingRole, setAddingRole] = useState(false);
+
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
 
@@ -480,11 +560,51 @@ function NewCycleModal({
   function addCustomIndicator() {
     const label = customIndicator.trim();
     if (label.length < 2) return;
-    setIndicators((prev) => [
-      ...prev,
-      { id: `ind-${Date.now()}`, label, category: customCategory, required: true },
-    ]);
+    if (!indicators.some((i) => i.label.toLowerCase() === label.toLowerCase())) {
+      setIndicators((prev) => [
+        ...prev,
+        { id: `ind-${Date.now()}`, label, category: customCategory, required: true },
+      ]);
+    }
     setCustomIndicator("");
+  }
+
+  async function handleQuickAddStrategicRole() {
+    const clean = newRoleTitle.trim();
+    if (clean.length < 2 || addingRole) return;
+    setAddingRole(true);
+    setErr("");
+    try {
+      const res = await fetch("/api/succession/actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({
+          action: "createPosition",
+          title: clean,
+          unitId: newRoleUnitId || units[0]?.id,
+          holderId: newRoleHolderId || undefined,
+          criticality: "strategic",
+          impact: 4,
+          vacancy: 3,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok || !json?.snapshot || !json?.roleId) {
+        setErr(json?.error || "Could not add that strategic role.");
+        setAddingRole(false);
+        return;
+      }
+      onRoleCreated(json.snapshot, json.roleId);
+      setSelectedRoleIds((prev) => (prev.includes(json.roleId) ? prev : [...prev, json.roleId]));
+      setNewRoleTitle("");
+      setNewRoleHolderId("");
+      setAddingRole(false);
+    } catch {
+      setErr("Could not add strategic role right now.");
+      setAddingRole(false);
+    }
   }
 
   async function handleSubmit(event: React.FormEvent) {
@@ -503,6 +623,7 @@ function NewCycleModal({
         objective: objective.trim(),
         positionIds: selectedRoleIds,
         indicators,
+        saveIndicatorsAsDefault,
       });
       if (!res.ok) {
         setErr(res.error ?? "Could not create succession planning cycle.");
@@ -555,10 +676,33 @@ function NewCycleModal({
           </label>
         </div>
 
-        <div className="space-y-2">
-          <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
-            Strategic Roles Included ({selectedRoleIds.length})
-          </p>
+        <div className="space-y-2.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+              Strategic Roles Included ({selectedRoleIds.length} of {roles.length} selected)
+            </p>
+            <div className="flex items-center gap-2 text-xs">
+              {roles.length > 0 && (
+                <button
+                  type="button"
+                  className="font-semibold text-[var(--primary)] hover:underline"
+                  onClick={() =>
+                    setSelectedRoleIds(selectedRoleIds.length === roles.length ? [] : roles.map((r) => r.id))
+                  }
+                >
+                  {selectedRoleIds.length === roles.length ? "Deselect all" : "Select all"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn ghost slim !py-1 !text-xs"
+                onClick={() => setShowAddRole((v) => !v)}
+              >
+                <Plus size={12} /> {showAddRole ? "Hide quick-add" : "Add New Strategic Role"}
+              </button>
+            </div>
+          </div>
+
           <div className="flex flex-wrap gap-2">
             {roles.map((r) => {
               const on = selectedRoleIds.includes(r.id);
@@ -581,9 +725,51 @@ function NewCycleModal({
               );
             })}
             {roles.length === 0 && (
-              <p className="text-xs text-[var(--muted)]">No strategic roles added yet — you can still open the cycle and attach roles later.</p>
+              <p className="text-xs text-[var(--muted)]">No strategic roles yet — add your first strategic role below.</p>
             )}
           </div>
+
+          {showAddRole && (
+            <div className="mt-2 grid gap-2 rounded-xl border border-dashed border-[var(--primary)]/40 bg-[color-mix(in_oklab,var(--primary)_5%,var(--surface))] p-3 sm:grid-cols-3">
+              <input
+                className="field text-xs"
+                value={newRoleTitle}
+                onChange={(e) => setNewRoleTitle(e.target.value)}
+                placeholder="New strategic role (e.g. Head of Finance)"
+              />
+              <select
+                className="field text-xs"
+                value={newRoleUnitId}
+                onChange={(e) => setNewRoleUnitId(e.target.value)}
+                aria-label="Unit for new strategic role"
+              >
+                {units.map((u) => (
+                  <option key={u.id} value={u.id}>{u.name}</option>
+                ))}
+              </select>
+              <div className="flex gap-1.5">
+                <select
+                  className="field flex-1 text-xs"
+                  value={newRoleHolderId}
+                  onChange={(e) => setNewRoleHolderId(e.target.value)}
+                  aria-label="Current holder"
+                >
+                  <option value="">Holder (optional)</option>
+                  {people.map((p) => (
+                    <option key={p.id} value={p.id}>{fullName(p)}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={addingRole || newRoleTitle.trim().length < 2}
+                  onClick={() => void handleQuickAddStrategicRole()}
+                  className="btn slim shrink-0 !px-3"
+                >
+                  {addingRole ? "Adding…" : "Add"}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] p-4">
@@ -592,11 +778,11 @@ function NewCycleModal({
               Candidate Readiness Indicators (Does the person have the skill etc. for the role?)
             </p>
             <p className="mt-0.5 text-xs text-[var(--muted)]">
-              Select or add indicators that every successor will be evaluated against during this cycle.
+              Pick from your organisation&apos;s saved indicators or add new ones. Saved indicators automatically appear here for future cycles.
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {PRESET_CYCLE_INDICATORS.map((preset) => {
+            {availableIndicatorBank.map((preset) => {
               const active = indicators.some((i) => i.label.toLowerCase() === preset.label.toLowerCase());
               return (
                 <button
@@ -645,6 +831,15 @@ function NewCycleModal({
               <Plus size={13} /> Add Indicator
             </button>
           </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+            <input
+              type="checkbox"
+              className="h-3.5 w-3.5 rounded accent-[var(--primary)]"
+              checked={saveIndicatorsAsDefault}
+              onChange={(e) => setSaveIndicatorsAsDefault(e.target.checked)}
+            />
+            Save selected indicators to organisation presets so they automatically appear in future cycles
+          </label>
           {indicators.length > 0 && (
             <ul className="space-y-1.5">
               {indicators.map((ind) => (
@@ -667,12 +862,18 @@ function NewCycleModal({
           )}
         </div>
 
+        <p className="rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 px-3.5 py-2 text-xs text-[var(--muted)]">
+          {directApprover
+            ? "Admin & HR plans activate immediately as Approved (no extra approval step required)."
+            : "Plans created by Branch or Regional leadership are automatically submitted to HR / Executive for approval."}
+        </p>
+
         <div className="flex flex-wrap justify-end gap-2 pt-2">
           <button type="button" className="btn ghost slim" disabled={saving} onClick={onClose}>
             Cancel
           </button>
           <button type="submit" className="btn slim" disabled={saving}>
-            {saving ? "Creating cycle…" : "Create Plan & Cycle"}
+            {saving ? "Creating cycle…" : directApprover ? "Create & Activate Plan" : "Submit Plan for Approval"}
           </button>
         </div>
       </form>
@@ -790,14 +991,28 @@ function Critical({ role, edit, onSave, onNext }: { role: CriticalRole; edit: bo
   );
 }
 
-function Nominate({ role, edit, onSave, onOpenSelector, onNext }: { role: CriticalRole; edit: boolean; onSave: (result: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onOpenSelector?: () => void; onNext?: () => void }) {
+function Nominate({
+  role,
+  edit,
+  onSave,
+  onOpenSelector,
+  onAssessPerson,
+  onNext,
+}: {
+  role: CriticalRole;
+  edit: boolean;
+  onSave: (result: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot }) => void;
+  onOpenSelector?: () => void;
+  onAssessPerson?: (personId: string) => void;
+  onNext?: () => void;
+}) {
   const { data } = useWorkspace();
   const matches = matchSuccessor(data, role);
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <article className="glass p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-semibold">On the slate</h2>
+          <h2 className="font-semibold">On the slate ({role.successors.length})</h2>
           <div className="flex flex-wrap gap-1.5">
             {onOpenSelector && (
               <button type="button" className="btn ghost slim" onClick={onOpenSelector}>
@@ -811,19 +1026,32 @@ function Nominate({ role, edit, onSave, onOpenSelector, onNext }: { role: Critic
             )}
           </div>
         </div>
-        <p className="mt-1 text-sm text-[var(--muted)]">A name here is a candidate. It is not a readiness class.</p>
+        <p className="mt-1 text-sm text-[var(--muted)]">A name here is a candidate. Click Assess on any nominee to evaluate their competencies.</p>
         <ul className="mt-3 space-y-3 text-sm">
           {role.successors.map((row) => {
             const person = data.people.find((item) => item.id === row.personId);
             return (
               <li key={row.personId} className="rounded-xl border border-[var(--line)] p-3">
-                <p className="font-semibold">{fullName(person)}</p>
-                <p className="mt-1 text-[var(--muted)]">{row.provisional ? "Nominated — awaiting assessment" : LABELS[row.readiness]}</p>
-                <p className="mt-1">{row.note}</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-semibold">{fullName(person)}</p>
+                    <p className="mt-0.5 text-xs text-[var(--muted)]">{row.provisional ? "Nominated — awaiting assessment" : LABELS[row.readiness]}</p>
+                  </div>
+                  {onAssessPerson && person && (
+                    <button
+                      type="button"
+                      className="btn ghost slim !text-xs"
+                      onClick={() => onAssessPerson(person.id)}
+                    >
+                      Assess {person.firstName} →
+                    </button>
+                  )}
+                </div>
+                <p className="mt-1.5 text-xs text-[var(--muted)]">{row.note}</p>
               </li>
             );
           })}
-          {role.successors.length === 0 && <li className="text-[var(--danger)]">Nobody is nominated for this position.</li>}
+          {role.successors.length === 0 && <li className="text-[var(--danger)]">Nobody is nominated for this position yet. Nominate a recommended candidate or run the AI Selector.</li>}
         </ul>
       </article>
       <article className="glass p-4">
@@ -860,22 +1088,98 @@ function Nominate({ role, edit, onSave, onOpenSelector, onNext }: { role: Critic
   );
 }
 
-function Assess({ role, edit, approve, onSave, onNext }: { role: CriticalRole; edit: boolean; approve: boolean; onSave: (result: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot }) => void; onNext?: () => void }) {
+function Assess({
+  role,
+  edit,
+  approve,
+  focusPersonId,
+  onSave,
+  onNext,
+}: {
+  role: CriticalRole;
+  edit: boolean;
+  approve: boolean;
+  focusPersonId?: string;
+  onSave: (result: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }> | { ok: boolean; error?: string; snapshot?: Snapshot }) => void;
+  onNext?: () => void;
+}) {
   const { data } = useWorkspace();
-  const nominees = role.successors.map((row) => data.people.find((person) => person.id === row.personId)).filter((person): person is NonNullable<typeof person> => Boolean(person));
-  const [personId, setPersonId] = useState(nominees[0]?.id ?? "");
-  const person = nominees.find((item) => item.id === personId) ?? nominees[0];
+  const nominees = role.successors
+    .map((row) => data.people.find((person) => person.id === row.personId))
+    .filter((person): person is NonNullable<typeof person> => Boolean(person));
+  const otherEmployees = data.people.filter(
+    (p) => p.status !== "separated" && p.id !== role.holderId && !nominees.some((n) => n.id === p.id),
+  );
+  const [personId, setPersonId] = useState(focusPersonId || nominees[0]?.id || "");
+  useEffect(() => {
+    if (focusPersonId) setPersonId(focusPersonId);
+  }, [focusPersonId]);
+  const person =
+    nominees.find((item) => item.id === personId) ??
+    otherEmployees.find((item) => item.id === personId) ??
+    nominees[0];
   const ratings = (data.competencyRatings ?? []).filter((rating) => rating.roleId === role.id && rating.personId === person?.id);
   const competencies = (role.requirements ?? []).filter((item) => item.kind === "competency");
-  if (!person) return <p className="text-sm text-[var(--muted)]">Nominate someone before you assess them.</p>;
+  const allRatedApproved =
+    competencies.length > 0 &&
+    competencies.every((req) => ratings.some((r) => r.key === req.key && r.status === "approved"));
+
+  if (!person) {
+    return (
+      <div className="glass space-y-3 rounded-2xl p-5">
+        <p className="text-sm text-[var(--muted)]">
+          No candidate is on the slate for <strong>{role.title}</strong> yet. Nominate someone in Step 03, pick a candidate in Step 04 AI Selector, or select any employee below to nominate and assess immediately.
+        </p>
+        {edit && otherEmployees.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              className="field max-w-sm"
+              defaultValue=""
+              onChange={(e) => {
+                const picked = e.target.value;
+                if (!picked) return;
+                setPersonId(picked);
+                void nominateSuccessorAction(role.id, picked, "Added directly during competency assessment.").then(onSave);
+              }}
+            >
+              <option value="" disabled>Pick an employee to nominate &amp; assess…</option>
+              {otherEmployees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {fullName(emp)} — {emp.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      <p className="text-sm text-[var(--muted)]">Rate each competency against the position. Saving a rating keeps it as a draft. HR approves the set. Qualifications come from the employee register, not from this form.</p>
-      <label className="field-label max-w-sm">Employee
-        <select className="field" value={person.id} onChange={(event) => setPersonId(event.target.value)}>
-          {nominees.map((item) => <option key={item.id} value={item.id}>{fullName(item)}</option>)}
-        </select>
-      </label>
+      <p className="text-sm text-[var(--muted)]">
+        {approve
+          ? "Rate each competency against the strategic role. As Admin/HR, your ratings are approved automatically."
+          : "Rate each competency against the strategic role. Manager ratings save as drafts for HR/Executive approval."}
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="field-label min-w-[240px] max-w-sm flex-1">
+          Candidate being assessed
+          <select className="field" value={person.id} onChange={(event) => setPersonId(event.target.value)}>
+            <optgroup label={`On Slate (${nominees.length})`}>
+              {nominees.map((item) => <option key={item.id} value={item.id}>{fullName(item)} — {item.title}</option>)}
+            </optgroup>
+            {otherEmployees.length > 0 && (
+              <optgroup label="Other Employees">
+                {otherEmployees.map((item) => <option key={item.id} value={item.id}>{fullName(item)} — {item.title}</option>)}
+              </optgroup>
+            )}
+          </select>
+        </label>
+        {allRatedApproved && (
+          <span className="pill ok mb-1">✓ All competencies rated &amp; approved</span>
+        )}
+      </div>
       <div className="grid gap-3">
         {competencies.map((requirement) => {
           const rating = ratings.find((item) => item.key === requirement.key);
@@ -905,8 +1209,8 @@ function Assess({ role, edit, approve, onSave, onNext }: { role: CriticalRole; e
         </ul>
       </article>
       <div className="flex flex-wrap items-center gap-2">
-        {approve && <button className="btn" onClick={() => approveAssessmentAction(role.id, person.id).then(onSave)}>Approve this assessment</button>}
-        {onNext && <button type="button" className="btn ghost slim" onClick={onNext}>Continue to 06 Readiness →</button>}
+        {approve && !allRatedApproved && <button className="btn" onClick={() => approveAssessmentAction(role.id, person.id).then(onSave)}>Approve this assessment</button>}
+        {onNext && <button type="button" className="btn slim" onClick={onNext}>Continue to 06 Readiness →</button>}
       </div>
     </div>
   );
