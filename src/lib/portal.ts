@@ -1,6 +1,16 @@
 import { createHash } from "crypto";
 import { isAccountExpired } from "./suite";
+import { normalizeSubdomainSlug } from "./white-label";
 import type { PlatformRole, Role, Snapshot, User } from "./types";
+
+export type PortalWhiteLabel = {
+  hidePlatformBranding: boolean;
+  portalTitle?: string;
+  loginHeadline?: string;
+  supportEmail?: string;
+  footerText?: string;
+  host?: string;
+};
 
 export type PortalProfile = {
   code: string;
@@ -21,6 +31,7 @@ export type PortalProfile = {
   blocked?: boolean;
   expired?: boolean;
   expiresAt?: string;
+  whiteLabel?: PortalWhiteLabel;
 };
 
 export const ROLE_DISPLAY: Record<Role, string> = {
@@ -112,6 +123,28 @@ export function withPortalCodes<
   });
 }
 
+function extractWhiteLabel(snapshot: Snapshot, hostOverride?: string): PortalWhiteLabel | undefined {
+  const wl = snapshot.tenant.settings?.whiteLabel;
+  if (!wl) return undefined;
+  const hasAny =
+    Boolean(wl.hidePlatformBranding) ||
+    Boolean(wl.customPortalTitle?.trim()) ||
+    Boolean(wl.customLoginHeadline?.trim()) ||
+    Boolean(wl.customSupportEmail?.trim()) ||
+    Boolean(wl.customFooterText?.trim()) ||
+    Boolean(wl.customDomain?.trim()) ||
+    Boolean(wl.subdomainSlug?.trim());
+  if (!hasAny) return undefined;
+  return {
+    hidePlatformBranding: Boolean(wl.hidePlatformBranding),
+    portalTitle: wl.customPortalTitle?.trim() || undefined,
+    loginHeadline: wl.customLoginHeadline?.trim() || undefined,
+    supportEmail: wl.customSupportEmail?.trim() || undefined,
+    footerText: wl.customFooterText?.trim() || undefined,
+    host: hostOverride || wl.customDomain?.trim() || (wl.subdomainSlug?.trim() ? `${wl.subdomainSlug.trim()}.techhubafrica.org` : undefined),
+  };
+}
+
 export function buildPortalProfile(snapshot: Snapshot, account: User): PortalProfile {
   const person = account.personId ? snapshot.people.find((p) => p.id === account.personId) : undefined;
   const orgName = account.testInstitutionName || snapshot.tenant.brand.brandName || snapshot.tenant.name || "Organisation";
@@ -144,16 +177,21 @@ export function buildPortalProfile(snapshot: Snapshot, account: User): PortalPro
     blocked: Boolean(account.blocked || expired || person?.status === "separated"),
     expired,
     expiresAt: account.expiresAt,
+    whiteLabel: isPlatform ? undefined : extractWhiteLabel(snapshot),
   };
 }
 
-export function buildOrgPortalProfile(snapshot: Snapshot, matchedOrg?: { id?: string; name: string; logoUrl?: string }): PortalProfile {
+export function buildOrgPortalProfile(
+  snapshot: Snapshot,
+  matchedOrg?: { id?: string; name: string; logoUrl?: string },
+  opts?: { codeOverride?: string; hostOverride?: string },
+): PortalProfile {
   const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
   const isPrimary = !matchedOrg || matchedOrg.name.toLowerCase() === (snapshot.tenant.brand.brandName || snapshot.tenant.name || "").toLowerCase();
   const orgName = matchedOrg?.name || snapshot.tenant.brand.brandName || snapshot.tenant.name || "Organisation";
   const fallbackLogo = isPrimary && snapshot.tenant.id === "ten-meridian" ? "/brand/meridian-mark.jpg" : undefined;
   return {
-    code: orgPortalCodeFor(orgName),
+    code: opts?.codeOverride || orgPortalCodeFor(orgName),
     username: "",
     displayName: orgName,
     roleLabel: "Institution Portal",
@@ -166,6 +204,7 @@ export function buildOrgPortalProfile(snapshot: Snapshot, matchedOrg?: { id?: st
     isOrgPortal: true,
     boundOrgId: matchedOrg?.id || primaryOrgId,
     blocked: false,
+    whiteLabel: isPrimary ? extractWhiteLabel(snapshot, opts?.hostOverride) : undefined,
   };
 }
 
@@ -179,6 +218,11 @@ export function findPortalProfile(snapshot: Snapshot, rawCode: string): PortalPr
       legacyPortalCodeFor(user.username).toLowerCase() === code,
   );
   if (account) return buildPortalProfile(snapshot, account);
+
+  const wlSlug = normalizeSubdomainSlug(snapshot.tenant.settings?.whiteLabel?.subdomainSlug ?? "");
+  if (wlSlug && wlSlug === code) {
+    return buildOrgPortalProfile(snapshot, undefined, { codeOverride: wlSlug });
+  }
 
   const primaryName = snapshot.tenant.brand.brandName || snapshot.tenant.name || "";
   if (primaryName && orgPortalCodeFor(primaryName) === code) {
@@ -225,12 +269,13 @@ export function validatePortalLoginBinding(
     return { ok: true };
   }
 
-  // 2. Check if this code is an organisation/company unique portal link
+  // 2. Check if this code is an organisation/company unique portal link (or white-label subdomain slug)
   const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
   const primaryName = snapshot.tenant.brand.brandName || snapshot.tenant.name || "";
+  const wlSlug = normalizeSubdomainSlug(snapshot.tenant.settings?.whiteLabel?.subdomainSlug ?? "");
   const matchedOrg =
-    primaryName && orgPortalCodeFor(primaryName) === code
-      ? { id: primaryOrgId, name: primaryName, isPrimary: true }
+    (wlSlug && wlSlug === code) || (primaryName && orgPortalCodeFor(primaryName) === code)
+      ? { id: primaryOrgId, name: primaryName || wlSlug, isPrimary: true }
       : (() => {
           const org = (snapshot.platformOrgs ?? []).find((item) => orgPortalCodeFor(item.name) === code);
           return org

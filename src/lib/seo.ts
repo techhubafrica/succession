@@ -19,6 +19,10 @@ function allowedHosts(): Set<string> {
       // ignore invalid env url
     }
   }
+  for (const extra of (process.env.WHITE_LABEL_DOMAINS || "").split(",")) {
+    const clean = extra.trim().toLowerCase().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+    if (clean) set.add(clean);
+  }
   return set;
 }
 

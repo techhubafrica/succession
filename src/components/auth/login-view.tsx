@@ -80,6 +80,8 @@ export function LoginView({
   const { mode, toggle } = useColorMode();
   const destination = nextPath.startsWith("/app") && !nextPath.startsWith("/app/platform") ? nextPath : "/app";
 
+  const wl = portal?.whiteLabel;
+  const hidePlatform = Boolean(wl?.hidePlatformBranding);
   const brand = portal
     ? {
         primary: portal.orgPrimary || DEFAULT_AUTH_BRAND.primary,
@@ -154,7 +156,7 @@ export function LoginView({
                 <div className="leading-none">
                   <span className="display block text-2xl text-white">{portal.orgName}</span>
                   <span className="mt-1 block text-[0.62rem] font-bold uppercase tracking-[0.2em] text-[#C4F2DE]">
-                    Verified Portal
+                    {wl?.portalTitle || "Verified Portal"}
                   </span>
                 </div>
               </div>
@@ -187,7 +189,7 @@ export function LoginView({
             <h2 className="display mt-3 text-4xl leading-[1.02] text-white sm:text-[2.65rem]">
               {portal
                 ? portal.isOrgPortal
-                  ? `Welcome to ${portal.orgName}.`
+                  ? wl?.loginHeadline || `Welcome to ${portal.orgName}.`
                   : `Welcome back, ${portal.displayName}.`
                 : "Lead every team with clarity."}
             </h2>
@@ -221,12 +223,25 @@ export function LoginView({
           </div>
 
           <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-white/12 pt-4 text-xs text-white/65">
-            <Link href="/" className="transition hover:text-white">
-              ← Return to Aegis
-            </Link>
-            <Link href="/register" className="font-semibold text-[#C4F2DE] transition hover:text-white">
-              Create institution account →
-            </Link>
+            {hidePlatform && portal ? (
+              <>
+                <span>{wl?.footerText || `© ${new Date().getFullYear()} ${portal.orgName}. All rights reserved.`}</span>
+                {wl?.supportEmail && (
+                  <a href={`mailto:${wl.supportEmail}`} className="font-semibold text-[#C4F2DE] transition hover:text-white">
+                    {wl.supportEmail}
+                  </a>
+                )}
+              </>
+            ) : (
+              <>
+                <Link href="/" className="transition hover:text-white">
+                  ← Return to Aegis
+                </Link>
+                <Link href="/register" className="font-semibold text-[#C4F2DE] transition hover:text-white">
+                  Create institution account →
+                </Link>
+              </>
+            )}
           </div>
         </aside>
 
@@ -234,10 +249,14 @@ export function LoginView({
           <div>
             <div className="mb-7 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                <Link href="/" className="flex items-center gap-2 lg:hidden">
-                  <ShieldMark className="h-8 w-8" />
-                  <span className="display text-xl">Aegis</span>
-                </Link>
+                {hidePlatform && portal ? (
+                  <span className="display text-lg font-bold lg:hidden">{portal.orgName}</span>
+                ) : (
+                  <Link href="/" className="flex items-center gap-2 lg:hidden">
+                    <ShieldMark className="h-8 w-8" />
+                    <span className="display text-xl">Aegis</span>
+                  </Link>
+                )}
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_10%,var(--surface))] px-3 py-1 text-[0.7rem] font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
                   {needsOtp ? (
                     <>

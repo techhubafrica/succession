@@ -19,17 +19,25 @@ export async function generateMetadata({ params }: { params: Promise<{ code: str
       ogTitle: "TechHubAfrica — Dashboard Sign-in",
     });
   }
+  const wl = profile.whiteLabel;
+  if (!profile.isPlatform && wl?.hidePlatformBranding) {
+    const title = wl.portalTitle || `${profile.orgName} · Sign in`;
+    return {
+      title: { absolute: title },
+      description: wl.loginHeadline || `Secure dashboard sign-in for ${profile.orgName}.`,
+    };
+  }
   const pageTitle = profile.isPlatform
     ? `System Admin · ${profile.displayName}`
     : profile.isOrgPortal
-      ? `${profile.orgName} · Sign in`
+      ? wl?.portalTitle || `${profile.orgName} · Sign in`
       : `${profile.orgName}'s ${profile.roleLabel} · ${profile.displayName}`;
   const description = profile.isPlatform
     ? `TechHubAfrica Control Plane sign-in portal for ${profile.displayName}.`
-    : `TechHubAfrica secure dashboard sign-in for ${profile.displayName} (${profile.orgName}).`;
+    : `Secure dashboard sign-in for ${profile.displayName} (${profile.orgName}).`;
   return techHubMetadata({
     title: pageTitle,
-    ogTitle: `TechHubAfrica · ${pageTitle}`,
+    ogTitle: wl?.portalTitle || `TechHubAfrica · ${pageTitle}`,
     description,
   });
 }

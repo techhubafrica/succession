@@ -11,11 +11,23 @@ import { resolvePlanForTenant } from "@/lib/payment-types";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = techHubMetadata({
-  title: "Dashboard",
-  ogTitle: "TechHubAfrica — Workspace Dashboard",
-  description: "TechHubAfrica workspace dashboard for succession planning, performance management, task tracking, and leave governance.",
-});
+export async function generateMetadata(): Promise<Metadata> {
+  const [session, stored] = await Promise.all([getSession(), readStore()]);
+  const wl = stored.tenant.settings?.whiteLabel;
+  const orgName = stored.tenant.brand.brandName || stored.tenant.name || "Workspace";
+  if (session?.role !== "super_admin" && wl && (wl.hidePlatformBranding || wl.customPortalTitle?.trim())) {
+    const title = wl.customPortalTitle?.trim() || `${orgName} · Dashboard`;
+    return {
+      title: wl.hidePlatformBranding ? { absolute: title } : title,
+      description: `${orgName} succession planning, performance, and talent governance dashboard.`,
+    };
+  }
+  return techHubMetadata({
+    title: "Dashboard",
+    ogTitle: "TechHubAfrica — Workspace Dashboard",
+    description: "TechHubAfrica workspace dashboard for succession planning, performance management, task tracking, and leave governance.",
+  });
+}
 
 export default async function Layout({ children }: { children: React.ReactNode }) {
   const session = await getSession();

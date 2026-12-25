@@ -1,8 +1,9 @@
-import type { DnsRecordItem, WhiteLabelConfig } from "./types";
+import type { DnsRecordItem, Snapshot, WhiteLabelConfig } from "./types";
 
 export const PLATFORM_BASE_DOMAIN = "techhubafrica.org";
 export const PLATFORM_DEFAULT_HOST = "succession.techhubafrica.org";
 export const PLATFORM_CNAME_TARGET = "succession.techhubafrica.org";
+export const PLATFORM_ORIGIN_IP = process.env.TECHHUB_SERVER_IP || "72.61.193.202";
 
 export function normalizeSubdomainSlug(raw: string): string {
   return raw
@@ -91,7 +92,7 @@ export function validateCustomDomain(raw: string): { ok: true; domain: string; i
 export function buildDnsRecordsForDomain(
   domain: string,
   verificationToken: string,
-  serverIp = process.env.TECHHUB_SERVER_IP || "185.199.108.153",
+  serverIp = PLATFORM_ORIGIN_IP,
 ): DnsRecordItem[] {
   const check = validateCustomDomain(domain);
   if (!check.ok) return [];
@@ -152,13 +153,44 @@ export function buildDnsRecordsForDomain(
 export function defaultWhiteLabelConfig(): WhiteLabelConfig {
   return {
     serviceModel: "managed_service",
+    domainMode: "techhub_subdomain",
     subdomainSlug: "",
     customDomain: "",
     dnsStatus: "not_configured",
     sslStatus: "pending",
     dnsRecords: [],
     hidePlatformBranding: false,
+    customPortalTitle: "",
+    customLoginHeadline: "",
     customSupportEmail: "",
     customFooterText: "",
   };
+}
+
+/**
+ * Checks whether an incoming HTTP host matches this tenant's configured
+ * branded subdomain (<slug>.techhubafrica.org) or custom domain.
+ */
+export function matchWhiteLabelHost(
+  snapshot: Snapshot,
+  rawHost: string | null | undefined,
+): { matched: true; kind: "subdomain" | "custom_domain"; host: string; config: WhiteLabelConfig } | { matched: false } {
+  const host = normalizeCustomDomain(rawHost ?? "");
+  if (!host || host === PLATFORM_DEFAULT_HOST || host === `www.${PLATFORM_DEFAULT_HOST}` || host === "localhost" || host === "127.0.0.1") {
+    return { matched: false };
+  }
+  const wl = snapshot.tenant.settings?.whiteLabel;
+  if (!wl) return { matched: false };
+
+  const customDomain = normalizeCustomDomain(wl.customDomain ?? "");
+  if (customDomain && (host === customDomain || host === `www.${customDomain}`)) {
+    return { matched: true, kind: "custom_domain", host, config: wl };
+  }
+
+  const slug = normalizeSubdomainSlug(wl.subdomainSlug ?? "");
+  if (slug && host === `${slug}.${PLATFORM_BASE_DOMAIN}`) {
+    return { matched: true, kind: "subdomain", host, config: wl };
+  }
+
+  return { matched: false };
 }

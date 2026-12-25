@@ -717,10 +717,18 @@ export function Shell({ children }: { children: ReactNode }) {
                 onClick={() => setAssist((value) => !value)}
                 aria-expanded={assist}
                 aria-label={copy("ui.assistant")}
-                title="Open Aegis AI Assistant (Alt+A)"
+                title={
+                  user.role !== "super_admin" && data.tenant.settings?.whiteLabel?.hidePlatformBranding
+                    ? `Open ${orgName} AI Assistant (Alt+A)`
+                    : "Open Aegis AI Assistant (Alt+A)"
+                }
               >
                 <Sparkles size={15} className="text-[var(--primary)]" />
-                <span className="hidden sm:inline font-semibold">Aegis AI</span>
+                <span className="hidden sm:inline font-semibold">
+                  {user.role !== "super_admin" && data.tenant.settings?.whiteLabel?.hidePlatformBranding
+                    ? `${orgName} AI`
+                    : "Aegis AI"}
+                </span>
                 {pendingAiCount > 0 && <span className="badge absolute -right-1 -top-1">{pendingAiCount}</span>}
               </button>
             )}
@@ -1128,7 +1136,13 @@ export function Shell({ children }: { children: ReactNode }) {
             }`}
           >
             <AssistantPanel
-              kicker={user.role === "super_admin" ? "Ask Aegis Control Plane AI" : "Ask Aegis AI"}
+              kicker={
+                user.role === "super_admin"
+                  ? "Ask Aegis Control Plane AI"
+                  : data.tenant.settings?.whiteLabel?.hidePlatformBranding
+                    ? `Ask ${orgName} AI`
+                    : "Ask Aegis AI"
+              }
               contextBadge={aiContextLabel}
               scopeBadge={
                 user.role === "super_admin"
