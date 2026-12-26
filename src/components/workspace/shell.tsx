@@ -604,7 +604,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <header className="workspace-bar flex items-center gap-2 px-3 py-2.5 md:gap-3 md:px-5 md:py-3">
           <motion.div className="nav-progress" style={{ scaleX }} />
           <button type="button" className="icon-btn grid md:hidden" aria-label="Open menu" onClick={() => setMenu(true)}><Menu size={16} /></button>
-          <Link href={homeHref} className="flex min-w-0 items-center gap-2 md:hidden">
+          <Link href={homeHref} className="flex min-w-0 flex-1 items-center gap-2 md:hidden">
             {user.role === "super_admin" ? (
               <ShieldMark className="h-7 w-7 shrink-0" />
             ) : orgLogo ? (
@@ -1161,7 +1161,7 @@ export function Shell({ children }: { children: ReactNode }) {
             initial={{ opacity: 0, y: 16, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.22 }}
-            className={`fixed inset-x-3 bottom-3 z-40 flex max-h-[86dvh] flex-col overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-[0_24px_70px_-16px_rgba(15,23,42,0.38)] sm:inset-x-auto sm:bottom-5 sm:right-5 ${
+            className={`fixed inset-x-2 bottom-2 z-50 flex max-h-[85dvh] flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-[0_24px_70px_-16px_rgba(15,23,42,0.38)] sm:inset-x-auto sm:bottom-5 sm:right-5 sm:rounded-3xl ${
               assistExpanded ? "sm:w-[44rem]" : "sm:w-[27.5rem]"
             }`}
           >

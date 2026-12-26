@@ -437,11 +437,11 @@ export function MessagesScreen() {
         </section>
       ) : (
         /* ==================== WHATSAPP-STYLE SPLIT CHAT WORKSPACE ==================== */
-        <div className="grid min-h-[38rem] overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] shadow-sm lg:grid-cols-[340px_1fr]">
+        <div className="grid min-h-[calc(100dvh-13.5rem)] overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] shadow-sm sm:rounded-3xl lg:min-h-[38rem] lg:grid-cols-[340px_1fr]">
           {/* LEFT SIDEBAR: CHATS & CONTACTS LIST */}
           <aside className={`flex flex-col border-r border-[var(--line)] bg-[var(--surface)] ${peerId ? "hidden lg:flex" : "flex"}`}>
             <div className="space-y-3 border-b border-[var(--line)] p-3.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-bold">Chats</h2>
                 <div className="flex items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--bg)] p-0.5 text-[0.72rem]">
                   <button
@@ -512,7 +512,7 @@ export function MessagesScreen() {
             </div>
 
             {/* Scrollable Contact / Conversation List */}
-            <div className="flex-1 divide-y divide-[var(--line)]/60 overflow-y-auto max-h-[34rem]">
+            <div className="flex-1 divide-y divide-[var(--line)]/60 overflow-y-auto max-h-[calc(100dvh-21rem)] lg:max-h-[34rem]">
               {contactsWithMeta.map(({ contact, lastMsg, unread, sex }) => {
                 const isActive = peerId === contact.id;
                 const isPicked = validPickedRecipients.includes(contact.id);
@@ -665,7 +665,7 @@ export function MessagesScreen() {
             {(activeContact || filterTab === "broadcast") && (
               <>
                 <div
-                  className="flex-1 space-y-2.5 overflow-y-auto px-4 py-4 max-h-[28rem]"
+                  className="flex-1 space-y-2.5 overflow-y-auto px-3 py-3.5 sm:px-4 sm:py-4 max-h-[calc(100dvh-22rem)] lg:max-h-[28rem]"
                   style={{
                     backgroundImage:
                       "radial-gradient(color-mix(in oklab, var(--ink) 5%, transparent) 1px, transparent 1px)",
@@ -736,7 +736,7 @@ export function MessagesScreen() {
                                 onClick={() => void handleSingleDelete(msg.id)}
                                 title="Delete message"
                                 aria-label="Delete message"
-                                className="mb-1 rounded-full p-1 text-[var(--muted)] opacity-0 transition hover:bg-[var(--danger)]/10 hover:text-[var(--danger)] group-hover:opacity-100"
+                                className="mb-1 rounded-full p-1 text-[var(--muted)] opacity-60 transition hover:bg-[var(--danger)]/10 hover:text-[var(--danger)] lg:opacity-0 lg:group-hover:opacity-100"
                               >
                                 <Trash2 size={13} />
                               </button>

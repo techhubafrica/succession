@@ -819,7 +819,7 @@ function NewCycleModal({
               <option value="leadership">Leadership</option>
             </select>
             <input
-              className="field flex-1 min-w-[200px] text-xs"
+              className="field w-full min-w-0 flex-1 text-xs sm:min-w-[200px]"
               value={customIndicator}
               onChange={(e) => setCustomIndicator(e.target.value)}
               placeholder="Add custom indicator (e.g. Has credit risk certification)"

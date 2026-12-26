@@ -5,6 +5,7 @@ import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  ArrowLeft,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -131,6 +132,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
   const assistEnabledGlobally = cfg.allowSupportImpersonation && cfg.features.supportAssistedAccess;
 
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [mobileShowChat, setMobileShowChat] = useState(false);
   const [statusFilter, setStatusFilter] = useState<"all" | "open" | "waiting" | "closed">("all");
   const [query, setQuery] = useState("");
   const [replyText, setReplyText] = useState("");
@@ -170,6 +172,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
       if (param && tickets.some((t) => t.id === param)) {
         consumedUrlTicketRef.current = true;
         setActiveId(param);
+        setMobileShowChat(true);
         return;
       }
       if (tickets.length > 0) {
@@ -289,6 +292,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
     setData(result.snapshot);
     if (result.ticketId) {
       setActiveId(result.ticketId);
+      setMobileShowChat(true);
     }
     formEl.reset();
     setNewOpen(false);
@@ -556,7 +560,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
 
       <section className="aegis-support-desk">
         {/* Left pane: Conversation list */}
-        <aside className="aegis-support-list">
+        <aside className={`aegis-support-list ${mobileShowChat && activeTicket ? "hidden xl:flex" : "flex"}`}>
           <div className="border-b border-[var(--line)] p-3.5">
             <div className="relative">
               <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)]" />
@@ -621,11 +625,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
                     }`}
                     onClick={() => {
                       setActiveId(ticket.id);
-                      if (typeof window !== "undefined" && window.innerWidth < 1180) {
-                        window.setTimeout(() => {
-                          chatPaneRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-                        }, 60);
-                      }
+                      setMobileShowChat(true);
                     }}
                   >
                     {isPlatform && canSupport && (
@@ -699,7 +699,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
         </aside>
 
         {/* Right pane: Live two-way chat */}
-        <section ref={chatPaneRef} className="aegis-support-chat">
+        <section ref={chatPaneRef} className={`aegis-support-chat ${mobileShowChat && activeTicket ? "flex" : "hidden xl:flex"}`}>
           {!activeTicket ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
               <span className="aegis-kpi-circle tone-blue h-14 w-14"><LifeBuoy size={26} /></span>
@@ -719,34 +719,44 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
             </div>
           ) : (
             <>
-              <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_40%,var(--surface))] px-5 py-3.5">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="truncate text-base font-bold text-[var(--ink)]">{activeTicket.subject}</h2>
-                    <span className={`aegis-pill ${statusPillTone(activeTicket.status)}`}>
-                      {statusLabel(activeTicket.status)}
-                    </span>
-                    {activeTicket.category && (
-                      <span className="aegis-pill slate">{activeTicket.category}</span>
-                    )}
+              <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_40%,var(--surface))] px-3.5 py-3 sm:px-5 sm:py-3.5">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <button
+                    type="button"
+                    className="icon-btn mt-0.5 grid h-8 w-8 shrink-0 xl:hidden"
+                    aria-label="Back to conversations"
+                    onClick={() => setMobileShowChat(false)}
+                  >
+                    <ArrowLeft size={16} />
+                  </button>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="truncate text-sm font-bold text-[var(--ink)] sm:text-base">{activeTicket.subject}</h2>
+                      <span className={`aegis-pill ${statusPillTone(activeTicket.status)}`}>
+                        {statusLabel(activeTicket.status)}
+                      </span>
+                      {activeTicket.category && (
+                        <span className="aegis-pill slate">{activeTicket.category}</span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs text-[var(--muted)]">
+                      {isPlatform ? (
+                        <>
+                          <b className="text-[var(--ink)]">{activeOrg?.name ?? "Workspace"}</b>
+                          {activeTicket.createdByName ? ` · Requested by ${activeTicket.createdByName}` : ""}
+                          {activeOrg?.plan ? ` · ${activeOrg.plan.toUpperCase()} plan` : ""}
+                        </>
+                      ) : (
+                        <>
+                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-600">
+                            <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" /> Connected to Aegis Platform Support
+                          </span>
+                          {" · Opened "}
+                          {formatChatTime(activeTicket.at)}
+                        </>
+                      )}
+                    </p>
                   </div>
-                  <p className="mt-0.5 text-xs text-[var(--muted)]">
-                    {isPlatform ? (
-                      <>
-                        <b className="text-[var(--ink)]">{activeOrg?.name ?? "Workspace"}</b>
-                        {activeTicket.createdByName ? ` · Requested by ${activeTicket.createdByName}` : ""}
-                        {activeOrg?.plan ? ` · ${activeOrg.plan.toUpperCase()} plan` : ""}
-                      </>
-                    ) : (
-                      <>
-                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-600">
-                          <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" /> Connected to Aegis Platform Support
-                        </span>
-                        {" · Opened "}
-                        {formatChatTime(activeTicket.at)}
-                      </>
-                    )}
-                  </p>
                 </div>
 
                 {isPlatform && canSupport && (

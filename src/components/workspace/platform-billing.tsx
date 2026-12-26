@@ -912,7 +912,7 @@ export function PlatformBillingHub({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <label className="field-label">
                   1 USD = GHS
                   <input
@@ -2828,7 +2828,7 @@ export function DashboardPaymentMethodsWidget({ canEdit }: { canEdit: boolean })
                 </label>
               </div>
               <div className="flex flex-wrap items-end justify-between gap-2">
-                <label className="field-label flex-1 min-w-[200px]">
+                <label className="field-label w-full min-w-0 flex-1 sm:min-w-[200px]">
                   Webhook Secret Hash (verif-hash)
                   <input
                     className="field"

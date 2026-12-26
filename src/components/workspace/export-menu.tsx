@@ -58,7 +58,7 @@ export function ExportMenu({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 z-50 mt-1.5 min-w-[11.5rem] rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-xl"
+          className="absolute left-0 z-50 mt-1.5 min-w-[11.5rem] max-w-[calc(100vw-1.5rem)] rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-xl sm:left-auto sm:right-0"
         >
           <button
             type="button"

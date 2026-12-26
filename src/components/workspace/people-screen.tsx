@@ -296,7 +296,7 @@ export function PeopleScreen() {
                   <div className="flex flex-wrap items-center gap-2">
                     {activeUnits.length > 0 && (
                       <select
-                        className="field !py-1.5 !text-xs max-w-[12rem]"
+                        className="field w-full !py-1.5 !text-xs sm:w-auto sm:max-w-[12rem]"
                         aria-label={`Assign department for ${reqUser.displayName}`}
                         value={selectedUnit}
                         onChange={(e) =>
@@ -309,7 +309,7 @@ export function PeopleScreen() {
                       </select>
                     )}
                     <select
-                      className="field !py-1.5 !text-xs max-w-[10.5rem]"
+                      className="field w-full !py-1.5 !text-xs sm:w-auto sm:max-w-[10.5rem]"
                       aria-label={`Assign role for ${reqUser.displayName}`}
                       value={selectedRole}
                       onChange={(e) =>
@@ -363,7 +363,7 @@ export function PeopleScreen() {
         className="emp-toolbar-card"
       >
         <select
-          className="field max-w-[13rem]"
+          className="field w-full sm:w-auto sm:max-w-[13rem]"
           aria-label="Department"
           value={unitId}
           onChange={(event) => { setUnitId(event.target.value); setPage(0); }}
@@ -374,7 +374,7 @@ export function PeopleScreen() {
           ))}
         </select>
         <select
-          className="field max-w-[11rem]"
+          className="field w-full sm:w-auto sm:max-w-[11rem]"
           aria-label="Employment status"
           value={status}
           onChange={(event) => { setStatus(event.target.value); setPage(0); }}
@@ -386,7 +386,7 @@ export function PeopleScreen() {
           <option value="separated">Separated</option>
         </select>
         <select
-          className="field max-w-[12rem]"
+          className="field w-full sm:w-auto sm:max-w-[12rem]"
           aria-label="Account registration status"
           value={accountFilter}
           onChange={(event) => { setAccountFilter(event.target.value as "all" | "registered" | "unregistered"); setPage(0); }}

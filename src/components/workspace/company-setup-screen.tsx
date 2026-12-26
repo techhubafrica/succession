@@ -452,7 +452,7 @@ export function CompanySetupScreen() {
               )}
               <div className="space-y-3 bg-[var(--surface)] p-4">
                 <p className="text-sm text-[var(--muted)]">{welcome || "Welcome to your company workspace."}</p>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <div className="p-3 text-white" style={{ background: primary, borderRadius: radius }}><p className="text-[0.7rem] opacity-90">Primary</p><p className="mt-1 text-sm font-bold">Buttons</p></div>
                   <div className="p-3 text-white" style={{ background: accent, borderRadius: radius }}><p className="text-[0.7rem] opacity-90">Accent</p><p className="mt-1 text-sm font-bold">Badges</p></div>
                   <div className="p-3 text-white" style={{ background: secondary, borderRadius: radius }}><p className="text-[0.7rem] opacity-90">Secondary</p><p className="mt-1 text-sm font-bold">Headers</p></div>
@@ -632,7 +632,7 @@ export function CompanySetupScreen() {
                     <option value="leadership">Leadership</option>
                   </select>
                   <input
-                    className="field flex-1 min-w-[200px] text-xs"
+                    className="field w-full min-w-0 flex-1 text-xs sm:min-w-[200px]"
                     value={newIndText}
                     onChange={(e) => setNewIndText(e.target.value)}
                     placeholder="Add standard indicator (e.g. Holds regulatory compliance licence)"
@@ -763,7 +763,7 @@ export function CompanySetupScreen() {
                     }
                   }}
                 >
-                  <label className="field-label flex-1 min-w-[220px]">
+                  <label className="field-label w-full min-w-0 flex-1 sm:min-w-[220px]">
                     Branded Subdomain (Premium &amp; Comprehensive)
                     <div className="mt-1 flex items-center gap-1.5">
                       <input
@@ -803,7 +803,7 @@ export function CompanySetupScreen() {
                     <p className="text-xs text-[var(--muted)]">Institution branded sign-in portal</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <code className="rounded-lg border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] px-2.5 py-1 text-xs text-[var(--primary)]">
+                    <code className="break-all rounded-lg border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] px-2.5 py-1 text-xs text-[var(--primary)]">
                       {orgPath}
                     </code>
                     <button
@@ -842,7 +842,7 @@ export function CompanySetupScreen() {
                     </div>
                     {pathUrl ? (
                       <div className="flex flex-wrap items-center gap-2">
-                        <code className="rounded-lg border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] px-2.5 py-1 text-xs text-[var(--primary)]">
+                        <code className="break-all rounded-lg border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] px-2.5 py-1 text-xs text-[var(--primary)]">
                           {pathUrl}
                         </code>
                         <button

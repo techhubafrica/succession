@@ -532,8 +532,8 @@ export function TasksScreen() {
                 <span className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
                   Or Pick Specific Individuals ({selectedAssignees.length} selected)
                 </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="search-field min-w-[14rem] flex-1 sm:w-64">
+                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                  <div className="search-field w-full min-w-0 flex-1 sm:w-64 sm:min-w-[14rem]">
                     <Search size={14} className="search-field-icon" />
                     <input
                       value={assigneeSearch}
@@ -655,7 +655,7 @@ export function TasksScreen() {
           ))}
         </div>
 
-        <div className="search-field min-w-[16rem] flex-1 sm:max-w-sm">
+        <div className="search-field w-full min-w-0 flex-1 sm:min-w-[16rem] sm:max-w-sm">
           <Search size={15} className="search-field-icon" />
           <input
             value={search}

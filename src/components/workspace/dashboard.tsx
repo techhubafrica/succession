@@ -711,10 +711,10 @@ function LeadershipDashboard() {
         title={`${hello}, ${user.displayName}`}
         subtitle={`${ROLE_DASHBOARD_SUBTITLE[user.role] ?? (ROLE_DISPLAY[user.role] || "Management Console")} · ${orgName}`}
         actions={(
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             {activeUnits.length > 1 && can(user.role, "people.view") && (
-              <label className="inline-flex items-center gap-1.5 text-xs text-[var(--muted)]">
-                <Filter size={13} />
+              <label className="inline-flex w-full items-center gap-1.5 text-xs text-[var(--muted)] sm:w-auto">
+                <Filter size={13} className="shrink-0" />
                 <select
                   aria-label="Filter dashboard by unit"
                   className="field !py-1.5 !text-xs"
@@ -731,7 +731,7 @@ function LeadershipDashboard() {
             {can(user.role, "people.view") && (
               <select
                 aria-label="Filter dashboard by status"
-                className="field !py-1.5 !text-xs"
+                className="field w-full !py-1.5 !text-xs sm:w-auto"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
               >
@@ -1224,7 +1224,7 @@ function MonitorStrip() {
       title={copy("ui.monitorBoard")}
       icon={<Users size={15} />}
       extra={
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {can(user.role, "invites.manage") && (
             <span className="text-xs text-[var(--muted)]">
               {copy("ui.registration")}: {registered} {copy("ui.registered")} · {waiting} {copy("ui.waiting")}

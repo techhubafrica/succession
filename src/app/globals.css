@@ -1906,7 +1906,7 @@ input[type="color"] {
 .row-menu summary { list-style: none; width: 2rem; height: 2rem; display: grid; place-items: center; border-radius: 8px; cursor: pointer; }
 .row-menu summary::-webkit-details-marker { display: none; }
 .row-menu summary:hover { background: color-mix(in oklab, var(--ink) 6%, transparent); }
-.row-menu div { position: absolute; right: 0; z-index: 5; min-width: 8rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08); padding: 0.3rem; }
+.row-menu div { position: absolute; right: 0; z-index: 25; min-width: 9rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14); padding: 0.3rem; }
 .row-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 0.4rem 0.5rem; border-radius: 8px; font-size: 0.82rem; cursor: pointer; }
 .row-menu button:hover { background: color-mix(in oklab, var(--primary) 10%, transparent); }
 .progress-track { height: 0.45rem; border-radius: 99px; background: #EEF2F7; overflow: hidden; }
@@ -4486,15 +4486,13 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   border-bottom-left-radius: 4px;
 }
 
+@media (max-width: 1279px) {
+  .aegis-support-desk { grid-template-columns: 1fr; }
+}
 @media (max-width: 1180px) {
   .aegis-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .aegis-reports-mid,
-  .aegis-reports-bot,
-  .aegis-support-desk { grid-template-columns: 1fr; }
-}
-@media (max-width: 680px) {
-  .aegis-kpi-grid { grid-template-columns: 1fr; }
-  .aegis-pie-grid { flex-direction: column; }
+  .aegis-reports-bot { grid-template-columns: 1fr; }
 }
 
 /* ============================================================================
@@ -4508,12 +4506,29 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   overflow-x: clip;
 }
 
+.studio code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Automatic horizontal scroll containment if any data-table sits directly in a card */
+.studio .panel:has(> .data-table),
+.studio .suite-card:has(> .data-table),
+.studio .glass:has(> .data-table) {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .overflow-auto,
 .overflow-x-auto,
 .tab-row,
 .line-tabs,
+.aegis-underline-tabs,
+.layout-switch,
+.aegis-timeframe-bar,
 .tree-scroll,
-.aegis-tree-stage {
+.aegis-tree-stage,
+.process {
   -webkit-overflow-scrolling: touch;
 }
 
@@ -4526,6 +4541,25 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 @media (max-width: 1024px) {
   .command-btn kbd { display: none; }
   .app-frame { grid-template-columns: 232px minmax(0, 1fr); }
+  .spotlight-grid { grid-template-columns: 1fr; gap: 0.9rem; }
+  .console-main { grid-template-columns: 1fr; }
+}
+
+/* Intermediate tablet / large phone (<= 680px) */
+@media (max-width: 680px) {
+  .aegis-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.7rem; }
+  .aegis-kpi-card { padding: 0.9rem 0.95rem; }
+  .aegis-kpi-row { gap: 0.65rem; }
+  .aegis-kpi-circle { width: 2.35rem; height: 2.35rem; }
+  .aegis-kpi-val { font-size: 1.45rem; }
+  .aegis-kpi-label { font-size: 0.75rem; }
+  .aegis-kpi-trend { font-size: 0.68rem; }
+  .aegis-pie-grid { flex-direction: column; align-items: center; }
+  .aegis-pie-grid ul { width: 100%; }
+}
+
+@media (max-width: 480px) {
+  .aegis-kpi-grid { grid-template-columns: 1fr; }
 }
 
 /* Mobile & small tablet (< 768px) */
@@ -4548,7 +4582,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   }
 
   .workspace-bar .bar-tools {
-    gap: 0.38rem;
+    gap: 0.35rem;
   }
 
   .who-btn .lucide-chevron-down {
@@ -4565,13 +4599,17 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
     width: auto;
     min-width: 0;
     max-width: none;
-    max-height: 75dvh;
+    max-height: 76dvh;
     overflow-y: auto;
     z-index: 95;
   }
 
   .page-enter {
-    padding: 0.9rem 0.75rem 2.25rem !important;
+    padding: 0.85rem 0.75rem max(2.25rem, env(safe-area-inset-bottom)) !important;
+  }
+
+  .studio .console-page {
+    gap: 0.9rem;
   }
 
   /* Page heads & action buttons */
@@ -4580,7 +4618,16 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   .studio .console-page .desk-head {
     padding: 0.95rem 1rem;
     border-radius: 16px;
-    gap: 0.65rem;
+    gap: 0.7rem;
+  }
+
+  .studio .console-page .page-head.is-plain {
+    padding: 0.1rem 0 0.2rem;
+  }
+
+  .page-head-ico {
+    width: 2.45rem;
+    height: 2.45rem;
   }
 
   .studio .console-page .page-head h1,
@@ -4599,6 +4646,50 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   .page-head-actions {
     width: 100%;
     justify-content: flex-start;
+    gap: 0.45rem;
+  }
+
+  .page-head-actions select.field {
+    max-width: 100%;
+  }
+
+  /* Compact 2-column StatTiles on phones (reduces vertical scroll dramatically) */
+  .stat-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
+
+  .stat-tile,
+  .stat-tile.is-accent-bar {
+    min-height: 6.1rem;
+    padding: 0.85rem 0.9rem;
+  }
+
+  .stat-tile.is-accent-bar .accent-value,
+  .stat-tile strong {
+    font-size: 1.48rem;
+  }
+
+  .stat-tile .aegis-sparkline {
+    display: none;
+  }
+
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
+
+  .studio .metric {
+    padding: 0.85rem 0.9rem;
+  }
+
+  .studio .metric-value {
+    font-size: 1.5rem;
+  }
+
+  .pulse-row {
+    grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+    gap: 0.6rem;
   }
 
   /* Panel & card breathing room */
@@ -4631,6 +4722,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
     flex: 1 1 100%;
   }
 
+  .emp-toolbar-card > select,
   .studio .filter-row > label,
   .studio .filter-row > select,
   .studio .filter-row > input {
@@ -4669,6 +4761,10 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
     padding: 0.35rem 0.7rem;
   }
 
+  .plat-kpi {
+    padding: 0.9rem 0.95rem;
+  }
+
   /* Tables stay smoothly scrollable without cramping cells */
   .data-table {
     font-size: 0.8rem;
@@ -4676,7 +4772,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 
   .data-table th,
   .data-table td {
-    padding: 0.55rem 0.6rem;
+    padding: 0.58rem 0.65rem;
   }
 
   /* Org masthead & banner logo stack cleanly instead of squishing */
@@ -4706,6 +4802,16 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
     font-size: 1.2rem;
   }
 
+  .org-cover-frame img,
+  .hq-art {
+    height: 10rem;
+  }
+
+  .spotlight .btn {
+    width: 100%;
+    justify-content: center;
+  }
+
   /* Horizontal bar charts fit narrow viewports */
   .aegis-hchart-row,
   .aegis-hchart-axis {
@@ -4727,6 +4833,11 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
     font-size: 0.72rem;
   }
 
+  .hbars li {
+    grid-template-columns: 5.4rem 1fr auto;
+    font-size: 0.76rem;
+  }
+
   /* Donut & pie charts stack centered */
   .donut {
     flex-direction: column;
@@ -4739,6 +4850,11 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
     height: 8.25rem;
   }
 
+  .vbars {
+    height: 9.5rem;
+    gap: 0.45rem;
+  }
+
   /* Support desk mobile ergonomics */
   .aegis-support-desk {
     min-height: 0;
@@ -4746,11 +4862,11 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   }
 
   .aegis-support-list {
-    max-height: 17.5rem;
+    max-height: none;
   }
 
   .aegis-support-chat {
-    min-height: 27rem;
+    min-height: calc(100dvh - 14rem);
   }
 
   .aegis-chat-bubble {
@@ -4759,7 +4875,8 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
     padding: 0.68rem 0.85rem;
   }
 
-  /* Bottom-sheet modals on mobile */
+  /* Bottom-sheet modals on mobile with sticky close header */
+  .sheet-scrim,
   .sheet-scrim.is-center {
     align-items: end;
     justify-items: stretch;
@@ -4767,20 +4884,48 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   }
 
   .modal-card,
-  .modal-card.is-wide {
+  .modal-card.is-wide,
+  .profile-sheet {
     width: 100%;
     max-height: 92dvh;
     border-radius: 22px 22px 0 0;
-    padding: 1rem 1rem max(1.25rem, env(safe-area-inset-bottom));
+    padding: 0 1rem max(1.25rem, env(safe-area-inset-bottom));
+  }
+
+  .profile-sheet {
+    padding-top: 1rem;
+  }
+
+  .modal-card > header {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--surface);
+    margin: 0 -1rem 0.85rem;
+    padding: 0.95rem 1rem 0.75rem;
+    border-bottom: 1px solid var(--line);
   }
 
   .modal-card > header h2 {
-    font-size: 1.1rem;
+    font-size: 1.08rem;
   }
 
-  /* Succession process bar & 9-box */
+  /* Succession 9-step process bar: sleek swipeable horizontal rail on mobile */
   .studio .console-page .process {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex !important;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    gap: 0.45rem;
+    padding: 0.4rem;
+    width: 100%;
+  }
+
+  .studio .console-page .process button {
+    flex: 0 0 auto;
+    min-width: 9.25rem;
+    scroll-snap-align: start;
+    padding: 0.58rem 0.72rem;
   }
 
   .nine,
@@ -4805,11 +4950,15 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
     gap: 0.15rem;
   }
 
-  /* Tabs scroll smoothly on mobile */
+  /* Tabs & segmented controls scroll smoothly on mobile */
   .studio .console-page .line-tabs,
   .studio .studio-page .line-tabs,
   .studio .console-page .tab-row,
-  .studio .studio-page .tab-row {
+  .studio .studio-page .tab-row,
+  .studio .console-page .layout-switch,
+  .studio .studio-page .layout-switch,
+  .aegis-underline-tabs,
+  .aegis-timeframe-bar {
     width: 100%;
     max-width: 100%;
     flex-wrap: nowrap;
@@ -4817,9 +4966,18 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   }
 
   .studio .console-page .line-tabs button,
-  .studio .studio-page .line-tabs button {
+  .studio .studio-page .line-tabs button,
+  .studio .console-page .layout-switch button,
+  .studio .studio-page .layout-switch button,
+  .aegis-underline-tabs button,
+  .aegis-timeframe-bar button {
     white-space: nowrap;
     flex: 0 0 auto;
+  }
+
+  .aegis-underline-tabs button {
+    padding: 0.55rem 0.8rem 0.68rem;
+    font-size: 0.84rem;
   }
 
   /* Public pages hero frame padding */
@@ -4853,8 +5011,9 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 
   .plat-kpi-num,
   .aegis-kpi-val,
-  .stat-tile strong {
-    font-size: 1.45rem;
+  .stat-tile strong,
+  .stat-tile.is-accent-bar .accent-value {
+    font-size: 1.38rem;
   }
 
   .plat-qa-grid {
@@ -4862,6 +5021,14 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   }
 
   .suite-stats {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Ultra-narrow phones (<= 350px) */
+@media (max-width: 350px) {
+  .stat-tiles,
+  .metric-grid {
     grid-template-columns: 1fr;
   }
 }

@@ -495,7 +495,7 @@ export function WorkflowScreen() {
           {canEditChains && (
             <Panel title="Add a New Approval Chain">
               <div className="flex flex-wrap items-end gap-2">
-                <label className="field-label flex-1 min-w-[200px]">
+                <label className="field-label w-full min-w-0 flex-1 sm:min-w-[200px]">
                   Chain Name
                   <input
                     className="field"
@@ -504,7 +504,7 @@ export function WorkflowScreen() {
                     placeholder="e.g. Executive Leave & Travel Approval"
                   />
                 </label>
-                <label className="field-label min-w-[180px]">
+                <label className="field-label w-full sm:w-auto sm:min-w-[180px]">
                   Applies to (comma-separated)
                   <input
                     className="field"

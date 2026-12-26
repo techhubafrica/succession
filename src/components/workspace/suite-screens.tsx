@@ -511,7 +511,7 @@ export function OrganisationScreen() {
             {error && <p className="mb-3 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3 py-2 text-sm text-[var(--danger)]">{error}</p>}
 
             <div className="mb-4 flex flex-wrap items-center gap-2.5">
-              <div className="search-box min-w-[220px] flex-1">
+              <div className="search-box w-full min-w-0 flex-1 sm:min-w-[220px]">
                 <Search size={15} className="search-box-icon" />
                 <input
                   type="search"
@@ -521,7 +521,7 @@ export function OrganisationScreen() {
                 />
               </div>
               <select
-                className="field w-auto min-w-[180px]"
+                className="field w-full sm:w-auto sm:min-w-[180px]"
                 value={policyCategoryFilter}
                 onChange={(e) => setPolicyCategoryFilter(e.target.value)}
                 aria-label="Filter by category"
@@ -2054,20 +2054,22 @@ export function DevelopmentScreen() {
       {featuredRolePlans.length > 0 && (
         <section className="suite-card">
           <h2 className="font-semibold">{featuredRoleTitle ? `${featuredRoleTitle} preparation` : "Role preparation"}</h2>
-          <table className="data-table mt-3">
-            <thead><tr><th>Employee</th><th>Activity</th><th>Target</th><th>Progress</th><th>Supervisor note</th></tr></thead>
-            <tbody>
-              {featuredRolePlans.map((plan) => (
-                <tr key={plan.id}>
-                  <td>{fullName(data.people.find((person) => person.id === plan.personId))}</td>
-                  <td>{plan.title}</td>
-                  <td>{plan.milestone ?? plan.status.replaceAll("_", " ")}</td>
-                  <td>{plan.progress}%</td>
-                  <td>{plan.feedback || "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="mt-3 overflow-x-auto">
+            <table className="data-table">
+              <thead><tr><th>Employee</th><th>Activity</th><th>Target</th><th>Progress</th><th>Supervisor note</th></tr></thead>
+              <tbody>
+                {featuredRolePlans.map((plan) => (
+                  <tr key={plan.id}>
+                    <td>{fullName(data.people.find((person) => person.id === plan.personId))}</td>
+                    <td>{plan.title}</td>
+                    <td>{plan.milestone ?? plan.status.replaceAll("_", " ")}</td>
+                    <td>{plan.progress}%</td>
+                    <td>{plan.feedback || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
       {edit && visiblePlans.length > 0 && (

@@ -845,7 +845,7 @@ export function WhiteLabelScreen() {
                         Type the exact domain or company subdomain you want your people to see in their browser (for example <strong>samsuccession.com</strong> or <strong>succession.ghipps.com</strong>). TechHubAfrica will run and manage the entire platform seamlessly behind it.
                       </p>
                       <div className="flex flex-wrap items-end gap-3">
-                        <label className="field-label flex-1 min-w-[260px]">
+                        <label className="field-label w-full min-w-0 flex-1 sm:min-w-[260px]">
                           Your Domain Name
                           <input
                             className="field"

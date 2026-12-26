@@ -290,7 +290,7 @@ export function BrandScreen() {
               )}
               <div className="space-y-3 bg-[var(--surface)] p-4">
                 <p className="text-sm text-[var(--muted)]">{welcome || "Welcome to your organisation dashboard."}</p>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <div className="p-3 text-white" style={{ background: primary, borderRadius: radius }}><p className="text-[0.7rem] opacity-90">Primary</p><p className="mt-1 text-sm font-bold">Buttons</p></div>
                   <div className="p-3 text-white" style={{ background: accent, borderRadius: radius }}><p className="text-[0.7rem] opacity-90">Accent</p><p className="mt-1 text-sm font-bold">Badges</p></div>
                   <div className="p-3 text-white" style={{ background: secondary, borderRadius: radius }}><p className="text-[0.7rem] opacity-90">Secondary</p><p className="mt-1 text-sm font-bold">Headers</p></div>
@@ -341,7 +341,7 @@ export function BrandScreen() {
                     <p className="text-xs text-[var(--muted)]">Institution branded sign-in portal</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <code className="rounded-lg border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] px-2.5 py-1 text-xs text-[var(--primary)]">
+                    <code className="break-all rounded-lg border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] px-2.5 py-1 text-xs text-[var(--primary)]">
                       {orgPath}
                     </code>
                     <button
@@ -380,7 +380,7 @@ export function BrandScreen() {
                   </div>
                   {pathUrl ? (
                     <div className="flex flex-wrap items-center gap-2">
-                      <code className="rounded-lg border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] px-2.5 py-1 text-xs text-[var(--primary)]">
+                      <code className="break-all rounded-lg border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] px-2.5 py-1 text-xs text-[var(--primary)]">
                         {pathUrl}
                       </code>
                       <button
