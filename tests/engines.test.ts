@@ -33,6 +33,15 @@ import {
   inferSexFromName,
 } from "../src/lib/gender-avatar";
 import {
+  buildComposedEmailHtml,
+  buildDeliverableMailPayload,
+  buildInviteEmail,
+  buildPasswordResetEmail,
+  buildTestEmail,
+  resolveEhloHostname,
+  shouldLetProviderGenerateMessageId,
+} from "../src/lib/mailer";
+import {
   ALL_PLATFORM_PERMISSIONS,
   canApprovePlan,
   formatAccountExpiry,
@@ -2037,4 +2046,84 @@ test("gender-aware default portraits never mix male and female images and infer 
     assert.equal(inferSexFromName(name), undefined, `expected undefined for unisex/unknown name ${name}`);
     assert.equal(defaultPortraitFor(name), undefined, `expected neutral fallback (undefined) for ${name}`);
   }
+});
+
+test("outgoing email payloads and templates avoid spam triggers and preserve SPF/DMARC alignment", () => {
+  // Public providers and managed relays must generate their own authentic Message-ID
+  assert.equal(shouldLetProviderGenerateMessageId("smtp.gmail.com", "user@gmail.com"), true);
+  assert.equal(shouldLetProviderGenerateMessageId("smtp.office365.com", "hr@company.org"), true);
+  assert.equal(shouldLetProviderGenerateMessageId("smtp-relay.brevo.com", "hr@techhubafrica.org"), true);
+  assert.equal(shouldLetProviderGenerateMessageId("mail.techhubafrica.org", "hr@techhubafrica.org"), false);
+
+  // EHLO hostname is always a clean public FQDN (never localhost or raw IP)
+  assert.equal(resolveEhloHostname("hr@techhubafrica.org", "mail.techhubafrica.org"), "techhubafrica.org");
+  const gmailEhlo = resolveEhloHostname("user@gmail.com", "smtp.gmail.com");
+  assert.ok(gmailEhlo.includes(".") && !gmailEhlo.includes("localhost") && !/^\d+\.\d+\.\d+\.\d+$/.test(gmailEhlo));
+
+  // Gmail payload: omits forged @gmail.com Message-ID, omits duplicate Freemail Reply-To, aligns envelope.from
+  const gmailMail = buildDeliverableMailPayload({
+    fromName: "TechHub Africa",
+    fromEmail: "team@gmail.com",
+    to: ["doreen@techhubafrica.org"],
+    replyTo: "team@gmail.com",
+    subject: "Invitation to join TechHub Africa",
+    text: "Hello Doreen, your account is ready.",
+    html: "<p>Hello Doreen, your account is ready.</p>",
+    smtpHost: "smtp.gmail.com",
+  });
+  assert.equal(gmailMail.payload.messageId, undefined);
+  assert.equal(gmailMail.payload.replyTo, undefined);
+  assert.deepEqual(gmailMail.payload.envelope, { from: "team@gmail.com", to: ["doreen@techhubafrica.org"] });
+  assert.ok(gmailMail.payload.date instanceof Date);
+
+  // Custom-domain SMTP payload: generates clean RFC 5322 UUID Message-ID on sender domain and preserves distinct Reply-To
+  const domainMail = buildDeliverableMailPayload({
+    fromName: "TechHub Africa",
+    fromEmail: "noreply@techhubafrica.org",
+    to: ["doreen@techhubafrica.org"],
+    replyTo: "hr@techhubafrica.org",
+    subject: "Invitation to join TechHub Africa",
+    text: "",
+    html: "<p>Hello Doreen</p>",
+    smtpHost: "mail.techhubafrica.org",
+  });
+  assert.ok(typeof domainMail.payload.messageId === "string" && domainMail.payload.messageId.endsWith("@techhubafrica.org>"));
+  assert.ok(typeof domainMail.payload.replyTo === "string" && domainMail.payload.replyTo.includes("hr@techhubafrica.org"));
+  assert.equal(domainMail.payload.text, "Hello Doreen");
+
+  // Templates use proper HTML5 doctype, lang="en", charset, preheader, and clean non-spam subjects
+  const invite = buildInviteEmail({
+    orgName: "TechHub Africa",
+    inviteUrl: "https://succession.techhubafrica.org/join/abc123",
+    roleLabel: "Employee",
+    personName: "Doreen",
+  });
+  assert.equal(invite.subject, "Invitation to join TechHub Africa");
+  assert.ok(invite.html.includes("<!DOCTYPE html>") && invite.html.includes('<html lang="en">') && invite.html.includes('charset="utf-8"'));
+  assert.ok(invite.text.includes("Doreen") && invite.text.includes("https://succession.techhubafrica.org/join/abc123"));
+
+  const reset = buildPasswordResetEmail({
+    orgName: "TechHub Africa",
+    recipientName: "Samuel",
+    resetUrl: "https://succession.techhubafrica.org/reset-password/tok123",
+  });
+  assert.ok(reset.html.includes("<!DOCTYPE html>") && reset.text.includes("tok123"));
+
+  const confirm = buildTestEmail({
+    orgName: "TechHub Africa",
+    scope: "institution",
+    effectiveMode: "own",
+    effectiveFrom: "hr@techhubafrica.org",
+    effectiveReplyTo: "hr@techhubafrica.org",
+  });
+  assert.equal(/\brelay\b/i.test(confirm.subject), false);
+  assert.equal(/\btest\b/i.test(confirm.subject), false);
+  assert.ok(confirm.html.includes("<!DOCTYPE html>"));
+
+  const composed = buildComposedEmailHtml({
+    senderName: "TechHub Africa",
+    subject: "Weekly update",
+    bodyText: "Hello team,\n\nEverything is on track.",
+  });
+  assert.ok(composed.includes("<!DOCTYPE html>") && composed.includes('<html lang="en">'));
 });

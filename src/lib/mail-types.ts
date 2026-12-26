@@ -293,10 +293,14 @@ export type DomainDnsCheckResult = {
   ok: boolean;
   domain: string;
   spfOk: boolean;
+  dkimOk?: boolean;
+  dkimSelector?: string;
   dmarcOk: boolean;
   mxOk: boolean;
   mxHosts: string[];
   records: DnsRecordGuide[];
+  warnings?: string[];
+  inboxScore?: "high" | "medium" | "low";
   checkedAt: string;
   error?: string;
 };

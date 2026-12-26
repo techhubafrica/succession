@@ -1426,6 +1426,13 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                 </span>
               </div>
 
+              <div className="flex items-start gap-2.5 rounded-xl border border-[var(--primary)]/25 bg-[color-mix(in_oklab,var(--primary)_6%,var(--surface))] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+                <ShieldCheck size={15} className="mt-0.5 shrink-0 text-[var(--primary)]" />
+                <p className="leading-relaxed">
+                  <strong className="text-[var(--ink)]">Best Inbox Placement Tip:</strong> Personal <code className="font-mono">@gmail.com</code> addresses work great for quick testing, but corporate spam filters trust emails highest when sent from your own domain (e.g., <code className="font-mono">hr@yourdomain.org</code>) via <strong>Own Domain / SMTP</strong> with verified SPF, DKIM, and DMARC.
+                </p>
+              </div>
+
               {/* 3-Step Visual Guide with direct Google links */}
               <div className="grid gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4 md:grid-cols-3">
                 <div className="space-y-1.5">
@@ -2383,13 +2390,30 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                       <span className={`pill ${dnsResult.spfOk ? "ok" : "wait"}`}>
                         SPF: {dnsResult.spfOk ? "Found" : "Missing"}
                       </span>
+                      <span className={`pill ${dnsResult.dkimOk ? "ok" : "wait"}`}>
+                        DKIM: {dnsResult.dkimOk ? `Verified (${dnsResult.dkimSelector})` : "Not detected"}
+                      </span>
                       <span className={`pill ${dnsResult.dmarcOk ? "ok" : "wait"}`}>
                         DMARC: {dnsResult.dmarcOk ? "Found" : "Missing"}
                       </span>
                       <span className={`pill ${dnsResult.mxOk ? "ok" : "wait"}`}>
                         MX (Receiving): {dnsResult.mxOk ? `${dnsResult.mxHosts.length} record${dnsResult.mxHosts.length === 1 ? "" : "s"}` : "Missing"}
                       </span>
+                      {dnsResult.inboxScore && (
+                        <span className={`pill ${dnsResult.inboxScore === "high" ? "ok" : dnsResult.inboxScore === "medium" ? "muted" : "wait"}`}>
+                          Inbox trust: {dnsResult.inboxScore === "high" ? "High" : dnsResult.inboxScore === "medium" ? "Moderate" : "Needs setup"}
+                        </span>
+                      )}
                     </div>
+
+                    {dnsResult.warnings && dnsResult.warnings.length > 0 && (
+                      <div className="rounded-xl border border-[var(--warning)]/35 bg-[var(--warning)]/10 px-3.5 py-2.5 text-xs text-[var(--ink)] space-y-1">
+                        <p className="font-bold text-[var(--warning)]">Deliverability Recommendations</p>
+                        {dnsResult.warnings.map((warn, idx) => (
+                          <p key={idx} className="leading-relaxed text-[var(--muted)]">• {warn}</p>
+                        ))}
+                      </div>
+                    )}
 
                     <div className="space-y-2.5">
                       {dnsResult.records.map((rec) => {
