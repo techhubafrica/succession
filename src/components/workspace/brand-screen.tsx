@@ -99,7 +99,15 @@ export function BrandScreen() {
     reader.readAsDataURL(file);
   }
 
-  const orgAccounts = data.users.filter((account) => !account.platformRole);
+  const orgAccounts = data.users.filter((account) => {
+    if (account.platformRole || account.blocked) return false;
+    if (account.joinApprovalStatus === "pending" || account.joinApprovalStatus === "rejected") return false;
+    if (account.personId) {
+      const linked = data.people.find((p) => p.id === account.personId);
+      if (linked?.status === "separated") return false;
+    }
+    return true;
+  });
 
   return (
     <div className="console-page">

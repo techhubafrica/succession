@@ -1168,7 +1168,11 @@ export function AdminScreen() {
   const [copiedId, setCopiedId] = useState("");
   const orgUsers = data.users.filter((account) => !account.platformRole);
   const blocked = orgUsers.filter((account) => account.blocked).length;
-  const linked = orgUsers.filter((account) => account.portalCode).length;
+  const linked = orgUsers.filter((account) => {
+    if (account.blocked || !account.portalCode) return false;
+    const p = account.personId ? data.people.find((row) => row.id === account.personId) : undefined;
+    return p?.status !== "separated";
+  }).length;
   const roles = [...new Set(orgUsers.map((account) => account.role))];
   const pendingStaff = data.people.filter((p) => {
     if (p.status === "separated") return false;
@@ -1261,7 +1265,8 @@ export function AdminScreen() {
               <tbody>
                 {orgUsers.map((account) => {
                   const linkedPerson = data.people.find((p) => p.id === account.personId);
-                  const portalPath = account.portalCode ? `/portal/${account.portalCode}` : "";
+                  const isRemoved = Boolean(account.blocked || linkedPerson?.status === "separated");
+                  const portalPath = !isRemoved && account.portalCode ? `/portal/${account.portalCode}` : "";
                   return (
                   <tr key={account.id}>
                     <td>

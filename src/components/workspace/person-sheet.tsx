@@ -591,7 +591,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
                 </div>
               </div>
 
-              {account?.portalCode && (
+              {account?.portalCode && !account.blocked && person.status !== "separated" && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--primary)]/25 bg-[var(--primary)]/6 px-4 py-3 text-xs">
                   <div className="min-w-0">
                     <span className="block font-bold uppercase tracking-[0.1em] text-[var(--primary)]">

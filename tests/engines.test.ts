@@ -56,7 +56,7 @@ import {
 } from "../src/lib/suite";
 import { translate } from "../src/lib/i18n";
 import { translatePhrase } from "../src/lib/i18n-phrases";
-import { buildPortalProfile, findPortalProfile, orgPortalCodeFor, portalCodeFor, validatePortalLoginBinding } from "../src/lib/portal";
+import { buildPortalProfile, findPortalProfile, orgPortalCodeFor, portalCodeFor, validatePortalLoginBinding, withPortalCodes } from "../src/lib/portal";
 import { buildCsvString, buildXlsxBytes } from "../src/lib/export";
 import { decodeSession, encodeSession } from "../src/lib/session";
 import { DEMO_PASSWORD, PLATFORM_ADMIN_EMAIL, hashPassword, verifyPassword } from "../src/lib/password";
@@ -2209,4 +2209,15 @@ test("employee import never auto-links institution_admin accounts onto employee 
   syncOrgRelationships(snapshot);
   assert.equal(adminUser.blocked, undefined);
   assert.equal(adminUser.personId, undefined);
+
+  // Removed/blocked employees must have their personal sign-in portal link stripped and unreachable
+  pendingUser.portalCode = portalCodeFor(pendingUser.username, { orgName: "TechHub", displayName: pendingUser.displayName });
+  const oldCode = pendingUser.portalCode;
+  pendingUser.blocked = true;
+  pendingUser.blockedReason = "Removed from the institution";
+  const refreshedUsers = withPortalCodes(snapshot.users, "TechHub");
+  const refreshedRemoved = refreshedUsers.find((u) => u.id === "usr-pending-1")!;
+  assert.equal(refreshedRemoved.portalCode, undefined);
+  snapshot.users = refreshedUsers;
+  assert.equal(findPortalProfile(snapshot, oldCode), null);
 });

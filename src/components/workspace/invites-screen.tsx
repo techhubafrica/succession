@@ -156,7 +156,9 @@ export function InvitesScreen() {
 
     for (const u of data.users) {
       if (u.platformRole || u.blocked) continue;
+      if (u.joinApprovalStatus === "pending" || u.joinApprovalStatus === "rejected") continue;
       const linkedPerson = (u.personId ? scopedPersonMap.get(u.personId) : undefined) ?? scopedEmailMap.get(u.email.toLowerCase());
+      if (linkedPerson?.status === "separated") continue;
       // Non-top-level superiors only see accounts within their managed scope
       if (managed) {
         if (!linkedPerson) continue;

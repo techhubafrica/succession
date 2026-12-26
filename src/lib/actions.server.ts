@@ -3549,6 +3549,7 @@ export async function separatePersonAction(personId: string) {
       )) {
         account.blocked = true;
         account.blockedReason = "Removed from the institution";
+        account.portalCode = undefined;
         account.sessionVersion = (account.sessionVersion ?? 0) + 1;
       }
       draft.invites = (draft.invites ?? []).filter((invite) => invite.email.toLowerCase() !== target.email.toLowerCase() || invite.status === "registered");
@@ -3599,6 +3600,7 @@ export async function reviewJoinRequestAction(input: {
         applicant.joinRejectionReason = cleanReason;
         applicant.blocked = true;
         applicant.blockedReason = cleanReason;
+        applicant.portalCode = undefined;
         applicant.sessionVersion = (applicant.sessionVersion ?? 0) + 1;
 
         appendAudit(draft, {
@@ -3994,6 +3996,7 @@ function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKi
     )) {
       account.blocked = true;
       account.blockedReason = "Removed from the institution";
+      account.portalCode = undefined;
       account.sessionVersion = (account.sessionVersion ?? 0) + 1;
     }
     draft.invites = (draft.invites ?? []).filter((invite) => invite.email.toLowerCase() !== target.email.toLowerCase() || invite.status === "registered");

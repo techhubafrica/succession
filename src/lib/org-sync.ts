@@ -194,6 +194,7 @@ export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
         }
         user.blocked = true;
         user.blockedReason = user.blockedReason || "Removed from the institution";
+        user.portalCode = undefined;
       } else {
         user.email = linked.email;
       }

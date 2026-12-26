@@ -99,10 +99,15 @@ export function withPortalCodes<
     role?: Role;
     platformRole?: PlatformRole;
     testInstitutionName?: string;
+    blocked?: boolean;
+    joinApprovalStatus?: "pending" | "approved" | "rejected";
   },
 >(users: T[], orgName?: string): T[] {
   const used = new Set<string>();
   return users.map((user) => {
+    if (user.blocked || user.joinApprovalStatus === "rejected") {
+      return user.portalCode ? { ...user, portalCode: undefined } : user;
+    }
     const isPlatform = Boolean(user.platformRole) || user.role === "super_admin";
     const effectiveOrg = user.testInstitutionName || orgName;
     const expected = portalCodeFor(user.username, {
@@ -214,10 +219,17 @@ export function findPortalProfile(snapshot: Snapshot, rawCode: string): PortalPr
 
   const account = snapshot.users.find(
     (user) =>
-      user.portalCode?.toLowerCase() === code ||
-      legacyPortalCodeFor(user.username).toLowerCase() === code,
+      (user.portalCode && user.portalCode.toLowerCase() === code) ||
+      (!user.blocked && legacyPortalCodeFor(user.username).toLowerCase() === code),
   );
-  if (account) return buildPortalProfile(snapshot, account);
+  if (account) {
+    const linkedPerson = account.personId ? snapshot.people.find((p) => p.id === account.personId) : undefined;
+    const removed =
+      linkedPerson?.status === "separated" ||
+      (account.blocked && !isAccountExpired(account));
+    if (removed) return null;
+    return buildPortalProfile(snapshot, account);
+  }
 
   const wlSlug = normalizeSubdomainSlug(snapshot.tenant.settings?.whiteLabel?.subdomainSlug ?? "");
   if (wlSlug && wlSlug === code) {
