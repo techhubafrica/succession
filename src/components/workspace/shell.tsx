@@ -118,6 +118,31 @@ const GROUPS: { label: string; items: Item[] }[] = [
   ]},
 ];
 
+const EMPLOYEE_GROUPS: { label: string; items: Item[] }[] = [
+  {
+    label: "My Workspace",
+    items: [
+      { href: "/app", key: "mod.dashboard" },
+      { href: "/app/tasks", key: "mod.tasks" },
+      { href: "/app/leave", key: "app.leave", perm: "leave.request" },
+      { href: "/app/performance", key: "mod.assessment", perm: "kpi.view" },
+      { href: "/app/development", key: "mod.development" },
+      { href: "/app/training", key: "mod.training" },
+      { href: "/app/career", key: "mod.career" },
+    ],
+  },
+  {
+    label: "Connect & Support",
+    items: [
+      { href: "/app/messages", key: "app.messages", perm: "messages.use" },
+      { href: "/app/notifications", key: "mod.notices" },
+      { href: "/app/wellbeing", key: "app.wellbeing" },
+      { href: "/app/support", key: "mod.support" },
+      { href: "/app/settings", key: "mod.settings" },
+    ],
+  },
+];
+
 const PLATFORM: { label: string; items: Item[] }[] = [
   { label: "plat.operate", items: [
     { href: "/app/platform", key: "plat.home", platformPerm: "platform.dashboard" },
@@ -214,7 +239,12 @@ export function Shell({ children }: { children: ReactNode }) {
     () => (user.role === "super_admin" ? null : resolvePlacement(data, myPerson, pack)),
     [data, myPerson, pack, user.role],
   );
-  const source = user.role === "super_admin" ? PLATFORM : GROUPS;
+  const source =
+    user.role === "super_admin"
+      ? PLATFORM
+      : user.role === "employee"
+        ? EMPLOYEE_GROUPS
+        : GROUPS;
   const nav = source
     .map((group) => ({
       ...group,

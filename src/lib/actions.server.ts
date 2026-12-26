@@ -1379,6 +1379,9 @@ const joinSchema = z.object({
   token: z.string().min(6),
   firstName: z.string().min(1).max(60),
   lastName: z.string().min(1).max(60),
+  sex: z.enum(["male", "female"]).optional(),
+  role: z.enum(["employee", "supervisor", "branch_manager", "regional_director", "hr"]).optional(),
+  title: z.string().trim().max(80).optional(),
   username: z.string().min(3).max(40),
   password: z.string().min(8).max(80),
   unitId: z.string().min(1),
@@ -1410,6 +1413,10 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
       const firstName = parsed.data.firstName.trim();
       const lastName = parsed.data.lastName.trim();
       const inviteFullName = `${firstName} ${lastName}`.trim();
+      const effectiveRole: Role =
+        parsed.data.role ??
+        (invite.role === "institution_admin" || invite.role === "super_admin" ? invite.role : invite.role || "employee");
+      const effectiveTitle = parsed.data.title?.trim() || invite.title || (effectiveRole === "employee" ? "Employee" : effectiveRole.replaceAll("_", " "));
 
       // Reuse an already-imported Person record if one exists with the same email (prevents duplicate employees!)
       let existingPerson = draft.people.find(
@@ -1429,10 +1436,13 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
         personId = existingPerson.id;
         existingPerson.firstName = firstName;
         existingPerson.lastName = lastName;
+        if (parsed.data.sex) existingPerson.sex = parsed.data.sex;
         existingPerson.unitId = unit.id;
-        existingPerson.role = invite.role;
-        if (invite.title && (!existingPerson.title || existingPerson.title === "Team Member")) {
-          existingPerson.title = invite.title;
+        existingPerson.role = effectiveRole;
+        if (parsed.data.title?.trim()) {
+          existingPerson.title = parsed.data.title.trim();
+        } else if (effectiveTitle && (!existingPerson.title || existingPerson.title === "Team Member")) {
+          existingPerson.title = effectiveTitle;
         }
         if (fallbackSupId && fallbackSupId !== existingPerson.id) {
           existingPerson.supervisorId = fallbackSupId;
@@ -1445,10 +1455,11 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
           staffId: `ST-${Date.now().toString().slice(-6)}`,
           firstName,
           lastName,
+          ...(parsed.data.sex ? { sex: parsed.data.sex } : {}),
           email: invite.email,
-          title: invite.title || "Team member",
+          title: effectiveTitle,
           unitId: unit.id,
-          role: invite.role,
+          role: effectiveRole,
           supervisorId: fallbackSupId,
           reviewerId: fallbackSupId,
           hiredOn: new Date().toISOString().slice(0, 10),
@@ -1456,7 +1467,7 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
           potential: 2,
           skills: [],
           credentials: [],
-          history: [{ title: invite.title || "Team member", unit: unit.name, from: new Date().toISOString().slice(0, 10) }],
+          history: [{ title: effectiveTitle, unit: unit.name, from: new Date().toISOString().slice(0, 10) }],
         };
         draft.people.push(existingPerson);
       }
@@ -1469,7 +1480,7 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
         username,
         email: invite.email,
         passwordHash: hashPassword(parsed.data.password),
-        role: invite.role,
+        role: effectiveRole,
         personId,
         linkedOrgId: primaryOrgId,
         displayName: inviteFullName,

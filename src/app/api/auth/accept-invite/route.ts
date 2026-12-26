@@ -14,6 +14,9 @@ const joinSchema = z.object({
   token: z.string().min(6),
   firstName: z.string().trim().min(1, "Enter your first name.").max(60),
   lastName: z.string().trim().min(1, "Enter your last name.").max(60),
+  sex: z.enum(["male", "female"]).optional(),
+  role: z.enum(["employee", "supervisor", "branch_manager", "regional_director", "hr"]).optional(),
+  title: z.string().trim().max(80).optional(),
   username: z.string().trim().min(3, "Username must be at least 3 characters.").max(40),
   password: z.string().min(8, "Password must be at least 8 characters.").max(80),
   unitId: z.string().trim().min(1, "Select your branch or department."),
@@ -93,6 +96,18 @@ export async function POST(request: Request) {
       const firstName = parsed.data.firstName.trim();
       const lastName = parsed.data.lastName.trim();
       const inviteFullName = `${firstName} ${lastName}`.trim();
+      // Honor explicit position selected on the join form (never allowing self-escalation to admin), defaulting to invite.role or employee
+      const effectiveRole =
+        parsed.data.role ??
+        (invite.role === "institution_admin" || invite.role === "super_admin" ? invite.role : invite.role || "employee");
+      const defaultTitleForRole: Record<string, string> = {
+        employee: "Employee",
+        supervisor: "Supervisor",
+        branch_manager: "Branch Manager",
+        regional_director: "Regional Director",
+        hr: "HR Officer",
+      };
+      const effectiveTitle = parsed.data.title?.trim() || invite.title || defaultTitleForRole[effectiveRole] || "Employee";
 
       let existingPerson = draft.people.find(
         (p) => p.status !== "separated" && p.email.trim().toLowerCase() === inviteEmailLower,
@@ -111,10 +126,13 @@ export async function POST(request: Request) {
         personId = existingPerson.id;
         existingPerson.firstName = firstName;
         existingPerson.lastName = lastName;
+        if (parsed.data.sex) existingPerson.sex = parsed.data.sex;
         existingPerson.unitId = unit.id;
-        existingPerson.role = invite.role;
-        if (invite.title && (!existingPerson.title || existingPerson.title === "Team Member")) {
-          existingPerson.title = invite.title;
+        existingPerson.role = effectiveRole;
+        if (parsed.data.title?.trim()) {
+          existingPerson.title = parsed.data.title.trim();
+        } else if (effectiveTitle && (!existingPerson.title || existingPerson.title === "Team Member" || existingPerson.title === "Team member")) {
+          existingPerson.title = effectiveTitle;
         }
         if (fallbackSupId && fallbackSupId !== existingPerson.id) {
           existingPerson.supervisorId = fallbackSupId;
@@ -127,10 +145,11 @@ export async function POST(request: Request) {
           staffId: `ST-${Date.now().toString().slice(-6)}`,
           firstName,
           lastName,
+          ...(parsed.data.sex ? { sex: parsed.data.sex } : {}),
           email: invite.email,
-          title: invite.title || "Team member",
+          title: effectiveTitle,
           unitId: unit.id,
-          role: invite.role,
+          role: effectiveRole,
           supervisorId: fallbackSupId,
           reviewerId: fallbackSupId,
           hiredOn: new Date().toISOString().slice(0, 10),
@@ -138,7 +157,7 @@ export async function POST(request: Request) {
           potential: 2,
           skills: [],
           credentials: [],
-          history: [{ title: invite.title || "Team member", unit: unit.name, from: new Date().toISOString().slice(0, 10) }],
+          history: [{ title: effectiveTitle, unit: unit.name, from: new Date().toISOString().slice(0, 10) }],
         };
         draft.people.push(existingPerson);
       }
@@ -155,7 +174,7 @@ export async function POST(request: Request) {
         username: cleanUsername,
         email: invite.email,
         passwordHash: hashPassword(parsed.data.password),
-        role: invite.role,
+        role: effectiveRole,
         personId,
         linkedOrgId: primaryOrgId,
         displayName: inviteFullName,

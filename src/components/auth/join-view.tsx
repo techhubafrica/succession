@@ -28,6 +28,23 @@ function unitDisplayLabel(unit: Unit, allUnits: Unit[]): string {
   return `${unit.name} (${kindLabel})`;
 }
 
+type JoinRole = "employee" | "supervisor" | "branch_manager" | "regional_director" | "hr";
+
+const POSITION_OPTIONS: { value: JoinRole; label: string; hint: string }[] = [
+  { value: "employee", label: "Employee (No management position)", hint: "Personal self-service dashboard: your tasks, leave, KPIs, development & messages." },
+  { value: "supervisor", label: "Supervisor", hint: "Team lead dashboard: manage direct reports, approve leave, assign tasks & review KPIs." },
+  { value: "branch_manager", label: "Branch Manager", hint: "Branch operations dashboard: branch team oversight, leave approvals, succession & tasks." },
+  { value: "regional_director", label: "Regional Director", hint: "Regional leadership dashboard: multi-branch oversight, approvals, succession & analytics." },
+  { value: "hr", label: "HR Officer", hint: "HR & talent command dashboard: workforce directory, recruitment/invites, succession & AI inbox." },
+];
+
+function normalizeInitialRole(raw: string): JoinRole {
+  if (raw === "supervisor" || raw === "branch_manager" || raw === "regional_director" || raw === "hr") {
+    return raw;
+  }
+  return "employee";
+}
+
 export function JoinView({
   company,
   orgLogoUrl,
@@ -63,6 +80,9 @@ export function JoinView({
 }) {
   const [first, setFirst] = useState(suggestedFirstName ?? "");
   const [last, setLast] = useState(suggestedLastName ?? "");
+  const [sex, setSex] = useState<"male" | "female" | "">("");
+  const [selectedRole, setSelectedRole] = useState<JoinRole>(() => normalizeInitialRole(role));
+  const [jobTitle, setJobTitle] = useState(title && title !== "Team Member" && title !== "Team member" ? title : "");
   const [username, setUsername] = useState(() => defaultUsernameFor(suggestedFirstName, suggestedLastName, email));
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -139,6 +159,9 @@ export function JoinView({
           token,
           firstName: cleanFirst,
           lastName: cleanLast,
+          sex: sex || undefined,
+          role: selectedRole,
+          title: jobTitle.trim() || undefined,
           username: cleanUsername,
           password,
           unitId: resolvedUnit,
@@ -200,7 +223,7 @@ export function JoinView({
           </div>
           <h1 className="display text-4xl">Join {company}</h1>
           <p className="text-sm text-[var(--muted)]">
-            {title || "Team member"} · {role.replaceAll("_", " ")}. Complete the details below — once created, you&apos;ll be taken to your login page to sign in.
+            Complete your account details below. Choose <strong>Employee</strong> if you do not hold a management position, or choose your leadership position to unlock that role&apos;s dashboard.
           </p>
 
           <p className="text-sm font-semibold">Your details</p>
@@ -238,6 +261,43 @@ export function JoinView({
               />
             </label>
           </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="field-label">Sex (optional)
+              <select
+                className="field"
+                value={sex}
+                onChange={(event) => setSex(event.target.value as "male" | "female" | "")}
+              >
+                <option value="">Select sex…</option>
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+              </select>
+            </label>
+            <label className="field-label">Job title (optional)
+              <input
+                className="field"
+                value={jobTitle}
+                placeholder="e.g. Teller, Analyst, Branch Manager"
+                onChange={(event) => setJobTitle(event.target.value)}
+              />
+            </label>
+          </div>
+          <label className="field-label">Position / Access Level
+            <select
+              className="field"
+              value={selectedRole}
+              onChange={(event) => setSelectedRole(event.target.value as JoinRole)}
+            >
+              {POSITION_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <span className="mt-1 block text-xs text-[var(--muted)]">
+              {POSITION_OPTIONS.find((opt) => opt.value === selectedRole)?.hint}
+            </span>
+          </label>
           <label className="field-label">Username
             <input
               className="field"

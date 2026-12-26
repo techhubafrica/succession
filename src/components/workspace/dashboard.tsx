@@ -7,7 +7,9 @@ import {
   Activity,
   AlertTriangle,
   ArrowUpRight,
+  Award,
   BarChart3,
+  BookOpen,
   Building2,
   CalendarDays,
   Check,
@@ -15,13 +17,18 @@ import {
   Clock,
   Filter,
   Globe2,
+  GraduationCap,
   ListChecks,
   MapPin,
+  MessageSquare,
   Network,
   PieChart,
+  Play,
+  Route,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  UserRound,
   Users,
   X,
   Zap,
@@ -29,18 +36,29 @@ import {
 import { branchLines } from "@/lib/briefing";
 import { rolesInScope, visiblePulses } from "@/lib/cascade";
 import { Trend } from "@/components/workspace/command";
-import { decideAiAction, decideLeaveAction } from "@/lib/actions";
+import { decideAiAction, decideLeaveAction, updateTaskStatusAction } from "@/lib/actions";
 import { closingBalance } from "@/lib/leave-engine";
 import { formatScore, gradeFromScore, weightedScore, rag } from "@/lib/performance-engine";
 import { AiInsightsStrip } from "@/components/assistant/insights-strip";
 import { JoinInstitutionCard } from "@/components/workspace/join-institution-card";
 import { Bars, Donut, Face, HqArt, KpiCardGrid, PageHead, Panel, ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { FlashBanner } from "@/components/workspace/flash-banner";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { can } from "@/lib/permissions";
+import { ROLE_DISPLAY } from "@/lib/portal";
 import { fullName, monitoredPeople, peopleInScope, resolvePlacement, todayIso, unitChoices } from "@/lib/scope";
 import { successionHealth } from "@/lib/succession-engine";
 import { useWorkspace } from "@/components/workspace/state";
+
+const ROLE_DASHBOARD_SUBTITLE: Record<string, string> = {
+  institution_admin: "Executive & Organisation Admin Command",
+  hr: "HR, Talent & Succession Command",
+  regional_director: "Regional Director Oversight Console",
+  branch_manager: "Branch Manager Operations Console",
+  supervisor: "Supervisor Team Management Console",
+  auditor: "Governance & Compliance Audit Console",
+};
 
 function descendantUnitIds(units: { id: string; parentId: string | null; archived?: boolean }[], rootId: string) {
   const ids = new Set<string>([rootId]);
@@ -58,6 +76,400 @@ function descendantUnitIds(units: { id: string; parentId: string | null; archive
 }
 
 export function Dashboard() {
+  const { user } = useWorkspace();
+  if (user.role === "employee") {
+    return <EmployeeDashboard />;
+  }
+  return <LeadershipDashboard />;
+}
+
+function EmployeeDashboard() {
+  const { data, setData, user, t, pack, tx, orgName } = useWorkspace();
+  const openProfile = useProfile();
+  const [hello, setHello] = useState("Good morning");
+  const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    const h = new Date().getHours();
+    setHello(h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening");
+  }, []);
+
+  const asOfToday = todayIso();
+  const currentYear = Number(asOfToday.slice(0, 4));
+  const me = data.people.find((person) => person.id === user.personId);
+  const myPlacement = useMemo(() => resolvePlacement(data, me, pack), [data, me, pack]);
+
+  const myTasks = useMemo(
+    () => (data.tasks ?? []).filter((task) => user.personId && task.assigneePersonId === user.personId),
+    [data.tasks, user.personId],
+  );
+  const openTasks = myTasks.filter((task) => task.status !== "completed");
+  const completedTasks = myTasks.filter((task) => task.status === "completed");
+
+  const myKpis = useMemo(
+    () => data.kpis.filter((kpi) => user.personId && kpi.personId === user.personId),
+    [data.kpis, user.personId],
+  );
+  const myScore = myKpis.length ? weightedScore(myKpis) : 0;
+
+  const myGoals = useMemo(
+    () => data.goals.filter((goal) => user.personId && goal.personId === user.personId),
+    [data.goals, user.personId],
+  );
+
+  const myDevPlans = useMemo(
+    () => (data.developmentPlans ?? []).filter((plan) => user.personId && plan.personId === user.personId),
+    [data.developmentPlans, user.personId],
+  );
+
+  const myCourses = useMemo(
+    () =>
+      (data.courses ?? []).filter((course) =>
+        user.personId && course.enrolments.some((en) => en.personId === user.personId),
+      ),
+    [data.courses, user.personId],
+  );
+
+  const myRequests = useMemo(
+    () =>
+      data.requests
+        .filter((req) => user.personId && req.personId === user.personId)
+        .slice(0, 5),
+    [data.requests, user.personId],
+  );
+
+  const myBalances = useMemo(() => {
+    if (!me) return [] as Array<{ key: string; name: string; days: number }>;
+    return data.leaveTypes.slice(0, 4).map((type) => {
+      const row = data.balances.find(
+        (balance) => balance.personId === me.id && balance.typeKey === type.key && balance.year === currentYear,
+      );
+      const days = closingBalance({
+        type,
+        hiredOn: me.hiredOn,
+        year: currentYear,
+        asOf: asOfToday,
+        opening: row?.opening ?? 0,
+        carried: row?.carried ?? 0,
+        used: row?.used ?? 0,
+        encashed: row?.encashed ?? 0,
+      });
+      return { key: type.key, name: type.name, days };
+    });
+  }, [asOfToday, currentYear, data.balances, data.leaveTypes, me]);
+
+  const unreadMessages = (data.messages ?? []).filter((m) => m.toUserId === user.id && !m.read).length;
+  const myKudos = (data.kudos ?? []).filter((k) => user.personId && k.toId === user.personId).slice(0, 3);
+  const primaryLeaveDays = myBalances[0]?.days ?? 0;
+
+  async function quickTaskStatus(taskId: string, nextStatus: "in_progress" | "completed") {
+    if (busyTaskId) return;
+    setBusyTaskId(taskId);
+    setErrorMsg("");
+    setStatusMsg("");
+    const res = await updateTaskStatusAction(taskId, nextStatus);
+    setBusyTaskId(null);
+    if (!res.ok || !res.snapshot) {
+      setErrorMsg(res.error ?? "Could not update task.");
+      return;
+    }
+    setData(res.snapshot);
+    setStatusMsg(nextStatus === "completed" ? "Task marked as completed!" : "Task marked as in progress.");
+  }
+
+  return (
+    <div className="console-page">
+      <PageHead
+        plain
+        icon={<UserRound size={22} />}
+        title={`${hello}, ${user.displayName}`}
+        subtitle={`Employee Self-Service Workspace · ${me?.title || "Employee"} at ${orgName}`}
+        actions={(
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href="/app/leave" className="btn slim">
+              <CalendarDays size={14} /> Request {t("leave")}
+            </Link>
+            <Link href="/app/messages" className="btn ghost slim">
+              <MessageSquare size={14} /> Messages{unreadMessages > 0 ? ` (${unreadMessages})` : ""}
+            </Link>
+          </div>
+        )}
+      />
+
+      <JoinInstitutionCard />
+
+      <FlashBanner tone="success" message={statusMsg} onClose={() => setStatusMsg("")} />
+      <FlashBanner tone="error" message={errorMsg} onClose={() => setErrorMsg("")} />
+
+      {/* Personal Placement Strip */}
+      <motion.section
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24 }}
+        aria-label="Your workplace details"
+        className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 shadow-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/12 px-2.5 py-1 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+              <UserRound size={13} />
+              Employee Workspace
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 px-2.5 py-1 text-xs">
+              <Building2 size={12} className="text-[var(--muted)]" />
+              <strong className="font-semibold text-[var(--ink)]">{myPlacement.organisation}</strong>
+            </span>
+            {myPlacement.levels.map((lvl) => (
+              <span
+                key={`${lvl.kind}-${lvl.name}`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 px-2.5 py-1 text-xs"
+              >
+                <MapPin size={12} className="text-[var(--muted)]" />
+                <span className="text-[var(--muted)]">{lvl.label}:</span>
+                <strong className="font-semibold text-[var(--ink)]">{lvl.name}</strong>
+              </span>
+            ))}
+            {myPlacement.supervisor && (
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 px-2.5 py-1 text-xs">
+                <span className="text-[var(--muted)]">Supervisor:</span>
+                <strong className="font-semibold text-[var(--ink)]">{fullName(myPlacement.supervisor)}</strong>
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-3">
+            {me && (
+              <button
+                type="button"
+                className="text-xs font-semibold text-[var(--primary)] hover:underline"
+                onClick={() => openProfile(me.id)}
+              >
+                My Profile
+              </button>
+            )}
+            <Link href="/app/settings" className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)] hover:underline">
+              Account Settings →
+            </Link>
+          </div>
+        </div>
+      </motion.section>
+
+      {/* 4 Personal Employee KPI Tiles */}
+      <KpiCardGrid
+        variant="audit"
+        items={[
+          {
+            label: "My Open Tasks",
+            value: String(openTasks.length),
+            icon: <ListChecks size={20} />,
+            tone: openTasks.length > 0 ? "blue" : "green",
+            trend: `${completedTasks.length} completed`,
+            trendTone: completedTasks.length > 0 ? "up" : "flat",
+          },
+          {
+            label: myBalances[0]?.name ? `${myBalances[0].name} Balance` : "Leave Balance",
+            value: `${primaryLeaveDays}d`,
+            icon: <CalendarDays size={20} />,
+            tone: "green",
+            trend: `${myRequests.filter((r) => ["submitted", "in_review"].includes(r.status)).length} pending request(s)`,
+            trendTone: "flat",
+          },
+          {
+            label: "My Performance",
+            value: myScore ? formatScore(myScore) : "—",
+            icon: <Activity size={20} />,
+            tone: myScore >= 4 ? "green" : "amber",
+            trend: myKpis.length ? `${myKpis.length} active KPIs` : `${myGoals.length} goals`,
+            trendTone: myScore >= 4 ? "up" : "flat",
+          },
+          {
+            label: "My Growth & Learning",
+            value: String(myDevPlans.length + myCourses.length),
+            icon: <GraduationCap size={20} />,
+            tone: "purple",
+            trend: `${myDevPlans.length} plans · ${myCourses.length} courses`,
+            trendTone: "up",
+          },
+        ]}
+      />
+
+      {/* Main Personal 2-Column Workspace */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        {/* Left: My Assigned Tasks */}
+        <Panel title="My Assigned Tasks" icon={<ListChecks size={15} />} extra={<Link href="/app/tasks">Open all tasks →</Link>}>
+          {openTasks.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[var(--line)] p-6 text-center">
+              <CheckCircle2 size={24} className="mx-auto text-[var(--success)]" />
+              <p className="mt-2 text-sm font-semibold">You&apos;re all caught up!</p>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Tasks assigned by your supervisor or manager will appear here.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {openTasks.slice(0, 5).map((task) => {
+                const busy = busyTaskId === task.id;
+                const overdue = Boolean(task.dueDate && task.dueDate < asOfToday);
+                return (
+                  <div key={task.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3 text-sm">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`pill ${task.status === "in_progress" ? "info" : "wait"} text-[0.66rem]`}>
+                          {task.status === "in_progress" ? "In progress" : "Assigned"}
+                        </span>
+                        {overdue && <span className="pill bad text-[0.66rem]">Overdue</span>}
+                      </div>
+                      <p className="mt-1 font-semibold text-[var(--ink)]">{task.title}</p>
+                      <p className="text-xs text-[var(--muted)]">
+                        From {task.assignedByName}{task.dueDate ? ` · Due ${task.dueDate}` : ""}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {task.status === "pending" && (
+                        <button
+                          type="button"
+                          className="btn ghost slim !text-xs"
+                          disabled={busy}
+                          onClick={() => void quickTaskStatus(task.id, "in_progress")}
+                        >
+                          <Play size={12} /> Start
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn slim !text-xs"
+                        disabled={busy}
+                        onClick={() => void quickTaskStatus(task.id, "completed")}
+                      >
+                        <Check size={12} /> Done
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Panel>
+
+        {/* Right: My Leave Balances & Requests */}
+        <Panel title={`My ${t("leave")} Balances · ${currentYear}`} icon={<CalendarDays size={15} />} extra={<Link href="/app/leave">Request leave →</Link>}>
+          {myBalances.length > 0 && (
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {myBalances.map((item) => (
+                <div key={item.key} className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] p-3.5">
+                  <p className="text-xs text-[var(--muted)]">{item.name}</p>
+                  <p className="display mt-1 text-2xl font-bold">{item.days} days</p>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="mt-3.5 space-y-2">
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Recent Leave Requests</p>
+            {myRequests.length === 0 ? (
+              <p className="text-xs text-[var(--muted)]">You haven&apos;t submitted any leave requests yet.</p>
+            ) : (
+              myRequests.slice(0, 3).map((req) => (
+                <Link key={req.id} href="/app/leave" className="row-link text-xs">
+                  <span className="font-semibold capitalize">{req.typeKey} · {req.start} → {req.end} ({req.days}d)</span>
+                  <span className={`pill ${req.status === "approved" || req.status === "completed" ? "ok" : req.status === "declined" ? "bad" : "wait"}`}>
+                    {req.status.replaceAll("_", " ")}
+                  </span>
+                </Link>
+              ))
+            )}
+          </div>
+        </Panel>
+      </div>
+
+      {/* Personal Performance, Growth & Recognition */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel title={`My ${t("kpi")}s & Goals`} icon={<Activity size={15} />} extra={<Link href="/app/performance">Open Performance →</Link>}>
+          {myKpis.length === 0 && myGoals.length === 0 ? (
+            <p className="text-sm text-[var(--muted)]">Your personal KPIs and goals will appear here once assigned for the current review cycle.</p>
+          ) : (
+            <ul className="space-y-2 text-sm">
+              {myKpis.slice(0, 5).map((kpi) => (
+                <li key={kpi.id} className="row-link">
+                  <div>
+                    <p className="font-semibold">{kpi.name}</p>
+                    <p className="text-xs text-[var(--muted)]">{kpi.actual} / {kpi.target} {kpi.unit} · weight {kpi.weight}%</p>
+                  </div>
+                  <span className={`rag-${rag(kpi)}`}>{rag(kpi)}</span>
+                </li>
+              ))}
+              {myKpis.length === 0 && myGoals.slice(0, 4).map((goal) => (
+                <li key={goal.id} className="row-link">
+                  <span>{goal.title}</span>
+                  <span className="pill info">{goal.status}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel title="My Development & Training" icon={<GraduationCap size={15} />} extra={<Link href="/app/development">Open Development →</Link>}>
+          {myDevPlans.length === 0 && myCourses.length === 0 ? (
+            <p className="text-sm text-[var(--muted)]">No development plans or training courses assigned to you yet. Explore Career Progression to view your growth path.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {myDevPlans.slice(0, 3).map((plan) => (
+                <div key={plan.id} className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3 text-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-semibold">{plan.title}</p>
+                    <span className="pill info text-[0.68rem]">{plan.progress}%</span>
+                  </div>
+                  <p className="mt-0.5 text-xs capitalize text-[var(--muted)]">{plan.kind}{plan.due ? ` · Due ${plan.due}` : ""}</p>
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--line)]">
+                    <div className="h-full rounded-full bg-[var(--primary)]" style={{ width: `${plan.progress}%` }} />
+                  </div>
+                </div>
+              ))}
+              {myCourses.slice(0, 2).map((course) => (
+                <Link key={course.id} href="/app/training" className="row-link text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <BookOpen size={13} className="text-[var(--primary)]" /> {course.title}
+                  </span>
+                  <span className="text-[var(--muted)]">{course.startsOn}</span>
+                </Link>
+              ))}
+            </div>
+          )}
+
+          {myKudos.length > 0 && (
+            <div className="mt-3.5 space-y-2 border-t border-[var(--line)] pt-3">
+              <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--primary)]">
+                <Award size={13} /> Recent Recognition
+              </p>
+              {myKudos.map((kudo) => (
+                <div key={kudo.id} className="rounded-xl border border-[var(--line)] bg-[var(--bg)]/50 px-3 py-2 text-xs">
+                  <span className="font-bold">{kudo.badge}</span> · {kudo.message}
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+      </div>
+
+      {/* Personal Quick Actions */}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          { href: "/app/tasks", label: "My Tasks", icon: ListChecks },
+          { href: "/app/leave", label: `Request ${t("leave")}`, icon: CalendarDays },
+          { href: "/app/career", label: "Career Progression", icon: Route },
+          { href: "/app/messages", label: unreadMessages > 0 ? `Messages (${unreadMessages})` : "Messages", icon: MessageSquare },
+        ].map((action) => (
+          <Link key={action.href} href={action.href} className="quick-link">
+            <span className="inline-flex items-center gap-2"><action.icon size={16} />{tx(action.label)}</span>
+            <ArrowUpRight size={16} />
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function LeadershipDashboard() {
   const { data, setData, user, t, pack, copy, tx, orgName, orgCover } = useWorkspace();
   const [unitFilter, setUnitFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -297,7 +709,7 @@ export function Dashboard() {
         plain
         icon={<ShieldCheck size={22} />}
         title={`${hello}, ${user.displayName}`}
-        subtitle={`Live operational intelligence for ${orgName}.`}
+        subtitle={`${ROLE_DASHBOARD_SUBTITLE[user.role] ?? (ROLE_DISPLAY[user.role] || "Management Console")} · ${orgName}`}
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             {activeUnits.length > 1 && can(user.role, "people.view") && (
