@@ -18,8 +18,18 @@ export async function POST() {
     const stored = await readStore();
     const cfg = resolvePlatformConfig(stored.platformConfig);
     const account = stored.users.find((u) => u.id === session.id);
-    const linked = session.personId ? stored.people.find((p) => p.id === session.personId) : undefined;
-    if (!account || account.blocked || isAccountExpired(account) || linked?.status === "separated") {
+    const linked = (account?.personId ?? session.personId)
+      ? stored.people.find((p) => p.id === (account?.personId ?? session.personId))
+      : undefined;
+    const sessionRevoked = typeof account?.sessionVersion === "number" && (session.sv ?? 0) < account.sessionVersion;
+    if (
+      !account ||
+      account.blocked ||
+      isAccountExpired(account) ||
+      linked?.status === "separated" ||
+      sessionRevoked ||
+      account.joinApprovalStatus === "rejected"
+    ) {
       await clearSession();
       return NextResponse.json({ ok: false, expired: true }, { status: 401 });
     }

@@ -71,7 +71,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ __rpcResult: result }, { status: 200, headers });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Action could not be completed.";
-    const status = /sign in required|session is closed|expired/i.test(message) ? 401 : 200;
+    const status = /sign in required|session is closed|removed or closed|expired|awaiting approval|declined/i.test(message) ? 401 : 200;
     return NextResponse.json({ __rpcError: message }, { status, headers });
   }
 }

@@ -269,9 +269,9 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
             },
             {
               icon: ShieldCheck,
-              title: "Review & Continue to Plan",
+              title: selectedExistingOrg ? "Review & Request Approval" : "Review & Continue to Plan",
               body: selectedExistingOrg
-                ? `Confirm your details to join ${selectedExistingOrg.name} and notify their administrator.`
+                ? `Confirm your details to request membership at ${selectedExistingOrg.name}. Their administrator will review and approve your access before unlocking your dashboard.`
                 : "Confirm your account details, then choose your subscription plan to enter your dashboard.",
             },
           ],

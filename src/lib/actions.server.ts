@@ -114,7 +114,14 @@ async function actor() {
         `This testing account expired on ${formatAccountExpiry(account?.expiresAt)} and has been automatically disabled.`,
       );
     }
-    throw new Error("This account session is closed or expired. Please sign in again.");
+    throw new Error("This account has been removed or closed. Please sign in again.");
+  }
+  if (account?.joinApprovalStatus === "pending") {
+    throw new Error("Your account is awaiting approval from your organisation administrator.");
+  }
+  if (account?.joinApprovalStatus === "rejected") {
+    await clearSession();
+    throw new Error("Your request to join this organisation was declined by the organisation administrator.");
   }
   if (isOrgSuspendedForUser(snapshot, account)) {
     await clearSession();
@@ -228,8 +235,19 @@ export async function loginAction(formData: FormData) {
       error: `This testing account expired on ${expiryLabel} and has been automatically disabled. Contact your administrator to extend access or upgrade.`,
     };
   }
+  if (user.joinApprovalStatus === "rejected") {
+    return {
+      ok: false,
+      error: user.joinRejectionReason
+        ? `Your request to join this organisation was declined: ${user.joinRejectionReason}`
+        : "Your request to join this organisation was not approved by the organisation administrator.",
+    };
+  }
   if (user.blocked || linked?.status === "separated") {
-    return { ok: false, error: "This account is closed. Access has been suspended by an administrator." };
+    return {
+      ok: false,
+      error: "Your access has been removed from this institution. Contact your organisation administrator if you believe this is a mistake.",
+    };
   }
   if (isOrgSuspendedForUser(snapshot, user)) {
     return { ok: false, error: "This organisation's workspace is currently suspended. Contact platform support." };
@@ -2186,28 +2204,7 @@ export async function registerAction(input: {
         }
 
         const stamp = Date.now();
-        const today = new Date().toISOString().slice(0, 10);
-        const parts = personFullName.split(/\s+/).filter(Boolean);
-        const firstName = parts[0] || personFullName;
-        const lastName = parts.slice(1).join(" ") || "Member";
-
-        let activeUnits = draft.units.filter((u) => !u.archived);
-        if (activeUnits.length === 0) {
-          const fallbackRoot = {
-            id: "u-root",
-            name: targetOrgName,
-            kind: "organisation" as const,
-            parentId: null,
-          };
-          draft.units.push(fallbackRoot);
-          activeUnits = [fallbackRoot];
-        }
-        const defaultUnit =
-          activeUnits.find((u) => u.kind === "department" || u.kind === "branch") ??
-          activeUnits.find((u) => !u.parentId) ??
-          activeUnits[0];
-        const unitId = defaultUnit.id;
-        const unitName = defaultUnit.name;
+        const nowIso = new Date().toISOString();
 
         const existingPerson = draft.people.find(
           (p) => p.email.toLowerCase() === emailClean && p.status !== "separated",
@@ -2221,78 +2218,44 @@ export async function registerAction(input: {
           );
         }
 
-        let seq = 1001 + draft.people.length;
-        let staffId = `EMP-${seq}`;
-        while (draft.people.some((p) => p.staffId.toLowerCase() === staffId.toLowerCase())) {
-          seq += 1;
-          staffId = `EMP-${seq}`;
-        }
-        const personId = `p-${stamp}`;
         if (matchedOrg && matchedOrg.usedSeats >= matchedOrg.seats) {
           throw new Error("This organisation has reached its current seat capacity. Ask your administrator to invite you or upgrade the plan.");
         }
         const resolvedJoinSex = explicitSex ?? inferSexFromName(personFullName);
-        draft.people.push({
-          id: personId,
-          staffId,
-          firstName,
-          lastName,
-          ...(resolvedJoinSex ? { sex: resolvedJoinSex } : {}),
-          email: emailClean,
-          title: titleClean,
-          unitId,
-          role: chosenPersonalRole,
-          hiredOn: today,
-          status: "active",
-          potential: 2,
-          skills: [],
-          credentials: [],
-          ...(phoneClean ? { phone: phoneClean } : {}),
-        });
 
+        // Direct self-registration into an existing organisation MUST be reviewed and approved by the
+        // organisation's administrator before granting dashboard access or creating an active employee record.
         const newUser: User = {
           id: `user-${stamp}`,
           username: normalizedUser,
           email: emailClean,
           passwordHash: hashPassword(input.password),
           role: chosenPersonalRole,
-          personId,
           displayName: personFullName,
           ...(resolvedJoinSex ? { sex: resolvedJoinSex } : {}),
           failedAttempts: 0,
           portalCode: portalCodeFor(normalizedUser, { orgName: matchedOrg?.name || draft.tenant.name, displayName: personFullName }),
           personalCategory,
           linkedOrgId: matchedOrg?.id ?? primaryOrgId,
+          pendingOrgName: targetOrgName,
+          pendingJobTitle: titleClean,
+          joinApprovalStatus: "pending",
+          joinRequestedAt: nowIso,
         };
         draft.users.push(newUser);
         draft.hats.push({ userId: newUser.id, hats: ["employee"] });
 
-        // Keep platform org seat counts & member directory in sync
-        if (matchedOrg) {
-          if (matchedOrg.id !== primaryOrgId) {
-            const targetUnitId = matchedOrg.units?.[0]?.id ?? `${matchedOrg.id}-root`;
-            matchedOrg.members = [
-              ...(matchedOrg.members ?? []),
-              { id: personId, name: personFullName, title: titleClean, unitId: targetUnitId },
-            ];
-            matchedOrg.usedSeats = Math.max(matchedOrg.usedSeats + 1, matchedOrg.members.length);
-          } else {
-            const activeHeadcount = draft.people.filter((p) => p.status !== "separated").length;
-            matchedOrg.usedSeats = Math.max(matchedOrg.usedSeats, activeHeadcount);
-          }
-        }
-
         const detailLines = [
-          `${personFullName} has joined ${targetOrgName}.`,
+          `${personFullName} registered directly and requested to join ${targetOrgName} without an invitation link.`,
           "",
           `Full Name: ${personFullName}`,
           `Job Title: ${titleClean}`,
           `Email: ${emailClean}`,
           `Username: @${normalizedUser}`,
-          `Staff ID: ${staffId}`,
           ...(phoneClean ? [`Phone: ${phoneClean}`] : []),
-          `Unit: ${unitName}`,
-          `Joined: ${today}`,
+          `Requested: ${nowIso.slice(0, 10)}`,
+          "",
+          "Their dashboard is locked until you verify they belong to your organisation and approve their request under Employees → Pending Join Requests.",
         ].join("\n");
 
         const companyAdmins = draft.users.filter(
@@ -2302,34 +2265,43 @@ export async function registerAction(input: {
           notice(
             draft,
             admin.id,
-            `New employee joined · ${personFullName}`,
+            `Approval required · ${personFullName} requested to join ${targetOrgName}`,
             detailLines,
-            "/app/people",
+            "/app/people?tab=requests",
           );
         }
-        // Welcome notice for the new employee
+        const platformAdmins = draft.users.filter(
+          (u) => !u.blocked && (u.role === "super_admin" || Boolean(u.platformRole)),
+        );
+        for (const pAdmin of platformAdmins) {
+          notice(
+            draft,
+            pAdmin.id,
+            `Direct signup pending org approval · ${personFullName} (${targetOrgName})`,
+            detailLines,
+            `/app/platform/organisations?org=${matchedOrg?.id ?? primaryOrgId}`,
+          );
+        }
+        // Status notice for the applicant
         notice(
           draft,
           newUser.id,
-          `Welcome to ${targetOrgName}`,
-          `Your account has been linked to ${targetOrgName} as ${titleClean}. Your administrator has been notified.`,
+          `Awaiting approval from ${targetOrgName}`,
+          `Your registration request for ${targetOrgName} has been sent to the organisation administrator. Your dashboard will unlock as soon as your membership is approved.`,
           "/app",
         );
 
         appendAudit(draft, {
           actor: personFullName,
-          action: "EMPLOYEE_JOINED_ORG",
-          entity: personId,
-          after: `${personFullName} (${titleClean}) joined ${targetOrgName}`,
+          action: "JOIN_REQUEST_SUBMITTED",
+          entity: newUser.id,
+          after: `${personFullName} (${titleClean}) requested direct join to ${targetOrgName} — awaiting admin approval`,
         });
       });
 
       const joinedUser = snapshot.users.find((u) => u.username === normalizedUser);
       if (joinedUser) await setSession(sessionUser(joinedUser));
-      const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
-      const joinedOrg = snapshot.platformOrgs?.find((o) => o.id === input.joinOrgId || o.id === primaryOrgId);
-      const requiresSubscription = joinedOrg?.status === "pending";
-      return { ok: true, requiresSubscription };
+      return { ok: true, requiresSubscription: false, pendingApproval: true };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : "Could not join the organisation." };
     }
@@ -2370,52 +2342,23 @@ export async function registerAction(input: {
           : undefined;
 
         const stamp = Date.now();
-        const today = new Date().toISOString().slice(0, 10);
-        const parts = personFullName.split(/\s+/).filter(Boolean);
-        const firstName = parts[0] || personFullName;
-        const lastName = parts.slice(1).join(" ") || "Member";
+        const nowIso = new Date().toISOString();
 
-        let personId: string | undefined;
         let linkedOrgId: string | undefined;
+        let requiresApproval = false;
         const resolvedPersonalSex = explicitSex ?? inferSexFromName(personFullName);
 
         if (exactMatchOrg) {
-          linkedOrgId = exactMatchOrg.id;
-          const activeUnits = draft.units.filter((u) => !u.archived);
-          const defaultUnit =
-            activeUnits.find((u) => u.kind === "department" || u.kind === "branch") ??
-            activeUnits.find((u) => !u.parentId) ??
-            activeUnits[0];
-          if (defaultUnit) {
-            const existingPerson = draft.people.find(
-              (p) => p.email.toLowerCase() === emailClean && p.status !== "separated",
+          const existingPerson = draft.people.find(
+            (p) => p.email.toLowerCase() === emailClean && p.status !== "separated",
+          );
+          if (existingPerson) {
+            throw new Error(
+              "Your work email is already in this organisation's employee directory. Ask your administrator or HR for your personal invitation link to activate your account.",
             );
-            personId = existingPerson?.id ?? `p-${stamp}`;
-            if (!existingPerson) {
-              let seq = 1001 + draft.people.length;
-              let staffId = `EMP-${seq}`;
-              while (draft.people.some((p) => p.staffId.toLowerCase() === staffId.toLowerCase())) {
-                seq += 1;
-                staffId = `EMP-${seq}`;
-              }
-              draft.people.push({
-                id: personId,
-                staffId,
-                firstName,
-                lastName,
-                ...(resolvedPersonalSex ? { sex: resolvedPersonalSex } : {}),
-                email: emailClean,
-                title: titleClean,
-                unitId: defaultUnit.id,
-                role: chosenPersonalRole,
-                hiredOn: today,
-                status: "active",
-                potential: 2,
-                skills: [],
-                credentials: [],
-              });
-            }
           }
+          linkedOrgId = exactMatchOrg.id;
+          requiresApproval = true;
         }
 
         const newUser: User = {
@@ -2424,7 +2367,6 @@ export async function registerAction(input: {
           email: emailClean,
           passwordHash: hashPassword(input.password),
           role: chosenPersonalRole,
-          ...(personId ? { personId } : {}),
           displayName: personFullName,
           ...(resolvedPersonalSex ? { sex: resolvedPersonalSex } : {}),
           failedAttempts: 0,
@@ -2433,22 +2375,43 @@ export async function registerAction(input: {
             displayName: personFullName,
           }),
           personalCategory,
-          ...(linkedOrgId ? { linkedOrgId } : pendingOrgClean ? { pendingOrgName: pendingOrgClean } : {}),
+          ...(linkedOrgId ? { linkedOrgId } : {}),
+          ...(exactMatchOrg ? { pendingOrgName: exactMatchOrg.name } : pendingOrgClean ? { pendingOrgName: pendingOrgClean } : {}),
           ...(titleClean ? { pendingJobTitle: titleClean } : {}),
+          ...(requiresApproval ? { joinApprovalStatus: "pending" as const, joinRequestedAt: nowIso } : {}),
         };
         draft.users.push(newUser);
         draft.hats.push({ userId: newUser.id, hats: ["employee"] });
 
+        if (requiresApproval && exactMatchOrg) {
+          const detailLines = [
+            `${personFullName} registered directly and requested to join ${exactMatchOrg.name} without an invitation link.`,
+            "",
+            `Full Name: ${personFullName}`,
+            `Job Title: ${titleClean}`,
+            `Email: ${emailClean}`,
+            `Username: @${normalizedUser}`,
+            "",
+            "Their dashboard is locked until you verify they belong to your organisation and approve their request under Employees → Pending Join Requests.",
+          ].join("\n");
+          for (const admin of draft.users.filter((u) => !u.platformRole && !u.blocked && (u.role === "institution_admin" || u.role === "hr"))) {
+            notice(draft, admin.id, `Approval required · ${personFullName} requested to join ${exactMatchOrg.name}`, detailLines, "/app/people?tab=requests");
+          }
+          for (const pAdmin of draft.users.filter((u) => !u.blocked && (u.role === "super_admin" || Boolean(u.platformRole)))) {
+            notice(draft, pAdmin.id, `Direct signup pending org approval · ${personFullName} (${exactMatchOrg.name})`, detailLines, `/app/platform/organisations?org=${exactMatchOrg.id}`);
+          }
+        }
+
         notice(
           draft,
           newUser.id,
-          linkedOrgId
-            ? `Welcome to ${exactMatchOrg?.name}`
+          requiresApproval && exactMatchOrg
+            ? `Awaiting approval from ${exactMatchOrg.name}`
             : pendingOrgClean
               ? `Account ready · Waiting for ${pendingOrgClean}`
               : "Welcome to your Aegis personal dashboard",
-          linkedOrgId
-            ? `Your account has been connected to ${exactMatchOrg?.name} as ${titleClean}.`
+          requiresApproval && exactMatchOrg
+            ? `Your registration request for ${exactMatchOrg.name} has been sent to the organisation administrator. Your dashboard will unlock once approved.`
             : pendingOrgClean
               ? `We saved "${pendingOrgClean}" on your profile. As soon as they register on Aegis and import their employee list matching your email or name, you will be automatically added to their dashboard — or search & join them anytime from your dashboard.`
               : "You can search for and join your company or institution directly from your dashboard whenever they are registered on Aegis.",
@@ -2457,9 +2420,9 @@ export async function registerAction(input: {
 
         appendAudit(draft, {
           actor: personFullName,
-          action: "PERSONAL_ACCOUNT_REGISTERED",
+          action: requiresApproval ? "JOIN_REQUEST_SUBMITTED" : "PERSONAL_ACCOUNT_REGISTERED",
           entity: newUser.id,
-          after: `${personFullName} (${personalCategory}, ${chosenPersonalRole})${linkedOrgId ? ` → ${exactMatchOrg?.name}` : pendingOrgClean ? ` · awaiting ${pendingOrgClean}` : ""}`,
+          after: `${personFullName} (${personalCategory}, ${chosenPersonalRole})${requiresApproval && exactMatchOrg ? ` → requested ${exactMatchOrg.name} (pending approval)` : pendingOrgClean ? ` · awaiting ${pendingOrgClean}` : ""}`,
         });
       });
 
@@ -3558,7 +3521,11 @@ export async function separatePersonAction(personId: string) {
     const snapshot = await updateStore((draft) => {
       const target = draft.people.find((row) => row.id === personId);
       if (!target) throw new Error("That person is not in the directory.");
-      if (target.id === session.personId) throw new Error("You cannot remove your own access.");
+      const isAccidentalAdminEmployeeLink =
+        target.id === session.personId && session.role === "institution_admin" && target.role !== "institution_admin";
+      if (target.id === session.personId && !isAccidentalAdminEmployeeLink) {
+        throw new Error("You cannot remove your own access.");
+      }
       const visible = peopleInScope(draft, session).some((row) => row.id === target.id);
       if (!visible) throw new Error("That person is outside the people you monitor.");
       if ((target.role === "institution_admin" || target.role === "super_admin") && !["institution_admin", "super_admin", "hr"].includes(session.role)) {
@@ -3568,13 +3535,185 @@ export async function separatePersonAction(personId: string) {
       for (const unit of draft.units) {
         if (unit.headId === target.id) unit.headId = undefined;
       }
-      for (const account of draft.users.filter((user) => user.personId === target.id || user.email.toLowerCase() === target.email.toLowerCase())) {
+      if (isAccidentalAdminEmployeeLink) {
+        const selfAdmin = draft.users.find((u) => u.id === session.id);
+        if (selfAdmin && selfAdmin.personId === target.id) {
+          selfAdmin.personId = undefined;
+        }
+      }
+      for (const account of draft.users.filter(
+        (user) =>
+          user.id !== session.id &&
+          !user.platformRole &&
+          (user.personId === target.id || user.email.toLowerCase() === target.email.toLowerCase()),
+      )) {
         account.blocked = true;
         account.blockedReason = "Removed from the institution";
         account.sessionVersion = (account.sessionVersion ?? 0) + 1;
       }
       draft.invites = (draft.invites ?? []).filter((invite) => invite.email.toLowerCase() !== target.email.toLowerCase() || invite.status === "registered");
+      syncOrgRelationships(draft);
       appendAudit(draft, { actor: session.displayName, action: "PERSON_REMOVED", entity: `person:${target.id}`, after: target.email });
+    });
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function reviewJoinRequestAction(input: {
+  userId: string;
+  decision: "approve" | "reject";
+  unitId?: string;
+  role?: Role;
+  supervisorId?: string;
+  reason?: string;
+}) {
+  const session = await actor();
+  if (!["institution_admin", "hr", "super_admin"].includes(session.role)) {
+    return { ok: false, error: "Only organisation administrators or HR can review join requests." };
+  }
+  try {
+    const snapshot = await updateStore((draft) => {
+      const applicant = draft.users.find((u) => u.id === input.userId);
+      if (!applicant || applicant.platformRole) {
+        throw new Error("That join request could not be found.");
+      }
+      if (applicant.joinApprovalStatus !== "pending") {
+        throw new Error("That request has already been reviewed.");
+      }
+
+      const nowIso = new Date().toISOString();
+      const today = nowIso.slice(0, 10);
+      const orgName = draft.tenant.brand?.brandName || draft.tenant.name || "the organisation";
+
+      if (input.decision === "reject") {
+        const cleanReason = input.reason?.trim() || "Join request declined by organisation administrator.";
+        applicant.joinApprovalStatus = "rejected";
+        applicant.joinReviewedBy = session.displayName;
+        applicant.joinReviewedAt = nowIso;
+        applicant.joinRejectionReason = cleanReason;
+        applicant.blocked = true;
+        applicant.blockedReason = cleanReason;
+        applicant.sessionVersion = (applicant.sessionVersion ?? 0) + 1;
+
+        appendAudit(draft, {
+          actor: session.displayName,
+          action: "JOIN_REQUEST_REJECTED",
+          entity: `user:${applicant.id}`,
+          after: `${applicant.displayName} (${applicant.email}) declined: ${cleanReason}`,
+        });
+        return;
+      }
+
+      // Approve direct-registration join request
+      const activeUnits = draft.units.filter((u) => !u.archived);
+      const chosenUnit =
+        (input.unitId ? activeUnits.find((u) => u.id === input.unitId) : undefined) ??
+        activeUnits.find((u) => u.kind === "department" || u.kind === "branch") ??
+        activeUnits.find((u) => !u.parentId) ??
+        activeUnits[0];
+      if (!chosenUnit) {
+        throw new Error("Create at least one organisational unit before approving members.");
+      }
+
+      const requestedRole = input.role && STAFF_ROLES.includes(input.role) ? input.role : "employee";
+      const effectiveRole: Role = canAssignRole(session.role, requestedRole) ? requestedRole : "employee";
+
+      const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+      const primaryOrg = draft.platformOrgs?.find((o) => o.id === primaryOrgId || o.id === draft.tenant.id);
+      const activeHeadcount = draft.people.filter((p) => p.status !== "separated").length;
+      if (primaryOrg && activeHeadcount >= primaryOrg.seats) {
+        throw new Error(
+          `Your organisation has reached its ${primaryOrg.seats}-seat limit. Upgrade your plan before approving additional members.`,
+        );
+      }
+
+      const parts = applicant.displayName.trim().split(/\s+/).filter(Boolean);
+      const firstName = parts[0] || applicant.displayName;
+      const lastName = parts.slice(1).join(" ") || "Member";
+      const titleClean = applicant.pendingJobTitle?.trim() || (effectiveRole === "employee" ? "Employee" : effectiveRole.replaceAll("_", " "));
+      const resolvedSex = applicant.sex ?? inferSexFromName(applicant.displayName);
+
+      const validSup =
+        input.supervisorId && draft.people.some((p) => p.id === input.supervisorId && p.status !== "separated")
+          ? input.supervisorId
+          : chosenUnit.headId && draft.people.some((p) => p.id === chosenUnit.headId && p.status !== "separated")
+            ? chosenUnit.headId
+            : undefined;
+
+      const emailLower = applicant.email.trim().toLowerCase();
+      let targetPerson = draft.people.find((p) => p.status !== "separated" && p.email.trim().toLowerCase() === emailLower);
+      if (targetPerson) {
+        targetPerson.unitId = chosenUnit.id;
+        targetPerson.role = effectiveRole;
+        if (resolvedSex && !targetPerson.sex) targetPerson.sex = resolvedSex;
+        if (validSup && validSup !== targetPerson.id) {
+          targetPerson.supervisorId = validSup;
+          targetPerson.reviewerId = validSup;
+        }
+      } else {
+        let seq = 1001 + draft.people.length;
+        let staffId = `EMP-${seq}`;
+        while (draft.people.some((p) => p.staffId.toLowerCase() === staffId.toLowerCase())) {
+          seq += 1;
+          staffId = `EMP-${seq}`;
+        }
+        const personId = `p-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        targetPerson = {
+          id: personId,
+          staffId,
+          firstName,
+          lastName,
+          ...(resolvedSex ? { sex: resolvedSex } : {}),
+          email: emailLower,
+          title: titleClean,
+          unitId: chosenUnit.id,
+          role: effectiveRole,
+          ...(validSup ? { supervisorId: validSup, reviewerId: validSup } : {}),
+          hiredOn: today,
+          status: "active",
+          potential: 2,
+          skills: [],
+          credentials: [],
+          history: [{ title: titleClean, unit: chosenUnit.name, from: today }],
+        };
+        draft.people.push(targetPerson);
+      }
+
+      applicant.personId = targetPerson.id;
+      applicant.role = effectiveRole;
+      applicant.linkedOrgId = primaryOrgId;
+      applicant.joinApprovalStatus = "approved";
+      applicant.joinReviewedBy = session.displayName;
+      applicant.joinReviewedAt = nowIso;
+      applicant.joinRejectionReason = undefined;
+      applicant.pendingOrgName = undefined;
+      applicant.pendingJobTitle = undefined;
+      applicant.blocked = false;
+      applicant.blockedReason = undefined;
+      if (resolvedSex) applicant.sex = resolvedSex;
+      applicant.portalCode = portalCodeFor(applicant.username, {
+        orgName,
+        displayName: applicant.displayName,
+      });
+
+      syncOrgRelationships(draft);
+
+      notice(
+        draft,
+        applicant.id,
+        `Approved · Welcome to ${orgName}`,
+        `${session.displayName} approved your membership at ${orgName} (${chosenUnit.name}). Your dashboard is now unlocked.`,
+        "/app",
+      );
+
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "JOIN_REQUEST_APPROVED",
+        entity: `user:${applicant.id}`,
+        after: `${applicant.displayName} approved into ${chosenUnit.name} as ${effectiveRole}`,
+      });
     });
     return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {
@@ -3823,7 +3962,11 @@ function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKi
     if (!can(session.role, "people.remove")) throw new Error("You cannot remove people from this role.");
     const target = draft.people.find((row) => row.id === id);
     if (!target) throw new Error("That person is not in the directory.");
-    if (target.id === session.personId) throw new Error("You cannot remove your own access.");
+    const isAccidentalAdminEmployeeLink =
+      target.id === session.personId && session.role === "institution_admin" && target.role !== "institution_admin";
+    if (target.id === session.personId && !isAccidentalAdminEmployeeLink) {
+      throw new Error("You cannot remove your own access.");
+    }
     const visible = peopleInScope(draft, session).some((row) => row.id === target.id);
     if (!visible) throw new Error("That person is outside the people you monitor.");
     if ((target.role === "institution_admin" || target.role === "super_admin") && !["institution_admin", "super_admin", "hr"].includes(session.role)) {
@@ -3833,12 +3976,24 @@ function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKi
     for (const unit of draft.units) {
       if (unit.headId === target.id) unit.headId = undefined;
     }
-    for (const account of draft.users.filter((user) => user.personId === target.id || user.email.toLowerCase() === target.email.toLowerCase())) {
+    if (isAccidentalAdminEmployeeLink) {
+      const selfAdmin = draft.users.find((u) => u.id === session.id);
+      if (selfAdmin && selfAdmin.personId === target.id) {
+        selfAdmin.personId = undefined;
+      }
+    }
+    for (const account of draft.users.filter(
+      (user) =>
+        user.id !== session.id &&
+        !user.platformRole &&
+        (user.personId === target.id || user.email.toLowerCase() === target.email.toLowerCase()),
+    )) {
       account.blocked = true;
       account.blockedReason = "Removed from the institution";
       account.sessionVersion = (account.sessionVersion ?? 0) + 1;
     }
     draft.invites = (draft.invites ?? []).filter((invite) => invite.email.toLowerCase() !== target.email.toLowerCase() || invite.status === "registered");
+    syncOrgRelationships(draft);
   } else if (kind === "position") {
     if (!can(session.role, "succession.edit")) throw new Error("You cannot delete positions.");
     const managed = managedUnitIds(draft, session);

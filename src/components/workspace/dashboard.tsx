@@ -748,6 +748,32 @@ function LeadershipDashboard() {
 
       <JoinInstitutionCard />
 
+      {(user.role === "institution_admin" || user.role === "hr") && (() => {
+        const pendingJoinReqs = data.users.filter(
+          (u) => !u.platformRole && !u.blocked && u.joinApprovalStatus === "pending",
+        );
+        if (pendingJoinReqs.length === 0) return null;
+        return (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-sm">
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle size={18} className="shrink-0 text-amber-600 dark:text-amber-400" />
+              <div>
+                <strong className="text-[var(--ink)]">
+                  {pendingJoinReqs.length} direct registration request{pendingJoinReqs.length === 1 ? "" : "s"} awaiting your approval
+                </strong>
+                <p className="text-xs text-[var(--muted)]">
+                  {pendingJoinReqs.map((u) => u.displayName).slice(0, 3).join(", ")}
+                  {pendingJoinReqs.length > 3 ? ` +${pendingJoinReqs.length - 3} more` : ""} — their dashboard is locked until you verify and approve.
+                </p>
+              </div>
+            </div>
+            <Link href="/app/people?tab=requests" className="btn slim shrink-0">
+              Review &amp; Approve →
+            </Link>
+          </section>
+        );
+      })()}
+
       {user.role !== "super_admin" && (
         <motion.section
           initial={{ opacity: 0, y: 6 }}

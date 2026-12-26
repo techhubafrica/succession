@@ -186,7 +186,10 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
   const canEdit = can(user.role, "people.edit") || can(user.role, "people.import") || can(user.role, "org.manage");
   const canInvite = can(user.role, "invites.manage") || can(user.role, "people.edit");
   const canMessage = can(user.role, "messages.use") && account?.id !== user.id && person.id !== user.personId;
-  const canRemove = can(user.role, "people.remove") && person.id !== user.personId && person.status !== "separated";
+  const canRemove =
+    can(user.role, "people.remove") &&
+    person.status !== "separated" &&
+    (person.id !== user.personId || (user.role === "institution_admin" && person.role !== "institution_admin"));
   const messageTargetId = account && !account.blocked ? account.id : `person:${person.id}`;
 
   async function handleQuickMessage(event: React.FormEvent) {

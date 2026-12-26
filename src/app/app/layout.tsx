@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Shell } from "@/components/workspace/shell";
+import { PendingApprovalGate } from "@/components/workspace/pending-approval-gate";
 import { WorkspaceProvider } from "@/components/workspace/state";
 import { isAccountExpired, redactForPlatform, resolvePlatformConfig, sanitizeSnapshotForClient } from "@/lib/suite";
 import { techHubMetadata } from "@/lib/seo";
@@ -65,12 +66,41 @@ export default async function Layout({ children }: { children: React.ReactNode }
   if (!account || account.blocked || accountExpired || linked?.status === "separated" || sessionRevoked) {
     redirect(accountExpired ? "/api/auth/logout?next=/login?expired=1" : "/api/auth/logout?next=/login?closed=1");
   }
+  if (account.joinApprovalStatus === "rejected") {
+    redirect("/api/auth/logout?next=/login?rejected=1");
+  }
   const effectiveSession = {
     ...session,
     role: account.role,
     personId: account.personId,
     displayName: account.displayName,
   };
+  if (
+    account.joinApprovalStatus === "pending" &&
+    effectiveSession.role !== "super_admin" &&
+    !effectiveSession.impersonation
+  ) {
+    const requestedOrg =
+      snapshot.platformOrgs?.find((o) => o.id === account.linkedOrgId) ??
+      snapshot.platformOrgs?.[0];
+    const requestedOrgName =
+      account.pendingOrgName ||
+      requestedOrg?.name ||
+      snapshot.tenant.brand.brandName ||
+      snapshot.tenant.name ||
+      "your organisation";
+    return (
+      <PendingApprovalGate
+        displayName={account.displayName}
+        email={account.email}
+        username={account.username}
+        orgName={requestedOrgName}
+        orgLogoUrl={requestedOrg?.logoUrl || snapshot.tenant.brand.logoDataUrl}
+        jobTitle={account.pendingJobTitle}
+        requestedAt={account.joinRequestedAt}
+      />
+    );
+  }
   if (effectiveSession.role !== "super_admin" && !effectiveSession.impersonation && !account.isTestAccount) {
     const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
     const primaryOrg = snapshot.platformOrgs?.find(

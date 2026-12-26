@@ -97,8 +97,12 @@ export function JoinInstitutionCard() {
         return;
       }
       setData(json.snapshot);
-      setSuccess(json.message || `Connected to ${selectedOrg.name}!`);
+      setSuccess(json.message || `Request sent to ${selectedOrg.name}!`);
       setJoining(false);
+      if (json.pendingApproval) {
+        window.location.reload();
+        return;
+      }
       router.refresh();
     } catch {
       setError("Could not reach the server. Please try again.");

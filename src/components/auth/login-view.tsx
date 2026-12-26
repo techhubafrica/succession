@@ -21,7 +21,6 @@ import { ShieldMark, useColorMode, useLocale } from "@/components/marketing/chro
 import { LanguageSwitch } from "@/components/language-switch";
 import { PasswordField } from "@/components/auth/password-field";
 import { loginAction } from "@/lib/actions";
-import { translate } from "@/lib/i18n";
 import type { PortalProfile } from "@/lib/portal";
 
 const DEFAULT_AUTH_BRAND = {
@@ -57,6 +56,7 @@ export function LoginView({
   nextPath = "/app",
   closed = false,
   expired = false,
+  rejected = false,
   timedOut = false,
   joined = false,
   prefillUsername = "",
@@ -65,6 +65,7 @@ export function LoginView({
   nextPath?: string;
   closed?: boolean;
   expired?: boolean;
+  rejected?: boolean;
   timedOut?: boolean;
   joined?: boolean;
   prefillUsername?: string;
@@ -465,19 +466,21 @@ export function LoginView({
                 )}
               </AnimatePresence>
 
-              {(closed || expired || error) && (
+              {(closed || expired || rejected || error) && (
                 <p
                   className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3.5 py-2.5 text-sm text-[var(--danger)]"
                   role="alert"
                 >
                   {error ||
-                    (expired
-                      ? "This testing account has expired and has been automatically disabled. Contact your administrator to extend access or upgrade to a live plan."
-                      : translate(copy.locale, "ui.closedBanner"))}
+                    (rejected
+                      ? "Your request to join this organisation was not approved by the organisation administrator."
+                      : expired
+                        ? "This testing account has expired and has been automatically disabled. Contact your administrator to extend access or upgrade to a live plan."
+                        : "Your access has been removed from this institution or suspended by an administrator.")}
                 </p>
               )}
 
-              <button type="submit" disabled={pending || closed || expired} className="btn mt-2 w-full">
+              <button type="submit" disabled={pending || Boolean(portal?.blocked) || expired} className="btn mt-2 w-full">
                 <Lock size={15} />
                 {pending
                   ? needsOtp

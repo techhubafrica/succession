@@ -31,12 +31,13 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Page({
   searchParams,
 }: {
-  searchParams: Promise<{ portal?: string; next?: string; closed?: string; expired?: string; timeout?: string; joined?: string; username?: string }>;
+  searchParams: Promise<{ portal?: string; next?: string; closed?: string; expired?: string; rejected?: string; timeout?: string; joined?: string; username?: string }>;
 }) {
   const [params, hdrs, snapshot] = await Promise.all([searchParams, headers(), readStore()]);
   let portal: PortalProfile | undefined;
   let closed = params.closed === "1";
   let expired = params.expired === "1";
+  const rejected = params.rejected === "1";
   const timedOut = params.timeout === "1";
   const joined = params.joined === "1";
   const prefillUsername = params.username?.trim() || "";
@@ -63,6 +64,7 @@ export default async function Page({
       nextPath={next}
       closed={closed}
       expired={expired}
+      rejected={rejected}
       timedOut={timedOut}
       joined={joined}
       prefillUsername={prefillUsername}

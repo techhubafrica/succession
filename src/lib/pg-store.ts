@@ -275,6 +275,16 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     const expiresAt = typeof rawPrefs.__expiresAt === "string" ? rawPrefs.__expiresAt : undefined;
     const testNotes = typeof rawPrefs.__testNotes === "string" ? rawPrefs.__testNotes : undefined;
     const userSex = rawPrefs.__sex === "male" || rawPrefs.__sex === "female" ? rawPrefs.__sex : undefined;
+    const joinApprovalStatus =
+      rawPrefs.__joinApprovalStatus === "pending" ||
+      rawPrefs.__joinApprovalStatus === "approved" ||
+      rawPrefs.__joinApprovalStatus === "rejected"
+        ? rawPrefs.__joinApprovalStatus
+        : undefined;
+    const joinRequestedAt = typeof rawPrefs.__joinRequestedAt === "string" ? rawPrefs.__joinRequestedAt : undefined;
+    const joinReviewedBy = typeof rawPrefs.__joinReviewedBy === "string" ? rawPrefs.__joinReviewedBy : undefined;
+    const joinReviewedAt = typeof rawPrefs.__joinReviewedAt === "string" ? rawPrefs.__joinReviewedAt : undefined;
+    const joinRejectionReason = typeof rawPrefs.__joinRejectionReason === "string" ? rawPrefs.__joinRejectionReason : undefined;
     delete rawPrefs.__mfaSecret;
     delete rawPrefs.__mfaBackupCodes;
     delete rawPrefs.__platformPermissions;
@@ -287,6 +297,11 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     delete rawPrefs.__expiresAt;
     delete rawPrefs.__testNotes;
     delete rawPrefs.__sex;
+    delete rawPrefs.__joinApprovalStatus;
+    delete rawPrefs.__joinRequestedAt;
+    delete rawPrefs.__joinReviewedBy;
+    delete rawPrefs.__joinReviewedAt;
+    delete rawPrefs.__joinRejectionReason;
     if (Object.keys(rawPrefs).length > 0) prefs[u.id] = rawPrefs as Snapshot["prefs"][string];
     if (Array.isArray(u.hats) && u.hats.length > 0) hats.push({ userId: u.id, hats: u.hats });
     if (u.notice_prefs) noticePrefs.push({ userId: u.id, ...u.notice_prefs });
@@ -314,6 +329,11 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       ...(pendingOrgName ? { pendingOrgName } : {}),
       ...(pendingJobTitle ? { pendingJobTitle } : {}),
       ...(linkedOrgId ? { linkedOrgId } : {}),
+      ...(joinApprovalStatus ? { joinApprovalStatus } : {}),
+      ...(joinRequestedAt ? { joinRequestedAt } : {}),
+      ...(joinReviewedBy ? { joinReviewedBy } : {}),
+      ...(joinReviewedAt ? { joinReviewedAt } : {}),
+      ...(joinRejectionReason ? { joinRejectionReason } : {}),
       ...(isTestAccount ? { isTestAccount } : {}),
       ...(testInstitutionName ? { testInstitutionName } : {}),
       ...(expiresAt ? { expiresAt } : {}),
@@ -1037,6 +1057,11 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
             ...(u.pendingOrgName ? { __pendingOrgName: u.pendingOrgName } : {}),
             ...(u.pendingJobTitle ? { __pendingJobTitle: u.pendingJobTitle } : {}),
             ...(u.linkedOrgId ? { __linkedOrgId: u.linkedOrgId } : {}),
+            ...(u.joinApprovalStatus ? { __joinApprovalStatus: u.joinApprovalStatus } : {}),
+            ...(u.joinRequestedAt ? { __joinRequestedAt: u.joinRequestedAt } : {}),
+            ...(u.joinReviewedBy ? { __joinReviewedBy: u.joinReviewedBy } : {}),
+            ...(u.joinReviewedAt ? { __joinReviewedAt: u.joinReviewedAt } : {}),
+            ...(u.joinRejectionReason ? { __joinRejectionReason: u.joinRejectionReason } : {}),
             ...(u.isTestAccount ? { __isTestAccount: true } : {}),
             ...(u.testInstitutionName ? { __testInstitutionName: u.testInstitutionName } : {}),
             ...(u.expiresAt ? { __expiresAt: u.expiresAt } : {}),

@@ -53,32 +53,12 @@ export async function POST(request: Request) {
       }
 
       joinedOrgName = targetOrg.name;
-      // Never trust client-supplied elevated roles on self-join; admins/HR elevate roles in People/Invites.
+      // Never trust client-supplied elevated roles on self-join; admins/HR elevate roles upon approval.
       const effectiveRole: Role = "employee";
       const titleClean = jobTitleInput || user.pendingJobTitle || "Employee";
-
       const stamp = Date.now();
-      const today = new Date().toISOString().slice(0, 10);
+      const nowIso = new Date().toISOString();
       const emailClean = user.email.trim().toLowerCase();
-      const parts = user.displayName.trim().split(/\s+/).filter(Boolean);
-      const firstName = parts[0] || user.displayName;
-      const lastName = parts.slice(1).join(" ") || "Member";
-
-      let activeUnits = draft.units.filter((u) => !u.archived);
-      if (activeUnits.length === 0) {
-        const rootUnit = {
-          id: `u-root-${stamp}`,
-          name: targetOrg.name,
-          kind: "organisation" as const,
-          parentId: null,
-        };
-        draft.units.push(rootUnit);
-        activeUnits = [rootUnit];
-      }
-      const defaultUnit =
-        activeUnits.find((u) => u.kind === "department" || u.kind === "branch") ??
-        activeUnits.find((u) => !u.parentId) ??
-        activeUnits[0];
 
       const existingPerson = draft.people.find(
         (p) =>
@@ -90,85 +70,63 @@ export async function POST(request: Request) {
           "Your work email is already in this organisation's directory. Ask HR or your administrator for your signed invitation link to link your account.",
         );
       }
-      const personId = existingPerson?.id ?? `p-${stamp}`;
-      if (!existingPerson) {
-        if (targetOrg.usedSeats >= targetOrg.seats) {
-          throw new Error("This organisation has reached its current seat capacity. Ask your administrator to invite you or upgrade the plan.");
-        }
-        let seq = 1001 + draft.people.length;
-        let staffId = `EMP-${seq}`;
-        while (draft.people.some((p) => p.staffId.toLowerCase() === staffId.toLowerCase())) {
-          seq += 1;
-          staffId = `EMP-${seq}`;
-        }
-        draft.people.push({
-          id: personId,
-          staffId,
-          firstName,
-          lastName,
-          email: emailClean,
-          title: titleClean,
-          unitId: defaultUnit.id,
-          role: effectiveRole,
-          hiredOn: today,
-          status: "active",
-          potential: 2,
-          skills: [],
-          credentials: [],
-        });
-      } else {
-        existingPerson.title = titleClean || existingPerson.title;
-        existingPerson.role = effectiveRole;
+      if (targetOrg.usedSeats >= targetOrg.seats) {
+        throw new Error("This organisation has reached its current seat capacity. Ask your administrator to invite you or upgrade the plan.");
       }
 
-      user.personId = personId;
+      // Direct join requests require Organisation Admin review & approval before granting dashboard access
       user.role = effectiveRole;
       user.linkedOrgId = targetOrg.id;
-      user.pendingOrgName = undefined;
-      user.pendingJobTitle = undefined;
+      user.pendingOrgName = targetOrg.name;
+      user.pendingJobTitle = titleClean;
+      user.joinApprovalStatus = "pending";
+      user.joinRequestedAt = nowIso;
       user.portalCode = portalCodeFor(user.username, {
         orgName: targetOrg.name,
         displayName: user.displayName,
       });
       updatedUserRef = { ...user };
 
-      // Keep platform org member list & seat counts aligned
-      if (targetOrg.id !== primaryOrgId) {
-        const targetUnitId = targetOrg.units?.[0]?.id ?? `${targetOrg.id}-root`;
-        const alreadyMember = (targetOrg.members ?? []).some((m) => m.id === personId);
-        if (!alreadyMember) {
-          targetOrg.members = [
-            ...(targetOrg.members ?? []),
-            { id: personId, name: user.displayName, title: titleClean, unitId: targetUnitId },
-          ];
-        }
-        targetOrg.usedSeats = Math.max(targetOrg.usedSeats, targetOrg.members?.length ?? 1);
-      } else {
-        const activeHeadcount = draft.people.filter((p) => p.status !== "separated").length;
-        targetOrg.usedSeats = Math.max(targetOrg.usedSeats, activeHeadcount);
-      }
+      const detailLines = [
+        `${user.displayName} (${user.email}, ${titleClean}) requested to join ${targetOrg.name} directly without an invitation link.`,
+        "",
+        "Their dashboard is locked until you verify they belong to your organisation and approve their request under Employees → Pending Join Requests.",
+      ].join("\n");
 
-      // Notify company admins & HR
+      // Notify company admins, HR, and platform admins
       const companyAdmins = draft.users.filter(
         (u) => !u.platformRole && !u.blocked && u.id !== user.id && (u.role === "institution_admin" || u.role === "hr"),
       );
-      const nowIso = new Date().toISOString();
       for (const admin of companyAdmins) {
         draft.notices.unshift({
           id: `n-${stamp}-${Math.random().toString(36).slice(2, 6)}`,
           userId: admin.id,
-          title: `Employee connected · ${user.displayName}`,
-          body: `${user.displayName} (${user.email}, ${titleClean}) searched and joined ${targetOrg.name} from their personal dashboard.`,
+          title: `Approval required · ${user.displayName} requested to join ${targetOrg.name}`,
+          body: detailLines,
           at: nowIso,
           read: false,
-          href: "/app/people",
+          href: "/app/people?tab=requests",
+        });
+      }
+      const platformAdmins = draft.users.filter(
+        (u) => !u.blocked && u.id !== user.id && (u.role === "super_admin" || Boolean(u.platformRole)),
+      );
+      for (const pAdmin of platformAdmins) {
+        draft.notices.unshift({
+          id: `n-${stamp}-${Math.random().toString(36).slice(2, 6)}`,
+          userId: pAdmin.id,
+          title: `Direct signup pending org approval · ${user.displayName} (${targetOrg.name})`,
+          body: detailLines,
+          at: nowIso,
+          read: false,
+          href: `/app/platform/organisations?org=${targetOrg.id}`,
         });
       }
       draft.notices.unshift({
-        id: `n-${stamp}-welcome`,
+        id: `n-${stamp}-pending`,
         userId: user.id,
-        title: `Connected to ${targetOrg.name}`,
-        body: `Your account is now connected to ${targetOrg.name} as ${titleClean}.`,
+        title: `Awaiting approval from ${targetOrg.name}`,
+        body: `Your request to join ${targetOrg.name} has been sent to the organisation administrator for review. Your dashboard will unlock once approved.`,
         at: nowIso,
         read: false,
         href: "/app",
@@ -176,9 +134,9 @@ export async function POST(request: Request) {
 
       appendAudit(draft, {
         actor: user.displayName,
-        action: "EMPLOYEE_JOINED_ORG",
+        action: "JOIN_REQUEST_SUBMITTED",
         entity: user.id,
-        after: `${user.displayName} joined ${targetOrg.name} (${effectiveRole}) from dashboard`,
+        after: `${user.displayName} requested to join ${targetOrg.name} from dashboard — awaiting admin approval`,
       });
     });
 
@@ -189,6 +147,7 @@ export async function POST(request: Request) {
         displayName: updatedUserRef.displayName,
         role: updatedUserRef.role,
         personId: updatedUserRef.personId,
+        sv: updatedUserRef.sessionVersion ?? 0,
         ...(session.loginOrigin ? { loginOrigin: session.loginOrigin } : {}),
       });
     }
@@ -196,8 +155,9 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         ok: true,
+        pendingApproval: true,
         orgName: joinedOrgName,
-        message: `You are now connected to ${joinedOrgName}!`,
+        message: `Your request to join ${joinedOrgName} has been sent to the organisation administrator. Your dashboard will unlock once approved.`,
         snapshot: sanitizeSnapshotForClient(snapshot, session),
       },
       { headers: { "Cache-Control": "no-store, max-age=0" } },

@@ -237,6 +237,10 @@ export function separatePersonAction(...args: Parameters<typeof ServerMod.separa
   return callRpc("actions", "separatePersonAction", args) as ReturnType<typeof ServerMod.separatePersonAction>;
 }
 
+export function reviewJoinRequestAction(...args: Parameters<typeof ServerMod.reviewJoinRequestAction>): ReturnType<typeof ServerMod.reviewJoinRequestAction> {
+  return callRpc("actions", "reviewJoinRequestAction", args) as ReturnType<typeof ServerMod.reviewJoinRequestAction>;
+}
+
 export function sendMessageAction(...args: Parameters<typeof ServerMod.sendMessageAction>): ReturnType<typeof ServerMod.sendMessageAction> {
   return callRpc("actions", "sendMessageAction", args) as ReturnType<typeof ServerMod.sendMessageAction>;
 }

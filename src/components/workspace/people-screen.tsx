@@ -2,13 +2,13 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Download, MoreVertical, Plus, Search, UserMinus } from "lucide-react";
+import { Check, Clock, Download, MoreVertical, Plus, Search, ShieldAlert, UserMinus, X } from "lucide-react";
 import { Face, Modal, PageHead, StatTiles } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { FlashBanner } from "@/components/workspace/flash-banner";
 import { ImportPanel } from "@/components/workspace/import-panel";
 import { useProfile } from "@/components/workspace/person-sheet";
-import { deleteEntriesAction, importPeopleAction, separatePersonAction } from "@/lib/actions";
+import { deleteEntriesAction, importPeopleAction, reviewJoinRequestAction, separatePersonAction } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { can } from "@/lib/permissions";
 import { fullName, peopleInScope, resolvePlacement } from "@/lib/scope";
@@ -20,9 +20,13 @@ export function PeopleScreen() {
   const people = peopleInScope(data, user);
   const mayImport = can(user.role, "people.import") || can(user.role, "people.edit");
   const mayRemove = can(user.role, "people.remove");
+  const mayReviewRequests = user.role === "institution_admin" || user.role === "hr";
   const [showFormer, setShowFormer] = useState(false);
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
+  const [reviewingUserId, setReviewingUserId] = useState<string | null>(null);
+  const [requestUnitMap, setRequestUnitMap] = useState<Record<string, string>>({});
+  const [requestRoleMap, setRequestRoleMap] = useState<Record<string, Role>>({});
   const [query, setQuery] = useState("");
   const [unitId, setUnitId] = useState("all");
   const [status, setStatus] = useState("all");
@@ -96,7 +100,9 @@ export function PeopleScreen() {
   }
 
   async function remove(person: Person) {
-    const confirmed = window.confirm(`${copy("ui.remove")}: ${fullName(person)}?`);
+    const confirmed = window.confirm(
+      `${copy("ui.remove")}: ${fullName(person)}?\n\nTheir login access will be revoked immediately once removed.`,
+    );
     if (!confirmed) return;
     try {
       const result = await separatePersonAction(person.id);
@@ -106,10 +112,57 @@ export function PeopleScreen() {
       } else {
         setError("");
         setData(result.snapshot);
-        setSavedMsg(`Removed ${fullName(person)} from the directory.`);
+        setSavedMsg(`Removed ${fullName(person)} from the institution. Their login access has been revoked immediately.`);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not remove that person.");
+    }
+  }
+
+  const canRemovePerson = (person: Person) =>
+    mayRemove &&
+    person.status !== "separated" &&
+    (person.id !== user.personId || (user.role === "institution_admin" && person.role !== "institution_admin"));
+
+  const activeUnits = data.units.filter((unit) => !unit.archived);
+  const defaultApprovalUnitId =
+    activeUnits.find((u) => u.kind === "department" || u.kind === "branch")?.id ?? activeUnits[0]?.id ?? "";
+
+  const pendingJoinRequests = mayReviewRequests
+    ? data.users.filter((u) => !u.platformRole && !u.blocked && u.joinApprovalStatus === "pending")
+    : [];
+
+  async function handleReviewRequest(userId: string, applicantName: string, decision: "approve" | "reject") {
+    if (decision === "reject") {
+      const ok = window.confirm(
+        `Decline ${applicantName}'s request to join ${orgName}? Their account will be blocked from accessing the dashboard.`,
+      );
+      if (!ok) return;
+    }
+    setReviewingUserId(userId);
+    setError("");
+    setSavedMsg("");
+    try {
+      const result = await reviewJoinRequestAction({
+        userId,
+        decision,
+        unitId: decision === "approve" ? (requestUnitMap[userId] || defaultApprovalUnitId || undefined) : undefined,
+        role: decision === "approve" ? (requestRoleMap[userId] || "employee") : undefined,
+      });
+      if (!result.ok || !result.snapshot) {
+        setError(result.error ?? "Could not process that request.");
+      } else {
+        setData(result.snapshot);
+        setSavedMsg(
+          decision === "approve"
+            ? `Approved ${applicantName}. They have been added to ${orgName} and their dashboard is now unlocked.`
+            : `Declined ${applicantName}'s join request and blocked their access.`,
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not process that request.");
+    } finally {
+      setReviewingUserId(null);
     }
   }
 
@@ -122,8 +175,8 @@ export function PeopleScreen() {
   const registeredCount = people.filter((person) => person.status !== "separated" && registrationInfoFor(person).registered).length;
   const activeCount = people.filter((person) => person.status === "active").length;
   const onLeave = people.filter((person) => person.status === "leave" || data.requests.some((request) => request.personId === person.id && ["approved", "in_progress"].includes(request.status))).length;
-  const removableSlice = slice.filter((person) => mayRemove && person.id !== user.personId && person.status !== "separated");
-  const validSelected = selectedIds.filter((id) => roster.some((p) => p.id === id && p.id !== user.personId && p.status !== "separated"));
+  const removableSlice = slice.filter((person) => canRemovePerson(person));
+  const validSelected = selectedIds.filter((id) => roster.some((p) => p.id === id && canRemovePerson(p)));
 
   async function removeMany() {
     if (!validSelected.length) return;
@@ -176,6 +229,109 @@ export function PeopleScreen() {
 
       <FlashBanner tone="success" message={savedMsg} onClose={() => setSavedMsg("")} />
       <FlashBanner tone="error" message={error} onClose={() => setError("")} />
+
+      {pendingJoinRequests.length > 0 && (
+        <section
+          id="pending-join-requests"
+          className="rounded-3xl border border-amber-500/35 bg-amber-500/[0.06] p-5 shadow-xs space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                <ShieldAlert size={18} />
+              </span>
+              <div>
+                <h2 className="text-base font-bold text-[var(--ink)]">
+                  Pending Direct-Signup Requests ({pendingJoinRequests.length})
+                </h2>
+                <p className="text-xs text-[var(--muted)]">
+                  These people registered directly without an invitation link. Verify they belong to {orgName} before approving — their dashboards remain locked until you approve.
+                </p>
+              </div>
+            </div>
+            <span className="pill wait inline-flex items-center gap-1">
+              <Clock size={12} /> Awaiting Review
+            </span>
+          </div>
+
+          <div className="space-y-3">
+            {pendingJoinRequests.map((reqUser) => {
+              const busy = reviewingUserId === reqUser.id;
+              const selectedUnit = requestUnitMap[reqUser.id] || defaultApprovalUnitId;
+              const selectedRole = requestRoleMap[reqUser.id] || "employee";
+              return (
+                <div
+                  key={reqUser.id}
+                  className="flex flex-col gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 lg:flex-row lg:items-center lg:justify-between"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Face name={reqUser.displayName} src={reqUser.avatarDataUrl} sex={reqUser.sex} size={44} />
+                    <div className="min-w-0">
+                      <p className="truncate font-bold text-[var(--ink)]">{reqUser.displayName}</p>
+                      <p className="truncate text-xs text-[var(--muted)]">
+                        {reqUser.email} · <span className="font-mono">@{reqUser.username}</span>
+                        {reqUser.pendingJobTitle ? ` · ${reqUser.pendingJobTitle}` : ""}
+                      </p>
+                      {reqUser.joinRequestedAt && (
+                        <p className="mt-0.5 text-[0.7rem] text-[var(--muted)]">
+                          Requested {new Date(reqUser.joinRequestedAt).toLocaleString()}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeUnits.length > 0 && (
+                      <select
+                        className="field !py-1.5 !text-xs max-w-[12rem]"
+                        aria-label={`Assign department for ${reqUser.displayName}`}
+                        value={selectedUnit}
+                        onChange={(e) =>
+                          setRequestUnitMap((prev) => ({ ...prev, [reqUser.id]: e.target.value }))
+                        }
+                      >
+                        {activeUnits.map((unit) => (
+                          <option key={unit.id} value={unit.id}>{unit.name}</option>
+                        ))}
+                      </select>
+                    )}
+                    <select
+                      className="field !py-1.5 !text-xs max-w-[10.5rem]"
+                      aria-label={`Assign role for ${reqUser.displayName}`}
+                      value={selectedRole}
+                      onChange={(e) =>
+                        setRequestRoleMap((prev) => ({ ...prev, [reqUser.id]: e.target.value as Role }))
+                      }
+                    >
+                      <option value="employee">Employee</option>
+                      <option value="supervisor">Supervisor</option>
+                      <option value="branch_manager">Branch Manager</option>
+                      <option value="regional_director">Regional Director</option>
+                      <option value="hr">HR Officer</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn slim"
+                      disabled={busy}
+                      onClick={() => void handleReviewRequest(reqUser.id, reqUser.displayName, "approve")}
+                    >
+                      <Check size={14} /> {busy ? "Working…" : "Approve"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost slim !border-[var(--danger)]/40 !text-[var(--danger)]"
+                      disabled={busy}
+                      onClick={() => void handleReviewRequest(reqUser.id, reqUser.displayName, "reject")}
+                    >
+                      <X size={14} /> Decline
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <StatTiles
         variant="accent-bar"
@@ -309,7 +465,7 @@ export function PeopleScreen() {
                       : person.status === "separated"
                         ? "bad"
                         : "wait";
-                const canPick = mayRemove && person.id !== user.personId && person.status !== "separated";
+                const canPick = canRemovePerson(person);
                 const statusText =
                   person.status === "leave"
                     ? "On Leave"
@@ -388,7 +544,7 @@ export function PeopleScreen() {
                         <summary aria-label={`Actions for ${fullName(person)}`}><MoreVertical size={16} /></summary>
                         <div>
                           <button type="button" onClick={() => openProfile(person.id)}>View profile</button>
-                          {mayRemove && person.id !== user.personId && person.status !== "separated" && (
+                          {canPick && (
                             <button type="button" onClick={() => remove(person)} className="text-[var(--danger)]">
                               <UserMinus size={14} className="mr-1 inline" /> {copy("ui.remove")}
                             </button>

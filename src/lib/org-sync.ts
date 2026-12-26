@@ -316,11 +316,13 @@ export function autoLinkPersonalAccountsOnImport(
     if (!emailLower) continue;
 
     const matchedUser = draft.users.find((u) => {
-      if (u.platformRole || u.role === "super_admin" || u.blocked) return false;
+      if (u.platformRole || u.role === "super_admin" || u.role === "institution_admin" || u.blocked) return false;
       if (u.personId && draft.people.some((p) => p.id === u.personId && p.status !== "separated")) {
         // Already linked to an active employee record
         return false;
       }
+      // Only auto-link personal accounts awaiting their employer (not existing admins/staff)
+      if (!u.personalCategory && u.joinApprovalStatus !== "pending") return false;
       return u.email.trim().toLowerCase() === emailLower;
     });
 
@@ -330,6 +332,11 @@ export function autoLinkPersonalAccountsOnImport(
     matchedUser.linkedOrgId = orgId;
     matchedUser.pendingOrgName = undefined;
     matchedUser.pendingJobTitle = undefined;
+    if (matchedUser.joinApprovalStatus === "pending") {
+      matchedUser.joinApprovalStatus = "approved";
+      matchedUser.joinReviewedAt = new Date().toISOString();
+      matchedUser.joinReviewedBy = "Employee Directory Import";
+    }
     // Never auto-elevate privileges during import; keep existing role or default to employee
     if (!matchedUser.role || matchedUser.role === "super_admin") {
       matchedUser.role = "employee";

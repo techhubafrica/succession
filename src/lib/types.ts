@@ -226,6 +226,12 @@ export type User = {
   pendingJobTitle?: string;
   /** Linked organisation ID once matched or joined. */
   linkedOrgId?: string;
+  /** Approval gate for direct self-registration into an existing organisation (without an invite link). */
+  joinApprovalStatus?: "pending" | "approved" | "rejected";
+  joinRequestedAt?: string;
+  joinReviewedBy?: string;
+  joinReviewedAt?: string;
+  joinRejectionReason?: string;
   /** True when created by Platform Admin as a time-limited institution testing account. */
   isTestAccount?: boolean;
   /** Target institution/organisation name this testing account was issued for. */

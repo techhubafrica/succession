@@ -2127,3 +2127,79 @@ test("outgoing email payloads and templates avoid spam triggers and preserve SPF
   });
   assert.ok(composed.includes("<!DOCTYPE html>") && composed.includes('<html lang="en">'));
 });
+
+test("employee import never auto-links institution_admin accounts onto employee rows", () => {
+  const snapshot = createCleanSnapshot();
+  snapshot.units = [{ id: "u-root", parentId: null, name: "TechHub", kind: "organisation" }];
+  snapshot.users.push({
+    id: "usr-admin-1",
+    username: "samfine",
+    email: "admin@techhub.org",
+    passwordHash: "hash",
+    role: "institution_admin",
+    displayName: "Samuel Admin",
+    failedAttempts: 0,
+    linkedOrgId: snapshot.tenant.id,
+  });
+  snapshot.users.push({
+    id: "usr-pending-1",
+    username: "doreen.direct",
+    email: "doreen@techhub.org",
+    passwordHash: "hash",
+    role: "employee",
+    displayName: "Doreen Direct",
+    failedAttempts: 0,
+    personalCategory: "employee",
+    joinApprovalStatus: "pending",
+    linkedOrgId: snapshot.tenant.id,
+  });
+
+  const importedAdminEmailRow = {
+    id: "p-emp-admin-email",
+    staffId: "EMP-1001",
+    firstName: "Samuel",
+    lastName: "Okyere",
+    email: "admin@techhub.org",
+    title: "Staff",
+    unitId: "u-root",
+    role: "employee" as const,
+    hiredOn: "2026-01-01",
+    status: "active" as const,
+    potential: 2 as const,
+    skills: [],
+    credentials: [],
+  };
+  const importedPendingRow = {
+    id: "p-emp-doreen",
+    staffId: "EMP-1002",
+    firstName: "Doreen",
+    lastName: "Direct",
+    email: "doreen@techhub.org",
+    title: "Analyst",
+    unitId: "u-root",
+    role: "employee" as const,
+    hiredOn: "2026-01-01",
+    status: "active" as const,
+    potential: 2 as const,
+    skills: [],
+    credentials: [],
+  };
+  snapshot.people.push(importedAdminEmailRow, importedPendingRow);
+
+  const linked = autoLinkPersonalAccountsOnImport(
+    snapshot,
+    [importedAdminEmailRow, importedPendingRow],
+    snapshot.tenant.id,
+    "TechHub",
+  );
+
+  // Admin account must NOT be stolen/linked onto the imported employee record
+  const adminUser = snapshot.users.find((u) => u.id === "usr-admin-1")!;
+  assert.equal(adminUser.personId, undefined);
+  assert.equal(linked.some((l) => l.user.id === "usr-admin-1"), false);
+
+  // Pending personal employee IS linked and approved when HR explicitly imports their email
+  const pendingUser = snapshot.users.find((u) => u.id === "usr-pending-1")!;
+  assert.equal(pendingUser.personId, "p-emp-doreen");
+  assert.equal(pendingUser.joinApprovalStatus, "approved");
+});
