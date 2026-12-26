@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { BackgroundJobsProvider } from "@/components/workspace/background-jobs";
+import { ConfirmProvider } from "@/components/workspace/confirm-modal";
 import { translate, type Locale } from "@/lib/i18n";
 import { translatePhrase } from "@/lib/i18n-phrases";
 import { contrastRatio, cssVars, getPack, resolveTheme, term } from "@/lib/packs";
@@ -280,7 +281,9 @@ export function WorkspaceProvider({
   return (
     <Ctx.Provider value={{ data, setData, user: session, t, copy, tx, mode: effectiveMode, setMode, locale, setLocale, orgName, orgLogo, orgCover, pack, activePlan: resolvedPlan, hasPlanFeature }}>
       <div className="studio min-h-screen" data-mode={theme.mode} data-bg={theme.background} data-density={theme.density} data-pack={data.tenant.packSlug} style={style}>
-        <BackgroundJobsProvider>{children}</BackgroundJobsProvider>
+        <ConfirmProvider>
+          <BackgroundJobsProvider>{children}</BackgroundJobsProvider>
+        </ConfirmProvider>
       </div>
     </Ctx.Provider>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import {
   AlertTriangle,
   CalendarDays,
@@ -258,7 +259,7 @@ export function TasksScreen() {
 
   async function handleDelete(task: AssignedTask) {
     if (busyTaskId) return;
-    if (!window.confirm(`Delete task "${task.title}"?`)) return;
+    if (!(await confirmDialog(`Delete task "${task.title}"?`))) return;
     setBusyTaskId(task.id);
     const res = await deleteTaskAction(task.id);
     setBusyTaskId(null);

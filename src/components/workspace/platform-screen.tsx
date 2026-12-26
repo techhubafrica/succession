@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -936,7 +937,7 @@ function Operations({
               onClear={() => setSelectedNoticeIds([])}
               deleting={deletingNotices}
               onDelete={async () => {
-                if (!window.confirm(`Delete ${validSelectedNotices.length} system notice(s)?`)) return;
+                if (!(await confirmDialog(`Delete ${validSelectedNotices.length} system notice(s)?`))) return;
                 setDeletingNotices(true);
                 await onRun(platformDeleteNoticesAction(validSelectedNotices));
                 setDeletingNotices(false);
@@ -1206,7 +1207,7 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
           onClear={() => setSelectedOrgs([])}
           deleting={deletingOrgs}
           onDelete={async () => {
-            if (!window.confirm(`Delete ${validSelected.length} organisation(s)?`)) return;
+            if (!(await confirmDialog(`Delete ${validSelected.length} organisation(s)?`))) return;
             setDeletingOrgs(true);
             const saved = await onRun(platformDeleteOrgsAction(validSelected));
             setDeletingOrgs(false);
@@ -1235,8 +1236,8 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
                     type="button"
                     className="icon-btn grid shrink-0"
                     aria-label={`Delete ${org.name}`}
-                    onClick={() => {
-                      if (window.confirm(`Delete organisation "${org.name}"?`)) {
+                    onClick={async () => {
+                      if (await confirmDialog(`Delete organisation "${org.name}"?`)) {
                         void onRun(platformDeleteOrgsAction([org.id]));
                       }
                     }}

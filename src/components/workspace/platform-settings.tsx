@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import {
   Activity,
   AlertTriangle,
@@ -512,8 +513,8 @@ export function PlatformTeamManager({ onRun }: { onRun: Runner }) {
                               className="icon-btn grid h-7 w-7"
                               aria-label={`Remove ${member.displayName}`}
                               title="Remove monitor"
-                              onClick={() => {
-                                if (window.confirm(`Permanently remove platform monitor "${member.displayName}"?`)) {
+                              onClick={async () => {
+                                if (await confirmDialog(`Permanently remove platform monitor "${member.displayName}"?`)) {
                                   void onRun(platformRemoveStaffAction(member.id));
                                 }
                               }}
@@ -589,7 +590,7 @@ export function PlatformTeamManager({ onRun }: { onRun: Runner }) {
                     type="button"
                     className="btn ghost slim"
                     onClick={async () => {
-                      if (!window.confirm(`Reset 2FA authenticator for ${editTarget.displayName}?`)) return;
+                      if (!(await confirmDialog(`Reset 2FA authenticator for ${editTarget.displayName}?`))) return;
                       const ok = await onRun(platformUpdateStaffAction({ userId: editTarget.id, resetMfa: true }));
                       if (ok) setEditTarget(null);
                     }}
@@ -921,8 +922,8 @@ function AnnouncementsManager({ onRun }: { onRun: Runner }) {
                         type="button"
                         className="icon-btn grid h-8 w-8"
                         aria-label={`Delete ${ann.title}`}
-                        onClick={() => {
-                          if (window.confirm(`Delete announcement "${ann.title}"?`)) {
+                        onClick={async () => {
+                          if (await confirmDialog(`Delete announcement "${ann.title}"?`)) {
                             void onRun(platformDeleteAnnouncementAction(ann.id));
                           }
                         }}
@@ -1262,7 +1263,7 @@ function SystemHealthPanel({ canConfig, onRun }: { canConfig: boolean; onRun: Ru
                 type="button"
                 className="btn ghost slim"
                 onClick={async () => {
-                  if (!window.confirm("Remove all resolved/closed support tickets?")) return;
+                  if (!(await confirmDialog("Remove all resolved/closed support tickets?"))) return;
                   const res = await platformCleanupAction("purge_closed_tickets");
                   if (res.ok && res.snapshot) {
                     setCleanupMsg(`Purged ${res.removed} resolved support ticket(s).`);
@@ -1276,7 +1277,7 @@ function SystemHealthPanel({ canConfig, onRun }: { canConfig: boolean; onRun: Ru
                 type="button"
                 className="btn ghost slim"
                 onClick={async () => {
-                  if (!window.confirm("Clear all read notifications across the platform?")) return;
+                  if (!(await confirmDialog("Clear all read notifications across the platform?"))) return;
                   const res = await platformCleanupAction("clear_read_notices");
                   if (res.ok && res.snapshot) {
                     setCleanupMsg(`Cleared ${res.removed} read notification(s).`);

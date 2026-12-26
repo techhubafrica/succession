@@ -18,6 +18,7 @@ import {
   deleteEntryAction,
 } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { useBackgroundJobs } from "@/components/workspace/background-jobs";
 import { Face, LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
@@ -981,7 +982,7 @@ export function InvitesScreen() {
             deleting={deletingInvites}
             onDelete={async () => {
               const valid = selectedInvites.filter((id) => visibleInvites.some((i) => i.id === id));
-              if (!valid.length || !window.confirm(`Delete ${valid.length} invitation(s)?`)) return;
+              if (!valid.length || !(await confirmDialog(`Delete ${valid.length} invitation(s)?`))) return;
               setDeletingInvites(true);
               const result = await deleteEntriesAction("invite", valid);
               setDeletingInvites(false);

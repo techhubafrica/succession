@@ -4,6 +4,7 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import { Check, Clock, Download, MoreVertical, Plus, Search, ShieldAlert, UserMinus, X } from "lucide-react";
 import { Face, Modal, PageHead, StatTiles } from "@/components/workspace/console";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { FlashBanner } from "@/components/workspace/flash-banner";
 import { ImportPanel } from "@/components/workspace/import-panel";
@@ -100,9 +101,12 @@ export function PeopleScreen() {
   }
 
   async function remove(person: Person) {
-    const confirmed = window.confirm(
-      `${copy("ui.remove")}: ${fullName(person)}?\n\nTheir login access will be revoked immediately once removed.`,
-    );
+    const confirmed = await confirmDialog({
+      title: `Remove ${fullName(person)}?`,
+      message: `${fullName(person)} will be removed from the institution and their login access will be revoked immediately.`,
+      confirmLabel: "Remove Employee",
+      tone: "danger",
+    });
     if (!confirmed) return;
     try {
       const result = await separatePersonAction(person.id);
@@ -134,9 +138,12 @@ export function PeopleScreen() {
 
   async function handleReviewRequest(userId: string, applicantName: string, decision: "approve" | "reject") {
     if (decision === "reject") {
-      const ok = window.confirm(
-        `Decline ${applicantName}'s request to join ${orgName}? Their account will be blocked from accessing the dashboard.`,
-      );
+      const ok = await confirmDialog({
+        title: `Decline ${applicantName}?`,
+        message: `Decline ${applicantName}'s request to join ${orgName}? Their account will be blocked from accessing the dashboard.`,
+        confirmLabel: "Decline & Block",
+        tone: "danger",
+      });
       if (!ok) return;
     }
     setReviewingUserId(userId);
@@ -180,7 +187,13 @@ export function PeopleScreen() {
 
   async function removeMany() {
     if (!validSelected.length) return;
-    if (!window.confirm(`Remove ${validSelected.length} selected employee${validSelected.length === 1 ? "" : "s"} from the institution?`)) return;
+    const ok = await confirmDialog({
+      title: `Remove ${validSelected.length} Employee${validSelected.length === 1 ? "" : "s"}?`,
+      message: `Remove ${validSelected.length} selected employee${validSelected.length === 1 ? "" : "s"} from the institution? Their login access will be revoked immediately.`,
+      confirmLabel: "Remove Selected",
+      tone: "danger",
+    });
+    if (!ok) return;
     setDeleting(true);
     try {
       const result = await deleteEntriesAction("person", validSelected);

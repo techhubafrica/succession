@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Target } from "lucide-react";
 import { addFeedbackAction, addGoalAction, advanceAppraisalAction, deleteEntriesAction, deleteEntryAction, updateKpiAction } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { formatScore, gradeFromScore, prorateForLeave, rag, weightedScore } from "@/lib/performance-engine";
 import { can } from "@/lib/permissions";
 import { fullName, peopleInScope } from "@/lib/scope";
@@ -180,7 +181,7 @@ export function PerformanceScreen() {
                     onClear={() => setSelectedGoals([])}
                     deleting={deletingBulk}
                     onDelete={async () => {
-                      if (!window.confirm(`Delete ${valid.length} goal(s)?`)) return;
+                      if (!(await confirmDialog(`Delete ${valid.length} goal(s)?`))) return;
                       setDeletingBulk(true);
                       await apply(await deleteEntriesAction("goal", valid));
                       setDeletingBulk(false);
@@ -385,7 +386,7 @@ export function PerformanceScreen() {
                 onClear={() => setSelectedAssessments([])}
                 deleting={deletingBulk}
                 onDelete={async () => {
-                  if (!window.confirm(`Delete ${valid.length} assessment(s)?`)) return;
+                  if (!(await confirmDialog(`Delete ${valid.length} assessment(s)?`))) return;
                   setDeletingBulk(true);
                   await apply(await deleteEntriesAction("assessment", valid), "Assessments deleted.");
                   setDeletingBulk(false);
@@ -458,7 +459,7 @@ export function PerformanceScreen() {
                     onClear={() => setSelectedFeedback([])}
                     deleting={deletingBulk}
                     onDelete={async () => {
-                      if (!window.confirm(`Delete ${valid.length} feedback entry(ies)?`)) return;
+                      if (!(await confirmDialog(`Delete ${valid.length} feedback entry(ies)?`))) return;
                       setDeletingBulk(true);
                       await apply(await deleteEntriesAction("feedback", valid));
                       setDeletingBulk(false);

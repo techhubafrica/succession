@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { useSearchParams } from "next/navigation";
 import {
   Award,
@@ -375,7 +376,7 @@ export function TalentScreen() {
                 onClear={() => setSelectedKudos([])}
                 deleting={deletingKudos}
                 onDelete={async () => {
-                  if (!window.confirm(`Delete ${validSelected.length} recognition note(s)?`)) return;
+                  if (!(await confirmDialog(`Delete ${validSelected.length} recognition note(s)?`))) return;
                   setDeletingKudos(true);
                   const result = await deleteEntriesAction("kudo", validSelected);
                   setDeletingKudos(false);
@@ -808,7 +809,7 @@ export function WellbeingScreen() {
               deleting={deletingNotes}
               onDelete={async () => {
                 const valid = selectedNotes.filter((id) => data.wellbeing.some((n) => n.id === id));
-                if (!valid.length || !window.confirm(`Delete ${valid.length} wellbeing note(s)?`)) return;
+                if (!valid.length || !(await confirmDialog(`Delete ${valid.length} wellbeing note(s)?`))) return;
                 setDeletingNotes(true);
                 const result = await deleteEntriesAction("wellbeing", valid);
                 setDeletingNotes(false);
@@ -979,7 +980,7 @@ function NoticesScreenInner() {
 
   async function handleBulkDelete() {
     if (!validSelected.length) return;
-    if (!window.confirm(`Delete ${validSelected.length} selected notification${validSelected.length === 1 ? "" : "s"}?`)) return;
+    if (!(await confirmDialog(`Delete ${validSelected.length} selected notification${validSelected.length === 1 ? "" : "s"}?`))) return;
     setDeleting(true);
     const json = await postNoticeApi({ action: "delete", ids: validSelected });
     setDeleting(false);

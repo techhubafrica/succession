@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { CalendarDays, Clock, Plus } from "lucide-react";
 import { addDelegationAction, confirmReturnAction, decideLeaveAction, deleteEntriesAction, deleteEntryAction, nudgeLeaveAction, submitLeaveAction } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { closingBalance } from "@/lib/leave-engine";
 import { getPack } from "@/lib/packs";
 import { can } from "@/lib/permissions";
@@ -292,7 +293,7 @@ export function LeaveScreen() {
                     onClear={() => setSelectedDelegations([])}
                     deleting={deletingBulk}
                     onDelete={async () => {
-                      if (!window.confirm(`Delete ${valid.length} delegation(s)?`)) return;
+                      if (!(await confirmDialog(`Delete ${valid.length} delegation(s)?`))) return;
                       setDeletingBulk(true);
                       await apply(await deleteEntriesAction("delegation", valid));
                       setDeletingBulk(false);
@@ -395,7 +396,7 @@ export function LeaveScreen() {
                   deleting={deletingBulk}
                   deleteLabel="Withdraw selected"
                   onDelete={async () => {
-                    if (!window.confirm(`Withdraw ${valid.length} leave request(s)?`)) return;
+                    if (!(await confirmDialog(`Withdraw ${valid.length} leave request(s)?`))) return;
                     setDeletingBulk(true);
                     await apply(await deleteEntriesAction("leave", valid));
                     setDeletingBulk(false);

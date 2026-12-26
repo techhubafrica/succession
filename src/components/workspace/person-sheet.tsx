@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { useBackgroundJobs } from "@/components/workspace/background-jobs";
 import { Face } from "@/components/workspace/console";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { TransferForm } from "@/components/workspace/suite-screens";
 import {
   assignTaskAction,
@@ -353,7 +354,13 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
 
   async function handleSeparate() {
     if (!person || removing) return;
-    if (!window.confirm(`Remove ${fullName(person)} from active staff? Their login access will be revoked and reporting lines automatically repaired.`)) {
+    const ok = await confirmDialog({
+      title: `Remove ${fullName(person)}?`,
+      message: `Remove ${fullName(person)} from active staff? Their login access will be revoked immediately and reporting lines automatically repaired.`,
+      confirmLabel: "Remove Employee",
+      tone: "danger",
+    });
+    if (!ok) {
       return;
     }
     setRemoving(true);

@@ -177,15 +177,25 @@ export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
   for (const user of snapshot.users) {
     if (user.platformRole) continue;
     let linked = user.personId ? peopleById.get(user.personId) : undefined;
-    if (!linked && user.email) {
-      linked = snapshot.people.find((p) => p.email.toLowerCase() === user.email.toLowerCase());
+    // Never auto-link institution_admin or pending-approval users onto employee rows, and never auto-link to separated records
+    if (!linked && user.email && user.role !== "institution_admin" && user.joinApprovalStatus !== "pending") {
+      linked = snapshot.people.find(
+        (p) => p.status !== "separated" && p.email.toLowerCase() === user.email.toLowerCase(),
+      );
       if (linked) user.personId = linked.id;
     }
     if (linked) {
-      user.email = linked.email;
       if (linked.status === "separated") {
+        // If an institution_admin was accidentally linked to a non-admin employee record that was removed,
+        // unlink the employee record cleanly instead of locking the institution admin out of their workspace.
+        if (user.role === "institution_admin" && linked.role !== "institution_admin") {
+          user.personId = undefined;
+          continue;
+        }
         user.blocked = true;
         user.blockedReason = user.blockedReason || "Removed from the institution";
+      } else {
+        user.email = linked.email;
       }
       if (!user.avatarDataUrl && linked.avatarDataUrl) {
         user.avatarDataUrl = linked.avatarDataUrl;

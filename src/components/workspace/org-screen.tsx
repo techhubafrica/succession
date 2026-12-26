@@ -26,6 +26,7 @@ import {
   renameUnitAction,
 } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { StructureExtras } from "@/components/workspace/suite-screens";
 import { can } from "@/lib/permissions";
 import { fullName } from "@/lib/scope";
@@ -590,7 +591,7 @@ export function OrgScreen() {
                       onClear={() => setSelectedUnits([])}
                       deleting={deletingUnits}
                       onDelete={async () => {
-                        if (!valid.length || !window.confirm(`Delete ${valid.length} unit(s)? Employees inside will move to each unit's parent.`)) return;
+                        if (!valid.length || !(await confirmDialog(`Delete ${valid.length} unit(s)? Employees inside will move to each unit's parent.`))) return;
                         setDeletingUnits(true);
                         await runAction(deleteEntriesAction("unit", valid), `Deleted ${valid.length} unit(s).`);
                         setDeletingUnits(false);
@@ -615,7 +616,7 @@ export function OrgScreen() {
                             className="icon-btn grid shrink-0"
                             aria-label={`Delete ${unit.name}`}
                             onClick={async () => {
-                              if (!window.confirm(`Delete "${unit.name}"?`)) return;
+                              if (!(await confirmDialog(`Delete "${unit.name}"?`))) return;
                               await runAction(deleteEntryAction("unit", unit.id), `Deleted "${unit.name}".`);
                             }}
                           >

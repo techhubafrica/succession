@@ -18,8 +18,8 @@ export async function POST() {
     const stored = await readStore();
     const cfg = resolvePlatformConfig(stored.platformConfig);
     const account = stored.users.find((u) => u.id === session.id);
-    const linked = (account?.personId ?? session.personId)
-      ? stored.people.find((p) => p.id === (account?.personId ?? session.personId))
+    const linked = account?.personId
+      ? stored.people.find((p) => p.id === account.personId)
       : undefined;
     const sessionRevoked = typeof account?.sessionVersion === "number" && (session.sv ?? 0) < account.sessionVersion;
     if (

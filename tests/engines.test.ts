@@ -2164,7 +2164,7 @@ test("employee import never auto-links institution_admin accounts onto employee 
     unitId: "u-root",
     role: "employee" as const,
     hiredOn: "2026-01-01",
-    status: "active" as const,
+    status: "active" as "active" | "separated",
     potential: 2 as const,
     skills: [],
     credentials: [],
@@ -2179,7 +2179,7 @@ test("employee import never auto-links institution_admin accounts onto employee 
     unitId: "u-root",
     role: "employee" as const,
     hiredOn: "2026-01-01",
-    status: "active" as const,
+    status: "active" as "active" | "separated",
     potential: 2 as const,
     skills: [],
     credentials: [],
@@ -2202,4 +2202,11 @@ test("employee import never auto-links institution_admin accounts onto employee 
   const pendingUser = snapshot.users.find((u) => u.id === "usr-pending-1")!;
   assert.equal(pendingUser.personId, "p-emp-doreen");
   assert.equal(pendingUser.joinApprovalStatus, "approved");
+
+  // Separating an employee row that shares the institution_admin's email must NEVER block the admin
+  importedAdminEmailRow.status = "separated";
+  adminUser.personId = importedAdminEmailRow.id;
+  syncOrgRelationships(snapshot);
+  assert.equal(adminUser.blocked, undefined);
+  assert.equal(adminUser.personId, undefined);
 });

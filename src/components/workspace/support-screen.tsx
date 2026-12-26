@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -306,7 +307,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
 
   async function handleDeleteTickets(ids: string[]) {
     if (!ids.length) return;
-    if (!window.confirm(`Delete ${ids.length} support conversation${ids.length === 1 ? "" : "s"}?`)) return;
+    if (!(await confirmDialog(`Delete ${ids.length} support conversation${ids.length === 1 ? "" : "s"}?`))) return;
     setDeleting(true);
     const res = await platformDeleteTicketsAction(ids);
     setDeleting(false);
@@ -436,7 +437,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
       reset_mfa: `Reset 2FA authenticator for ${ticketUser.displayName}? They will need to re-enrol.`,
       temp_password: `Generate a one-time temporary password for ${ticketUser.displayName}? This replaces their current password.`,
     };
-    if (!window.confirm(labels[tool])) return;
+    if (!(await confirmDialog(labels[tool]))) return;
     setError("");
     setFeedback("");
     const res = await platformSupportAccountToolAction({

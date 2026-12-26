@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { useEffect, useMemo, useState } from "react";
 import {
   addDevelopmentPlanAction,
@@ -1445,7 +1446,7 @@ function Develop({ role, edit, onSave, onNext }: { role: CriticalRole; edit: boo
           onClear={() => setSelectedPlans([])}
           deleting={deleting}
           onDelete={async () => {
-            if (!window.confirm(`Delete ${validPlans.length} development plan(s)?`)) return;
+            if (!(await confirmDialog(`Delete ${validPlans.length} development plan(s)?`))) return;
             setDeleting(true);
             const result = await deleteEntriesAction("developmentPlan", validPlans);
             setDeleting(false);
@@ -1540,7 +1541,7 @@ function TransferTaskList({ role, people, edit, onSave }: { role: CriticalRole; 
               onClear={() => setSelected([])}
               deleting={deleting}
               onDelete={async () => {
-                if (!window.confirm(`Delete ${valid.length} handover task(s)?`)) return;
+                if (!(await confirmDialog(`Delete ${valid.length} handover task(s)?`))) return;
                 setDeleting(true);
                 const result = await deleteEntriesAction("transfer", valid);
                 setDeleting(false);

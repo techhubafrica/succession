@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Building2,
@@ -933,7 +934,7 @@ export function PlatformStructureView({
                         onClear={() => setSelectedUnits([])}
                         deleting={deletingUnits}
                         onDelete={async () => {
-                          if (!window.confirm(`Remove ${validBulk.length} unit(s) from ${org.name}?`)) return;
+                          if (!(await confirmDialog(`Remove ${validBulk.length} unit(s) from ${org.name}?`))) return;
                           setDeletingUnits(true);
                           const saved = await onRun(platformDeleteUnitsAction(org.id, validBulk));
                           setDeletingUnits(false);

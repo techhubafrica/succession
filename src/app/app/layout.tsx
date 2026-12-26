@@ -60,7 +60,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
   }
   const snapshot = session.role === "super_admin" ? redactForPlatform(stored, session.id) : stored;
   const account = snapshot.users.find((user) => user.id === session.id);
-  const linked = snapshot.people.find((person) => person.id === (account?.personId ?? session.personId));
+  const linked = account?.personId ? snapshot.people.find((person) => person.id === account.personId) : undefined;
   const accountExpired = isAccountExpired(account);
   const sessionRevoked = typeof account?.sessionVersion === "number" && (session.sv ?? 0) < account.sessionVersion;
   if (!account || account.blocked || accountExpired || linked?.status === "separated" || sessionRevoked) {

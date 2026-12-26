@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { motion } from "framer-motion";
 import {
   AlertCircle,
@@ -616,10 +617,10 @@ export function PlatformBillingHub({
     setPlansMsg({ tone: "ok", text: "New plan card added below — customize its name, price, features, and access permissions, then click Save Plans." });
   }
 
-  function removePlanCard(index: number) {
+  async function removePlanCard(index: number) {
     if (plans.length <= 1) return;
     const target = plans[index];
-    if (!window.confirm(`Remove the "${target.name}" plan card? Click Save Plans afterwards to apply.`)) return;
+    if (!(await confirmDialog(`Remove the "${target.name}" plan card? Click Save Plans afterwards to apply.`))) return;
     setPlans((prev) => prev.filter((_, i) => i !== index));
   }
 

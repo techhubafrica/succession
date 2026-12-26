@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
@@ -668,7 +669,7 @@ export function PlatformAccountsHub() {
               onClear={() => setSelectedIds([])}
               deleting={busy}
               onDelete={async () => {
-                if (!window.confirm(`Permanently delete ${validSelected.length} selected account(s)? This cannot be undone.`)) return;
+                if (!(await confirmDialog(`Permanently delete ${validSelected.length} selected account(s)? This cannot be undone.`))) return;
                 const ok = await runAccountAction("delete", { userIds: validSelected });
                 if (ok) setSelectedIds([]);
               }}
@@ -879,7 +880,7 @@ export function PlatformAccountsHub() {
                             className="btn ghost slim text-[var(--danger)]"
                             disabled={busy}
                             onClick={async () => {
-                              if (!window.confirm(`Permanently delete ${acc.displayName} (${acc.email})? This cannot be undone.`)) return;
+                              if (!(await confirmDialog(`Permanently delete ${acc.displayName} (${acc.email})? This cannot be undone.`))) return;
                               await runAccountAction("delete", { userId: acc.id });
                             }}
                           >
@@ -989,8 +990,8 @@ export function PlatformAccountsHub() {
                         type="button"
                         className="btn ghost slim"
                         disabled={busy}
-                        onClick={() => {
-                          if (!window.confirm(`Disable 2FA for ${inspected.displayName}?`)) return;
+                        onClick={async () => {
+                          if (!(await confirmDialog(`Disable 2FA for ${inspected.displayName}?`))) return;
                           void runAccountAction("resetMfa", { userId: inspected.id });
                         }}
                       >
@@ -1197,7 +1198,7 @@ export function PlatformAccountsHub() {
                   className="btn !bg-[var(--danger)] text-white"
                   disabled={busy}
                   onClick={async () => {
-                    if (!window.confirm(`Permanently delete ${inspected.displayName} (${inspected.email})? This cannot be undone.`)) return;
+                    if (!(await confirmDialog(`Permanently delete ${inspected.displayName} (${inspected.email})? This cannot be undone.`))) return;
                     const ok = await runAccountAction("delete", { userId: inspected.id });
                     if (ok) setInspectId(null);
                   }}

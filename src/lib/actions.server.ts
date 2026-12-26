@@ -88,7 +88,7 @@ function sessionUser(user: User, loginOrigin?: string): SessionUser {
 
 function accountClosed(snapshot: Snapshot, user: { id: string; personId?: string; sv?: number }) {
   const account = snapshot.users.find((row) => row.id === user.id);
-  const linked = snapshot.people.find((row) => row.id === (account?.personId ?? user.personId));
+  const linked = account?.personId ? snapshot.people.find((row) => row.id === account.personId) : undefined;
   const revoked = typeof account?.sessionVersion === "number" && (user.sv ?? 0) < account.sessionVersion;
   return Boolean(!account || account.blocked || isAccountExpired(account) || linked?.status === "separated" || revoked);
 }
@@ -3555,7 +3555,11 @@ export async function separatePersonAction(personId: string) {
       syncOrgRelationships(draft);
       appendAudit(draft, { actor: session.displayName, action: "PERSON_REMOVED", entity: `person:${target.id}`, after: target.email });
     });
-    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+    const refreshedAdmin = snapshot.users.find((u) => u.id === session.id);
+    if (refreshedAdmin && refreshedAdmin.personId !== session.personId) {
+      await setSession(sessionUser(refreshedAdmin, session.loginOrigin));
+    }
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, { ...session, personId: refreshedAdmin?.personId }) };
   } catch (error) {
     return fail(error);
   }
@@ -4063,7 +4067,15 @@ export async function deleteEntriesAction(kind: DeletableKind, ids: string[]) {
         entity: `${kind}:${uniqueIds.length === 1 ? uniqueIds[0] : `${uniqueIds.length} items`}`,
       });
     });
-    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session), deleted: uniqueIds.length };
+    const refreshedUser = snapshot.users.find((u) => u.id === session.id);
+    if (refreshedUser && refreshedUser.personId !== session.personId) {
+      await setSession(sessionUser(refreshedUser, session.loginOrigin));
+    }
+    return {
+      ok: true,
+      snapshot: sanitizeSnapshotForClient(snapshot, { ...session, personId: refreshedUser?.personId }),
+      deleted: uniqueIds.length,
+    };
   } catch (error) {
     return fail(error);
   }

@@ -9,6 +9,7 @@ import { can } from "@/lib/permissions";
 import { hatsFor } from "@/lib/suite";
 import { AssistantPanel } from "@/components/assistant/panel";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { LineTabs, PageHead, Panel, StatTiles } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { FlashBanner } from "@/components/workspace/flash-banner";
@@ -127,7 +128,7 @@ export function InboxScreen() {
             onClear={() => setSelected([])}
             deleting={deleting}
             onDelete={async () => {
-              if (!window.confirm(`Delete ${validSelected.length} draft(s)?`)) return;
+              if (!(await confirmDialog(`Delete ${validSelected.length} draft(s)?`))) return;
               setDeleting(true);
               const res = await deleteEntriesAction("ai", validSelected);
               setDeleting(false);

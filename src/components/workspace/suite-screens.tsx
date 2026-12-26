@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -633,7 +634,7 @@ export function OrganisationScreen() {
                                 className="btn ghost slim text-[var(--danger)]"
                                 disabled={busy}
                                 onClick={async () => {
-                                  if (!window.confirm(`Delete policy "${policy.title}"? This removes it from the organisation handbook.`)) return;
+                                  if (!(await confirmDialog(`Delete policy "${policy.title}"? This removes it from the organisation handbook.`))) return;
                                   setPolicyBusyId(policy.id);
                                   await run(deleteOrgPolicyAction(policy.id), `Deleted "${policy.title}".`);
                                   setPolicyBusyId(null);
@@ -1023,7 +1024,7 @@ export function PositionsScreen() {
           onClear={() => setSelectedIds([])}
           deleting={deleting}
           onDelete={async () => {
-            if (!window.confirm(`Delete ${validSelected.length} position(s)?`)) return;
+            if (!(await confirmDialog(`Delete ${validSelected.length} position(s)?`))) return;
             setDeleting(true);
             await run(deleteEntriesAction("position", validSelected), "Positions deleted.");
             setDeleting(false);
@@ -1082,8 +1083,8 @@ export function PositionsScreen() {
                           type="button"
                           className="icon-btn grid"
                           aria-label={`Delete ${role.title}`}
-                          onClick={() => {
-                            if (window.confirm(`Delete position "${role.title}"?`)) {
+                          onClick={async () => {
+                            if (await confirmDialog(`Delete position "${role.title}"?`)) {
                               void run(deleteEntryAction("position", role.id), "Position deleted.");
                             }
                           }}
@@ -1301,7 +1302,7 @@ export function CompetencyScreen() {
           onClear={() => setSelectedIds([])}
           deleting={deleting}
           onDelete={async () => {
-            if (!window.confirm(`Delete ${validSelected.length} competenc${validSelected.length === 1 ? "y" : "ies"}?`)) return;
+            if (!(await confirmDialog(`Delete ${validSelected.length} competenc${validSelected.length === 1 ? "y" : "ies"}?`))) return;
             setDeleting(true);
             await run(deleteEntriesAction("competency", validSelected), "Competencies deleted.");
             setDeleting(false);
@@ -1336,8 +1337,8 @@ export function CompetencyScreen() {
                       type="button"
                       className="icon-btn grid"
                       aria-label={`Delete ${item.name}`}
-                      onClick={() => {
-                        if (window.confirm(`Delete competency "${item.name}"?`)) {
+                      onClick={async () => {
+                        if (await confirmDialog(`Delete competency "${item.name}"?`)) {
                           void run(deleteEntryAction("competency", item.id), "Competency deleted.");
                         }
                       }}
@@ -1473,7 +1474,7 @@ export function CycleBar() {
               onClear={() => setSelectedCycles([])}
               deleting={deleting}
               onDelete={async () => {
-                if (!window.confirm(`Delete ${validCycles.length} planning cycle(s)?`)) return;
+                if (!(await confirmDialog(`Delete ${validCycles.length} planning cycle(s)?`))) return;
                 setDeleting(true);
                 await run(deleteEntriesAction("cycle", validCycles), "Planning cycles deleted.");
                 setDeleting(false);
@@ -1542,8 +1543,8 @@ export function CycleBar() {
                     type="button"
                     className="btn ghost slim"
                     disabled={busy}
-                    onClick={() => {
-                      if (window.confirm(`Delete planning cycle "${cycle.name}"?`)) {
+                    onClick={async () => {
+                      if (await confirmDialog(`Delete planning cycle "${cycle.name}"?`)) {
                         void run(deleteEntryAction("cycle", cycle.id), "Planning cycle deleted.");
                       }
                     }}
@@ -2078,7 +2079,7 @@ export function DevelopmentScreen() {
           onClear={() => setSelectedPlans([])}
           deleting={deleting}
           onDelete={async () => {
-            if (!window.confirm(`Delete ${validPlans.length} development plan(s)?`)) return;
+            if (!(await confirmDialog(`Delete ${validPlans.length} development plan(s)?`))) return;
             setDeleting(true);
             await run(deleteEntriesAction("developmentPlan", validPlans), "Development plans deleted.");
             setDeleting(false);
@@ -2111,8 +2112,8 @@ export function DevelopmentScreen() {
                   type="button"
                   className="icon-btn grid shrink-0"
                   aria-label={`Delete ${plan.title}`}
-                  onClick={() => {
-                    if (window.confirm(`Delete development plan "${plan.title}"?`)) {
+                  onClick={async () => {
+                    if (await confirmDialog(`Delete development plan "${plan.title}"?`)) {
                       void run(deleteEntryAction("developmentPlan", plan.id), "Development plan deleted.");
                     }
                   }}
@@ -2212,7 +2213,7 @@ export function TrainingScreen() {
           onClear={() => setSelectedCourses([])}
           deleting={deleting}
           onDelete={async () => {
-            if (!window.confirm(`Delete ${validCourses.length} training programme(s)?`)) return;
+            if (!(await confirmDialog(`Delete ${validCourses.length} training programme(s)?`))) return;
             setDeleting(true);
             await run(deleteEntriesAction("course", validCourses), "Training programmes deleted.");
             setDeleting(false);
@@ -2250,8 +2251,8 @@ export function TrainingScreen() {
                   type="button"
                   className="icon-btn grid"
                   aria-label={`Delete ${course.title}`}
-                  onClick={() => {
-                    if (window.confirm(`Delete training programme "${course.title}"?`)) {
+                  onClick={async () => {
+                    if (await confirmDialog(`Delete training programme "${course.title}"?`)) {
                       void run(deleteEntryAction("course", course.id), "Training programme deleted.");
                     }
                   }}
@@ -2531,7 +2532,7 @@ export function CareerScreen() {
             onClear={() => setSelectedPaths([])}
             deleting={deleting}
             onDelete={async () => {
-              if (!window.confirm(`Delete ${validPaths.length} career path(s)?`)) return;
+              if (!(await confirmDialog(`Delete ${validPaths.length} career path(s)?`))) return;
               setDeleting(true);
               await run(deleteEntriesAction("careerPath", validPaths), "Career paths deleted.");
               setDeleting(false);
@@ -2563,8 +2564,8 @@ export function CareerScreen() {
                     type="button"
                     className="icon-btn grid"
                     aria-label={`Delete ${path.name}`}
-                    onClick={() => {
-                      if (window.confirm(`Delete career path "${path.name}"?`)) {
+                    onClick={async () => {
+                      if (await confirmDialog(`Delete career path "${path.name}"?`)) {
                         void run(deleteEntryAction("careerPath", path.id), "Career path deleted.");
                       }
                     }}
@@ -2874,7 +2875,7 @@ export function AssessmentDesk() {
           onClear={() => setSelectedAssessments([])}
           deleting={deleting}
           onDelete={async () => {
-            if (!window.confirm(`Delete ${validSelected.length} assessment(s)?`)) return;
+            if (!(await confirmDialog(`Delete ${validSelected.length} assessment(s)?`))) return;
             setDeleting(true);
             await run(deleteEntriesAction("assessment", validSelected), "Assessments deleted.");
             setDeleting(false);
@@ -2928,8 +2929,8 @@ export function AssessmentDesk() {
                         className="icon-btn grid"
                         aria-label="Delete assessment"
                         disabled={busy}
-                        onClick={() => {
-                          if (window.confirm("Delete this assessment?")) {
+                        onClick={async () => {
+                          if (await confirmDialog("Delete this assessment?")) {
                             void run(deleteEntryAction("assessment", row.id), "Assessment deleted.");
                           }
                         }}
@@ -3164,7 +3165,7 @@ export function StructureExtras() {
               onClear={() => setSelectedFamilies([])}
               deleting={deleting}
               onDelete={async () => {
-                if (!window.confirm(`Delete ${validFamilies.length} job famil${validFamilies.length === 1 ? "y" : "ies"}?`)) return;
+                if (!(await confirmDialog(`Delete ${validFamilies.length} job famil${validFamilies.length === 1 ? "y" : "ies"}?`))) return;
                 setDeleting(true);
                 await run(deleteEntriesAction("family", validFamilies), "Job families deleted.");
                 setDeleting(false);
@@ -3201,7 +3202,7 @@ export function StructureExtras() {
               onClear={() => setSelectedGrades([])}
               deleting={deleting}
               onDelete={async () => {
-                if (!window.confirm(`Delete ${validGrades.length} job grade(s)?`)) return;
+                if (!(await confirmDialog(`Delete ${validGrades.length} job grade(s)?`))) return;
                 setDeleting(true);
                 await run(deleteEntriesAction("grade", validGrades), "Job grades deleted.");
                 setDeleting(false);

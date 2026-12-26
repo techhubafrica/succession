@@ -25,6 +25,7 @@ import {
   sendMessageAction,
 } from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { Face, Modal, PageHead, ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { FlashBanner } from "@/components/workspace/flash-banner";
@@ -292,7 +293,7 @@ export function MessagesScreen() {
 
   async function handleBulkDelete() {
     if (!validSelected.length) return;
-    if (!window.confirm(`Delete ${validSelected.length} selected message${validSelected.length === 1 ? "" : "s"}?`)) return;
+    if (!(await confirmDialog(`Delete ${validSelected.length} selected message${validSelected.length === 1 ? "" : "s"}?`))) return;
     setDeleting(true);
     setError("");
     const result = await deleteEntriesAction("message", validSelected);
