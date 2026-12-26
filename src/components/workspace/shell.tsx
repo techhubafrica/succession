@@ -514,7 +514,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <nav className="mt-2 block flex-1 space-y-3 overflow-auto">
           {nav.map((group) => (
             <div key={group.label}>
-              {user.role !== "super_admin" && <p className="rail-section-label hidden md:block">{copy(group.label)}</p>}
+              {user.role !== "super_admin" && <p className="rail-section-label">{copy(group.label)}</p>}
               {group.items.map((item) => {
                 const on = path === item.href;
                 const Icon = ICONS[item.key] ?? Sparkles;
@@ -628,7 +628,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <span className="max-w-[10rem] truncate">{orgName}</span>
             </Link>
           )}
-          <button type="button" className="command-btn group" onClick={() => setOpen(true)}>
+          <button type="button" className="command-btn group hidden md:inline-flex" onClick={() => setOpen(true)}>
             <span className="command-ico" aria-hidden>
               <Search size={14} />
             </span>
@@ -764,7 +764,7 @@ export function Shell({ children }: { children: ReactNode }) {
             )}
             <button
               type="button"
-              className="icon-btn grid"
+              className="icon-btn hidden min-[400px]:grid"
               aria-label={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"}
               title={mode === "dark" ? tx("Light") : tx("Dark")}
               onClick={() => void setMode(mode === "dark" ? "light" : "dark")}
