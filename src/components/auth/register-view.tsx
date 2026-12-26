@@ -183,6 +183,7 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
 
   // Credentials & contact fields
   const [name, setName] = useState("");
+  const [sex, setSex] = useState<"" | "male" | "female">("");
   const [jobTitle, setJobTitle] = useState("");
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
@@ -335,6 +336,7 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
           sectorSlug,
           customSector: sectorSlug === CUSTOM_SECTOR_VALUE ? customSector.trim() : undefined,
           adminName: name.trim() || `${org.trim()} Admin`,
+          sex: sex || undefined,
           jobTitle: jobTitle.trim() || undefined,
           email,
           username,
@@ -691,6 +693,22 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
                       </label>
                     </div>
 
+                    <label className="field-label">
+                      Admin Gender / Sex <span className="font-normal text-[var(--muted)]">(optional — matches your default profile portrait)</span>
+                      <span className="leading-icon-wrap">
+                        <span className="leading-icon" aria-hidden><UserRound size={16} /></span>
+                        <select
+                          className="field leading-icon-input"
+                          value={sex}
+                          onChange={(e) => setSex(e.target.value as "" | "male" | "female")}
+                        >
+                          <option value="">Auto-detect from name (optional)</option>
+                          <option value="male">Male</option>
+                          <option value="female">Female</option>
+                        </select>
+                      </span>
+                    </label>
+
                     <PasswordField
                       label="Password"
                       value={password}
@@ -929,18 +947,36 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
                       </label>
                     </div>
 
-                    <label className="field-label">
-                      Job Title <span className="font-normal text-[var(--muted)]">(optional)</span>
-                      <span className="leading-icon-wrap">
-                        <span className="leading-icon" aria-hidden><Briefcase size={16} /></span>
-                        <input
-                          className="field leading-icon-input"
-                          value={jobTitle}
-                          placeholder="e.g., Operations Officer, Shift Supervisor"
-                          onChange={(e) => setJobTitle(e.target.value)}
-                        />
-                      </span>
-                    </label>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="field-label">
+                        Gender / Sex <span className="font-normal text-[var(--muted)]">(optional)</span>
+                        <span className="leading-icon-wrap">
+                          <span className="leading-icon" aria-hidden><UserRound size={16} /></span>
+                          <select
+                            className="field leading-icon-input"
+                            value={sex}
+                            onChange={(e) => setSex(e.target.value as "" | "male" | "female")}
+                          >
+                            <option value="">Auto-detect from name</option>
+                            <option value="male">Male</option>
+                            <option value="female">Female</option>
+                          </select>
+                        </span>
+                      </label>
+
+                      <label className="field-label">
+                        Job Title <span className="font-normal text-[var(--muted)]">(optional)</span>
+                        <span className="leading-icon-wrap">
+                          <span className="leading-icon" aria-hidden><Briefcase size={16} /></span>
+                          <input
+                            className="field leading-icon-input"
+                            value={jobTitle}
+                            placeholder="e.g., Operations Officer, Shift Supervisor"
+                            onChange={(e) => setJobTitle(e.target.value)}
+                          />
+                        </span>
+                      </label>
+                    </div>
 
                     <div className="grid gap-3 sm:grid-cols-2">
                       <label className="field-label">

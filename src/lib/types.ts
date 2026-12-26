@@ -199,6 +199,7 @@ export type User = {
   role: Role;
   personId?: string;
   displayName: string;
+  sex?: PersonSex;
   failedAttempts: number;
   lockedUntil?: string;
   /** Stable public path. Visiting it opens the sign-in page for this account. */

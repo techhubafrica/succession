@@ -3,6 +3,7 @@ import { z } from "zod";
 import { appendAudit, readStore, resetStore, updateStore } from "./store";
 import { clearSession, getSession, setSession } from "./session";
 import { hashPassword, verifyPassword } from "./password";
+import { inferSexFromName } from "./gender-avatar";
 import { autoLinkPersonalAccountsOnImport, superiorUserIdsForUnit, syncOrgRelationships } from "./org-sync";
 import { compareEmployeeAgainstDirectory } from "./sheets";
 import { readPaymentConfig } from "./payment-store";
@@ -1432,11 +1433,12 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
           : undefined);
 
       let personId: string;
+      const resolvedSex = parsed.data.sex ?? existingPerson?.sex ?? inferSexFromName(inviteFullName);
       if (existingPerson) {
         personId = existingPerson.id;
         existingPerson.firstName = firstName;
         existingPerson.lastName = lastName;
-        if (parsed.data.sex) existingPerson.sex = parsed.data.sex;
+        if (resolvedSex) existingPerson.sex = resolvedSex;
         existingPerson.unitId = unit.id;
         existingPerson.role = effectiveRole;
         if (parsed.data.title?.trim()) {
@@ -1455,7 +1457,7 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
           staffId: `ST-${Date.now().toString().slice(-6)}`,
           firstName,
           lastName,
-          ...(parsed.data.sex ? { sex: parsed.data.sex } : {}),
+          ...(resolvedSex ? { sex: resolvedSex } : {}),
           email: invite.email,
           title: effectiveTitle,
           unitId: unit.id,
@@ -1484,6 +1486,7 @@ export async function acceptInviteAction(input: z.infer<typeof joinSchema>) {
         personId,
         linkedOrgId: primaryOrgId,
         displayName: inviteFullName,
+        ...(resolvedSex ? { sex: resolvedSex } : {}),
         failedAttempts: 0,
         portalCode: portalCodeFor(username, { orgName: tenantOrgName, displayName: inviteFullName }),
       });
@@ -1897,12 +1900,13 @@ export async function importPeopleAction(
                   : undefined);
         const hiredOn = row.hiredOn && /^\d{4}-\d{2}-\d{2}$/.test(row.hiredOn) ? row.hiredOn : today;
         const status = row.status ?? "active";
+        const resolvedImportSex = row.sex ?? inferSexFromName(`${row.firstName} ${row.lastName}`);
         const createdPerson: Snapshot["people"][number] = {
           id,
           staffId,
           firstName: row.firstName,
           lastName: row.lastName,
-          ...(row.sex ? { sex: row.sex } : {}),
+          ...(resolvedImportSex ? { sex: resolvedImportSex } : {}),
           email,
           title: row.title || "Team Member",
           unitId: found.unit.id,
@@ -2102,6 +2106,7 @@ export async function registerAction(input: {
   sectorSlug: string;
   customSector?: string;
   adminName?: string;
+  sex?: PersonSex;
   jobTitle?: string;
   email: string;
   phone?: string;
@@ -2142,6 +2147,7 @@ export async function registerAction(input: {
   }
 
   const { hashPassword } = await import("./password");
+  const explicitSex: PersonSex | undefined = input.sex === "male" || input.sex === "female" ? input.sex : undefined;
 
   // Branch A: Personal account joining an existing registered company / institution
   if (accountType === "personal" && input.joinOrgId) {
@@ -2225,11 +2231,13 @@ export async function registerAction(input: {
         if (matchedOrg && matchedOrg.usedSeats >= matchedOrg.seats) {
           throw new Error("This organisation has reached its current seat capacity. Ask your administrator to invite you or upgrade the plan.");
         }
+        const resolvedJoinSex = explicitSex ?? inferSexFromName(personFullName);
         draft.people.push({
           id: personId,
           staffId,
           firstName,
           lastName,
+          ...(resolvedJoinSex ? { sex: resolvedJoinSex } : {}),
           email: emailClean,
           title: titleClean,
           unitId,
@@ -2250,6 +2258,7 @@ export async function registerAction(input: {
           role: chosenPersonalRole,
           personId,
           displayName: personFullName,
+          ...(resolvedJoinSex ? { sex: resolvedJoinSex } : {}),
           failedAttempts: 0,
           portalCode: portalCodeFor(normalizedUser, { orgName: matchedOrg?.name || draft.tenant.name, displayName: personFullName }),
           personalCategory,
@@ -2368,6 +2377,7 @@ export async function registerAction(input: {
 
         let personId: string | undefined;
         let linkedOrgId: string | undefined;
+        const resolvedPersonalSex = explicitSex ?? inferSexFromName(personFullName);
 
         if (exactMatchOrg) {
           linkedOrgId = exactMatchOrg.id;
@@ -2393,6 +2403,7 @@ export async function registerAction(input: {
                 staffId,
                 firstName,
                 lastName,
+                ...(resolvedPersonalSex ? { sex: resolvedPersonalSex } : {}),
                 email: emailClean,
                 title: titleClean,
                 unitId: defaultUnit.id,
@@ -2415,6 +2426,7 @@ export async function registerAction(input: {
           role: chosenPersonalRole,
           ...(personId ? { personId } : {}),
           displayName: personFullName,
+          ...(resolvedPersonalSex ? { sex: resolvedPersonalSex } : {}),
           failedAttempts: 0,
           portalCode: portalCodeFor(normalizedUser, {
             orgName: exactMatchOrg?.name || pendingOrgClean || "Personal",
@@ -2512,6 +2524,7 @@ export async function registerAction(input: {
       const safeDay = Math.min(renewDate.getUTCDate(), maxDay);
       const renewsOn = new Date(Date.UTC(targetYear, targetMonth, safeDay)).toISOString().slice(0, 10);
 
+      const resolvedAdminSex = explicitSex ?? inferSexFromName(adminLabel);
       if (hasActivePrimaryWorkspace) {
         // CRITICAL DATA PROTECTION: Never wipe an existing live organisation's users or data!
         // Register the new organisation cleanly in platformOrgs without disturbing existing workspace records.
@@ -2522,6 +2535,7 @@ export async function registerAction(input: {
           passwordHash: hashPassword(input.password),
           role: "institution_admin",
           displayName: adminLabel,
+          ...(resolvedAdminSex ? { sex: resolvedAdminSex } : {}),
           failedAttempts: 0,
           portalCode: portalCodeFor(normalizedUser, { orgName, displayName: adminLabel }),
           linkedOrgId: tenantId,
@@ -2621,6 +2635,7 @@ export async function registerAction(input: {
           staffId: "AD-0001",
           firstName: names[0] || "Admin",
           lastName: names.slice(1).join(" ") || "Account",
+          ...(resolvedAdminSex ? { sex: resolvedAdminSex } : {}),
           email: input.email.trim(),
           title: input.jobTitle?.trim() || "Institution Administrator",
           unitId: orgId,
@@ -2647,6 +2662,7 @@ export async function registerAction(input: {
         role: "institution_admin",
         ...(personId ? { personId } : {}),
         displayName: adminLabel,
+        ...(resolvedAdminSex ? { sex: resolvedAdminSex } : {}),
         failedAttempts: 0,
         portalCode: portalCodeFor(normalizedUser, { orgName, displayName: adminLabel }),
         linkedOrgId: tenantId,
@@ -3318,6 +3334,9 @@ export async function updatePersonAction(input: {
       if (linkedUser) {
         linkedUser.displayName = `${target.firstName} ${target.lastName}`.trim();
         linkedUser.email = target.email;
+        if (input.sex !== undefined) {
+          linkedUser.sex = target.sex;
+        }
         if (target.role !== "super_admin" && linkedUser.role !== target.role) {
           linkedUser.role = target.role;
           linkedUser.sessionVersion = (linkedUser.sessionVersion ?? 0) + 1;
@@ -3348,6 +3367,7 @@ export async function updatePersonAction(input: {
 
 export async function updateProfileAction(input: {
   displayName?: string;
+  sex?: PersonSex | "";
   phone?: string;
   skills?: string[];
   avatarDataUrl?: string;
@@ -3383,6 +3403,11 @@ export async function updateProfileAction(input: {
           linked.firstName = parts[0] ?? linked.firstName;
           linked.lastName = parts.slice(1).join(" ") || linked.lastName;
         }
+      }
+      if (input.sex !== undefined) {
+        const nextSex = input.sex === "male" || input.sex === "female" ? input.sex : undefined;
+        account.sex = nextSex;
+        if (linked) linked.sex = nextSex;
       }
       if (linked && input.phone !== undefined) {
         linked.phone = input.phone.trim() || undefined;

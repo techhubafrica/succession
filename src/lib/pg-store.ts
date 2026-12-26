@@ -274,6 +274,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     const testInstitutionName = typeof rawPrefs.__testInstitutionName === "string" ? rawPrefs.__testInstitutionName : undefined;
     const expiresAt = typeof rawPrefs.__expiresAt === "string" ? rawPrefs.__expiresAt : undefined;
     const testNotes = typeof rawPrefs.__testNotes === "string" ? rawPrefs.__testNotes : undefined;
+    const userSex = rawPrefs.__sex === "male" || rawPrefs.__sex === "female" ? rawPrefs.__sex : undefined;
     delete rawPrefs.__mfaSecret;
     delete rawPrefs.__mfaBackupCodes;
     delete rawPrefs.__platformPermissions;
@@ -285,6 +286,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     delete rawPrefs.__testInstitutionName;
     delete rawPrefs.__expiresAt;
     delete rawPrefs.__testNotes;
+    delete rawPrefs.__sex;
     if (Object.keys(rawPrefs).length > 0) prefs[u.id] = rawPrefs as Snapshot["prefs"][string];
     if (Array.isArray(u.hats) && u.hats.length > 0) hats.push({ userId: u.id, hats: u.hats });
     if (u.notice_prefs) noticePrefs.push({ userId: u.id, ...u.notice_prefs });
@@ -296,6 +298,7 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       role: u.role,
       personId: u.person_id ?? undefined,
       displayName: u.display_name,
+      ...(userSex ? { sex: userSex } : {}),
       failedAttempts: asNum(u.failed_attempts, 0),
       lockedUntil: u.locked_until ?? undefined,
       portalCode: u.portal_code ?? undefined,
@@ -1038,6 +1041,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
             ...(u.testInstitutionName ? { __testInstitutionName: u.testInstitutionName } : {}),
             ...(u.expiresAt ? { __expiresAt: u.expiresAt } : {}),
             ...(u.testNotes ? { __testNotes: u.testNotes } : {}),
+            ...(u.sex === "male" || u.sex === "female" ? { __sex: u.sex } : {}),
           }),
           JSON.stringify(hatsByUser.get(u.id) ?? []),
           noticePrefByUser.has(u.id) ? JSON.stringify(noticePrefByUser.get(u.id)) : null,

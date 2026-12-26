@@ -27,6 +27,12 @@ import {
   validateSubdomainSlug,
 } from "../src/lib/white-label";
 import {
+  FEMALE_PORTRAITS,
+  MALE_PORTRAITS,
+  defaultPortraitFor,
+  inferSexFromName,
+} from "../src/lib/gender-avatar";
+import {
   ALL_PLATFORM_PERMISSIONS,
   canApprovePlan,
   formatAccountExpiry,
@@ -1993,4 +1999,42 @@ test("white-label DNS record generator, subdomain validator, and cross-departmen
   assert.ok(evalStar, "expected evaluateSuccessionCandidates to evaluate cross-department candidate");
   assert.equal(evalStar.crossDepartment, true);
   assert.ok(evalStar.matchedCompetencies.length > 0);
+});
+
+test("gender-aware default portraits never mix male and female images and infer from names", () => {
+  const maleSet = new Set<string>(MALE_PORTRAITS);
+  const femaleSet = new Set<string>(FEMALE_PORTRAITS);
+
+  // Pools must be non-empty and completely disjoint
+  assert.ok(maleSet.size >= 6);
+  assert.ok(femaleSet.size >= 6);
+  for (const p of maleSet) {
+    assert.equal(femaleSet.has(p), false, `portrait ${p} should not appear in both male and female pools`);
+  }
+
+  // Explicit gender always wins over name inference
+  const maleExplicitForFemaleName = defaultPortraitFor("Ama Mensah", "male");
+  assert.ok(maleExplicitForFemaleName && maleSet.has(maleExplicitForFemaleName), "explicit male must pick male portrait");
+
+  const femaleExplicitForMaleName = defaultPortraitFor("Kwame Boateng", "female");
+  assert.ok(femaleExplicitForMaleName && femaleSet.has(femaleExplicitForMaleName), "explicit female must pick female portrait");
+
+  // Name-based inference for Ghanaian, African, Islamic, and international names
+  for (const name of ["Kwame Mensah", "Samuel Owusu", "Kofi Annan", "Ibrahim Musa", "Mr. Alex Boateng", "Alhaji Sulemana"]) {
+    assert.equal(inferSexFromName(name), "male", `expected male for ${name}`);
+    const portrait = defaultPortraitFor(name);
+    assert.ok(portrait && maleSet.has(portrait), `expected male portrait for ${name}, got ${portrait}`);
+  }
+
+  for (const name of ["Ama Asante", "Abena Osei", "Grace Adjei", "Fatima Bello", "Mrs. Nana Yeboah", "Hajia Mariama"]) {
+    assert.equal(inferSexFromName(name), "female", `expected female for ${name}`);
+    const portrait = defaultPortraitFor(name);
+    assert.ok(portrait && femaleSet.has(portrait), `expected female portrait for ${name}, got ${portrait}`);
+  }
+
+  // Unisex / unknown names without explicit gender must NOT guess a wrong-gender photo
+  for (const name of ["Taylor Morgan", "Jordan Mensah", "Xyzzy Qwerty", "Meridian Bank Admin"]) {
+    assert.equal(inferSexFromName(name), undefined, `expected undefined for unisex/unknown name ${name}`);
+    assert.equal(defaultPortraitFor(name), undefined, `expected neutral fallback (undefined) for ${name}`);
+  }
 });

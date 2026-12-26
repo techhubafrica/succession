@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { superiorUserIdsForUnit, syncOrgRelationships } from "@/lib/org-sync";
+import { inferSexFromName } from "@/lib/gender-avatar";
 import { hashPassword } from "@/lib/password";
 import { portalCodeFor } from "@/lib/portal";
 import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
@@ -122,11 +123,12 @@ export async function POST(request: Request) {
           : undefined);
 
       let personId: string;
+      const resolvedSex = parsed.data.sex ?? existingPerson?.sex ?? inferSexFromName(inviteFullName);
       if (existingPerson) {
         personId = existingPerson.id;
         existingPerson.firstName = firstName;
         existingPerson.lastName = lastName;
-        if (parsed.data.sex) existingPerson.sex = parsed.data.sex;
+        if (resolvedSex) existingPerson.sex = resolvedSex;
         existingPerson.unitId = unit.id;
         existingPerson.role = effectiveRole;
         if (parsed.data.title?.trim()) {
@@ -145,7 +147,7 @@ export async function POST(request: Request) {
           staffId: `ST-${Date.now().toString().slice(-6)}`,
           firstName,
           lastName,
-          ...(parsed.data.sex ? { sex: parsed.data.sex } : {}),
+          ...(resolvedSex ? { sex: resolvedSex } : {}),
           email: invite.email,
           title: effectiveTitle,
           unitId: unit.id,
@@ -178,6 +180,7 @@ export async function POST(request: Request) {
         personId,
         linkedOrgId: primaryOrgId,
         displayName: inviteFullName,
+        ...(resolvedSex ? { sex: resolvedSex } : {}),
         failedAttempts: 0,
         portalCode,
       });

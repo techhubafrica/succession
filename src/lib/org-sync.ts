@@ -1,5 +1,6 @@
 import type { OrgUnit, Person, PlatformMember, PlatformUnit, Snapshot, User } from "./types";
 import { portalCodeFor } from "./portal";
+import { defaultPortraitFor } from "./gender-avatar";
 
 const DEFAULT_PORTRAITS: Record<string, string> = {
   "p-selorm": "/portraits/selorm.jpg",
@@ -75,13 +76,16 @@ function buildLivePlatformUnits(snapshot: Snapshot): PlatformUnit[] {
 function buildLivePlatformMembers(snapshot: Snapshot): PlatformMember[] {
   return snapshot.people
     .filter((person) => person.status !== "separated")
-    .map((person) => ({
-      id: person.id,
-      name: `${person.firstName} ${person.lastName}`,
-      title: person.title,
-      unitId: person.unitId,
-      photo: person.avatarDataUrl || DEFAULT_PORTRAITS[person.id],
-    }));
+    .map((person) => {
+      const name = `${person.firstName} ${person.lastName}`.trim();
+      return {
+        id: person.id,
+        name,
+        title: person.title,
+        unitId: person.unitId,
+        photo: person.avatarDataUrl || defaultPortraitFor(name, person.sex) || DEFAULT_PORTRAITS[person.id],
+      };
+    });
 }
 
 /**

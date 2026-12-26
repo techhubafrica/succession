@@ -5,83 +5,20 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useOptionalPersonSex, useOptionalTx } from "@/components/workspace/state";
-
-const PORTRAITS: Record<string, string> = {
-  "selorm adepa": "/portraits/selorm.jpg",
-  "akosua mensah": "/portraits/akosua.jpg",
-  "kwame boateng": "/portraits/kwame.jpg",
-  "efua sarpong": "/portraits/efua.jpg",
-  "nana adjei": "/portraits/nana.jpg",
-  "ama darko": "/portraits/ama.jpg",
-  "abena owusu": "/portraits/abena.jpg",
-  "kofi asante": "/portraits/kofi.jpg",
-  "yaw mensah": "/portraits/yaw.jpg",
-  "adwoa nyarko": "/portraits/adwoa.jpg",
-  "kojo annan": "/portraits/kojo.jpg",
-  "esi quaye": "/portraits/esi.jpg",
-  "maame serwaa": "/portraits/yaa.jpg",
-  "james otieno": "/portraits/james.jpg",
-  "amina hassan": "/portraits/amina.jpg",
-  "peter mwangi": "/portraits/peter.jpg",
-  "fatuma ali": "/portraits/fatuma.jpg",
-};
-
-const MALE_PORTRAITS = [
-  "/portraits/selorm.jpg",
-  "/portraits/kwame.jpg",
-  "/portraits/nana.jpg",
-  "/portraits/kofi.jpg",
-  "/portraits/yaw.jpg",
-  "/portraits/kojo.jpg",
-  "/portraits/james.jpg",
-  "/portraits/peter.jpg",
-];
-
-const FEMALE_PORTRAITS = [
-  "/portraits/akosua.jpg",
-  "/portraits/efua.jpg",
-  "/portraits/ama.jpg",
-  "/portraits/abena.jpg",
-  "/portraits/adwoa.jpg",
-  "/portraits/esi.jpg",
-  "/portraits/yaa.jpg",
-  "/portraits/amina.jpg",
-  "/portraits/fatuma.jpg",
-];
-
-const PORTRAIT_POOL = Object.values(PORTRAITS);
+import { defaultPortraitFor } from "@/lib/gender-avatar";
 
 export const ORG_MARK = "/brand/meridian-mark.jpg";
 export const ORG_COVER = "/brand/meridian-hq.jpg";
 
-export function portraitFor(name: string) {
-  const key = name.trim().toLowerCase();
-  if (!key) return undefined;
-  if (PORTRAITS[key]) return PORTRAITS[key];
-  // Match by first name if exact full name isn't in map
-  const first = key.split(/\s+/)[0];
-  const byFirst = Object.entries(PORTRAITS).find(([full]) => full.startsWith(`${first} `));
-  if (byFirst) return byFirst[1];
-  return undefined;
+export function portraitFor(name: string, sex?: "male" | "female") {
+  return defaultPortraitFor(name, sex);
 }
 
 export function realisticPortraitFor(name: string, sex?: "male" | "female") {
-  if (sex === "male") {
-    return MALE_PORTRAITS[seed(name || "male") % MALE_PORTRAITS.length];
-  }
-  if (sex === "female") {
-    return FEMALE_PORTRAITS[seed(name || "female") % FEMALE_PORTRAITS.length];
-  }
-  const direct = portraitFor(name);
-  if (direct) return direct;
-  if (!name.trim()) return undefined;
-  return PORTRAIT_POOL[seed(name) % PORTRAIT_POOL.length];
+  return defaultPortraitFor(name, sex);
 }
 
 const COLORS = ["#2563EB", "#0EA5E9", "#16A34A", "#D97706", "#7C3AED", "#DB2777"];
-const SKIN = ["#F3D3BF", "#E7B48A", "#C98960", "#8D5A3C", "#5C3A2E"];
-const HAIR = ["#1C1917", "#3F2E22", "#6B4423", "#A68456", "#2A2A2A"];
-const SHIRT = ["#1D4ED8", "#0F766E", "#6D28D9", "#B45309", "#BE123C", "#0369A1"];
 const TONE_ICON: Record<string, LucideIcon> = { blue: Users, green: ShieldCheck, amber: Star, red: AlertTriangle };
 
 export function initials(name: string) {
@@ -112,12 +49,6 @@ export function ago(iso: string) {
   const days = Math.round(hours / 24);
   if (days < 21) return `${days}d ago`;
   return iso.slice(0, 10);
-}
-
-function seed(name: string) {
-  let n = 2166136261;
-  for (const ch of name || "A") n = Math.imul(n ^ ch.charCodeAt(0), 16777619);
-  return n >>> 0;
 }
 
 /** Smoothly animates integer or formatted numeric strings on mount / update. */
@@ -277,40 +208,15 @@ export function Face({ name, src, sex, size = 36, mark = "person" }: { name: str
       <img src={photo} alt="" className="face" style={{ width: size, height: size }} />
     );
   }
-  if (mark === "place") {
-    return (
-      <span className="face place" style={{ width: size, height: size, background: faceColor(name), fontSize: Math.max(10, size * 0.32) }}>
-        {initials(name)}
-      </span>
-    );
-  }
-  const n = seed(name);
-  const skin = SKIN[n % SKIN.length];
-  const hair = HAIR[(n >> 3) % HAIR.length];
-  const shirt = SHIRT[(n >> 6) % SHIRT.length];
-  const style = (n >> 9) % 4;
-  const glasses = (n >> 12) % 5 === 0;
-  const beard = (n >> 14) % 4 === 0;
   return (
-    <svg className="face" viewBox="0 0 64 64" width={size} height={size} role="img" aria-label={name}>
-      <circle cx="32" cy="32" r="32" fill="#E8EEF6" />
-      <path d="M4 66c7-18 16-26 28-26s21 8 28 26" fill={shirt} />
-      <path d="M24 42c2 8 5 12 8 12s6-4 8-12" fill={skin} />
-      <circle cx="32" cy="27" r="14.5" fill={skin} />
-      {style === 0 && <path d="M17 26c1-14 9-19 15-19s14 5 15 19c-3-6-8-8-15-8s-12 2-15 8Z" fill={hair} />}
-      {style === 1 && <path d="M16 30c2-18 10-23 16-23 8 0 15 6 17 16-6-4-10-2-14 4-4-8-12-9-19 3Z" fill={hair} />}
-      {style === 2 && <path d="M17 24c2-14 10-18 15-18s14 5 16 18c0 9-2 16-5 18-2-7-6-9-11-9s-9 2-11 9c-3-2-4-9-4-18Z" fill={hair} />}
-      {style === 3 && <path d="M18 28c0-15 7-20 14-20s14 5 14 18c-4-3-8-4-14-4s-10 1-14 6Z" fill={hair} />}
-      <path d="M25 25.2h4.2M35 25.2h4.2" stroke={hair} strokeWidth="1.1" strokeLinecap="round" />
-      <ellipse cx="26.6" cy="28.4" rx="1.35" ry="1.55" fill="#241C18" />
-      <ellipse cx="37.4" cy="28.4" rx="1.35" ry="1.55" fill="#241C18" />
-      <circle cx="26.15" cy="27.9" r="0.4" fill="#fff" />
-      <circle cx="36.95" cy="27.9" r="0.4" fill="#fff" />
-      <path d="M31.2 30.4c.5 1.3 1.6 1.3 2.1 0" fill="none" stroke="#A56B55" strokeWidth="0.9" strokeLinecap="round" />
-      <path d="M27.6 34.6c1.6 1.7 7.2 1.7 8.8 0" fill="none" stroke="#8C5342" strokeWidth="1.2" strokeLinecap="round" />
-      {beard && <path d="M22 34c1.5 9 5.5 13 10 13s8.5-4 10-13c-3 3-6 4-10 4s-7-1-10-4Z" fill={hair} opacity="0.9" />}
-      {glasses && <path d="M21 27.2h9.2v4.2a4.2 4.2 0 0 1-8.4 0v-.6M33.8 27.2H43v3.6a4.2 4.2 0 0 1-8.4 0v-.6M30.2 29h3.6" fill="none" stroke="#1E293B" strokeWidth="1.15" />}
-    </svg>
+    <span
+      className="face place"
+      style={{ width: size, height: size, background: faceColor(name), fontSize: Math.max(10, size * 0.34) }}
+      role="img"
+      aria-label={name}
+    >
+      {initials(name)}
+    </span>
   );
 }
 

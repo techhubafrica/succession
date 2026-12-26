@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Building2, Check, Copy, Globe2, MapPin, Moon, Network, ShieldCheck, SlidersHorizontal, Sun, UserCheck } from "lucide-react";
 import { Face, LineTabs, PageHead } from "@/components/workspace/console";
+import { FlashBanner } from "@/components/workspace/flash-banner";
 import { AuthenticatorCard } from "@/components/workspace/mfa-card";
 import { MailConfigPanel } from "@/components/workspace/mail-config-panel";
 import { LanguageSwitch } from "@/components/language-switch";
@@ -30,6 +31,7 @@ export function SettingsScreen() {
   const [welcome, setWelcome] = useState(data.tenant.welcome);
   const [name, setName] = useState(data.tenant.brand.brandName || data.tenant.name);
   const [displayName, setDisplayName] = useState(account?.displayName ?? user.displayName);
+  const [sex, setSex] = useState<"" | "male" | "female">(person?.sex ?? account?.sex ?? "");
   const [phone, setPhone] = useState(person?.phone ?? "");
   const [skillsText, setSkillsText] = useState((person?.skills ?? []).join(", "));
   const [currentPassword, setCurrentPassword] = useState("");
@@ -88,8 +90,8 @@ export function SettingsScreen() {
   return (
     <div className="console-page studio-page">
       <PageHead icon={<SlidersHorizontal size={22} />} title={copy("ui.settingsTitle")} subtitle={copy("ui.settingsLead")} />
-      {saved && <p className="rounded-xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{saved}</p>}
-      {error && <p className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2 text-sm text-[var(--danger)]" role="alert">{error}</p>}
+      <FlashBanner tone="success" message={saved} onClose={() => setSaved("")} />
+      <FlashBanner tone="error" message={error} onClose={() => setError("")} />
       <LineTabs
         value={desk}
         onChange={setDesk}
@@ -223,7 +225,7 @@ export function SettingsScreen() {
             </div>
           )}
           <div className="flex flex-wrap items-center gap-3">
-            <Face name={displayName} src={photo} size={72} />
+            <Face name={displayName} src={photo} sex={sex || undefined} size={72} />
             <label className="btn ghost slim">
               {copy("ui.photo")}
               <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void onPhoto(event.target.files?.[0])} />
@@ -235,6 +237,7 @@ export function SettingsScreen() {
             try {
               const result = await updateProfileAction({
                 displayName,
+                sex,
                 phone,
                 skills: skillsText.split(",").map((s) => s.trim()).filter(Boolean),
                 currentPassword: currentPassword || undefined,
@@ -252,9 +255,18 @@ export function SettingsScreen() {
               setError(err instanceof Error ? err.message : "Could not save the profile.");
             }
           }}>
-            <label className="field-label">{copy("ui.displayName")}
-              <input className="field" value={displayName} onChange={(event) => setDisplayName(event.target.value)} required minLength={2} />
-            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="field-label">{copy("ui.displayName")}
+                <input className="field" value={displayName} onChange={(event) => setDisplayName(event.target.value)} required minLength={2} />
+              </label>
+              <label className="field-label">Sex / Gender
+                <select className="field" value={sex} onChange={(event) => setSex(event.target.value as "" | "male" | "female")}>
+                  <option value="">Auto-detect from name</option>
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                </select>
+              </label>
+            </div>
             {person && (
               <>
                 <label className="field-label">Phone Number

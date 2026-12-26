@@ -47,7 +47,15 @@ export function useOptionalPersonSex(name: string): "male" | "female" | undefine
   const matched = value.data.people.find(
     (p) => `${p.firstName} ${p.lastName}`.trim().toLowerCase() === target,
   );
-  return matched?.sex;
+  if (matched?.sex) return matched.sex;
+  // Also check if displayName matches a User record directly or via its linked Person record
+  const matchedUser = value.data.users.find((u) => u.displayName.trim().toLowerCase() === target);
+  if (matchedUser?.sex) return matchedUser.sex;
+  if (matchedUser?.personId) {
+    const linked = value.data.people.find((p) => p.id === matchedUser.personId);
+    if (linked?.sex) return linked.sex;
+  }
+  return undefined;
 }
 
 export function WorkspaceProvider({
