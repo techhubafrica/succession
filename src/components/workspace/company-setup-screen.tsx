@@ -733,7 +733,7 @@ export function CompanySetupScreen() {
                   <p className="mt-1 text-xs text-[var(--muted)]">
                     Your Standard plan operates on <strong>{PLATFORM_DEFAULT_HOST}</strong>. Upgrade to <strong>Premium</strong> to choose your own subdomain (e.g. <code>sam.{PLATFORM_BASE_DOMAIN}</code>) or <strong>Comprehensive</strong> to connect your own custom domain (e.g. <code>samsuccession.com</code>).
                   </p>
-                  <Link href="/subscribe" className="btn slim mt-3">Upgrade Plan</Link>
+                  <Link href="/app/billing" className="btn slim mt-3">Upgrade Plan</Link>
                 </div>
               )}
 

@@ -573,7 +573,7 @@ export function WhiteLabelScreen() {
               Company Setup →
             </Link>
             {!isComprehensive && (
-              <Link href="/subscribe" className="btn slim">
+              <Link href="/app/billing" className="btn slim">
                 <CreditCard size={14} /> Upgrade to Comprehensive
               </Link>
             )}
@@ -628,7 +628,7 @@ export function WhiteLabelScreen() {
           <PlanDomainTierGrid currentTier={tier} />
 
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <Link href="/subscribe" className="btn">
+            <Link href="/app/billing" className="btn">
               <CreditCard size={15} /> Upgrade to Comprehensive Plan
             </Link>
             {tier === "subdomain" && (

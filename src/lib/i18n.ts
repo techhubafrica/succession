@@ -31,6 +31,7 @@ const en: Record<string, string> = {
   "app.brand": "Company Setup",
   "app.companySetup": "Company Setup",
   "app.whiteLabel": "White Labelling",
+  "app.billing": "Subscription & Plans",
   "app.audit": "Audit",
   "app.search": "Search",
   "app.signout": "Sign out",

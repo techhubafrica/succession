@@ -7,6 +7,7 @@ import { Face, LineTabs, PageHead } from "@/components/workspace/console";
 import { FlashBanner } from "@/components/workspace/flash-banner";
 import { AuthenticatorCard } from "@/components/workspace/mfa-card";
 import { MailConfigPanel } from "@/components/workspace/mail-config-panel";
+import { SubscriptionUpgradePanel } from "@/components/workspace/subscription-screen";
 import { LanguageSwitch } from "@/components/language-switch";
 import { saveBrandAction, savePrefsAction, updateProfileAction } from "@/lib/actions";
 import { can, permissionsFor } from "@/lib/permissions";
@@ -44,8 +45,8 @@ export function SettingsScreen() {
 
   useEffect(() => {
     const tab = new URLSearchParams(window.location.search).get("tab");
-    if (tab && ["look", "profile", "security", "email", "access"].includes(tab)) {
-      if (tab === "email" && !canConfigureEmail) return;
+    if (tab && ["look", "profile", "security", "email", "billing", "access"].includes(tab)) {
+      if ((tab === "email" || tab === "billing") && !canConfigureEmail) return;
       setDesk(tab);
     }
   }, [canConfigureEmail]);
@@ -100,6 +101,7 @@ export function SettingsScreen() {
           { id: "profile", label: copy("ui.profile") },
           { id: "security", label: "Security & 2FA" },
           ...(canConfigureEmail ? [{ id: "email", label: "Email & SMTP" }] : []),
+          ...(canConfigureEmail ? [{ id: "billing", label: "Subscription & Plans" }] : []),
           { id: "access", label: copy("ui.rolePanel") },
         ]}
       />
@@ -334,10 +336,13 @@ export function SettingsScreen() {
               Custom institution SMTP sending, Quick Gmail setup, and synced IMAP Sent &amp; Received inbox are unlocked on plans that include Institution Email.
             </p>
             <div className="pt-2">
-              <Link href="/subscribe" className="btn slim">Upgrade Subscription Plan</Link>
+              <Link href="/app/billing" className="btn slim">Upgrade Subscription Plan</Link>
             </div>
           </section>
         )
+      )}
+      {desk === "billing" && canConfigureEmail && (
+        <SubscriptionUpgradePanel compact />
       )}
       {desk === "access" && (<>
       <section className="panel">

@@ -4,7 +4,7 @@ import { Activity, AlertTriangle, BarChart3, Building2, PieChart, Target, Trophy
 import { branchLines, credentialFlags, establishment, measureMix, personScores, reviewStages, spans, waitingLeave } from "@/lib/briefing";
 import { visiblePulses } from "@/lib/cascade";
 import { formatScore, rag } from "@/lib/performance-engine";
-import { fullName, peopleInScope, todayIso } from "@/lib/scope";
+import { activePeopleInScope, fullName, todayIso } from "@/lib/scope";
 import { hasReadyNow } from "@/lib/succession-engine";
 import { Metrics } from "@/components/workspace/command";
 import { Bars, Donut, Face, PageHead, Panel, ProgressBar, SparkRing } from "@/components/workspace/console";
@@ -22,7 +22,7 @@ const STAGE: Record<string, string> = {
 
 export function AnalyticsScreen() {
   const { data, user, orgName } = useWorkspace();
-  const people = peopleInScope(data, user);
+  const people = activePeopleInScope(data, user);
   const lines = branchLines(data, user);
   const posts = establishment(lines);
   const mix = measureMix(data, people);

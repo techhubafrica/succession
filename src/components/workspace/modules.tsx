@@ -33,7 +33,7 @@ import { visiblePulses } from "@/lib/cascade";
 import { Metrics, OrgMap } from "@/components/workspace/command";
 import { formatScore, gradeFromScore, weightedScore } from "@/lib/performance-engine";
 import { can } from "@/lib/permissions";
-import { fullName, peopleInScope } from "@/lib/scope";
+import { activePeopleInScope, fullName } from "@/lib/scope";
 import { AnalyticsScreen } from "@/components/workspace/analytics-screen";
 import { Bars, Face, LineTabs, PageHead, Panel, ProgressBar, SparkRing, StatTiles } from "@/components/workspace/console";
 import { useProfile } from "@/components/workspace/person-sheet";
@@ -43,7 +43,7 @@ import { useWorkspace } from "@/components/workspace/state";
 export function TalentScreen() {
   const { data, setData, user, copy, orgName } = useWorkspace();
   const openProfile = useProfile();
-  const people = peopleInScope(data, user);
+  const people = activePeopleInScope(data, user);
   const scopeIds = new Set(people.map((p) => p.id));
   const scopedKudos = data.kudos.filter((row) => scopeIds.has(row.toId) || scopeIds.has(row.fromId));
   const scopedPool = data.talentPool.filter((row) => scopeIds.has(row.personId));
@@ -481,7 +481,7 @@ export function TalentScreen() {
 
 export function OkrScreen() {
   const { data, user, copy, orgName } = useWorkspace();
-  const people = peopleInScope(data, user);
+  const people = activePeopleInScope(data, user);
   const visibleGoals = data.goals.filter((g) => people.some((p) => p.id === g.personId));
   const avgProgress = data.objectives.length
     ? Math.round((data.objectives.reduce((s, o) => s + o.progress, 0) / data.objectives.length) * 100)
@@ -564,7 +564,7 @@ export function OkrScreen() {
 
 export function ReportsScreen() {
   const { data, user, copy, orgName } = useWorkspace();
-  const people = peopleInScope(data, user);
+  const people = activePeopleInScope(data, user);
   const grades = ["Outstanding", "Exceeds", "Meets", "Developing", "Below"];
   const counts = grades.map((grade) => data.appraisals.filter((a) => a.grade === grade && people.some((p) => p.id === a.personId)).length);
   const leaveDays = data.requests
@@ -647,7 +647,7 @@ export { AnalyticsScreen };
 export function CalibrationScreen() {
   const { data, user, copy, orgName } = useWorkspace();
   const [tab, setTab] = useState("bands");
-  const people = peopleInScope(data, user);
+  const people = activePeopleInScope(data, user);
   const scopedAppraisals = data.appraisals.filter((a) => people.some((p) => p.id === a.personId));
   const grades = ["A", "B", "C", "D", "E"];
   const gradeNames = ["Outstanding", "Exceeds", "Meets", "Developing", "Below"] as const;

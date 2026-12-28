@@ -212,9 +212,11 @@ export function canEditSuite(snapshot: Snapshot, session: SessionUser) {
 
 /** One person named on more than one critical chair. */
 export function successionConflicts(snapshot: Snapshot) {
+  const activeIds = new Set(snapshot.people.filter((p) => p.status !== "separated").map((p) => p.id));
   const map = new Map<string, { roleId: string; title: string; readiness: string }[]>();
   for (const role of snapshot.roles) {
     for (const successor of role.successors) {
+      if (!activeIds.has(successor.personId)) continue;
       const list = map.get(successor.personId) ?? [];
       list.push({ roleId: role.id, title: role.title, readiness: successor.readiness });
       map.set(successor.personId, list);
@@ -229,7 +231,7 @@ export function competencyGaps(snapshot: Snapshot) {
   const rows: { personId: string; roleId: string; role: string; gap: string; actual: string; required: string }[] = [];
   for (const role of snapshot.roles) {
     for (const successor of role.successors) {
-      const person = snapshot.people.find((item) => item.id === successor.personId);
+      const person = snapshot.people.find((item) => item.id === successor.personId && item.status !== "separated");
       if (!person) continue;
       const result = assessSuccessor(role, person, snapshot.competencyRatings);
       for (const gap of result.gaps) {

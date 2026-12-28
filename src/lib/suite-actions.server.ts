@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "crypto";
-import { appendAudit, readStore, updateStore } from "./store";
+import { appendAudit, readStore, rechainAudit, updateStore } from "./store";
 import { checkDbHealth, type DbHealth } from "./db";
 import { clearSession, getSession, setSession } from "./session";
 import { can } from "./permissions";
@@ -765,17 +765,35 @@ export async function rankSuccessorAction(roleId: string, personId: string, rank
   }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
-export async function saveCourseAction(input: { title: string; category: string; provider: string; startsOn: string; endsOn: string; budget: number; seats: number }) {
+export async function saveCourseAction(input: {
+  title: string;
+  category: string;
+  provider: string;
+  description?: string;
+  imageDataUrl: string;
+  startsOn: string;
+  endsOn: string;
+  budget: number;
+  seats: number;
+}) {
   const session = await gate();
   return updateStore((draft) => {
-    if (!canEditSuite(draft, session)) throw new Error("Training registration is for HR and the training coordinator.");
+    if (!canEditSuite(draft, session)) throw new Error("Training registration is for HR, managers, and administrators.");
     const title = input.title.trim();
-    if (title.length < 2) throw new Error("Name the programme.");
+    if (title.length < 2) throw new Error("Please enter a programme title.");
+    if (!input.startsOn || !input.endsOn) throw new Error("Please choose both start and end dates.");
+    if (input.endsOn < input.startsOn) throw new Error("End date cannot be earlier than the start date.");
+    const image = (input.imageDataUrl ?? "").trim();
+    if (!image) throw new Error("A training cover image is required. Please upload a PNG, JPEG, or WebP image.");
+    const imgCheck = validateImageDataUrl(image, "Training cover image", 2_800_000);
+    if (!imgCheck.ok) throw new Error(imgCheck.error);
     const course: TrainingCourse = {
       id: `tr-${Date.now()}`,
       title,
       category: input.category.trim() || "General",
       provider: input.provider.trim() || "Internal",
+      description: input.description?.trim() || undefined,
+      imageDataUrl: image,
       startsOn: input.startsOn,
       endsOn: input.endsOn,
       budget: Math.max(0, Number(input.budget) || 0),
@@ -783,22 +801,66 @@ export async function saveCourseAction(input: { title: string; category: string;
       enrolments: [],
     };
     draft.courses.unshift(course);
+    // Notify all active organization members so everyone can see and choose to enrol
+    for (const account of draft.users) {
+      if (account.platformRole || account.blocked || account.id === session.id) continue;
+      const linked = account.personId ? draft.people.find((p) => p.id === account.personId) : undefined;
+      if (linked?.status === "separated") continue;
+      notice(
+        draft,
+        account.id,
+        "New training programme open",
+        `"${course.title}" (${course.startsOn} to ${course.endsOn}) is now open for enrolment.`,
+        "/app/training",
+      );
+    }
     appendAudit(draft, { actor: session.displayName, action: "TRAINING_REGISTERED", entity: course.id, after: title });
   }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
-export async function enrolTrainingAction(courseId: string, personId: string) {
+export async function enrolTrainingAction(courseId: string, personId?: string) {
   const session = await gate();
   return updateStore((draft) => {
-    if (!canEditSuite(draft, session)) throw new Error("You cannot enrol people.");
+    const targetPersonId = (personId || session.personId || "").trim();
+    if (!targetPersonId) throw new Error("Select an active employee to enrol.");
+    const isSelf = Boolean(session.personId && targetPersonId === session.personId && session.role !== "super_admin");
+    if (!isSelf && !canEditSuite(draft, session)) throw new Error("You cannot enrol other employees.");
+    const targetPerson = draft.people.find((p) => p.id === targetPersonId && p.status !== "separated");
+    if (!targetPerson) throw new Error("That employee is not active in the organisation.");
+    if (!isSelf && !peopleInScope(draft, session).some((p) => p.id === targetPerson.id)) {
+      throw new Error("That employee is outside your authorised scope.");
+    }
     const course = draft.courses.find((item) => item.id === courseId);
     if (!course) throw new Error("That programme is not registered.");
-    if (course.enrolments.some((row) => row.personId === personId)) throw new Error("Already enrolled.");
+    const activeIds = new Set(draft.people.filter((p) => p.status !== "separated").map((p) => p.id));
+    course.enrolments = course.enrolments.filter((row) => activeIds.has(row.personId));
+    if (course.enrolments.some((row) => row.personId === targetPerson.id)) throw new Error("Already enrolled in this programme.");
     if (course.enrolments.length >= course.seats) throw new Error("This programme is full.");
-    course.enrolments.push({ personId, attendance: "enrolled" });
-    const account = draft.users.find((user) => user.personId === personId);
-    if (account) notice(draft, account.id, "Training enrolment", `You are enrolled on ${course.title}.`, "/app/training");
-    appendAudit(draft, { actor: session.displayName, action: "TRAINING_ENROLLED", entity: courseId, after: personId });
+    course.enrolments.push({ personId: targetPerson.id, attendance: "enrolled" });
+    const account = draft.users.find((user) => user.personId === targetPerson.id);
+    if (account && account.id !== session.id) {
+      notice(draft, account.id, "Training enrolment", `You are enrolled on ${course.title}.`, "/app/training");
+    }
+    appendAudit(draft, { actor: session.displayName, action: "TRAINING_ENROLLED", entity: courseId, after: targetPerson.id });
+  }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function unenrolTrainingAction(courseId: string, personId?: string) {
+  const session = await gate();
+  return updateStore((draft) => {
+    const targetPersonId = (personId || session.personId || "").trim();
+    if (!targetPersonId) throw new Error("No employee selected.");
+    const isSelf = Boolean(session.personId && targetPersonId === session.personId && session.role !== "super_admin");
+    if (!isSelf && !canEditSuite(draft, session)) throw new Error("You cannot withdraw other employees.");
+    const course = draft.courses.find((item) => item.id === courseId);
+    if (!course) throw new Error("That programme is not registered.");
+    const existing = course.enrolments.find((row) => row.personId === targetPersonId);
+    if (!existing) throw new Error("Not enrolled in this programme.");
+    if (isSelf && existing.attendance === "completed") {
+      throw new Error("Completed training records cannot be withdrawn.");
+    }
+    course.enrolments = course.enrolments.filter((row) => row.personId !== targetPersonId);
+    appendAudit(draft, { actor: session.displayName, action: "TRAINING_UNENROLLED", entity: courseId, after: targetPersonId });
   }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
@@ -839,8 +901,8 @@ export async function saveAssessmentAction(input: { personId: string; roleId?: s
     }
     const categories = ["performance", "competency", "leadership", "potential", "experience", "qualifications", "development"] as const;
     const category = categories.find((item) => item === input.category) ?? "performance";
-    if (!peopleInScope(draft, session).some((person) => person.id === input.personId)) {
-      throw new Error("Choose an employee inside your authorized scope.");
+    if (!peopleInScope(draft, session).some((person) => person.id === input.personId && person.status !== "separated")) {
+      throw new Error("Choose an active employee inside your authorized scope.");
     }
     draft.assessments.unshift({
       id: `as-${Date.now()}`,
@@ -2539,6 +2601,75 @@ export async function platformCleanupAction(kind: "purge_closed_tickets" | "clea
     }
   })
     .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot), removed }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function deleteAuditLogsAction(ids: string[], scope: "workspace" | "platform" = "workspace") {
+  const session = await gate();
+  const uniqueIds = [...new Set(ids.map((v) => String(v || "").trim()).filter(Boolean))];
+  if (!uniqueIds.length) {
+    return { ok: false as const, error: "Select at least one audit log entry to delete." };
+  }
+  let removed = 0;
+  return updateStore((draft) => {
+    if (scope === "platform") {
+      platformActor(draft, session.id, "platform.audit");
+    } else if (session.role !== "institution_admin" && session.role !== "hr" && session.role !== "super_admin") {
+      throw new Error("Only Organisation Administrators and HR can delete workspace audit logs.");
+    }
+
+    const sessionIdsToRemove = new Set(
+      uniqueIds.filter((id) => id.startsWith("ses-")).map((id) => id.slice(4)),
+    );
+    const auditIdsToRemove = new Set(uniqueIds.filter((id) => !id.startsWith("ses-")));
+
+    const allowedUserIds = new Set(
+      draft.users
+        .filter((u) => (scope === "platform" ? Boolean(u.platformRole) : !u.platformRole))
+        .map((u) => u.id),
+    );
+
+    if (sessionIdsToRemove.size > 0 && Array.isArray(draft.sessions)) {
+      const beforeSes = draft.sessions.length;
+      draft.sessions = draft.sessions.filter(
+        (s) => !(sessionIdsToRemove.has(s.id) && allowedUserIds.has(s.userId)),
+      );
+      removed += beforeSes - draft.sessions.length;
+    }
+
+    if (auditIdsToRemove.size > 0) {
+      const beforeAudit = draft.audit.length;
+      const isPlatformAction = (action: string) =>
+        action.startsWith("PLATFORM_") ||
+        action.startsWith("SUPPORT_") ||
+        action.startsWith("PUBLIC_") ||
+        action.startsWith("PAYMENT_") ||
+        action.startsWith("SUBSCRIPTION_");
+
+      draft.audit = draft.audit.filter((entry) => {
+        if (!auditIdsToRemove.has(entry.id)) return true;
+        if (scope === "platform") return !isPlatformAction(entry.action);
+        // Workspace scope may never delete platform/public/payment entries
+        if (entry.action.startsWith("PLATFORM_") || entry.action.startsWith("PUBLIC_") || entry.action.startsWith("PAYMENT_")) {
+          return true;
+        }
+        return false;
+      });
+      removed += beforeAudit - draft.audit.length;
+      if (beforeAudit !== draft.audit.length) {
+        rechainAudit(draft);
+      }
+    }
+
+    if (removed === 0) {
+      throw new Error("No matching audit log entries could be deleted.");
+    }
+  })
+    .then((snapshot) => ({
+      ok: true as const,
+      removed,
+      snapshot: scope === "platform" ? redactForPlatform(snapshot) : sanitizeSnapshotForClient(snapshot, session),
+    }))
     .catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 

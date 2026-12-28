@@ -117,14 +117,23 @@ function inTreeOrder(pulses: Pulse[]) {
 
 export function rolesInScope(snapshot: Snapshot, session: SessionUser) {
   if (session.role === "super_admin") return [];
+  const activeIds = new Set(snapshot.people.filter((person) => person.status !== "separated").map((person) => person.id));
+  const cleanRole = (role: Snapshot["roles"][number]) => ({
+    ...role,
+    holderId: role.holderId && activeIds.has(role.holderId) ? role.holderId : undefined,
+    successors: role.successors.filter((row) => activeIds.has(row.personId)),
+  });
   if (session.role === "institution_admin" || session.role === "hr" || session.role === "auditor") {
-    return snapshot.roles;
+    return snapshot.roles.map(cleanRole);
   }
   const managed = managedUnitIds(snapshot, session);
-  if (managed) return snapshot.roles.filter((role) => managed.has(role.unitId));
-  const people = new Set(peopleInScope(snapshot, session).map((person) => person.id));
-  const units = new Set(peopleInScope(snapshot, session).map((person) => person.unitId));
-  return snapshot.roles.filter((role) => units.has(role.unitId) || (role.holderId ? people.has(role.holderId) : false) || role.successors.some((row) => people.has(row.personId)));
+  if (managed) return snapshot.roles.filter((role) => managed.has(role.unitId)).map(cleanRole);
+  const activePeople = peopleInScope(snapshot, session).filter((person) => person.status !== "separated");
+  const people = new Set(activePeople.map((person) => person.id));
+  const units = new Set(activePeople.map((person) => person.unitId));
+  return snapshot.roles
+    .map(cleanRole)
+    .filter((role) => units.has(role.unitId) || (role.holderId ? people.has(role.holderId) : false) || role.successors.some((row) => people.has(row.personId)));
 }
 
 /** Walks headquarters, then each region and branch, using only that unit’s own people and chairs. */

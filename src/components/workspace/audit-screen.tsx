@@ -24,9 +24,12 @@ import {
   Users,
   Zap,
 } from "lucide-react";
+import { BulkActionBar } from "@/components/workspace/bulk-bar";
+import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { Face, KpiCardGrid, PageHead, Panel } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
+import { deleteAuditLogsAction } from "@/lib/suite-actions";
 
 type ActionCategory = "Created" | "Updated" | "Deleted" | "Logged In" | "Exported" | "Viewed" | "Security";
 type Severity = "Info" | "Warning" | "Critical";
@@ -126,7 +129,7 @@ function severityTone(sev: Severity) {
 }
 
 export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "platform" }) {
-  const { data, orgName } = useWorkspace();
+  const { data, setData, user, orgName } = useWorkspace();
 
   const [draftRange, setDraftRange] = useState("all");
   const [draftUser, setDraftUser] = useState("all");
@@ -142,6 +145,15 @@ export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "pl
   const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
+  const [statusMsg, setStatusMsg] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+
+  const canDelete =
+    scope === "platform"
+      ? user.role === "super_admin"
+      : user.role === "institution_admin" || user.role === "hr" || user.role === "super_admin";
 
   const { intact, allRows, uniqueUsers, todayCount, securityCount } = useMemo(() => {
     let ok = true;
@@ -273,6 +285,37 @@ export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "pl
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pageSlice = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const validSelected = selectedIds.filter((id) => filtered.some((r) => r.id === id));
+
+  async function handleDeleteLogs(ids: string[]) {
+    if (!canDelete || ids.length === 0 || deleting) return;
+    const ok = await confirmDialog(
+      ids.length === 1
+        ? "Delete this audit log entry?"
+        : `Delete ${ids.length} selected audit log entries?`,
+    );
+    if (!ok) return;
+    setDeleting(true);
+    setErrorMsg("");
+    setStatusMsg("");
+    const res = await deleteAuditLogsAction(ids, scope);
+    setDeleting(false);
+    if (!res.ok) {
+      setErrorMsg(res.error || "Could not delete selected audit log entries.");
+      return;
+    }
+    if (!res.snapshot) {
+      setErrorMsg("Could not refresh audit logs after deletion.");
+      return;
+    }
+    setData(res.snapshot);
+    setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
+    setStatusMsg(
+      res.removed === 1
+        ? "1 audit log entry deleted."
+        : `${res.removed} audit log entries deleted.`,
+    );
+  }
 
   function toggleSort(col: typeof sortBy) {
     if (sortBy === col) {
@@ -434,11 +477,45 @@ export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "pl
         </div>
       </motion.section>
 
+      {statusMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{statusMsg}</p>}
+      {errorMsg && <p className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2 text-sm text-[var(--danger)]">{errorMsg}</p>}
+
+      {canDelete && filtered.length > 0 && (
+        <BulkActionBar
+          selectedCount={validSelected.length}
+          totalCount={filtered.length}
+          allSelected={filtered.length > 0 && validSelected.length === filtered.length}
+          onToggleAll={() => setSelectedIds(validSelected.length === filtered.length ? [] : filtered.map((r) => r.id))}
+          onClear={() => setSelectedIds([])}
+          deleting={deleting}
+          onDelete={() => void handleDeleteLogs(validSelected)}
+        />
+      )}
+
       <Panel>
         <div className="overflow-auto">
           <table className="data-table">
             <thead>
               <tr>
+                {canDelete && (
+                  <th style={{ width: 38 }}>
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 rounded accent-[var(--primary)]"
+                      checked={pageSlice.length > 0 && pageSlice.every((r) => validSelected.includes(r.id))}
+                      onChange={() => {
+                        const pageIds = pageSlice.map((r) => r.id);
+                        const allOnPage = pageIds.every((id) => validSelected.includes(id));
+                        if (allOnPage) {
+                          setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+                        } else {
+                          setSelectedIds((prev) => [...new Set([...prev, ...pageIds])]);
+                        }
+                      }}
+                      aria-label="Select all entries on this page"
+                    />
+                  </th>
+                )}
                 <th>
                   <button type="button" className="inline-flex items-center gap-1 font-semibold hover:text-[var(--ink)]" onClick={() => toggleSort("at")}>
                     Date &amp; Time <ArrowUpDown size={12} />
@@ -466,12 +543,14 @@ export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "pl
                     Severity <ArrowUpDown size={12} />
                   </button>
                 </th>
+                {canDelete && <th aria-label="Actions" />}
               </tr>
             </thead>
             <tbody>
               {pageSlice.map((row, idx) => {
                 const stamp = formatAuditDate(row.at);
                 const sevTone = severityTone(row.severity);
+                const checked = validSelected.includes(row.id);
                 return (
                   <motion.tr
                     key={row.id}
@@ -479,6 +558,21 @@ export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "pl
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.22, delay: idx * 0.025 }}
                   >
+                    {canDelete && (
+                      <td>
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 rounded accent-[var(--primary)]"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedIds((prev) =>
+                              prev.includes(row.id) ? prev.filter((id) => id !== row.id) : [...prev, row.id],
+                            )
+                          }
+                          aria-label={`Select audit entry ${row.reference}`}
+                        />
+                      </td>
+                    )}
                     <td className="whitespace-nowrap">
                       <div className="flex items-center gap-3">
                         <ActionIconBadge category={row.actionCategory} />
@@ -514,12 +608,25 @@ export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "pl
                         {row.severity}
                       </span>
                     </td>
+                    {canDelete && (
+                      <td>
+                        <button
+                          type="button"
+                          className="icon-btn grid"
+                          aria-label={`Delete audit entry ${row.reference}`}
+                          disabled={deleting}
+                          onClick={() => void handleDeleteLogs([row.id])}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </td>
+                    )}
                   </motion.tr>
                 );
               })}
               {pageSlice.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center">
+                  <td colSpan={canDelete ? 9 : 7} className="py-12 text-center">
                     <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
                       <span className="aegis-kpi-circle tone-blue"><ShieldCheck size={20} /></span>
                       <p className="text-sm font-semibold text-[var(--ink)]">No audit events recorded yet</p>

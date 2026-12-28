@@ -16,7 +16,7 @@ import { useWorkspace } from "@/components/workspace/state";
 
 export function PerformanceScreen() {
   const { data, setData, user, t, pack, copy, orgName } = useWorkspace();
-  const people = peopleInScope(data, user);
+  const people = peopleInScope(data, user).filter((person) => person.status !== "separated");
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
   const [tab, setTab] = useState("Goals");
@@ -28,7 +28,7 @@ export function PerformanceScreen() {
   const [activeAppraisalId, setActiveAppraisalId] = useState<string | null>(null);
   const [appraisalScore, setAppraisalScore] = useState<string>("4");
   const [appraisalNote, setAppraisalNote] = useState<string>("");
-  const paused = data.requests.filter((r) => r.pauseKpi && ["approved", "in_progress", "completed"].includes(r.status)).reduce((sum, r) => sum + r.days, 0);
+  const paused = data.requests.filter((r) => people.some((p) => p.id === r.personId) && r.pauseKpi && ["approved", "in_progress", "completed"].includes(r.status)).reduce((sum, r) => sum + r.days, 0);
   const scored = people.map((person) => weightedScore(data.kpis.filter((kpi) => kpi.personId === person.id))).filter((score) => score > 0);
   const average = scored.length ? scored.reduce((sum, score) => sum + score, 0) / scored.length : 0;
 

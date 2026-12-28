@@ -9,7 +9,7 @@ import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { closingBalance } from "@/lib/leave-engine";
 import { getPack } from "@/lib/packs";
 import { can } from "@/lib/permissions";
-import { fullName, peopleInScope, todayIso } from "@/lib/scope";
+import { activePeopleInScope, fullName, todayIso } from "@/lib/scope";
 import { CountUp, Face, LineTabs, PageHead, Panel } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { Stage } from "@/components/workspace/stage";
@@ -59,7 +59,7 @@ function Pizza({ request }: { request: LeaveRequest }) {
 
 export function LeaveScreen() {
   const { data, setData, user, copy, tx, orgName } = useWorkspace();
-  const people = peopleInScope(data, user);
+  const people = activePeopleInScope(data, user);
   const me = data.people.find((person) => person.id === user.personId);
   const visible = data.requests.filter((request) => people.some((person) => person.id === request.personId) || request.steps.some((step) => step.assigneeId === user.personId));
   const [error, setError] = useState("");

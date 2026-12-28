@@ -30,7 +30,7 @@ import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
 import { exportAsCsv, type ExportDataset } from "@/lib/export";
 import { formatScore, gradeFromScore, weightedScore } from "@/lib/performance-engine";
-import { fullName, peopleInScope } from "@/lib/scope";
+import { activePeopleInScope, fullName } from "@/lib/scope";
 import { rolesInScope } from "@/lib/cascade";
 
 const CHART_COLORS = ["#2563EB", "#22C55E", "#8B5CF6", "#F59E0B", "#0EA5E9", "#EC4899"];
@@ -96,7 +96,7 @@ export function WorkspaceReportsView() {
   const [timeframe, setTimeframe] = useState<Timeframe>("30d");
   const [groupBy, setGroupBy] = useState<"department" | "status">("department");
 
-  const people = useMemo(() => peopleInScope(data, user), [data, user]);
+  const people = useMemo(() => activePeopleInScope(data, user), [data, user]);
   const roles = useMemo(() => rolesInScope(data, user), [data, user]);
   const cutoff = cutoffFor(timeframe);
 

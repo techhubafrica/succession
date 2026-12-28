@@ -52,10 +52,12 @@ import {
   setHatsAction,
   setReadinessAction,
   transferPersonAction,
+  unenrolTrainingAction,
 } from "@/lib/suite-actions";
 import { can, permissionsFor } from "@/lib/permissions";
-import { fullName, peopleInScope, todayIso } from "@/lib/scope";
+import { activePeopleInScope, directReports, fullName, todayIso } from "@/lib/scope";
 import { rolesInScope } from "@/lib/cascade";
+import { formatScore, gradeFromScore, rag, weightedScore } from "@/lib/performance-engine";
 import { HAT_LABEL, canApprovePlan, canEditSuite, canReviewPlan, competencyGaps, defaultNoticePref, hatsFor, isDirectSuccessionApprover, successionConflicts } from "@/lib/suite";
 import { successionHealth } from "@/lib/succession-engine";
 import { motion } from "framer-motion";
@@ -63,8 +65,9 @@ import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { Bars, Donut, Face, HBars, HqArt, LineTabs, Modal, PageHead, Panel, ProgressBar, SparkRing, StatTiles, initials } from "@/components/workspace/console";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { Stage } from "@/components/workspace/stage";
 import { useWorkspace } from "@/components/workspace/state";
-import type { CycleIndicator, CycleIndicatorCategory, OrgHat, OrgPolicy, OrgPolicyCategory, OrgSettings, Snapshot } from "@/lib/types";
+import type { Assessment, CycleIndicator, CycleIndicatorCategory, OrgHat, OrgPolicy, OrgPolicyCategory, OrgSettings, Snapshot } from "@/lib/types";
 
 const POLICY_CATEGORY_LABEL: Record<OrgPolicyCategory, string> = {
   hr_conduct: "HR & Conduct",
@@ -1654,7 +1657,7 @@ export function ReadinessScreen() {
   const { data, user, orgName } = useWorkspace();
   const { error, run } = useSave();
   const roles = rolesInScope(data, user);
-  const people = peopleInScope(data, user);
+  const people = activePeopleInScope(data, user);
   const [roleId, setRoleId] = useState(roles[0]?.id ?? "");
   const role = roles.find((item) => item.id === roleId) ?? roles[0];
   const counts = { ready_now: 0, ready_1_2: 0, ready_3_5: 0, not_ready: 0 };
@@ -1800,7 +1803,7 @@ export function ReadinessScreen() {
 export function DevelopmentScreen() {
   const { data, user, orgName, tx } = useWorkspace();
   const { error, savedMsg, busy, run } = useSave();
-  const people = peopleInScope(data, user);
+  const people = activePeopleInScope(data, user);
   const roles = rolesInScope(data, user);
   const plans = data.developmentPlans.filter((plan) => people.some((person) => person.id === plan.personId) || plan.personId === user.personId);
   const gaps = useMemo(() => competencyGaps(data), [data]);
@@ -2147,26 +2150,83 @@ export function DevelopmentScreen() {
 
 export function TrainingScreen() {
   const { data, user, orgName, tx } = useWorkspace();
-  const { error, savedMsg, run } = useSave();
-  const people = peopleInScope(data, user);
+  const { error, savedMsg, busy, run } = useSave();
+  const people = activePeopleInScope(data, user);
+  const activePersonIds = useMemo(
+    () => new Set(data.people.filter((p) => p.status !== "separated").map((p) => p.id)),
+    [data.people],
+  );
   const edit = canEditSuite(data, user);
+  const canSelfEnrol = Boolean(user.personId && activePersonIds.has(user.personId) && user.role !== "super_admin");
   const [category, setCategory] = useState("all");
   const [selectedCourses, setSelectedCourses] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+
+  // Schedule Training modal state
+  const [formTitle, setFormTitle] = useState("");
+  const [formCategory, setFormCategory] = useState("");
+  const [formProvider, setFormProvider] = useState("");
+  const [formDescription, setFormDescription] = useState("");
+  const [formStartsOn, setFormStartsOn] = useState(() => todayIso());
+  const [formEndsOn, setFormEndsOn] = useState(() => todayIso());
+  const [formBudget, setFormBudget] = useState("0");
+  const [formSeats, setFormSeats] = useState("20");
+  const [formImage, setFormImage] = useState("");
+  const [formError, setFormError] = useState("");
+
+  function resetScheduleForm() {
+    const today = todayIso();
+    setFormTitle("");
+    setFormCategory("");
+    setFormProvider("");
+    setFormDescription("");
+    setFormStartsOn(today);
+    setFormEndsOn(today);
+    setFormBudget("0");
+    setFormSeats("20");
+    setFormImage("");
+    setFormError("");
+  }
+
+  function handleCourseImageChange(file: File | undefined) {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setFormError("Please upload a PNG, JPEG, or WebP image (SVG files are not supported).");
+      return;
+    }
+    if (file.size > 2_000_000) {
+      setFormError("Training cover image must be 2 MB or smaller.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setFormImage(reader.result);
+        setFormError("");
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
   const categories = [...new Set(data.courses.map((course) => course.category))];
   const courses = data.courses.filter((course) => category === "all" || course.category === category);
   const spend = data.courses.reduce((sum, course) => sum + course.budget, 0);
-  const done = data.courses.reduce((sum, course) => sum + course.enrolments.filter((row) => row.attendance === "completed").length, 0);
+  const done = data.courses.reduce(
+    (sum, course) => sum + course.enrolments.filter((row) => activePersonIds.has(row.personId) && row.attendance === "completed").length,
+    0,
+  );
   const [tab, setTab] = useState("upcoming");
   const today = todayIso();
   const listed = courses.filter((course) => tab === "all" || (tab === "completed" ? course.endsOn < today : course.endsOn >= today));
   const validCourses = selectedCourses.filter((id) => listed.some((c) => c.id === id));
+
   return (
     <div className="console-page studio-page">
       <PageHead
         icon={<BookOpen size={22} />}
         title="Training Programmes"
-        subtitle="Completion feeds a development plan. It does not change a person's job."
+        subtitle="Browse scheduled learning programmes, enrol in open sessions, and track completion toward your development goals."
         actions={(
           <>
             <ExportMenu
@@ -2174,14 +2234,36 @@ export function TrainingScreen() {
                 filename: `${orgName}-training-programmes`,
                 sheetName: "Training Programmes",
                 headers: ["Title", "Category", "Provider", "Starts", "Ends", "Budget", "Seats", "Enrolled"],
-                rows: listed.map((c) => [c.title, c.category, c.provider, c.startsOn, c.endsOn, c.budget, c.seats, c.enrolments.length]),
+                rows: listed.map((c) => [
+                  c.title,
+                  c.category,
+                  c.provider,
+                  c.startsOn,
+                  c.endsOn,
+                  c.budget,
+                  c.seats,
+                  c.enrolments.filter((e) => activePersonIds.has(e.personId)).length,
+                ]),
               })}
             />
-            {edit && <button type="button" className="btn" onClick={() => document.getElementById("register-programme")?.scrollIntoView({ behavior: "smooth" })}>{tx("+ Schedule Training")}</button>}
+            {edit && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  resetScheduleForm();
+                  setScheduleOpen(true);
+                }}
+              >
+                <Plus size={15} /> {tx("Schedule Training")}
+              </button>
+            )}
           </>
         )}
       />
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
+      {error && <p className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2 text-sm text-[var(--danger)]">{error}</p>}
+
       <LineTabs value={tab} onChange={setTab} tabs={[{ id: "upcoming", label: "Upcoming" }, { id: "completed", label: "Completed" }, { id: "all", label: "All" }]} />
       <StatTiles items={[
         { label: "Programmes", value: String(data.courses.length), tone: "blue" },
@@ -2189,23 +2271,69 @@ export function TrainingScreen() {
         { label: "Completions", value: String(done), tone: "green" },
         { label: "Categories", value: String(categories.length), tone: "amber" },
       ]} />
+
       <div className="grid gap-3">
-        {listed.map((course) => (
-          <article key={course.id} className="panel flex flex-wrap items-center gap-3">
-            <Face name={course.title} size={42} mark="place" />
-            <div className="min-w-0 flex-1">
-              <h2 className="font-semibold">{course.title}</h2>
-              <p className="text-sm text-[var(--muted)]">{course.startsOn} · {course.category.toLowerCase().includes("workshop") ? "Workshop" : "Online"} · {course.provider}</p>
-            </div>
-            <button type="button" className="btn ghost slim" onClick={() => document.getElementById(course.id)?.scrollIntoView({ behavior: "smooth" })}>Register</button>
-          </article>
-        ))}
-        {listed.length === 0 && <p className="text-sm text-[var(--muted)]">Nothing in this tab.</p>}
+        {listed.map((course) => {
+          const activeEnrolments = course.enrolments.filter((e) => activePersonIds.has(e.personId));
+          const myEnrolment = user.personId ? activeEnrolments.find((e) => e.personId === user.personId) : undefined;
+          const isFull = activeEnrolments.length >= course.seats;
+          const isPast = course.endsOn < today;
+          return (
+            <article key={course.id} className="panel flex flex-wrap items-center gap-3">
+              {course.imageDataUrl ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img src={course.imageDataUrl} alt={course.title} className="h-12 w-16 shrink-0 rounded-xl object-cover ring-1 ring-[var(--line)]" />
+              ) : (
+                <Face name={course.title} size={42} mark="place" />
+              )}
+              <div className="min-w-0 flex-1">
+                <h2 className="font-semibold">{course.title}</h2>
+                <p className="text-sm text-[var(--muted)]">
+                  {course.startsOn} to {course.endsOn} · {course.category} · {course.provider} · {activeEnrolments.length}/{course.seats} seats
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {canSelfEnrol && !isPast && (
+                  myEnrolment ? (
+                    <span className="pill ok">{myEnrolment.attendance === "completed" ? "Completed" : "Enrolled"}</span>
+                  ) : isFull ? (
+                    <span className="pill muted">Full</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn slim"
+                      disabled={busy}
+                      onClick={() => void run(enrolTrainingAction(course.id, user.personId), `Enrolled in "${course.title}".`)}
+                    >
+                      Enrol
+                    </button>
+                  )
+                )}
+                <button
+                  type="button"
+                  className="btn ghost slim"
+                  onClick={() => document.getElementById(course.id)?.scrollIntoView({ behavior: "smooth" })}
+                >
+                  Details
+                </button>
+              </div>
+            </article>
+          );
+        })}
+        {listed.length === 0 && (
+          <p className="text-sm text-[var(--muted)]">
+            No training programmes in this view yet.{edit ? " Click Schedule Training to create one." : ""}
+          </p>
+        )}
       </div>
-      <select className="field max-w-xs" aria-label="Training category" value={category} onChange={(event) => setCategory(event.target.value)}>
-        <option value="all">All categories</option>
-        {categories.map((item) => <option key={item}>{item}</option>)}
-      </select>
+
+      {categories.length > 0 && (
+        <select className="field max-w-xs" aria-label="Training category" value={category} onChange={(event) => setCategory(event.target.value)}>
+          <option value="all">All categories</option>
+          {categories.map((item) => <option key={item}>{item}</option>)}
+        </select>
+      )}
+
       {edit && listed.length > 0 && (
         <BulkActionBar
           selectedCount={validCourses.length}
@@ -2223,113 +2351,354 @@ export function TrainingScreen() {
           }}
         />
       )}
+
       {listed.map((course) => {
-        const seatPct = course.seats ? Math.round((course.enrolments.length / course.seats) * 100) : 0;
+        const activeEnrolments = course.enrolments.filter((e) => activePersonIds.has(e.personId));
+        const visibleEnrolments = activeEnrolments.filter((row) => people.some((person) => person.id === row.personId) || row.personId === user.personId);
+        const enrolledSet = new Set(activeEnrolments.map((e) => e.personId));
+        const eligibleToEnrol = people.filter((person) => !enrolledSet.has(person.id));
+        const myEnrolment = user.personId ? activeEnrolments.find((e) => e.personId === user.personId) : undefined;
+        const isFull = activeEnrolments.length >= course.seats;
+        const isPast = course.endsOn < today;
+        const seatPct = course.seats ? Math.round((activeEnrolments.length / course.seats) * 100) : 0;
+
         return (
-        <article key={course.id} id={course.id} className="suite-card">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5">
-              {edit && (
-                <input
-                  type="checkbox"
-                  className="mt-1.5 h-4 w-4 rounded accent-[var(--primary)]"
-                  checked={validCourses.includes(course.id)}
-                  onChange={() => setSelectedCourses((prev) => prev.includes(course.id) ? prev.filter((id) => id !== course.id) : [...prev, course.id])}
-                  aria-label={`Select programme ${course.title}`}
-                />
-              )}
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-lg font-semibold">{course.title}</h2>
-                  <span className="pill ok">{course.category}</span>
+          <article key={course.id} id={course.id} className="suite-card overflow-hidden">
+            {course.imageDataUrl && (
+              <div className="-mx-4 -mt-4 mb-4 h-44 w-[calc(100%+2rem)] overflow-hidden border-b border-[var(--line)] bg-[var(--bg)] sm:h-52">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={course.imageDataUrl} alt={course.title} className="h-full w-full object-cover" />
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                {edit && (
+                  <input
+                    type="checkbox"
+                    className="mt-1.5 h-4 w-4 rounded accent-[var(--primary)]"
+                    checked={validCourses.includes(course.id)}
+                    onChange={() => setSelectedCourses((prev) => prev.includes(course.id) ? prev.filter((id) => id !== course.id) : [...prev, course.id])}
+                    aria-label={`Select programme ${course.title}`}
+                  />
+                )}
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-semibold">{course.title}</h2>
+                    <span className="pill ok">{course.category}</span>
+                  </div>
+                  <p className="mt-1 text-sm text-[var(--muted)]">
+                    {course.provider} · {course.startsOn} to {course.endsOn} · Budget {course.budget.toLocaleString()} · {activeEnrolments.length}/{course.seats} seats
+                  </p>
+                  {course.description && (
+                    <p className="mt-1.5 text-sm text-[var(--ink)]">{course.description}</p>
+                  )}
                 </div>
-                <p className="mt-1 text-sm text-[var(--muted)]">{course.provider} · {course.startsOn} to {course.endsOn} · budget {course.budget.toLocaleString()} · {course.enrolments.length}/{course.seats} seats</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {canSelfEnrol && !isPast && (
+                  myEnrolment ? (
+                    <div className="flex items-center gap-2">
+                      <span className="pill ok">
+                        {myEnrolment.attendance === "completed" ? "Completed" : "You are enrolled"}
+                      </span>
+                      {myEnrolment.attendance !== "completed" && (
+                        <button
+                          type="button"
+                          className="btn ghost slim"
+                          disabled={busy}
+                          onClick={async () => {
+                            if (await confirmDialog(`Withdraw your enrolment from "${course.title}"?`)) {
+                              void run(unenrolTrainingAction(course.id, user.personId), `Withdrew from "${course.title}".`);
+                            }
+                          }}
+                        >
+                          Withdraw
+                        </button>
+                      )}
+                    </div>
+                  ) : isFull ? (
+                    <span className="pill muted">Programme Full</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn slim"
+                      disabled={busy}
+                      onClick={() => void run(enrolTrainingAction(course.id, user.personId), `Enrolled in "${course.title}".`)}
+                    >
+                      Enrol Myself
+                    </button>
+                  )
+                )}
+                <SparkRing value={seatPct} size={46} color="#2563EB" label="Seat fill" />
+                {edit && (
+                  <button
+                    type="button"
+                    className="icon-btn grid"
+                    aria-label={`Delete ${course.title}`}
+                    onClick={async () => {
+                      if (await confirmDialog(`Delete training programme "${course.title}"?`)) {
+                        void run(deleteEntryAction("course", course.id), "Training programme deleted.");
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <SparkRing value={seatPct} size={46} color="#2563EB" label="Seat fill" />
-              {edit && (
-                <button
-                  type="button"
-                  className="icon-btn grid"
-                  aria-label={`Delete ${course.title}`}
-                  onClick={async () => {
-                    if (await confirmDialog(`Delete training programme "${course.title}"?`)) {
-                      void run(deleteEntryAction("course", course.id), "Training programme deleted.");
-                    }
-                  }}
-                >
-                  <Trash2 size={14} />
-                </button>
-              )}
+            <div className="mt-3"><ProgressBar value={seatPct} /></div>
+            <div className="mt-3 overflow-auto">
+              <table className="data-table">
+                <thead><tr><th>Employee</th><th>Attendance</th><th>Evaluation</th><th>Actions</th></tr></thead>
+                <tbody>
+                  {visibleEnrolments.map((row) => {
+                    const person = data.people.find((p) => p.id === row.personId && p.status !== "separated");
+                    if (!person) return null;
+                    return (
+                      <tr key={row.personId}>
+                        <td><span className="inline-flex items-center gap-2"><Face name={fullName(person)} src={person.avatarDataUrl} size={28} /><span className="font-semibold">{fullName(person)}</span></span></td>
+                        <td><span className={`pill ${row.attendance === "completed" ? "ok" : row.attendance === "absent" ? "bad" : "wait"} capitalize`}>{row.attendance}</span></td>
+                        <td>{row.score != null ? <span className="font-semibold">{row.score} / 5</span> : "—"}</td>
+                        <td>
+                          {edit && (
+                            <span className="flex flex-wrap gap-1">
+                              {(["attended", "completed", "absent"] as const).map((state) => (
+                                <button key={state} type="button" className="btn ghost slim" disabled={busy} onClick={() => void run(markAttendanceAction(course.id, row.personId, state, state === "completed" ? 4 : undefined), "Attendance updated.")}>{state}</button>
+                              ))}
+                              <button
+                                type="button"
+                                className="btn ghost slim text-[var(--danger)]"
+                                disabled={busy}
+                                onClick={async () => {
+                                  if (await confirmDialog(`Remove ${fullName(person)} from "${course.title}"?`)) {
+                                    void run(unenrolTrainingAction(course.id, row.personId), "Enrolment removed.");
+                                  }
+                                }}
+                              >
+                                Remove
+                              </button>
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {visibleEnrolments.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="py-4 text-center text-sm text-[var(--muted)]">
+                        No employees enrolled yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
-          </div>
-          <div className="mt-3"><ProgressBar value={seatPct} /></div>
-          <div className="mt-3 overflow-auto">
-          <table className="data-table">
-            <thead><tr><th>Employee</th><th>Attendance</th><th>Evaluation</th><th>Actions</th></tr></thead>
-            <tbody>
-              {course.enrolments.filter((row) => people.some((person) => person.id === row.personId) || row.personId === user.personId).map((row) => {
-                const person = data.people.find((p) => p.id === row.personId);
-                return (
-                <tr key={row.personId}>
-                  <td><span className="inline-flex items-center gap-2"><Face name={fullName(person)} src={person?.avatarDataUrl} size={28} /><span className="font-semibold">{fullName(person)}</span></span></td>
-                  <td><span className={`pill ${row.attendance === "completed" ? "ok" : row.attendance === "absent" ? "bad" : "wait"} capitalize`}>{row.attendance}</span></td>
-                  <td>{row.score != null ? <span className="font-semibold">{row.score} / 5</span> : "—"}</td>
-                  <td>{edit && (
-                    <span className="flex flex-wrap gap-1">
-                      {(["attended", "completed", "absent"] as const).map((state) => (
-                        <button key={state} type="button" className="btn ghost slim" onClick={() => run(markAttendanceAction(course.id, row.personId, state, state === "completed" ? 4 : undefined))}>{state}</button>
-                      ))}
-                    </span>
-                  )}</td>
-                </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          </div>
-          {edit && (
-            <form className="mt-3 flex flex-wrap gap-2" onSubmit={async (event) => {
-              event.preventDefault();
-              const form = new FormData(event.currentTarget);
-              await run(await enrolTrainingAction(course.id, String(form.get("personId"))));
-            }}>
-              <select className="field max-w-xs" name="personId" aria-label="Enrol">{people.map((person) => <option key={person.id} value={person.id}>{fullName(person)}</option>)}</select>
-              <button className="btn slim">Enrol</button>
-            </form>
-          )}
-        </article>
+            {edit && !isFull && eligibleToEnrol.length > 0 && (
+              <form className="mt-3 flex flex-wrap items-center gap-2" onSubmit={async (event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                const chosenId = String(form.get("personId") || "");
+                if (!chosenId) return;
+                await run(enrolTrainingAction(course.id, chosenId), "Employee enrolled.");
+              }}>
+                <select className="field max-w-xs" name="personId" aria-label="Enrol employee" required>
+                  {eligibleToEnrol.map((person) => (
+                    <option key={person.id} value={person.id}>{fullName(person)} · {person.title}</option>
+                  ))}
+                </select>
+                <button type="submit" className="btn slim" disabled={busy}>Enrol Employee</button>
+              </form>
+            )}
+          </article>
         );
       })}
-      {edit && (
-        <form id="register-programme" className="suite-card grid gap-2 md:grid-cols-3" onSubmit={async (event) => {
-          event.preventDefault();
-          const formEl = event.currentTarget;
-          const form = new FormData(formEl);
-          const ok = await run(await saveCourseAction({
-            title: String(form.get("title")),
-            category: String(form.get("category")),
-            provider: String(form.get("provider")),
-            startsOn: String(form.get("startsOn")),
-            endsOn: String(form.get("endsOn")),
-            budget: Number(form.get("budget")),
-            seats: Number(form.get("seats")),
-          }), "Training programme registered.");
-          if (ok) formEl.reset();
-        }}>
-          <h2 className="font-semibold md:col-span-3">Register a programme</h2>
-          <input className="field" name="title" placeholder="Title" aria-label="Title" required />
-          <input className="field" name="category" placeholder="Category" aria-label="Category" />
-          <input className="field" name="provider" placeholder="Provider" aria-label="Provider" />
-          <input className="field" name="startsOn" type="date" aria-label="Starts" required />
-          <input className="field" name="endsOn" type="date" aria-label="Ends" required />
-          <input className="field" name="budget" type="number" min={0} placeholder="Budget" aria-label="Budget" />
-          <input className="field" name="seats" type="number" min={1} defaultValue={10} aria-label="Seats" />
-          <button className="btn w-fit">Register</button>
-        </form>
+
+      {scheduleOpen && edit && (
+        <Modal
+          title="Schedule a New Training Programme"
+          wide
+          onClose={() => {
+            if (!busy) setScheduleOpen(false);
+          }}
+        >
+          <form
+            className="grid gap-4 md:grid-cols-2"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              setFormError("");
+              if (!formImage) {
+                setFormError("Please upload a cover image for this training programme before registering.");
+                return;
+              }
+              if (formEndsOn < formStartsOn) {
+                setFormError("End date must be on or after the start date.");
+                return;
+              }
+              const ok = await run(
+                saveCourseAction({
+                  title: formTitle,
+                  category: formCategory,
+                  provider: formProvider,
+                  description: formDescription,
+                  imageDataUrl: formImage,
+                  startsOn: formStartsOn,
+                  endsOn: formEndsOn,
+                  budget: Number(formBudget) || 0,
+                  seats: Math.max(1, Number(formSeats) || 1),
+                }),
+                "Training programme registered and shared with all employees.",
+              );
+              if (ok) {
+                resetScheduleForm();
+                setScheduleOpen(false);
+              }
+            }}
+          >
+            <p className="text-sm text-[var(--muted)] md:col-span-2">
+              Once registered, every active employee in {orgName} will immediately see this session and can choose to enrol.
+            </p>
+
+            <div className="md:col-span-2">
+              <span className="mb-1.5 flex items-center gap-2 text-xs font-semibold text-[var(--ink)]">
+                Programme Cover Image
+                <span className="pill bad !px-2 !py-0.5 text-[0.65rem]">Required</span>
+              </span>
+              <label className="group flex cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border-2 border-dashed border-[var(--line)] bg-[var(--bg)]/50 p-4 text-center transition hover:border-[var(--primary)]">
+                {formImage ? (
+                  <div className="relative w-full">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={formImage} alt="Training preview" className="h-44 w-full rounded-xl object-cover" />
+                    <span className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--primary)]">
+                      <Camera size={14} /> Click to replace cover image
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <span className="grid h-11 w-11 place-items-center rounded-2xl bg-[var(--primary)]/10 text-[var(--primary)]">
+                      <Camera size={20} />
+                    </span>
+                    <span className="text-sm font-semibold text-[var(--ink)]">Click to upload a training cover image</span>
+                    <span className="text-xs text-[var(--muted)]">PNG, JPEG, or WebP · Max 2 MB (compulsory)</span>
+                  </>
+                )}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => handleCourseImageChange(e.target.files?.[0])}
+                />
+              </label>
+            </div>
+
+            <label className="field-label md:col-span-2">
+              Programme Title *
+              <input
+                className="field"
+                value={formTitle}
+                onChange={(e) => setFormTitle(e.target.value)}
+                placeholder="e.g. Executive Leadership & Succession Workshop"
+                required
+                minLength={2}
+              />
+            </label>
+
+            <label className="field-label">
+              Category *
+              <input
+                className="field"
+                value={formCategory}
+                onChange={(e) => setFormCategory(e.target.value)}
+                placeholder="e.g. Leadership, Compliance, Technical, Workshop"
+                required
+              />
+            </label>
+
+            <label className="field-label">
+              Training Provider *
+              <input
+                className="field"
+                value={formProvider}
+                onChange={(e) => setFormProvider(e.target.value)}
+                placeholder="e.g. Internal L&D Academy or External Institute"
+                required
+              />
+            </label>
+
+            <label className="field-label">
+              Start Date *
+              <input
+                className="field"
+                type="date"
+                value={formStartsOn}
+                onChange={(e) => setFormStartsOn(e.target.value)}
+                required
+              />
+            </label>
+
+            <label className="field-label">
+              End Date *
+              <input
+                className="field"
+                type="date"
+                min={formStartsOn}
+                value={formEndsOn}
+                onChange={(e) => setFormEndsOn(e.target.value)}
+                required
+              />
+            </label>
+
+            <label className="field-label">
+              Estimated Budget
+              <input
+                className="field"
+                type="number"
+                min={0}
+                value={formBudget}
+                onChange={(e) => setFormBudget(e.target.value)}
+                placeholder="0"
+              />
+            </label>
+
+            <label className="field-label">
+              Available Seats *
+              <input
+                className="field"
+                type="number"
+                min={1}
+                value={formSeats}
+                onChange={(e) => setFormSeats(e.target.value)}
+                required
+              />
+            </label>
+
+            <label className="field-label md:col-span-2">
+              Programme Summary &amp; Objectives (Optional)
+              <textarea
+                className="field"
+                rows={3}
+                value={formDescription}
+                onChange={(e) => setFormDescription(e.target.value)}
+                placeholder="Describe who should attend, key skills covered, and expected outcomes..."
+              />
+            </label>
+
+            {formError && (
+              <p className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3 py-2 text-sm text-[var(--danger)] md:col-span-2">
+                {formError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--line)] pt-3 md:col-span-2">
+              <button type="button" className="btn ghost" disabled={busy} onClick={() => setScheduleOpen(false)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn" disabled={busy}>
+                {busy ? "Registering…" : "Register Training Programme"}
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
-      {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
     </div>
   );
 }
@@ -2337,7 +2706,7 @@ export function TrainingScreen() {
 export function CareerScreen() {
   const { data, user, orgName, tx } = useWorkspace();
   const { error, savedMsg, busy, run } = useSave();
-  const people = peopleInScope(data, user);
+  const people = activePeopleInScope(data, user);
   const activePeople = people.filter((p) => p.status !== "separated");
   const edit = canEditSuite(data, user);
   const me = data.people.find((person) => person.id === user.personId);
@@ -2746,51 +3115,193 @@ export function SecurityScreen() {
   );
 }
 
+function resolveAssessmentCategory(row: Assessment): NonNullable<Assessment["category"]> {
+  if (row.category) return row.category;
+  const kind = (row.kind || "").toLowerCase();
+  if (kind.includes("qualif") || kind.includes("certif") || kind.includes("educat") || kind.includes("degree")) return "qualifications";
+  if (kind.includes("experien") || kind.includes("tenure") || kind.includes("history")) return "experience";
+  if (kind.includes("leader") || kind.includes("manage") || kind.includes("supervis") || kind.includes("readiness")) return "leadership";
+  if (kind.includes("competen") || kind.includes("complianc") || kind.includes("skill") || kind.includes("technic")) return "competency";
+  if (kind.includes("potent") || kind.includes("9-box") || kind.includes("talent")) return "potential";
+  if (kind.includes("develop") || kind.includes("train") || kind.includes("coach") || kind.includes("growth")) return "development";
+  return "performance";
+}
+
+const READINESS_BADGE: Record<string, { label: string; cls: string }> = {
+  ready_now: { label: "Ready now", cls: "ok" },
+  ready_1_2: { label: "1–2 years", cls: "wait" },
+  ready_3_5: { label: "3–5 years", cls: "muted" },
+  not_ready: { label: "Not ready", cls: "bad" },
+};
+
 export function AssessmentDesk() {
   const { data, user, orgName, tx } = useWorkspace();
+  const openProfile = useProfile();
   const { error, savedMsg, busy, run } = useSave();
-  const people = peopleInScope(data, user);
+  // Strictly exclude removed / separated employees from every Assessment & Evaluation view and dropdown
+  const activePeople = activePeopleInScope(data, user);
+  const activePersonIds = new Set(activePeople.map((person) => person.id));
   const [selectedAssessments, setSelectedAssessments] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
 
   const ASSESSMENT_TABS = [
-    { id: "qualifications_experience", label: "Qualifications & experience", categories: ["qualifications", "experience"] as const, defaultCategory: "qualifications" },
-    { id: "performance", label: "Performance", categories: ["performance"] as const, defaultCategory: "performance" },
-    { id: "competence", label: "Competence", categories: ["competency"] as const, defaultCategory: "competency" },
-    { id: "leadership", label: "Leadership readiness", categories: ["leadership"] as const, defaultCategory: "leadership" },
-    { id: "potential", label: "Potential", categories: ["potential"] as const, defaultCategory: "potential" },
-    { id: "development", label: "Development", categories: ["development"] as const, defaultCategory: "development" },
+    {
+      id: "qualifications_experience",
+      label: "Qualifications & experience",
+      categories: ["qualifications", "experience"] as const,
+      defaultCategory: "qualifications",
+      summary: "Verify credentials, academic qualifications, professional licenses, and prior work experience.",
+      methodPlaceholder: "e.g. Credential audit, degree & CV verification",
+      evidencePlaceholder: "e.g. MBA, CIB certification, 6 yrs branch operations",
+    },
+    {
+      id: "performance",
+      label: "Performance",
+      categories: ["performance"] as const,
+      defaultCategory: "performance",
+      summary: "Review weighted KPI attainment, appraisal outcomes, and verified task execution.",
+      methodPlaceholder: "e.g. Quarterly KPI review, output scorecard",
+      evidencePlaceholder: "e.g. 4.35/5 weighted KPI, 94% on-time task delivery",
+    },
+    {
+      id: "competence",
+      label: "Competence",
+      categories: ["competency"] as const,
+      defaultCategory: "competency",
+      summary: "Measure proficiency against strategic role competencies, approved ratings, and skill gaps.",
+      methodPlaceholder: "e.g. Competency panel, technical case study",
+      evidencePlaceholder: "e.g. Rated Advanced in Credit Risk & Compliance",
+    },
+    {
+      id: "leadership",
+      label: "Leadership readiness",
+      categories: ["leadership"] as const,
+      defaultCategory: "leadership",
+      summary: "Assess span of control, succession bench standing, acting-cover readiness, and leadership delivery.",
+      methodPlaceholder: "e.g. Acting-cover review, leadership simulation",
+      evidencePlaceholder: "e.g. Led 7 direct reports; covered branch manager chair",
+    },
+    {
+      id: "potential",
+      label: "Potential",
+      categories: ["potential"] as const,
+      defaultCategory: "potential",
+      summary: "Evaluate growth trajectory, 9-Box potential placement, talent pool standing, 360° feedback, and peer kudos.",
+      methodPlaceholder: "e.g. 9-Box calibration, growth-potential interview",
+      evidencePlaceholder: "e.g. High learning agility, 360° avg 4.6/5, Talent Pool",
+    },
+    {
+      id: "development",
+      label: "Development",
+      categories: ["development"] as const,
+      defaultCategory: "development",
+      summary: "Track active development plans, training programme completions, and career progression mobility.",
+      methodPlaceholder: "e.g. Development milestone check, training follow-up",
+      evidencePlaceholder: "e.g. Completed Executive Leadership course; 85% plan progress",
+    },
   ] as const;
 
   type AssessmentTabId = (typeof ASSESSMENT_TABS)[number]["id"];
   const [tab, setTab] = useState<AssessmentTabId>("qualifications_experience");
   const activeTabDef = ASSESSMENT_TABS.find((t) => t.id === tab) ?? ASSESSMENT_TABS[0];
 
-  const scopedAssessments = data.assessments.filter((row) => people.some((person) => person.id === row.personId));
+  const scopedAssessments = data.assessments.filter((row) => activePersonIds.has(row.personId));
   const shown = scopedAssessments.filter((row) =>
-    (activeTabDef.categories as readonly string[]).includes(row.category ?? "performance"),
+    (activeTabDef.categories as readonly string[]).includes(resolveAssessmentCategory(row)),
   );
-  const categories = ["qualifications", "experience", "performance", "competency", "leadership", "potential", "development"];
+  const scopedRoles = rolesInScope(data, user);
+  const allGaps = competencyGaps(data).filter((g) => activePersonIds.has(g.personId));
   const review = canReviewPlan(data, user);
   const canDel = user.role !== "auditor" && user.role !== "employee" && user.role !== "super_admin";
   const validSelected = selectedAssessments.filter((id) => shown.some((r) => r.id === id));
+
+  const tabStats = (() => {
+    const approvedCount = shown.filter((r) => r.status === "approved").length;
+    const pendingCount = shown.filter((r) => r.status === "submitted").length;
+    if (tab === "qualifications_experience") {
+      const validCreds = activePeople.reduce((s, p) => s + p.credentials.filter((c) => c.status === "valid").length, 0);
+      const flaggedCreds = activePeople.reduce((s, p) => s + p.credentials.filter((c) => c.status !== "valid").length, 0);
+      return [
+        { label: "Active Staff", value: String(activePeople.length), tone: "blue" as const },
+        { label: "Valid Credentials", value: String(validCreds), tone: "green" as const },
+        { label: "Expiring / Missing", value: String(flaggedCreds), tone: flaggedCreds ? ("amber" as const) : ("green" as const) },
+        { label: "Recorded Evaluations", value: String(shown.length), tone: "teal" as const },
+      ];
+    }
+    if (tab === "performance") {
+      const scores = activePeople
+        .map((p) => weightedScore(data.kpis.filter((k) => k.personId === p.id)))
+        .filter((s) => s > 0);
+      const avgKpi = scores.length ? formatScore(scores.reduce((a, b) => a + b, 0) / scores.length) : "—";
+      const openAppraisals = data.appraisals.filter((a) => activePersonIds.has(a.personId) && a.stage !== "finalized").length;
+      return [
+        { label: "Avg KPI Score", value: avgKpi, tone: "blue" as const },
+        { label: "Open Appraisals", value: String(openAppraisals), tone: "amber" as const },
+        { label: "Performance Evals", value: String(shown.length), tone: "teal" as const },
+        { label: "Approved", value: String(approvedCount), tone: "green" as const },
+      ];
+    }
+    if (tab === "competence") {
+      const approvedRatings = (data.competencyRatings ?? []).filter((r) => activePersonIds.has(r.personId) && r.status === "approved").length;
+      return [
+        { label: "Approved Ratings", value: String(approvedRatings), tone: "green" as const },
+        { label: "Open Competency Gaps", value: String(allGaps.length), tone: allGaps.length ? ("amber" as const) : ("green" as const) },
+        { label: "Competence Evals", value: String(shown.length), tone: "blue" as const },
+        { label: "Pending Review", value: String(pendingCount), tone: "teal" as const },
+      ];
+    }
+    if (tab === "leadership") {
+      const readyNowIds = new Set(
+        scopedRoles.flatMap((r) => r.successors.filter((s) => activePersonIds.has(s.personId) && s.readiness === "ready_now").map((s) => s.personId)),
+      );
+      const benchIds = new Set(
+        scopedRoles.flatMap((r) => r.successors.filter((s) => activePersonIds.has(s.personId)).map((s) => s.personId)),
+      );
+      return [
+        { label: "Ready-Now Leaders", value: String(readyNowIds.size), tone: "green" as const },
+        { label: "On Succession Bench", value: String(benchIds.size), tone: "blue" as const },
+        { label: "Leadership Evals", value: String(shown.length), tone: "teal" as const },
+        { label: "Pending Review", value: String(pendingCount), tone: "amber" as const },
+      ];
+    }
+    if (tab === "potential") {
+      const highPot = activePeople.filter((p) => (p.potential ?? 0) >= 3).length;
+      const poolCount = data.talentPool.filter((t) => activePersonIds.has(t.personId)).length;
+      return [
+        { label: "High Potential", value: String(highPot), tone: "green" as const },
+        { label: "In Talent Pool", value: String(poolCount), tone: "blue" as const },
+        { label: "Potential Evals", value: String(shown.length), tone: "teal" as const },
+        { label: "Pending Review", value: String(pendingCount), tone: "amber" as const },
+      ];
+    }
+    const scopedPlans = (data.developmentPlans ?? []).filter((pl) => activePersonIds.has(pl.personId));
+    const avgProgress = scopedPlans.length
+      ? `${Math.round(scopedPlans.reduce((s, pl) => s + pl.progress, 0) / scopedPlans.length)}%`
+      : "—";
+    return [
+      { label: "Development Plans", value: String(scopedPlans.length), tone: "blue" as const },
+      { label: "Avg Plan Progress", value: avgProgress, tone: "green" as const },
+      { label: "Development Evals", value: String(shown.length), tone: "teal" as const },
+      { label: "Pending Review", value: String(pendingCount), tone: "amber" as const },
+    ];
+  })();
 
   return (
     <section className="console-page studio-page">
       <PageHead
         icon={<ClipboardCheck size={22} />}
         title="Assessment & Evaluation"
-        subtitle="Evaluate every employee across qualifications & experience, performance, competence, leadership readiness, potential, and development."
+        subtitle="Evaluate active employees across qualifications & experience, performance, competence, leadership readiness, potential, and development."
         actions={(
           <>
             <ExportMenu
               getData={() => ({
                 filename: `${orgName}-assessments-${tab}`,
-                sheetName: "Assessments",
+                sheetName: activeTabDef.label,
                 headers: ["Employee", "Category", "Method", "Score", "Assessor", "Status", "Evidence", "Date"],
                 rows: shown.map((row) => [
-                  fullName(data.people.find((p) => p.id === row.personId)),
-                  row.category ?? "performance",
+                  fullName(activePeople.find((p) => p.id === row.personId)),
+                  resolveAssessmentCategory(row),
                   row.kind,
                   row.score,
                   row.assessor ?? "",
@@ -2800,7 +3311,7 @@ export function AssessmentDesk() {
                 ]),
               })}
             />
-            {user.role !== "auditor" && user.role !== "employee" && (
+            {user.role !== "auditor" && user.role !== "employee" && activePeople.length > 0 && (
               <button
                 type="button"
                 className="btn"
@@ -2815,178 +3326,492 @@ export function AssessmentDesk() {
       {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
       <LineTabs
         value={tab}
-        onChange={(next) => setTab(next as AssessmentTabId)}
+        onChange={(next) => {
+          setTab(next as AssessmentTabId);
+          setSelectedAssessments([]);
+        }}
         tabs={ASSESSMENT_TABS.map((t) => ({ id: t.id, label: t.label }))}
       />
 
-      <StatTiles items={[
-        { label: activeTabDef.label, value: String(shown.length), tone: "blue" },
-        { label: "Approved", value: String(shown.filter((r) => r.status === "approved").length), tone: "green" },
-        { label: "Pending Review", value: String(shown.filter((r) => r.status === "submitted").length), tone: "amber" },
-        { label: "All Evaluations", value: String(scopedAssessments.length), tone: "teal" },
-      ]} />
+      <Stage tab={tab}>
+        <div className="space-y-4">
+          <p className="text-sm text-[var(--muted)]">{tx(activeTabDef.summary)}</p>
 
-      {tab === "qualifications_experience" && (
-        <Panel title="Recorded Qualifications & Work Experience">
-          <div className="overflow-auto">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Employee</th>
-                  <th>Position</th>
-                  <th>Qualifications / Credentials</th>
-                  <th>Experience History</th>
-                </tr>
-              </thead>
-              <tbody>
-                {people.filter((p) => p.status !== "separated").slice(0, 12).map((person) => (
-                  <tr key={person.id}>
-                    <td>
-                      <span className="inline-flex items-center gap-2">
-                        <Face name={fullName(person)} src={person.avatarDataUrl} size={28} />
-                        <span className="font-semibold">{fullName(person)}</span>
-                      </span>
-                    </td>
-                    <td className="text-[var(--muted)]">{person.title}</td>
-                    <td className="text-sm">
-                      {person.credentials.length > 0
-                        ? person.credentials.map((c) => `${c.label} (${c.status})`).join(", ")
-                        : person.education?.length
-                          ? person.education.map((e) => `${e.qualification} (${e.year})`).join(", ")
-                          : "—"}
-                    </td>
-                    <td className="text-sm text-[var(--muted)]">
-                      {person.history?.length
-                        ? person.history.map((h) => `${h.title} (${h.from})`).join(" → ")
-                        : `Hired ${person.hiredOn}`}
-                    </td>
+          <StatTiles items={tabStats} />
+
+          {tab === "qualifications_experience" && (
+            <Panel title="Recorded Qualifications & Work Experience">
+              {activePeople.length === 0 ? (
+                <p className="text-sm text-[var(--muted)]">No active employees in scope. Add or import staff on the Employee Management page to review qualifications and experience.</p>
+              ) : (
+                <div className="overflow-auto">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Employee</th>
+                        <th>Position</th>
+                        <th>Qualifications / Credentials</th>
+                        <th>Experience History</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activePeople.slice(0, 15).map((person) => (
+                        <tr key={person.id}>
+                          <td>
+                            <button type="button" className="inline-flex items-center gap-2 text-left hover:underline" onClick={() => openProfile(person.id)}>
+                              <Face name={fullName(person)} src={person.avatarDataUrl} size={28} />
+                              <span className="font-semibold">{fullName(person)}</span>
+                            </button>
+                          </td>
+                          <td className="text-[var(--muted)]">{person.title}</td>
+                          <td className="text-sm">
+                            {person.credentials.length > 0
+                              ? person.credentials.map((c) => `${c.label} (${c.status})`).join(", ")
+                              : person.education?.length
+                                ? person.education.map((e) => `${e.qualification} (${e.year})`).join(", ")
+                                : "—"}
+                          </td>
+                          <td className="text-sm text-[var(--muted)]">
+                            {person.history?.length
+                              ? person.history.map((h) => `${h.title} (${h.from})`).join(" → ")
+                              : `Hired ${person.hiredOn}`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+          )}
+
+          {tab === "performance" && (
+            <Panel title="KPI, Appraisal & Task Performance Snapshot">
+              {activePeople.length === 0 ? (
+                <p className="text-sm text-[var(--muted)]">No active employees in scope to evaluate performance.</p>
+              ) : (
+                <div className="overflow-auto">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Employee</th>
+                        <th>Weighted KPI</th>
+                        <th>KPIs On Target</th>
+                        <th>Latest Appraisal</th>
+                        <th>Task Execution</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activePeople.slice(0, 15).map((person) => {
+                        const kpis = data.kpis.filter((k) => k.personId === person.id);
+                        const score = weightedScore(kpis);
+                        const onTarget = kpis.filter((k) => rag(k) === "green").length;
+                        const appraisal = data.appraisals.find((a) => a.personId === person.id);
+                        const pTasks = (data.tasks ?? []).filter((t) => t.assigneePersonId === person.id);
+                        const doneTasks = pTasks.filter((t) => t.status === "completed");
+                        const onTimeTasks = doneTasks.filter((t) => t.onTime !== false).length;
+                        return (
+                          <tr key={person.id}>
+                            <td>
+                              <button type="button" className="inline-flex items-center gap-2 text-left hover:underline" onClick={() => openProfile(person.id)}>
+                                <Face name={fullName(person)} src={person.avatarDataUrl} size={28} />
+                                <span className="font-semibold">{fullName(person)}</span>
+                              </button>
+                            </td>
+                            <td>
+                              {score > 0 ? (
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="font-semibold">{formatScore(score)}</span>
+                                  <span className={`pill ${score >= 4 ? "ok" : score >= 3 ? "wait" : "bad"}`}>{gradeFromScore(score)}</span>
+                                </span>
+                              ) : (
+                                <span className="text-[var(--muted)]">Not scored</span>
+                              )}
+                            </td>
+                            <td className="text-sm">{kpis.length ? `${onTarget} / ${kpis.length}` : "—"}</td>
+                            <td className="text-sm text-[var(--muted)]">
+                              {appraisal
+                                ? `${appraisal.cycle} · ${appraisal.stage}${appraisal.finalScore ? ` (${appraisal.finalScore})` : ""}`
+                                : "No appraisal"}
+                            </td>
+                            <td className="text-sm">
+                              {pTasks.length
+                                ? `${doneTasks.length}/${pTasks.length} done${doneTasks.length ? ` · ${Math.round((onTimeTasks / doneTasks.length) * 100)}% on-time` : ""}`
+                                : "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+          )}
+
+          {tab === "competence" && (
+            <Panel title="Competency Ratings & Skill Gaps">
+              {activePeople.length === 0 ? (
+                <p className="text-sm text-[var(--muted)]">No active employees in scope to review competencies.</p>
+              ) : (
+                <div className="overflow-auto">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Employee</th>
+                        <th>Approved Ratings</th>
+                        <th>Open Competency Gaps</th>
+                        <th>Key Skills</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activePeople.slice(0, 15).map((person) => {
+                        const ratings = (data.competencyRatings ?? []).filter((r) => r.personId === person.id);
+                        const approved = ratings.filter((r) => r.status === "approved").length;
+                        const pGaps = allGaps.filter((g) => g.personId === person.id);
+                        return (
+                          <tr key={person.id}>
+                            <td>
+                              <button type="button" className="inline-flex items-center gap-2 text-left hover:underline" onClick={() => openProfile(person.id)}>
+                                <Face name={fullName(person)} src={person.avatarDataUrl} size={28} />
+                                <span className="font-semibold">{fullName(person)}</span>
+                              </button>
+                            </td>
+                            <td className="text-sm">{ratings.length ? `${approved} / ${ratings.length} approved` : "Not rated"}</td>
+                            <td className="text-sm">
+                              {pGaps.length > 0 ? (
+                                <span className="text-[var(--warning)]">{pGaps.slice(0, 2).map((g) => `${g.gap} (${g.actual} → ${g.required})`).join(", ")}{pGaps.length > 2 ? ` +${pGaps.length - 2} more` : ""}</span>
+                              ) : ratings.length > 0 ? (
+                                <span className="pill ok">All met</span>
+                              ) : (
+                                <span className="text-[var(--muted)]">—</span>
+                              )}
+                            </td>
+                            <td className="text-sm text-[var(--muted)]">{person.skills.length ? person.skills.slice(0, 4).join(", ") : "—"}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+          )}
+
+          {tab === "leadership" && (
+            <Panel title="Leadership Readiness & Succession Standing">
+              {activePeople.length === 0 ? (
+                <p className="text-sm text-[var(--muted)]">No active employees in scope to evaluate leadership readiness.</p>
+              ) : (
+                <div className="overflow-auto">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Employee</th>
+                        <th>Direct Reports</th>
+                        <th>Succession Bench</th>
+                        <th>Readiness Band</th>
+                        <th>Leadership Tasks</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activePeople.slice(0, 15).map((person) => {
+                        const reports = directReports(data, person.id).filter((r) => r.status !== "separated").length;
+                        const slates = scopedRoles
+                          .map((r) => ({ role: r, entry: r.successors.find((s) => s.personId === person.id) }))
+                          .filter((x): x is { role: (typeof scopedRoles)[number]; entry: NonNullable<typeof x.entry> } => Boolean(x.entry));
+                        const topSlate = slates[0];
+                        const badge = topSlate ? READINESS_BADGE[topSlate.entry.readiness] ?? { label: topSlate.entry.readiness, cls: "muted" } : null;
+                        const leaderTasks = (data.tasks ?? []).filter((t) => t.assigneePersonId === person.id && t.category === "leadership" && t.status === "completed").length;
+                        return (
+                          <tr key={person.id}>
+                            <td>
+                              <button type="button" className="inline-flex items-center gap-2 text-left hover:underline" onClick={() => openProfile(person.id)}>
+                                <Face name={fullName(person)} src={person.avatarDataUrl} size={28} />
+                                <span className="font-semibold">{fullName(person)}</span>
+                              </button>
+                            </td>
+                            <td className="text-sm">{reports > 0 ? `${reports} report${reports === 1 ? "" : "s"}` : "Individual contributor"}</td>
+                            <td className="text-sm text-[var(--muted)]">
+                              {slates.length ? slates.map((s) => `${s.role.title} (#${s.entry.rank})`).join(", ") : "Not nominated"}
+                            </td>
+                            <td>
+                              {badge ? <span className={`pill ${badge.cls}`}>{badge.label}</span> : <span className="pill muted">Unrated</span>}
+                            </td>
+                            <td className="text-sm">{leaderTasks > 0 ? `${leaderTasks} completed` : "—"}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+          )}
+
+          {tab === "potential" && (
+            <Panel title="High-Potential, 9-Box & Peer Endorsement">
+              {activePeople.length === 0 ? (
+                <p className="text-sm text-[var(--muted)]">No active employees in scope to review potential.</p>
+              ) : (
+                <div className="overflow-auto">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Employee</th>
+                        <th>Leadership Potential</th>
+                        <th>9-Box Placement</th>
+                        <th>Talent Pool</th>
+                        <th>360° Feedback</th>
+                        <th>Recognition</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activePeople.slice(0, 15).map((person) => {
+                        const potLevel = person.potential ?? 2;
+                        const potLabel = potLevel >= 3 ? "High" : potLevel === 2 ? "Medium" : "Developing";
+                        const box = data.nineBox.find((b) => b.personId === person.id);
+                        const pool = data.talentPool.find((t) => t.personId === person.id);
+                        const fb = data.feedback360.filter((f) => f.subjectId === person.id);
+                        const fbAvg = fb.length ? (fb.reduce((s, f) => s + f.score, 0) / fb.length).toFixed(1) : null;
+                        const pts = data.kudos.filter((k) => k.toId === person.id).reduce((s, k) => s + k.points, 0);
+                        return (
+                          <tr key={person.id}>
+                            <td>
+                              <button type="button" className="inline-flex items-center gap-2 text-left hover:underline" onClick={() => openProfile(person.id)}>
+                                <Face name={fullName(person)} src={person.avatarDataUrl} size={28} />
+                                <span className="font-semibold">{fullName(person)}</span>
+                              </button>
+                            </td>
+                            <td>
+                              <span className={`pill ${potLevel >= 3 ? "ok" : potLevel === 2 ? "wait" : "muted"}`}>{potLabel}</span>
+                            </td>
+                            <td className="text-sm capitalize text-[var(--muted)]">
+                              {box ? `${box.performance} perf · ${box.potential} pot` : "Auto / unplaced"}
+                            </td>
+                            <td className="text-sm">{pool ? <span className="pill ok">{pool.pool}</span> : "—"}</td>
+                            <td className="text-sm">{fbAvg ? `${fbAvg} / 5 (${fb.length})` : "—"}</td>
+                            <td className="text-sm">{pts > 0 ? `${pts} pts` : "—"}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+          )}
+
+          {tab === "development" && (
+            <Panel title="Development Plans, Training & Career Mobility">
+              {activePeople.length === 0 ? (
+                <p className="text-sm text-[var(--muted)]">No active employees in scope to review development progress.</p>
+              ) : (
+                <div className="overflow-auto">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Employee</th>
+                        <th>Development Plans</th>
+                        <th>Avg Progress</th>
+                        <th>Training Courses</th>
+                        <th>Career Aspiration</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activePeople.slice(0, 15).map((person) => {
+                        const plans = (data.developmentPlans ?? []).filter((pl) => pl.personId === person.id);
+                        const donePlans = plans.filter((pl) => pl.progress >= 100 || pl.status === "completed").length;
+                        const avgPct = plans.length ? Math.round(plans.reduce((s, pl) => s + pl.progress, 0) / plans.length) : 0;
+                        const enrolled = (data.courses ?? []).flatMap((c) => c.enrolments.filter((e) => e.personId === person.id));
+                        const completedCourses = enrolled.filter((e) => e.attendance === "completed").length;
+                        return (
+                          <tr key={person.id}>
+                            <td>
+                              <button type="button" className="inline-flex items-center gap-2 text-left hover:underline" onClick={() => openProfile(person.id)}>
+                                <Face name={fullName(person)} src={person.avatarDataUrl} size={28} />
+                                <span className="font-semibold">{fullName(person)}</span>
+                              </button>
+                            </td>
+                            <td className="text-sm">{plans.length ? `${donePlans} / ${plans.length} completed` : "No active plans"}</td>
+                            <td style={{ minWidth: 130 }}>
+                              {plans.length ? (
+                                <div className="flex items-center gap-2">
+                                  <ProgressBar value={avgPct} color={avgPct >= 80 ? "#16A34A" : avgPct >= 40 ? "#2563EB" : "#F59E0B"} />
+                                  <span className="text-xs font-semibold">{avgPct}%</span>
+                                </div>
+                              ) : (
+                                <span className="text-sm text-[var(--muted)]">—</span>
+                              )}
+                            </td>
+                            <td className="text-sm">{enrolled.length ? `${completedCourses} / ${enrolled.length} completed` : "—"}</td>
+                            <td className="text-sm text-[var(--muted)]">
+                              {person.aspirations || person.mobility
+                                ? `${person.aspirations ?? ""}${person.aspirations && person.mobility ? " · " : ""}${person.mobility ?? ""}`
+                                : "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+          )}
+
+          {canDel && shown.length > 0 && (
+            <BulkActionBar
+              selectedCount={validSelected.length}
+              totalCount={shown.length}
+              allSelected={validSelected.length === shown.length}
+              onToggleAll={() => setSelectedAssessments(validSelected.length === shown.length ? [] : shown.map((r) => r.id))}
+              onClear={() => setSelectedAssessments([])}
+              deleting={deleting}
+              onDelete={async () => {
+                if (!(await confirmDialog(`Delete ${validSelected.length} assessment(s)?`))) return;
+                setDeleting(true);
+                await run(deleteEntriesAction("assessment", validSelected), "Assessments deleted.");
+                setDeleting(false);
+                setSelectedAssessments([]);
+              }}
+            />
+          )}
+
+          <Panel title={`${activeTabDef.label} Evaluations (${shown.length})`}>
+            <div className="overflow-auto">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    {canDel && <th style={{ width: 36 }} aria-label="Select" />}
+                    <th>Employee</th>
+                    <th>Category</th>
+                    <th>Method</th>
+                    <th>Score</th>
+                    <th>Assessor</th>
+                    <th>Status</th>
+                    <th>Evidence</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
-      )}
+                </thead>
+                <tbody>
+                  {shown.map((row) => {
+                    const person = activePeople.find((p) => p.id === row.personId);
+                    return (
+                      <tr key={row.id}>
+                        {canDel && (
+                          <td>
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4 rounded accent-[var(--primary)]"
+                              checked={validSelected.includes(row.id)}
+                              onChange={() => setSelectedAssessments((prev) => prev.includes(row.id) ? prev.filter((id) => id !== row.id) : [...prev, row.id])}
+                              aria-label="Select assessment"
+                            />
+                          </td>
+                        )}
+                        <td className="font-semibold">
+                          {person ? (
+                            <button type="button" className="hover:underline" onClick={() => openProfile(person.id)}>
+                              {fullName(person)}
+                            </button>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td className="capitalize">{resolveAssessmentCategory(row)}</td>
+                        <td>{row.kind}</td>
+                        <td className="font-semibold">{row.score} / 5</td>
+                        <td>{row.assessor ?? "—"}</td>
+                        <td><span className={`pill ${row.status === "approved" ? "ok" : row.status === "submitted" ? "wait" : "muted"}`}>{row.status ?? "recorded"}</span></td>
+                        <td>{row.evidence || row.notes}</td>
+                        <td>
+                          <span className="inline-flex items-center gap-1.5">
+                            {review && row.status === "submitted" && <button type="button" className="btn slim" disabled={busy} onClick={() => void run(decideAssessmentAction(row.id, "approved"), "Assessment approved.")}>Approve</button>}
+                            {canDel && (
+                              <button
+                                type="button"
+                                className="icon-btn grid"
+                                aria-label="Delete assessment"
+                                disabled={busy}
+                                onClick={async () => {
+                                  if (await confirmDialog("Delete this assessment?")) {
+                                    void run(deleteEntryAction("assessment", row.id), "Assessment deleted.");
+                                  }
+                                }}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {shown.length === 0 && (
+                    <tr>
+                      <td colSpan={canDel ? 9 : 8} className="py-8 text-center text-sm text-[var(--muted)]">
+                        No {activeTabDef.label.toLowerCase()} evaluations recorded yet for active employees.{user.role !== "auditor" && user.role !== "employee" && activePeople.length > 0 ? " Use the form below to submit one." : ""}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Panel>
 
-      {canDel && shown.length > 0 && (
-        <BulkActionBar
-          selectedCount={validSelected.length}
-          totalCount={shown.length}
-          allSelected={validSelected.length === shown.length}
-          onToggleAll={() => setSelectedAssessments(validSelected.length === shown.length ? [] : shown.map((r) => r.id))}
-          onClear={() => setSelectedAssessments([])}
-          deleting={deleting}
-          onDelete={async () => {
-            if (!(await confirmDialog(`Delete ${validSelected.length} assessment(s)?`))) return;
-            setDeleting(true);
-            await run(deleteEntriesAction("assessment", validSelected), "Assessments deleted.");
-            setDeleting(false);
-            setSelectedAssessments([]);
-          }}
-        />
-      )}
-
-      <div className="suite-card overflow-auto">
-        <table className="data-table">
-          <thead>
-            <tr>
-              {canDel && <th style={{ width: 36 }} aria-label="Select" />}
-              <th>Employee</th>
-              <th>Category</th>
-              <th>Method</th>
-              <th>Score</th>
-              <th>Assessor</th>
-              <th>Status</th>
-              <th>Evidence</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((row) => (
-              <tr key={row.id}>
-                {canDel && (
-                  <td>
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 rounded accent-[var(--primary)]"
-                      checked={validSelected.includes(row.id)}
-                      onChange={() => setSelectedAssessments((prev) => prev.includes(row.id) ? prev.filter((id) => id !== row.id) : [...prev, row.id])}
-                      aria-label="Select assessment"
-                    />
-                  </td>
-                )}
-                <td className="font-semibold">{fullName(data.people.find((person) => person.id === row.personId))}</td>
-                <td className="capitalize">{row.category ?? "performance"}</td>
-                <td>{row.kind}</td>
-                <td className="font-semibold">{row.score} / 5</td>
-                <td>{row.assessor ?? "—"}</td>
-                <td><span className={`pill ${row.status === "approved" ? "ok" : row.status === "submitted" ? "wait" : "muted"}`}>{row.status ?? "recorded"}</span></td>
-                <td>{row.evidence || row.notes}</td>
-                <td>
-                  <span className="inline-flex items-center gap-1.5">
-                    {review && row.status === "submitted" && <button type="button" className="btn slim" disabled={busy} onClick={() => void run(decideAssessmentAction(row.id, "approved"), "Assessment approved.")}>Approve</button>}
-                    {canDel && (
-                      <button
-                        type="button"
-                        className="icon-btn grid"
-                        aria-label="Delete assessment"
-                        disabled={busy}
-                        onClick={async () => {
-                          if (await confirmDialog("Delete this assessment?")) {
-                            void run(deleteEntryAction("assessment", row.id), "Assessment deleted.");
-                          }
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
-                  </span>
-                </td>
-              </tr>
-            ))}
-            {shown.length === 0 && (
-              <tr>
-                <td colSpan={canDel ? 9 : 8} className="py-8 text-center text-sm text-[var(--muted)]">
-                  No {activeTabDef.label.toLowerCase()} evaluations recorded yet. Use the form below to submit one.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {user.role !== "auditor" && user.role !== "employee" && (
-        <form key={tab} id="new-assessment" className="suite-card grid gap-2 md:grid-cols-2" onSubmit={async (event) => {
-          event.preventDefault();
-          const formEl = event.currentTarget;
-          const form = new FormData(formEl);
-          const ok = await run(
-            saveAssessmentAction({
-              personId: String(form.get("personId")),
-              roleId: String(form.get("roleId") || "") || undefined,
-              category: String(form.get("category")),
-              kind: String(form.get("kind")),
-              score: Number(form.get("score")),
-              notes: String(form.get("notes")),
-              evidence: String(form.get("evidence")),
-            }),
-            "Evaluation submitted.",
-          );
-          if (ok) formEl.reset();
-        }}>
-          <h2 className="font-semibold md:col-span-2">Record a {activeTabDef.label} Evaluation</h2>
-          <p className="text-sm text-[var(--muted)] md:col-span-2">{data.tenant.settings?.assessmentMethod}</p>
-          <select className="field" name="personId" aria-label="Employee">{people.map((person) => <option key={person.id} value={person.id}>{fullName(person)}</option>)}</select>
-          <select className="field" name="roleId" aria-label="Strategic role"><option value="">No target strategic role</option>{data.roles.map((role) => <option key={role.id} value={role.id}>{role.title}</option>)}</select>
-          <select className="field" name="category" aria-label="Category" defaultValue={activeTabDef.defaultCategory}>{categories.map((item) => <option key={item} value={item}>{item}</option>)}</select>
-          <input className="field" name="kind" placeholder="Method name, for example manager review" aria-label="Method" />
-          <input className="field" name="score" type="number" min={1} max={5} step={0.1} defaultValue={3} aria-label="Score" />
-          <input className="field" name="evidence" placeholder="Evidence" aria-label="Evidence" />
-          <textarea className="field md:col-span-2" name="notes" placeholder="Comments" aria-label="Comments" />
-          <button type="submit" className="btn w-fit" disabled={busy}>{busy ? "Submitting…" : "Submit for approval"}</button>
-        </form>
-      )}
-      {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
+          {user.role !== "auditor" && user.role !== "employee" && (
+            <form key={tab} id="new-assessment" className="suite-card grid gap-2 md:grid-cols-2" onSubmit={async (event) => {
+              event.preventDefault();
+              if (activePeople.length === 0) return;
+              const formEl = event.currentTarget;
+              const form = new FormData(formEl);
+              const ok = await run(
+                saveAssessmentAction({
+                  personId: String(form.get("personId")),
+                  roleId: String(form.get("roleId") || "") || undefined,
+                  category: String(form.get("category") || activeTabDef.defaultCategory),
+                  kind: String(form.get("kind")),
+                  score: Number(form.get("score")),
+                  notes: String(form.get("notes")),
+                  evidence: String(form.get("evidence")),
+                }),
+                `${activeTabDef.label} evaluation submitted.`,
+              );
+              if (ok) formEl.reset();
+            }}>
+              <h2 className="font-semibold md:col-span-2">Record a {activeTabDef.label} Evaluation</h2>
+              <p className="text-sm text-[var(--muted)] md:col-span-2">{data.tenant.settings?.assessmentMethod || activeTabDef.summary}</p>
+              {activePeople.length === 0 ? (
+                <p className="text-sm text-[var(--muted)] md:col-span-2">No active employees are available in your scope. Add or import staff on Employee Management before recording an evaluation.</p>
+              ) : (
+                <>
+                  <select className="field" name="personId" aria-label="Employee" required>
+                    {activePeople.map((person) => <option key={person.id} value={person.id}>{fullName(person)}</option>)}
+                  </select>
+                  <select className="field" name="roleId" aria-label="Strategic role">
+                    <option value="">No target strategic role</option>
+                    {scopedRoles.map((role) => <option key={role.id} value={role.id}>{role.title}</option>)}
+                  </select>
+                  {activeTabDef.categories.length > 1 ? (
+                    <select className="field" name="category" aria-label="Category" defaultValue={activeTabDef.defaultCategory}>
+                      {activeTabDef.categories.map((item) => <option key={item} value={item} className="capitalize">{item}</option>)}
+                    </select>
+                  ) : (
+                    <input type="hidden" name="category" value={activeTabDef.defaultCategory} />
+                  )}
+                  <input className="field" name="kind" placeholder={activeTabDef.methodPlaceholder} aria-label="Method" />
+                  <input className="field" name="score" type="number" min={1} max={5} step={0.1} defaultValue={3} aria-label="Score" />
+                  <input className="field" name="evidence" placeholder={activeTabDef.evidencePlaceholder} aria-label="Evidence" />
+                  <textarea className="field md:col-span-2" name="notes" placeholder={`Comments for this ${activeTabDef.label.toLowerCase()} evaluation`} aria-label="Comments" />
+                  <button type="submit" className="btn w-fit" disabled={busy}>{busy ? "Submitting…" : "Submit for approval"}</button>
+                </>
+              )}
+            </form>
+          )}
+          {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
+        </div>
+      </Stage>
     </section>
   );
 }
@@ -2994,7 +3819,7 @@ export function AssessmentDesk() {
 export function SuccessionReports() {
   const { data, user, orgName } = useWorkspace();
   const roles = rolesInScope(data, user);
-  const people = peopleInScope(data, user);
+  const people = activePeopleInScope(data, user);
   const health = successionHealth(roles);
   const gaps = competencyGaps(data);
   const conflicts = successionConflicts(data);

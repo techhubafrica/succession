@@ -51,7 +51,7 @@ export function successionHealth(roles: CriticalRole[]) {
 export function pipeline(snapshot: Snapshot, ladder: string[]) {
   return ladder.map((title) => ({
     title,
-    people: snapshot.people.filter((p) => p.title.toLowerCase() === title.toLowerCase()),
+    people: snapshot.people.filter((p) => p.status !== "separated" && p.title.toLowerCase() === title.toLowerCase()),
   }));
 }
 

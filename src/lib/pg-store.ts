@@ -745,6 +745,8 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       title: r.title,
       category: r.category,
       provider: r.provider,
+      description: r.description ?? undefined,
+      imageDataUrl: r.image_data_url ?? undefined,
       startsOn: r.starts_on,
       endsOn: r.ends_on,
       budget: asNum(r.budget),
@@ -1444,13 +1446,25 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
       );
     }
 
+    await client.query(`ALTER TABLE training_courses ADD COLUMN IF NOT EXISTS image_data_url TEXT`);
+    await client.query(`ALTER TABLE training_courses ADD COLUMN IF NOT EXISTS description TEXT`);
     await deleteMissing(client, "training_courses", snapshot.courses.map((c) => c.id), "organization_id = $1", [primaryId]);
     for (const c of snapshot.courses) {
       await client.query(
-        `INSERT INTO training_courses (id, organization_id, title, category, provider, starts_on, ends_on, budget, seats, enrolments)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-         ON CONFLICT (id) DO UPDATE SET enrolments=EXCLUDED.enrolments, seats=EXCLUDED.seats, budget=EXCLUDED.budget`,
-        [c.id, primaryId, c.title, c.category, c.provider, c.startsOn, c.endsOn, c.budget, c.seats, JSON.stringify(c.enrolments ?? [])],
+        `INSERT INTO training_courses (id, organization_id, title, category, provider, description, image_data_url, starts_on, ends_on, budget, seats, enrolments)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         ON CONFLICT (id) DO UPDATE SET
+           title=EXCLUDED.title,
+           category=EXCLUDED.category,
+           provider=EXCLUDED.provider,
+           description=EXCLUDED.description,
+           image_data_url=EXCLUDED.image_data_url,
+           starts_on=EXCLUDED.starts_on,
+           ends_on=EXCLUDED.ends_on,
+           enrolments=EXCLUDED.enrolments,
+           seats=EXCLUDED.seats,
+           budget=EXCLUDED.budget`,
+        [c.id, primaryId, c.title, c.category, c.provider, c.description ?? null, c.imageDataUrl ?? null, c.startsOn, c.endsOn, c.budget, c.seats, JSON.stringify(c.enrolments ?? [])],
       );
     }
 
@@ -1633,11 +1647,13 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
       );
     }
 
+    await deleteMissing(client, "audit_entries", snapshot.audit.map((a) => a.id));
     for (const a of snapshot.audit) {
       const isPlatform = a.action.startsWith("PLATFORM_");
       await client.query(
         `INSERT INTO audit_entries (id, organization_id, at, actor, action, entity, before_val, after_val, hash, prev_hash)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (id) DO NOTHING`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         ON CONFLICT (id) DO UPDATE SET hash=EXCLUDED.hash, prev_hash=EXCLUDED.prev_hash`,
         [a.id, isPlatform ? null : primaryId, a.at, a.actor, a.action, a.entity, a.before ?? null, a.after ?? null, a.hash, a.prevHash],
       );
     }

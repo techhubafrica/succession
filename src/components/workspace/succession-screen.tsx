@@ -20,7 +20,7 @@ import {
 } from "@/lib/actions";
 import { can } from "@/lib/permissions";
 import { useProfile } from "@/components/workspace/person-sheet";
-import { fullName, peopleInScope } from "@/lib/scope";
+import { activePeopleInScope, fullName } from "@/lib/scope";
 import { rolesInScope, visiblePulses } from "@/lib/cascade";
 import { Cascade, Metrics } from "@/components/workspace/command";
 import {
@@ -94,7 +94,7 @@ export function SuccessionScreen() {
   const allowed = can(user.role, "succession.view");
   const edit = can(user.role, "succession.edit") && user.role !== "auditor";
   const approve = user.role === "hr" || user.role === "institution_admin" || user.role === "super_admin";
-  const people = peopleInScope(data, user);
+  const people = activePeopleInScope(data, user);
   const mine = data.goals.filter((goal) => goal.personId === user.personId && goal.readiness);
   const [step, setStep] = useState<(typeof STEPS)[number]["id"]>("register");
   useEffect(() => {
@@ -116,7 +116,12 @@ export function SuccessionScreen() {
   const [savedMsg, setSavedMsg] = useState("");
   const [cycleModalOpen, setCycleModalOpen] = useState(false);
   const [focusPersonId, setFocusPersonId] = useState("");
-  const roles = rolesInScope(data, user);
+  const activeIdSet = new Set(data.people.filter((p) => p.status !== "separated").map((p) => p.id));
+  const roles = rolesInScope(data, user).map((r) => ({
+    ...r,
+    holderId: r.holderId && activeIdSet.has(r.holderId) ? r.holderId : undefined,
+    successors: r.successors.filter((s) => activeIdSet.has(s.personId)),
+  }));
   const health = successionHealth(roles);
   const [roleId, setRoleId] = useState(roles.find((role) => role.id === "cr-finance")?.id ?? roles[0]?.id ?? "");
   const role = roles.find((item) => item.id === roleId) ?? roles[0];
@@ -884,7 +889,7 @@ function NewCycleModal({
   );
 }
 
-function Register({ people, onNext }: { people: ReturnType<typeof peopleInScope>; onNext?: () => void }) {
+function Register({ people, onNext }: { people: ReturnType<typeof activePeopleInScope>; onNext?: () => void }) {
   const { data } = useWorkspace();
   const openProfile = useProfile();
   const active = people.filter((person) => person.status !== "separated");
@@ -1628,7 +1633,7 @@ function Monitor({ roles, onPick, onJumpStep }: { roles: CriticalRole[]; onPick:
   const ladder = visiblePulses(data, user);
   const [panel, setPanel] = useState("Horizon");
   const [boxError, setBoxError] = useState("");
-  const people = peopleInScope(data, user);
+  const people = activePeopleInScope(data, user);
   const edit = can(user.role, "succession.edit") && user.role !== "auditor";
   return (
     <div className="space-y-4">

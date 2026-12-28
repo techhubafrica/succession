@@ -71,6 +71,10 @@ export function enrolTrainingAction(...args: Parameters<typeof ServerMod.enrolTr
   return callRpc("suite", "enrolTrainingAction", args) as ReturnType<typeof ServerMod.enrolTrainingAction>;
 }
 
+export function unenrolTrainingAction(...args: Parameters<typeof ServerMod.unenrolTrainingAction>): ReturnType<typeof ServerMod.unenrolTrainingAction> {
+  return callRpc("suite", "unenrolTrainingAction", args) as ReturnType<typeof ServerMod.unenrolTrainingAction>;
+}
+
 export function markAttendanceAction(...args: Parameters<typeof ServerMod.markAttendanceAction>): ReturnType<typeof ServerMod.markAttendanceAction> {
   return callRpc("suite", "markAttendanceAction", args) as ReturnType<typeof ServerMod.markAttendanceAction>;
 }
@@ -221,6 +225,10 @@ export function platformSupportAccountToolAction(...args: Parameters<typeof Serv
 
 export function verifyAuditChainAction(...args: Parameters<typeof ServerMod.verifyAuditChainAction>): ReturnType<typeof ServerMod.verifyAuditChainAction> {
   return callRpc("suite", "verifyAuditChainAction", args) as ReturnType<typeof ServerMod.verifyAuditChainAction>;
+}
+
+export function deleteAuditLogsAction(...args: Parameters<typeof ServerMod.deleteAuditLogsAction>): ReturnType<typeof ServerMod.deleteAuditLogsAction> {
+  return callRpc("suite", "deleteAuditLogsAction", args) as ReturnType<typeof ServerMod.deleteAuditLogsAction>;
 }
 
 export function platformUnlockUserAction(...args: Parameters<typeof ServerMod.platformUnlockUserAction>): ReturnType<typeof ServerMod.platformUnlockUserAction> {

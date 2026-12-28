@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { CheckCircle2, Clock, Plus, ShieldCheck, Trash2, Users, Workflow } from "lucide-react";
 import { decideLeaveAction, decidePromotionAction, saveWorkflowAction } from "@/lib/actions";
 import { saveCycleAction, saveDecisionMakersAction, saveSuccessionChainAction } from "@/lib/suite-actions";
-import { Face, LineTabs, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
+import { Face, LineTabs, Modal, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { can } from "@/lib/permissions";
 import { fullName } from "@/lib/scope";
@@ -59,11 +59,16 @@ export function WorkflowScreen() {
     data.tenant.settings?.decisionMakers ?? [],
   );
 
-  // Add new approval chain form state
+  // Add new approval chain modal state
+  const [chainModalOpen, setChainModalOpen] = useState(false);
   const [newRuleLabel, setNewRuleLabel] = useState("");
   const [newRuleTypes, setNewRuleTypes] = useState("annual, sick");
+  const [newRuleMinDays, setNewRuleMinDays] = useState("");
+  const [newRuleMaxDays, setNewRuleMaxDays] = useState("");
+  const [newRuleSteps, setNewRuleSteps] = useState<ApproverRole[]>(["supervisor", "hr", "executive"]);
 
-  // Add decision maker form state
+  // Add decision maker modal state
+  const [dmModalOpen, setDmModalOpen] = useState(false);
   const [dmLevel, setDmLevel] = useState<DecisionScopeLevel>("organization");
   const [dmUnitId, setDmUnitId] = useState("");
   const [dmPersonId, setDmPersonId] = useState("");
@@ -79,13 +84,36 @@ export function WorkflowScreen() {
 
   const activeUnits = useMemo(() => data.units.filter((u) => !u.archived), [data.units]);
   const activePeople = useMemo(() => data.people.filter((p) => p.status !== "separated"), [data.people]);
+  const activePersonIds = useMemo(() => new Set(activePeople.map((p) => p.id)), [activePeople]);
 
   const canEditChains = user.role === "institution_admin" || can(user.role, "workflow.edit");
   const canDecidePromotion = can(user.role, "appraisal.hr") || can(user.role, "appraisal.finalize");
-  const pendingLeave = data.requests.filter((request) => ["submitted", "in_review"].includes(request.status));
+  const pendingLeave = data.requests.filter((request) => activePersonIds.has(request.personId) && ["submitted", "in_review"].includes(request.status));
   const pendingPlans = data.cycles.filter((cycle) => cycle.status === "in_review" || cycle.status === "open");
-  const pendingPromotions = data.promotions.filter((row) => row.status === "pending");
+  const pendingPromotions = data.promotions.filter((row) => activePersonIds.has(row.personId) && row.status === "pending");
   const pendingCount = pendingLeave.length + pendingPlans.length + pendingPromotions.length;
+
+  function openNewChainModal() {
+    setNewRuleLabel("");
+    setNewRuleTypes("annual, sick");
+    setNewRuleMinDays("");
+    setNewRuleMaxDays("");
+    setNewRuleSteps(["supervisor", "hr", "executive"]);
+    setError("");
+    setChainModalOpen(true);
+  }
+
+  function openDecisionMakerModal(presetLevel: DecisionScopeLevel = "organization") {
+    setDmLevel(presetLevel);
+    setDmUnitId("");
+    setDmPersonId("");
+    setDmName("");
+    setDmTitle("");
+    setDmDomains(["all"]);
+    setDmFinal(presetLevel === "organization" || presetLevel === "region");
+    setError("");
+    setDmModalOpen(true);
+  }
 
   function move(ruleId: string, index: number, dir: -1 | 1) {
     setRules(rules.map((rule) => {
@@ -155,6 +183,30 @@ export function WorkflowScreen() {
     setDmPersonId("");
     setDmName("");
     setDmTitle("");
+    setDmModalOpen(false);
+  }
+
+  async function handleCreateApprovalChain(event: React.FormEvent) {
+    event.preventDefault();
+    if (!canEditChains) return;
+    if (!newRuleLabel.trim()) {
+      setError("Enter a name for the new approval chain.");
+      return;
+    }
+    const minVal = newRuleMinDays.trim() ? Number(newRuleMinDays) : undefined;
+    const maxVal = newRuleMaxDays.trim() ? Number(newRuleMaxDays) : undefined;
+    const nextRule: WorkflowRule = {
+      id: `wf-${Date.now()}`,
+      label: newRuleLabel.trim(),
+      typeKeys: newRuleTypes.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
+      minDays: minVal !== undefined && Number.isFinite(minVal) && minVal > 0 ? minVal : undefined,
+      maxDays: maxVal !== undefined && Number.isFinite(maxVal) && maxVal > 0 ? maxVal : undefined,
+      steps: newRuleSteps.length > 0 ? newRuleSteps : ["supervisor", "hr", "executive"],
+    };
+    const nextRules = [...rules, nextRule];
+    setRules(nextRules);
+    await apply(saveWorkflowAction(nextRules), `Approval chain "${nextRule.label}" created and published.`);
+    setChainModalOpen(false);
   }
 
   async function handleRemoveDecisionMaker(id: string) {
@@ -176,48 +228,60 @@ export function WorkflowScreen() {
         title="Approvals & Decision Makers"
         subtitle="Set the institution's chain of approval and assign decision makers for the organization, regions, branches, departments, and teams."
         actions={(
-          <ExportMenu
-            getData={() =>
-              tab === "history"
-                ? {
-                    filename: `${orgName}-approval-history`,
-                    sheetName: "Approval History",
-                    headers: ["Employee / Plan", "Type", "Period", "Status"],
-                    rows: [
-                      ...data.requests
-                        .filter((r) => ["approved", "declined", "completed", "cancelled"].includes(r.status))
-                        .map((r) => [fullName(data.people.find((p) => p.id === r.personId)), `${r.typeKey} leave (${r.days}d)`, `${r.start} to ${r.end}`, r.status]),
-                      ...data.cycles
-                        .filter((c) => c.status === "approved" || c.status === "archived")
-                        .map((c) => [c.name, "Succession plan", c.period, c.status]),
-                    ],
-                  }
-                : tab === "decision_makers"
+          <div className="flex flex-wrap items-center gap-2">
+            <ExportMenu
+              getData={() =>
+                tab === "history"
                   ? {
-                      filename: `${orgName}-decision-makers`,
-                      sheetName: "Decision Makers",
-                      headers: ["Level", "Unit / Scope", "Decision Maker", "Title", "Domains", "Final Approver"],
-                      rows: decisionMakers.map((dm) => [
-                        dm.level,
-                        dm.unitName || orgName,
-                        dm.personName,
-                        dm.title,
-                        dm.domains.join(", "),
-                        dm.canFinalApprove ? "Yes" : "No",
-                      ]),
-                    }
-                  : {
-                      filename: `${orgName}-pending-approvals`,
-                      sheetName: "Pending Approvals",
-                      headers: ["Category", "Subject", "Detail", "Status"],
+                      filename: `${orgName}-approval-history`,
+                      sheetName: "Approval History",
+                      headers: ["Employee / Plan", "Type", "Period", "Status"],
                       rows: [
-                        ...pendingLeave.map((r) => ["Leave", fullName(data.people.find((p) => p.id === r.personId)), `${r.typeKey} (${r.days}d)`, r.status]),
-                        ...pendingPlans.map((c) => ["Succession Plan", c.name, c.period, c.status]),
-                        ...pendingPromotions.map((p) => ["Promotion", fullName(data.people.find((x) => x.id === p.personId)), `${p.fromTitle} -> ${p.toTitle}`, p.status]),
+                        ...data.requests
+                          .filter((r) => activePersonIds.has(r.personId) && ["approved", "declined", "completed", "cancelled"].includes(r.status))
+                          .map((r) => [fullName(activePeople.find((p) => p.id === r.personId)), `${r.typeKey} leave (${r.days}d)`, `${r.start} to ${r.end}`, r.status]),
+                        ...data.cycles
+                          .filter((c) => c.status === "approved" || c.status === "archived")
+                          .map((c) => [c.name, "Succession plan", c.period, c.status]),
                       ],
                     }
-            }
-          />
+                  : tab === "decision_makers"
+                    ? {
+                        filename: `${orgName}-decision-makers`,
+                        sheetName: "Decision Makers",
+                        headers: ["Level", "Unit / Scope", "Decision Maker", "Title", "Domains", "Final Approver"],
+                        rows: decisionMakers.map((dm) => [
+                          dm.level,
+                          dm.unitName || orgName,
+                          dm.personName,
+                          dm.title,
+                          dm.domains.join(", "),
+                          dm.canFinalApprove ? "Yes" : "No",
+                        ]),
+                      }
+                    : {
+                        filename: `${orgName}-pending-approvals`,
+                        sheetName: "Pending Approvals",
+                        headers: ["Category", "Subject", "Detail", "Status"],
+                        rows: [
+                          ...pendingLeave.map((r) => ["Leave", fullName(activePeople.find((p) => p.id === r.personId)), `${r.typeKey} (${r.days}d)`, r.status]),
+                          ...pendingPlans.map((c) => ["Succession Plan", c.name, c.period, c.status]),
+                          ...pendingPromotions.map((p) => ["Promotion", fullName(activePeople.find((x) => x.id === p.personId)), `${p.fromTitle} -> ${p.toTitle}`, p.status]),
+                        ],
+                      }
+              }
+            />
+            {canEditChains && tab === "chains" && (
+              <button type="button" className="btn" onClick={openNewChainModal}>
+                <Plus size={15} /> Add Chain
+              </button>
+            )}
+            {canEditChains && tab === "decision_makers" && (
+              <button type="button" className="btn" onClick={() => openDecisionMakerModal("organization")}>
+                <Plus size={15} /> Assign Decision Maker
+              </button>
+            )}
+          </div>
         )}
       />
 
@@ -492,61 +556,20 @@ export function WorkflowScreen() {
             </Panel>
           ))}
 
-          {canEditChains && (
-            <Panel title="Add a New Approval Chain">
-              <div className="flex flex-wrap items-end gap-2">
-                <label className="field-label w-full min-w-0 flex-1 sm:min-w-[200px]">
-                  Chain Name
-                  <input
-                    className="field"
-                    value={newRuleLabel}
-                    onChange={(e) => setNewRuleLabel(e.target.value)}
-                    placeholder="e.g. Executive Leave & Travel Approval"
-                  />
-                </label>
-                <label className="field-label w-full sm:w-auto sm:min-w-[180px]">
-                  Applies to (comma-separated)
-                  <input
-                    className="field"
-                    value={newRuleTypes}
-                    onChange={(e) => setNewRuleTypes(e.target.value)}
-                    placeholder="annual, study, compassionate"
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="btn ghost slim"
-                  onClick={() => {
-                    if (!newRuleLabel.trim()) {
-                      setError("Enter a name for the new approval chain.");
-                      return;
-                    }
-                    const nextRule: WorkflowRule = {
-                      id: `wf-${Date.now()}`,
-                      label: newRuleLabel.trim(),
-                      typeKeys: newRuleTypes.split(",").map((s) => s.trim()).filter(Boolean),
-                      steps: ["supervisor", "hr", "executive"],
-                    };
-                    setRules([...rules, nextRule]);
-                    setNewRuleLabel("");
-                    setError("");
-                  }}
-                >
-                  <Plus size={14} /> Add Chain
-                </button>
-              </div>
-            </Panel>
-          )}
-
           {canEditChains ? (
-            <button
-              type="button"
-              className="btn w-fit"
-              disabled={busy}
-              onClick={() => void apply(saveWorkflowAction(rules), "Approval chains published.")}
-            >
-              {busy ? "Publishing…" : tx("Publish Approval Chains")}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn ghost" onClick={openNewChainModal}>
+                <Plus size={15} /> Add New Approval Chain
+              </button>
+              <button
+                type="button"
+                className="btn w-fit"
+                disabled={busy}
+                onClick={() => void apply(saveWorkflowAction(rules), "Approval chains published.")}
+              >
+                {busy ? "Publishing…" : tx("Publish Approval Chains")}
+              </button>
+            </div>
           ) : (
             <p className="text-xs text-[var(--muted)]">Workflow chains are read-only for your role. Institution Admin or HR can publish updates.</p>
           )}
@@ -558,7 +581,20 @@ export function WorkflowScreen() {
           <Panel
             title="Decision Makers by Level"
             icon={<Users size={15} />}
-            extra={<span className="pill info">{decisionMakers.length} assigned</span>}
+            extra={(
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="pill info">{decisionMakers.length} assigned</span>
+                {canEditChains && (
+                  <button
+                    type="button"
+                    className="btn slim"
+                    onClick={() => openDecisionMakerModal("organization")}
+                  >
+                    <Plus size={14} /> Assign Decision Maker
+                  </button>
+                )}
+              </div>
+            )}
           >
             <p className="mb-4 text-sm text-[var(--muted)]">
               Assign the people authorized to make decisions at the organization level, regional level, branch level, department level, and team level.
@@ -579,7 +615,18 @@ export function WorkflowScreen() {
                   <article key={value} className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="font-bold">{label}</h3>
-                      <span className="pill muted">{members.length} decision maker{members.length === 1 ? "" : "s"}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="pill muted">{members.length} decision maker{members.length === 1 ? "" : "s"}</span>
+                        {canEditChains && (
+                          <button
+                            type="button"
+                            className="btn ghost slim !px-2 !py-1 text-xs"
+                            onClick={() => openDecisionMakerModal(value)}
+                          >
+                            <Plus size={12} /> Add
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {members.length > 0 ? (
@@ -668,129 +715,296 @@ export function WorkflowScreen() {
               })}
             </div>
           </Panel>
+        </div>
+      )}
 
-          {canEditChains && (
-            <Panel title="Assign a Decision Maker" icon={<Plus size={15} />}>
-              <form className="grid gap-3 md:grid-cols-2" onSubmit={handleAddDecisionMaker}>
-                <label className="field-label">
-                  Decision Scope Level
-                  <select
-                    className="field"
-                    value={dmLevel}
-                    onChange={(e) => {
-                      setDmLevel(e.target.value as DecisionScopeLevel);
-                      setDmUnitId("");
-                    }}
-                  >
-                    {SCOPE_LEVELS.map((lvl) => (
-                      <option key={lvl.value} value={lvl.value}>{lvl.label}</option>
-                    ))}
-                  </select>
-                </label>
+      {chainModalOpen && canEditChains && (
+        <Modal title="Add New Approval Chain" wide onClose={() => { if (!busy) setChainModalOpen(false); }}>
+          <form className="grid gap-4 md:grid-cols-2" onSubmit={handleCreateApprovalChain}>
+            <p className="text-sm text-[var(--muted)] md:col-span-2">
+              Define a new workflow rule specifying which requests it covers and the exact sequence of approvers.
+            </p>
 
-                {dmLevel !== "organization" && (
-                  <label className="field-label">
-                    Specific {dmLevel.charAt(0).toUpperCase() + dmLevel.slice(1)} / Unit
-                    <select className="field" value={dmUnitId} onChange={(e) => setDmUnitId(e.target.value)}>
-                      <option value="">All {dmLevel}s</option>
-                      {unitsForLevel.map((u) => (
-                        <option key={u.id} value={u.id}>{u.name} ({u.kind})</option>
+            <label className="field-label md:col-span-2">
+              Chain Name *
+              <input
+                className="field"
+                value={newRuleLabel}
+                onChange={(e) => setNewRuleLabel(e.target.value)}
+                placeholder="e.g. Executive Leave & Travel Approval"
+                required
+                minLength={2}
+              />
+            </label>
+
+            <div className="field-label md:col-span-2">
+              <span>Request / Leave Types Covered</span>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {["annual", "sick", "maternity", "paternity", "study", "compassionate", "emergency"].map((preset) => {
+                  const currentList = newRuleTypes.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+                  const active = currentList.includes(preset);
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        const next = active
+                          ? currentList.filter((x) => x !== preset)
+                          : [...currentList, preset];
+                        setNewRuleTypes(next.join(", "));
+                      }}
+                      className={`rounded-full border px-2.5 py-1 text-xs font-medium capitalize ${
+                        active
+                          ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                          : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]"
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                className="field mt-2"
+                value={newRuleTypes}
+                onChange={(e) => setNewRuleTypes(e.target.value)}
+                placeholder="annual, sick, study (leave blank for all types)"
+              />
+            </div>
+
+            <label className="field-label">
+              Minimum Days (Optional)
+              <input
+                className="field"
+                type="number"
+                min={0}
+                value={newRuleMinDays}
+                onChange={(e) => setNewRuleMinDays(e.target.value)}
+                placeholder="e.g. 5 (optional)"
+              />
+            </label>
+
+            <label className="field-label">
+              Maximum Days (Optional)
+              <input
+                className="field"
+                type="number"
+                min={0}
+                value={newRuleMaxDays}
+                onChange={(e) => setNewRuleMaxDays(e.target.value)}
+                placeholder="e.g. 30 (optional)"
+              />
+            </label>
+
+            <div className="field-label md:col-span-2">
+              <div className="flex items-center justify-between gap-2">
+                <span>Approval Steps (In Order) *</span>
+                <button
+                  type="button"
+                  className="btn ghost slim text-xs"
+                  onClick={() => setNewRuleSteps([...newRuleSteps, "hr"])}
+                >
+                  <Plus size={12} /> Add Step
+                </button>
+              </div>
+              <ol className="mt-2 space-y-2">
+                {newRuleSteps.map((stepRole, idx) => (
+                  <li key={`${stepRole}-${idx}`} className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--bg)]/50 p-2 text-sm">
+                    <span className="chip font-bold">Step {idx + 1}</span>
+                    <select
+                      className="field flex-1 min-w-[160px]"
+                      value={stepRole}
+                      onChange={(e) =>
+                        setNewRuleSteps(newRuleSteps.map((s, i) => (i === idx ? (e.target.value as ApproverRole) : s)))
+                      }
+                    >
+                      {ROLES.map((r) => (
+                        <option key={r} value={r}>{r.replaceAll("_", " ")}</option>
                       ))}
                     </select>
-                  </label>
-                )}
-
-                <label className="field-label">
-                  Select Person from Directory
-                  <select
-                    className="field"
-                    value={dmPersonId}
-                    onChange={(e) => {
-                      setDmPersonId(e.target.value);
-                      const p = activePeople.find((item) => item.id === e.target.value);
-                      if (p) {
-                        setDmName(fullName(p));
-                        setDmTitle(p.title);
-                      }
-                    }}
-                  >
-                    <option value="">Choose an employee (or type custom below)</option>
-                    {activePeople.map((p) => (
-                      <option key={p.id} value={p.id}>{fullName(p)} · {p.title}</option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="field-label">
-                  Decision Maker Name
-                  <input
-                    className="field"
-                    value={dmName}
-                    onChange={(e) => setDmName(e.target.value)}
-                    placeholder="e.g. Nana Adjei"
-                    required={!dmPersonId}
-                  />
-                </label>
-
-                <label className="field-label">
-                  Decision Authority Title
-                  <input
-                    className="field"
-                    value={dmTitle}
-                    onChange={(e) => setDmTitle(e.target.value)}
-                    placeholder="e.g. Regional Director / Head of Finance"
-                  />
-                </label>
-
-                <div className="field-label">
-                  <span>Decision Domains</span>
-                  <div className="mt-1 flex flex-wrap gap-1.5">
-                    {DECISION_DOMAINS.map((dom) => {
-                      const active = dmDomains.includes(dom.value);
-                      return (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        className="chip cursor-pointer"
+                        disabled={idx === 0}
+                        onClick={() => {
+                          if (idx === 0) return;
+                          const copy = [...newRuleSteps];
+                          [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                          setNewRuleSteps(copy);
+                        }}
+                      >
+                        Up
+                      </button>
+                      <button
+                        type="button"
+                        className="chip cursor-pointer"
+                        disabled={idx === newRuleSteps.length - 1}
+                        onClick={() => {
+                          if (idx === newRuleSteps.length - 1) return;
+                          const copy = [...newRuleSteps];
+                          [copy[idx], copy[idx + 1]] = [copy[idx + 1], copy[idx]];
+                          setNewRuleSteps(copy);
+                        }}
+                      >
+                        Down
+                      </button>
+                      {newRuleSteps.length > 1 && (
                         <button
-                          key={dom.value}
                           type="button"
-                          onClick={() => {
-                            if (dom.value === "all") setDmDomains(["all"]);
-                            else {
-                              const cleaned = dmDomains.filter((d) => d !== "all");
-                              setDmDomains(
-                                active
-                                  ? cleaned.filter((d) => d !== dom.value)
-                                  : [...cleaned, dom.value],
-                              );
-                            }
-                          }}
-                          className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
-                            active
-                              ? "border-[var(--primary)] bg-[var(--primary)] text-white"
-                              : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]"
-                          }`}
+                          className="chip cursor-pointer text-[var(--danger)]"
+                          onClick={() => setNewRuleSteps(newRuleSteps.filter((_, i) => i !== idx))}
                         >
-                          {dom.label}
+                          Remove
                         </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
 
-                <label className="inline-flex items-center gap-2 text-sm md:col-span-2">
-                  <input
-                    type="checkbox"
-                    checked={dmFinal}
-                    onChange={(e) => setDmFinal(e.target.checked)}
-                  />
-                  Grant final approval authority at this level
-                </label>
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--line)] pt-3 md:col-span-2">
+              <button type="button" className="btn ghost" disabled={busy} onClick={() => setChainModalOpen(false)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn" disabled={busy}>
+                <Plus size={14} /> {busy ? "Saving…" : "Create & Publish Chain"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
 
-                <button type="submit" className="btn w-fit md:col-span-2" disabled={busy}>
-                  <Plus size={14} /> {busy ? "Saving…" : "Assign Decision Maker"}
-                </button>
-              </form>
-            </Panel>
-          )}
-        </div>
+      {dmModalOpen && canEditChains && (
+        <Modal title="Assign a Decision Maker" wide onClose={() => { if (!busy) setDmModalOpen(false); }}>
+          <form className="grid gap-4 md:grid-cols-2" onSubmit={handleAddDecisionMaker}>
+            <p className="text-sm text-[var(--muted)] md:col-span-2">
+              Designate who holds formal approval authority for a specific organizational level, unit, and set of governance domains.
+            </p>
+
+            <label className="field-label">
+              Decision Scope Level *
+              <select
+                className="field"
+                value={dmLevel}
+                onChange={(e) => {
+                  setDmLevel(e.target.value as DecisionScopeLevel);
+                  setDmUnitId("");
+                }}
+              >
+                {SCOPE_LEVELS.map((lvl) => (
+                  <option key={lvl.value} value={lvl.value}>{lvl.label}</option>
+                ))}
+              </select>
+            </label>
+
+            {dmLevel !== "organization" && (
+              <label className="field-label">
+                Specific {dmLevel.charAt(0).toUpperCase() + dmLevel.slice(1)} / Unit
+                <select className="field" value={dmUnitId} onChange={(e) => setDmUnitId(e.target.value)}>
+                  <option value="">All {dmLevel}s</option>
+                  {unitsForLevel.map((u) => (
+                    <option key={u.id} value={u.id}>{u.name} ({u.kind})</option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <label className="field-label">
+              Select Employee from Directory
+              <select
+                className="field"
+                value={dmPersonId}
+                onChange={(e) => {
+                  setDmPersonId(e.target.value);
+                  const p = activePeople.find((item) => item.id === e.target.value);
+                  if (p) {
+                    setDmName(fullName(p));
+                    setDmTitle(p.title);
+                  }
+                }}
+              >
+                <option value="">Choose an active employee (or type custom below)</option>
+                {activePeople.map((p) => (
+                  <option key={p.id} value={p.id}>{fullName(p)} · {p.title}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="field-label">
+              Decision Maker Name *
+              <input
+                className="field"
+                value={dmName}
+                onChange={(e) => setDmName(e.target.value)}
+                placeholder="e.g. Nana Adjei"
+                required={!dmPersonId}
+              />
+            </label>
+
+            <label className="field-label">
+              Decision Authority Title *
+              <input
+                className="field"
+                value={dmTitle}
+                onChange={(e) => setDmTitle(e.target.value)}
+                placeholder="e.g. Regional Director / Head of Finance"
+              />
+            </label>
+
+            <div className="field-label">
+              <span>Decision Domains</span>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {DECISION_DOMAINS.map((dom) => {
+                  const active = dmDomains.includes(dom.value);
+                  return (
+                    <button
+                      key={dom.value}
+                      type="button"
+                      onClick={() => {
+                        if (dom.value === "all") setDmDomains(["all"]);
+                        else {
+                          const cleaned = dmDomains.filter((d) => d !== "all");
+                          setDmDomains(
+                            active
+                              ? cleaned.filter((d) => d !== dom.value)
+                              : [...cleaned, dom.value],
+                          );
+                        }
+                      }}
+                      className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
+                        active
+                          ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                          : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]"
+                      }`}
+                    >
+                      {dom.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-sm md:col-span-2">
+              <input
+                type="checkbox"
+                checked={dmFinal}
+                onChange={(e) => setDmFinal(e.target.checked)}
+              />
+              Grant final approval authority at this level
+            </label>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--line)] pt-3 md:col-span-2">
+              <button type="button" className="btn ghost" disabled={busy} onClick={() => setDmModalOpen(false)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn" disabled={busy}>
+                <Plus size={14} /> {busy ? "Saving…" : "Assign Decision Maker"}
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       {tab === "history" && (
@@ -799,8 +1013,8 @@ export function WorkflowScreen() {
             <table className="data-table">
               <thead><tr><th>Employee / Plan</th><th>Type</th><th>Period</th><th>Status</th></tr></thead>
               <tbody>
-                {data.requests.filter((request) => ["approved", "declined", "completed", "cancelled"].includes(request.status)).slice(0, 12).map((request) => {
-                  const owner = data.people.find((p) => p.id === request.personId);
+                {data.requests.filter((request) => activePersonIds.has(request.personId) && ["approved", "declined", "completed", "cancelled"].includes(request.status)).slice(0, 12).map((request) => {
+                  const owner = activePeople.find((p) => p.id === request.personId);
                   return (
                     <tr key={request.id}>
                       <td><span className="inline-flex items-center gap-2"><Face name={fullName(owner)} src={owner?.avatarDataUrl} size={28} /><span className="font-semibold">{fullName(owner)}</span></span></td>

@@ -75,6 +75,7 @@ const ICONS: Record<string, typeof LayoutDashboard> = {
   "app.brand": Palette,
   "app.companySetup": Palette,
   "app.whiteLabel": Globe2,
+  "app.billing": CreditCard,
   "app.governance": ScrollText,
   "app.admin": FileText,
 };
@@ -105,6 +106,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
   { label: "nav.tools", items: [
     { href: "/app/company-setup", key: "app.companySetup", perm: "brand.edit" },
     { href: "/app/white-label", key: "app.whiteLabel", perm: "brand.edit" },
+    { href: "/app/billing", key: "app.billing", perm: "org.settings" },
     { href: "/app/leave", key: "app.leave", perm: "leave.request", also: "audit.view" },
     { href: "/app/invites", key: "app.invites", perm: "invites.manage", also: "people.edit" },
     { href: "/app/messages", key: "app.messages", perm: "messages.use" },
@@ -232,7 +234,7 @@ export function Shell({ children }: { children: ReactNode }) {
     const incomingRole = user.role === "super_admin" ? "user" : "platform_admin";
     return count + (ticket.messages ?? []).filter((m) => m.senderRole === incomingRole && !m.read).length;
   }, 0);
-  const people = peopleInScope(data, user);
+  const people = peopleInScope(data, user).filter((person) => person.status !== "separated");
   const account = data.users.find((row) => row.id === user.id);
   const myPerson = data.people.find((person) => person.id === user.personId);
   const myPlacement = useMemo(
@@ -1142,7 +1144,7 @@ export function Shell({ children }: { children: ReactNode }) {
                       })}
                     </div>
                     <div className="mt-7 flex flex-wrap justify-center gap-3">
-                      <Link href="/subscribe" className="btn">
+                      <Link href="/app/billing" className="btn">
                         <CreditCard size={15} /> View Plans &amp; Upgrade
                       </Link>
                       <Link href="/app" className="btn ghost">

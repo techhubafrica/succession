@@ -80,6 +80,11 @@ export function peopleInScope(snapshot: Snapshot, session: SessionUser) {
   return snapshot.people.filter((person) => reports.has(person.id) || (managed ? managed.has(person.unitId) : false));
 }
 
+/** Active (non-separated) people in scope for operational dashboards, reports, assessments, training, and succession. */
+export function activePeopleInScope(snapshot: Snapshot, session: SessionUser) {
+  return peopleInScope(snapshot, session).filter((person) => person.status !== "separated");
+}
+
 export function directReports(snapshot: Snapshot, personId?: string) {
   if (!personId) return [];
   return snapshot.people.filter((person) => person.supervisorId === personId);

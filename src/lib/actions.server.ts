@@ -3535,6 +3535,18 @@ export async function separatePersonAction(personId: string) {
       for (const unit of draft.units) {
         if (unit.headId === target.id) unit.headId = undefined;
       }
+      for (const role of draft.roles) {
+        if (role.holderId === target.id) role.holderId = undefined;
+        role.successors = role.successors.filter((s) => s.personId !== target.id);
+      }
+      for (const course of draft.courses) {
+        course.enrolments = course.enrolments.filter((e) => e.personId !== target.id);
+      }
+      draft.talentPool = (draft.talentPool ?? []).filter((t) => t.personId !== target.id);
+      draft.nineBox = (draft.nineBox ?? []).filter((b) => b.personId !== target.id);
+      if (draft.tenant.settings?.decisionMakers) {
+        draft.tenant.settings.decisionMakers = draft.tenant.settings.decisionMakers.filter((dm) => dm.personId !== target.id);
+      }
       if (isAccidentalAdminEmployeeLink) {
         const selfAdmin = draft.users.find((u) => u.id === session.id);
         if (selfAdmin && selfAdmin.personId === target.id) {
@@ -3981,6 +3993,18 @@ function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKi
     target.status = "separated";
     for (const unit of draft.units) {
       if (unit.headId === target.id) unit.headId = undefined;
+    }
+    for (const role of draft.roles) {
+      if (role.holderId === target.id) role.holderId = undefined;
+      role.successors = role.successors.filter((s) => s.personId !== target.id);
+    }
+    for (const course of draft.courses) {
+      course.enrolments = course.enrolments.filter((e) => e.personId !== target.id);
+    }
+    draft.talentPool = (draft.talentPool ?? []).filter((t) => t.personId !== target.id);
+    draft.nineBox = (draft.nineBox ?? []).filter((b) => b.personId !== target.id);
+    if (draft.tenant.settings?.decisionMakers) {
+      draft.tenant.settings.decisionMakers = draft.tenant.settings.decisionMakers.filter((dm) => dm.personId !== target.id);
     }
     if (isAccidentalAdminEmployeeLink) {
       const selfAdmin = draft.users.find((u) => u.id === session.id);

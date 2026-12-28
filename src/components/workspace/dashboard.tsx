@@ -470,7 +470,7 @@ function EmployeeDashboard() {
 }
 
 function LeadershipDashboard() {
-  const { data, setData, user, t, pack, copy, tx, orgName, orgCover } = useWorkspace();
+  const { data, setData, user, t, pack, copy, tx, orgName, orgCover, activePlan } = useWorkspace();
   const [unitFilter, setUnitFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [actionBusy, setActionBusy] = useState<string | null>(null);
@@ -482,7 +482,7 @@ function LeadershipDashboard() {
     setHello(h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening");
   }, []);
 
-  const allPeople = peopleInScope(data, user);
+  const allPeople = peopleInScope(data, user).filter((person) => person.status !== "separated");
   const activeUnits = unitChoices(data, user);
   const asOfToday = todayIso();
   const currentYear = Number(asOfToday.slice(0, 4));
@@ -712,6 +712,11 @@ function LeadershipDashboard() {
         subtitle={`${ROLE_DASHBOARD_SUBTITLE[user.role] ?? (ROLE_DISPLAY[user.role] || "Management Console")} · ${orgName}`}
         actions={(
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            {user.role === "institution_admin" && (
+              <Link href="/app/billing" className="btn slim">
+                <Sparkles size={13} /> {activePlan.name} · Upgrade Plan
+              </Link>
+            )}
             {activeUnits.length > 1 && can(user.role, "people.view") && (
               <label className="inline-flex w-full items-center gap-1.5 text-xs text-[var(--muted)] sm:w-auto">
                 <Filter size={13} className="shrink-0" />

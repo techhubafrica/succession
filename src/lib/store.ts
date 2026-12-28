@@ -209,6 +209,25 @@ export function appendAudit(snapshot: Snapshot, entry: Omit<AuditEntry, "hash" |
   snapshot.audit.push({ ...body, prevHash: prev, hash });
 }
 
+export function rechainAudit(snapshot: Snapshot) {
+  let prev = "GENESIS";
+  snapshot.audit = snapshot.audit.map((entry) => {
+    const body = {
+      id: entry.id,
+      at: entry.at,
+      actor: entry.actor,
+      action: entry.action,
+      entity: entry.entity,
+      before: entry.before,
+      after: entry.after,
+    };
+    const hash = createHash("sha256").update(prev + JSON.stringify(body)).digest("hex");
+    const next = { ...body, prevHash: prev, hash };
+    prev = hash;
+    return next;
+  });
+}
+
 export async function resetStore() {
   const seed = syncOrgRelationships(createCleanSnapshot());
   if (isDatabaseConfigured()) {

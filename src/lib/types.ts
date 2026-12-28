@@ -790,6 +790,8 @@ export type TrainingCourse = {
   title: string;
   category: string;
   provider: string;
+  description?: string;
+  imageDataUrl?: string;
   startsOn: string;
   endsOn: string;
   budget: number;
