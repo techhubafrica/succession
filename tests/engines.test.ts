@@ -969,6 +969,7 @@ test("dynamic subscription plans support adding custom cards with enforced entit
   assert.equal(planDomainTier(premium), "subdomain");
   assert.equal(planDomainTier(comprehensive), "custom_domain");
   assert.equal(planAllowsEntitlement(standard, "leave_management"), true);
+  assert.equal(planAllowsEntitlement(standard, "institution_email"), true);
   assert.equal(planAllowsEntitlement(standard, "succession_ai"), false);
   assert.equal(planAllowsEntitlement(standard, "custom_subdomain"), false);
   assert.equal(planAllowsEntitlement(premium, "succession_ai"), true);

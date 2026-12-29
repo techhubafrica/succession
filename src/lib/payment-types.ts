@@ -215,9 +215,10 @@ export const ALL_PLAN_ENTITLEMENTS: PlanEntitlementDefinition[] = [
   },
   {
     key: "institution_email",
-    label: "Institution Email (SMTP & Quick Gmail)",
+    label: "Institution Email (cPanel, SMTP & Quick Gmail)",
     shortLabel: "Institution Email",
-    description: "Custom institution SMTP sending, Quick Gmail setup, and synced IMAP Sent & Received inbox.",
+    description: "Custom institution cPanel/SMTP sending, Quick Gmail setup, and synced IMAP Sent & Received inbox.",
+    alwaysIncluded: true,
     routes: [],
     navKeys: [],
   },
@@ -371,6 +372,7 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlanCard[] = [
       "Hosted on succession.techhubafrica.org",
       "Up to 50 staff seats included",
       "Organization structure, employees, invitations & leave workflows",
+      "Institution Email (cPanel, SMTP & Quick Gmail) included",
       "Company Setup (brand colours, logo & terminology)",
       "Analytics & CSV / Excel (.xlsx) exports",
     ],
@@ -378,6 +380,7 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlanCard[] = [
       "core_workspace",
       "leave_management",
       "brand_studio",
+      "institution_email",
       "analytics_reports",
     ],
   },
@@ -476,7 +479,7 @@ export function sanitizeEntitlements(raw: unknown, fallbackId = "premium"): Plan
   const picked = Array.isArray(raw)
     ? raw.map((item) => String(item)).filter((item): item is PlanEntitlementKey => validSet.has(item))
     : defaultEntitlementsForPlanId(fallbackId);
-  const unique = Array.from(new Set<PlanEntitlementKey>(["core_workspace", ...picked]));
+  const unique = Array.from(new Set<PlanEntitlementKey>(["core_workspace", "institution_email", ...picked]));
   return ALL_ENTITLEMENT_KEYS.filter((k) => unique.includes(k));
 }
 
@@ -556,7 +559,7 @@ export function resolvePlanForTenant(plans: SubscriptionPlanCard[], tenantPlanId
 }
 
 export function planAllowsEntitlement(plan: SubscriptionPlanCard | null | undefined, key: PlanEntitlementKey): boolean {
-  if (key === "core_workspace") return true;
+  if (key === "core_workspace" || key === "institution_email") return true;
   if (!plan) return true;
   return (plan.entitlements ?? []).includes(key);
 }
