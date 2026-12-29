@@ -340,16 +340,24 @@ function isRelayOnlySmtpHost(host: string): boolean {
  * with an email username, always prefer that configured mailbox address so mail is sent strictly
  * under the email used to configure SMTP (preventing old default addresses or provider mismatch rejections).
  */
-export function resolveConfiguredFromEmail(config: Pick<StoredMailConfig, "fromEmail" | "smtpUsername" | "smtpHost" | "provider">): string {
+export function resolveConfiguredFromEmail(
+  config: Pick<StoredMailConfig, "fromEmail" | "smtpUsername" | "smtpHost" | "provider"> & { verifiedAt?: string },
+): string {
   const from = config.fromEmail.trim().toLowerCase();
   const user = config.smtpUsername.trim().toLowerCase();
   const userIsEmail = isValidEmail(user);
   if (!from) return userIsEmail ? user : "";
   if (!userIsEmail) return from;
   if (isRelayOnlySmtpHost(config.smtpHost)) return from;
-  // For direct mailbox logins (Gmail, Outlook, Yahoo, Zoho, iCloud, webmail/cPanel),
-  // if fromEmail is on a different domain or differs from a strict public mailbox login, use the configured SMTP mailbox.
-  if (isPublicMailboxDomain(emailDomainOf(user)) || emailDomainOf(from) !== emailDomainOf(user)) {
+  if (isPublicMailboxDomain(emailDomainOf(user))) {
+    return user;
+  }
+  // On verified cPanel / custom webmail servers, honor an explicitly configured custom-domain Sent-from address
+  // (same domain or addon domain hosted on the same cPanel server) while keeping the SMTP login intact.
+  if (config.provider === "webmail" && config.verifiedAt && !isPublicMailboxDomain(emailDomainOf(from))) {
+    return from;
+  }
+  if (emailDomainOf(from) !== emailDomainOf(user)) {
     return user;
   }
   return from;

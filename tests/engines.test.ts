@@ -1873,6 +1873,25 @@ test("configured SMTP mailbox email is always authoritative as sender for Gmail,
     provider: "webmail",
   });
   assert.equal(relayFrom, "hr@acmecorp.org");
+
+  // Verified cPanel configuration allows changing the Sent-from email while keeping the cPanel login intact
+  const cpanelSameDomainAlias = resolveConfiguredFromEmail({
+    fromEmail: "hr@techhubafrica.org",
+    smtpUsername: "events@techhubafrica.org",
+    smtpHost: "mail.techhubafrica.org",
+    provider: "webmail",
+    verifiedAt: "2026-12-29T17:00:00.000Z",
+  });
+  assert.equal(cpanelSameDomainAlias, "hr@techhubafrica.org");
+
+  const cpanelAddonDomainFrom = resolveConfiguredFromEmail({
+    fromEmail: "info@samtech.org",
+    smtpUsername: "events@techhubafrica.org",
+    smtpHost: "server.kingadutechsolutions.com",
+    provider: "webmail",
+    verifiedAt: "2026-12-29T17:00:00.000Z",
+  });
+  assert.equal(cpanelAddonDomainFrom, "info@samtech.org");
 });
 
 test("resolvePlacement extracts country, region, branch, department, team, and org-wide fallback cleanly", () => {

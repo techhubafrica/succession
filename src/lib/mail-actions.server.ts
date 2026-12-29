@@ -164,6 +164,12 @@ export async function saveMailIdentityAction(
 
     const current = await readMailConfig(auth.scopeKey, scope, auth.defaults);
     const fromIsPublic = Boolean(fromEmail) && isPublicMailboxDomain(emailDomainOf(fromEmail));
+    if (current.verifiedAt && current.provider === "webmail" && fromIsPublic) {
+      return {
+        ok: false,
+        error: "Use a custom domain email (for example info@yourdomain.org) as the Sent-from email on cPanel. To send from Gmail or Outlook, switch to Quick Gmail Setup.",
+      };
+    }
     let deliveryMode: MailDeliveryMode = scope === "platform" ? "platform" : input.deliveryMode === "own" ? "own" : "shared";
     if (scope === "institution" && fromIsPublic) {
       deliveryMode = "own";
@@ -558,13 +564,22 @@ export async function quickConnectCpanelAction(
     });
 
     const now = new Date().toISOString();
+    // Preserve an existing custom Sent-from email when re-saving or rotating the password for the same cPanel username
+    const keepingSameLogin =
+      current.provider === "webmail" &&
+      current.smtpUsername.trim().toLowerCase() === username &&
+      Boolean(current.fromEmail.trim()) &&
+      !isPublicMailboxDomain(emailDomainOf(current.fromEmail));
+    const effectiveFromEmail = keepingSameLogin ? current.fromEmail.trim().toLowerCase() : username;
+    const effectiveReplyTo = keepingSameLogin && current.replyToEmail.trim() ? current.replyToEmail.trim().toLowerCase() : username;
+    const effectiveReceive = keepingSameLogin && current.receiveEmail.trim() ? current.receiveEmail.trim().toLowerCase() : username;
     await writeMailConfig({
       ...current,
       deliveryMode: scope === "platform" ? "platform" : "own",
       senderName,
-      fromEmail: username,
-      replyToEmail: username,
-      receiveEmail: username,
+      fromEmail: effectiveFromEmail,
+      replyToEmail: effectiveReplyTo,
+      receiveEmail: effectiveReceive,
       noreplyEmail: "",
       provider: "webmail",
       smtpHost: incomingServer,

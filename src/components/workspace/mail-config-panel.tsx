@@ -135,12 +135,16 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
   const [gmailMsg, setGmailMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
 
   // Quick cPanel Setup state
+  const [cpanelUsername, setCpanelUsername] = useState("");
   const [cpanelServer, setCpanelServer] = useState("");
   const [cpanelPassword, setCpanelPassword] = useState("");
   const [showCpanelPass, setShowCpanelPass] = useState(false);
   const [cpanelCustomPorts, setCpanelCustomPorts] = useState(false);
+  const [showCpanelCredsEdit, setShowCpanelCredsEdit] = useState(false);
   const [connectingCpanel, setConnectingCpanel] = useState(false);
   const [cpanelMsg, setCpanelMsg] = useState<{ tone: "ok" | "err" | "info"; text: string } | null>(null);
+  const [savingCpanelIdentity, setSavingCpanelIdentity] = useState(false);
+  const [cpanelIdentityMsg, setCpanelIdentityMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [config, setConfig] = useState<PublicMailConfig | null>(null);
@@ -272,6 +276,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       }
       setGmailAppPassword("");
       setCpanelPassword("");
+      setCpanelUsername(cfg.smtpUsername || cfg.fromEmail || "");
       setCpanelServer(cfg.imapHost || cfg.smtpHost || "");
       setSmtpHost(cfg.smtpHost || "");
       setSmtpPort(String(cfg.smtpPort || 587));
@@ -714,7 +719,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
         | { ok: false; error: string }
       >(scope, "quickConnectCpanel", {
         senderName: senderName || orgName,
-        username: fromEmail,
+        username: cpanelUsername || fromEmail,
         incomingServer: cpanelServer,
         password: cpanelPassword,
         useCustomPorts: cpanelCustomPorts,
@@ -731,6 +736,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       }
       hydrateFromConfig(res.config);
       setSetupMode("cpanel");
+      setShowCpanelCredsEdit(false);
       setTestTo((prev) => prev || res.config.effectiveFrom);
       const encLabel = res.smtpEncryption === "ssl" ? "SSL/TLS" : res.smtpEncryption === "tls" ? "STARTTLS" : "Plain";
       setCpanelMsg({
@@ -743,6 +749,49 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       setCpanelMsg({ tone: "err", text: err instanceof Error ? err.message : "Could not connect cPanel email." });
     } finally {
       setConnectingCpanel(false);
+    }
+  }
+
+  async function handleSaveCpanelSenderIdentity(event: React.FormEvent) {
+    event.preventDefault();
+    if (!canEdit || savingCpanelIdentity) return;
+    setSavingCpanelIdentity(true);
+    setCpanelIdentityMsg(null);
+    const effectiveReply = sameReplyEmail && fromEmail.trim() ? fromEmail.trim() : (replyToEmail.trim() || cpanelUsername.trim() || fromEmail.trim());
+    const effectiveReceive = sameReplyEmail && fromEmail.trim() ? fromEmail.trim() : (receiveEmail.trim() || effectiveReply);
+    try {
+      const res = await callMailApi<{ ok: true; config: PublicMailConfig } | { ok: false; error: string }>(
+        scope,
+        "saveIdentity",
+        {
+          senderName: senderName.trim() || orgName,
+          fromEmail: fromEmail.trim(),
+          replyToEmail: effectiveReply,
+          receiveEmail: effectiveReceive,
+          sameReplyEmail,
+          deliveryMode: isPlatform ? "platform" : "own",
+          allowSharedRelay: isPlatform ? allowSharedRelay : undefined,
+          enabled: true,
+          autoSendInvites: !isPlatform ? autoSendInvites : undefined,
+        },
+      );
+      if (!res.ok) {
+        setCpanelIdentityMsg({ tone: "err", text: res.error });
+        return;
+      }
+      hydrateFromConfig(res.config);
+      setSetupMode("cpanel");
+      setCpanelIdentityMsg({
+        tone: "ok",
+        text: `Updated! Outgoing emails now send from ${res.config.effectiveFrom} while keeping your connected cPanel server (${res.config.smtpHost}) and credentials intact.`,
+      });
+    } catch (err) {
+      setCpanelIdentityMsg({
+        tone: "err",
+        text: err instanceof Error ? err.message : "Could not update Sent-from email.",
+      });
+    } finally {
+      setSavingCpanelIdentity(false);
     }
   }
 
@@ -1608,7 +1657,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
                   <span>How Your Emails Will Appear</span>
                   <span className="inline-flex items-center gap-1 font-semibold normal-case tracking-normal">
-                    <Inbox size={12} /> Replies arrive at: {fromEmail.trim() || "info@yourdomain.com"}
+                    <Inbox size={12} /> Replies arrive at: {previewReply || cpanelUsername || "info@yourdomain.com"}
                   </span>
                 </div>
                 <div className="flex items-start gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
@@ -1627,17 +1676,204 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                     <p className="truncate text-sm font-bold text-[var(--ink)]">
                       {previewName}{" "}
                       <span className="font-normal text-[var(--muted)]">
-                        &lt;{fromEmail.trim() || "info@yourdomain.com"}&gt;
+                        &lt;{fromEmail.trim() || cpanelUsername.trim() || "info@yourdomain.com"}&gt;
                       </span>
                     </p>
                     <p className="mt-0.5 truncate text-xs text-[var(--muted)]">
-                      Server: <code className="font-mono">{cpanelServer.trim() || "mail.yourdomain.com"}</code> · Outgoing SMTP &amp; Incoming IMAP connected directly
+                      cPanel server: <code className="font-mono">{cpanelServer.trim() || "mail.yourdomain.com"}</code> · Login: <code className="font-mono">{cpanelUsername.trim() || fromEmail.trim() || "info@yourdomain.com"}</code>
                     </p>
                   </div>
                 </div>
               </div>
 
-              {/* Streamlined cPanel Form */}
+              {/* Connected cPanel: Dedicated Sent-from Email & Sender Identity Editor (maintains cPanel configuration!) */}
+              {config?.ownReady && config.provider === "webmail" && (
+                <form
+                  onSubmit={handleSaveCpanelSenderIdentity}
+                  className="space-y-4 rounded-2xl border border-[var(--primary)]/30 bg-[color-mix(in_oklab,var(--primary)_5%,var(--surface))] p-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-[var(--ink)]">
+                        Change Sent-from Email (Keeps cPanel Configuration)
+                      </h4>
+                      <p className="mt-0.5 text-xs text-[var(--muted)]">
+                        Update your display name, Sent-from email address, or Reply-To address anytime without disconnecting or re-entering your cPanel server or password.
+                      </p>
+                    </div>
+                    <span className="pill ok">Server Connected</span>
+                  </div>
+
+                  <div className="grid gap-3.5 sm:grid-cols-2">
+                    <label className="field-label">
+                      {isPlatform ? "Platform Sender Name" : "Institution / Sender Name"}
+                      <input
+                        className="field"
+                        required
+                        minLength={2}
+                        disabled={!canEdit}
+                        placeholder={orgName}
+                        value={senderName}
+                        onChange={(e) => setSenderName(e.target.value)}
+                      />
+                    </label>
+
+                    <label className="field-label">
+                      Sent-from Email Address
+                      <input
+                        className="field"
+                        type="email"
+                        required
+                        disabled={!canEdit}
+                        placeholder={cpanelUsername || "hr@yourdomain.org"}
+                        value={fromEmail}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFromEmail(val);
+                          if (sameReplyEmail) {
+                            setReplyToEmail(val);
+                            setReceiveEmail(val);
+                          }
+                          const dom = emailDomainOf(val);
+                          if (dom && !isPublicMailboxDomain(dom)) {
+                            setDnsDomain(dom);
+                          }
+                        }}
+                      />
+                      <span className="mt-1 block text-[0.7rem] font-normal text-[var(--muted)]">
+                        e.g. <code className="font-mono">hr@{emailDomainOf(cpanelUsername || fromEmail) || "yourdomain.org"}</code> or <code className="font-mono">no-reply@{emailDomainOf(cpanelUsername || fromEmail) || "yourdomain.org"}</code> — authenticated via <code className="font-mono">{config.smtpUsername}</code>.
+                      </span>
+                    </label>
+                  </div>
+
+                  <div className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 text-xs">
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded accent-[var(--primary)]"
+                        checked={sameReplyEmail}
+                        disabled={!canEdit}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setSameReplyEmail(checked);
+                          if (checked) {
+                            setReplyToEmail(fromEmail);
+                            setReceiveEmail(fromEmail);
+                          } else if (!replyToEmail.trim()) {
+                            setReplyToEmail(cpanelUsername || fromEmail);
+                            setReceiveEmail(cpanelUsername || fromEmail);
+                          }
+                        }}
+                      />
+                      <span className="font-semibold text-[var(--ink)]">
+                        Receive replies at the same Sent-from email address
+                      </span>
+                    </label>
+
+                    {!sameReplyEmail && (
+                      <label className="field-label">
+                        Reply-To / Receiving Inbox Email
+                        <input
+                          className="field"
+                          type="email"
+                          required
+                          disabled={!canEdit}
+                          placeholder={cpanelUsername || "inbox@yourdomain.org"}
+                          value={replyToEmail}
+                          onChange={(e) => {
+                            setReplyToEmail(e.target.value);
+                            setReceiveEmail(e.target.value);
+                          }}
+                        />
+                        <span className="mt-1 block text-[0.7rem] font-normal text-[var(--muted)]">
+                          Helpful if you send from a <code className="font-mono">no-reply@</code> address and want replies routed back to <code className="font-mono">{cpanelUsername}</code>.
+                        </span>
+                      </label>
+                    )}
+                  </div>
+
+                  {cpanelIdentityMsg && (
+                    <div
+                      className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm ${
+                        cpanelIdentityMsg.tone === "ok"
+                          ? "border-[var(--success)]/30 bg-[var(--success)]/10 text-[var(--success)]"
+                          : "border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]"
+                      }`}
+                    >
+                      {cpanelIdentityMsg.tone === "ok" ? (
+                        <CheckCircle2 size={15} className="mt-0.5 shrink-0" />
+                      ) : (
+                        <AlertCircle size={15} className="mt-0.5 shrink-0" />
+                      )}
+                      <span>{cpanelIdentityMsg.text}</span>
+                    </div>
+                  )}
+
+                  {canEdit && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button type="submit" className="btn" disabled={savingCpanelIdentity}>
+                        {savingCpanelIdentity ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+                        {savingCpanelIdentity ? "Saving..." : "Save Sent-from Email"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn ghost slim"
+                        onClick={() => setShowCpanelCredsEdit((v) => !v)}
+                      >
+                        {showCpanelCredsEdit ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                        {showCpanelCredsEdit ? "Hide cPanel Server Settings" : "Edit cPanel Server / Password"}
+                      </button>
+                    </div>
+                  )}
+                </form>
+              )}
+
+              {/* Connected compact server summary bar when credentials form is collapsed */}
+              {config?.ownReady && config.provider === "webmail" && !showCpanelCredsEdit && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] px-4 py-3 text-xs">
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-[var(--ink)]">
+                      cPanel Server: <code className="font-mono">{config.smtpHost}</code> (SMTP {config.smtpPort} {config.smtpEncryption.toUpperCase()} · IMAP {config.imapPort} {config.imapEncryption.toUpperCase()})
+                    </p>
+                    <p className="text-[var(--muted)]">
+                      Authenticated cPanel Username: <code className="font-mono">{config.smtpUsername}</code> · Password saved securely
+                    </p>
+                  </div>
+                  {canEdit && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className="btn ghost slim"
+                        disabled={testingImap}
+                        onClick={() =>
+                          void handleTestImap({
+                            host: cpanelServer,
+                            port: cpanelCustomPorts ? Number(imapPort) || 993 : config.imapPort || 993,
+                            encryption: cpanelCustomPorts ? imapEncryption : config.imapEncryption || "ssl",
+                            username: cpanelUsername,
+                            password: cpanelPassword,
+                          })
+                        }
+                      >
+                        {testingImap ? <Loader2 size={14} className="animate-spin" /> : <Inbox size={14} />}
+                        {testingImap ? "Testing IMAP..." : "Test Receiving (IMAP)"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn ghost slim"
+                        disabled={disconnecting}
+                        onClick={() => void handleDisconnectSmtp()}
+                      >
+                        {disconnecting ? <Loader2 size={14} className="animate-spin" /> : <Unplug size={14} />}
+                        Disconnect cPanel
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Streamlined cPanel Connection Form (shown initially or when "Edit cPanel Server / Password" is toggled) */}
+              {(!(config?.ownReady && config.provider === "webmail") || showCpanelCredsEdit) && (
               <form onSubmit={handleQuickConnectCpanel} className="space-y-4">
                 <div className="grid gap-3.5 sm:grid-cols-2">
                   <label className="field-label">
@@ -1661,13 +1897,16 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                       required
                       disabled={!canEdit}
                       placeholder="succession@yourdomain.org"
-                      value={fromEmail}
+                      value={cpanelUsername}
                       onChange={(e) => {
                         const val = e.target.value;
-                        setFromEmail(val);
-                        setReplyToEmail(val);
-                        setReceiveEmail(val);
+                        setCpanelUsername(val);
                         setSmtpUsername(val);
+                        if (!(config?.ownReady && config.provider === "webmail")) {
+                          setFromEmail(val);
+                          setReplyToEmail(val);
+                          setReceiveEmail(val);
+                        }
                         const dom = emailDomainOf(val);
                         if (dom && !isPublicMailboxDomain(dom)) {
                           setDnsDomain((prev) => prev || dom);
@@ -1914,7 +2153,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                           host: cpanelServer,
                           port: cpanelCustomPorts ? Number(imapPort) || 993 : 993,
                           encryption: cpanelCustomPorts ? imapEncryption : "ssl",
-                          username: fromEmail,
+                          username: cpanelUsername || fromEmail,
                           password: cpanelPassword,
                         })
                       }
@@ -1936,6 +2175,19 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                   </div>
                 )}
               </form>
+              )}
+              {imapTestMsg && config?.ownReady && config.provider === "webmail" && !showCpanelCredsEdit && (
+                <div
+                  className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm ${
+                    imapTestMsg.tone === "ok"
+                      ? "border-[var(--success)]/30 bg-[var(--success)]/10 text-[var(--success)]"
+                      : "border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]"
+                  }`}
+                >
+                  {imapTestMsg.tone === "ok" ? <CheckCircle2 size={15} className="mt-0.5 shrink-0" /> : <AlertCircle size={15} className="mt-0.5 shrink-0" />}
+                  <span>{imapTestMsg.text}</span>
+                </div>
+              )}
             </section>
           )}
 
