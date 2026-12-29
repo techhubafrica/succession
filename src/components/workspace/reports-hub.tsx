@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
+  Activity,
   BarChart3,
   Building2,
   CalendarDays,
@@ -11,9 +12,11 @@ import {
   FileBarChart2,
   GitBranch,
   Headphones,
+  History,
   PieChart as PieChartIcon,
   TrendingUp,
   Trophy,
+  UserMinus,
   Users,
 } from "lucide-react";
 import {
@@ -32,6 +35,7 @@ import { exportAsCsv, type ExportDataset } from "@/lib/export";
 import { formatScore, gradeFromScore, weightedScore } from "@/lib/performance-engine";
 import { activePeopleInScope, fullName } from "@/lib/scope";
 import { rolesInScope } from "@/lib/cascade";
+import { buildYearlyOrgSummary, matchesYear } from "@/lib/year-history";
 
 const CHART_COLORS = ["#2563EB", "#22C55E", "#8B5CF6", "#F59E0B", "#0EA5E9", "#EC4899"];
 
@@ -92,13 +96,19 @@ function formatNowStamp() {
 }
 
 export function WorkspaceReportsView() {
-  const { data, user, orgName } = useWorkspace();
-  const [timeframe, setTimeframe] = useState<Timeframe>("30d");
+  const { data, user, orgName, currentYear, selectedYear, setSelectedYear, availableYears } = useWorkspace();
+  const [timeframe, setTimeframe] = useState<Timeframe>("1y");
   const [groupBy, setGroupBy] = useState<"department" | "status">("department");
+
+  const isHistoricalYear = typeof selectedYear === "number" && selectedYear !== currentYear;
+  const yearSummary = useMemo(
+    () => buildYearlyOrgSummary(data, user, selectedYear, currentYear),
+    [currentYear, data, selectedYear, user],
+  );
 
   const people = useMemo(() => activePeopleInScope(data, user), [data, user]);
   const roles = useMemo(() => rolesInScope(data, user), [data, user]);
-  const cutoff = cutoffFor(timeframe);
+  const cutoff = isHistoricalYear || selectedYear === "all" ? 0 : cutoffFor(timeframe);
 
   const activePeople = useMemo(
     () => people.filter((p) => p.status === "active" || p.status === "probation"),
@@ -109,13 +119,16 @@ export function WorkspaceReportsView() {
     () =>
       data.requests.filter((r) => {
         if (!people.some((p) => p.id === r.personId)) return false;
+        if (selectedYear !== "all" && !matchesYear(r.start, selectedYear) && !matchesYear(r.submittedAt, selectedYear)) {
+          return false;
+        }
         if (cutoff > 0) {
           const ts = new Date(r.submittedAt ?? r.start).getTime();
           if (Number.isFinite(ts) && ts < cutoff) return false;
         }
         return true;
       }),
-    [cutoff, data.requests, people],
+    [cutoff, data.requests, people, selectedYear],
   );
 
   const leaveTakenCount = useMemo(
@@ -124,8 +137,11 @@ export function WorkspaceReportsView() {
   );
 
   const scopedAppraisals = useMemo(
-    () => data.appraisals.filter((a) => people.some((p) => p.id === a.personId)),
-    [data.appraisals, people],
+    () =>
+      data.appraisals.filter(
+        (a) => people.some((p) => p.id === a.personId) && (selectedYear === "all" || matchesYear(a.cycle, selectedYear)),
+      ),
+    [data.appraisals, people, selectedYear],
   );
 
   const unitDistribution = useMemo(() => {
@@ -236,20 +252,62 @@ export function WorkspaceReportsView() {
         p.hiredOn,
       ]),
     }),
+    exits: () => ({
+      filename: `${orgName}-employee-exits-${selectedYear}`,
+      sheetName: `Exits ${yearSummary.label}`,
+      headers: ["Staff ID", "Name", "Email", "Title", "Department", "Removed On", "Removed By", "Reason"],
+      rows: yearSummary.exitsInYear.map((ex) => [
+        ex.staffId,
+        ex.name,
+        ex.email,
+        ex.title,
+        ex.unitName,
+        ex.removedAt.slice(0, 10),
+        ex.removedBy,
+        ex.reason ?? "Removed from organisation",
+      ]),
+    }),
+    activity: () => ({
+      filename: `${orgName}-annual-activity-${selectedYear}`,
+      sheetName: `Activity ${yearSummary.label}`,
+      headers: ["Date & Time", "Actor", "Category", "Module", "Action", "Summary"],
+      rows: yearSummary.auditEvents.map((ev) => [
+        ev.at,
+        ev.actor,
+        ev.category,
+        ev.module,
+        ev.action,
+        ev.summary,
+      ]),
+    }),
   };
 
   const recentReports = [
     {
+      id: "exits",
+      title: `Employee Removals & Exits (${yearSummary.label})`,
+      meta: `${yearSummary.exitsInYear.length} removed/exited · ${yearSummary.hiredInYear.length} hired`,
+      tone: "amber" as const,
+      icon: <UserMinus size={16} />,
+    },
+    {
+      id: "activity",
+      title: `Annual Activity Log (${yearSummary.label})`,
+      meta: `${yearSummary.auditEvents.length} recorded actions in ${yearSummary.label}`,
+      tone: "blue" as const,
+      icon: <Activity size={16} />,
+    },
+    {
       id: "performance",
       title: "Performance Summary Report",
-      meta: `${scopedAppraisals.length} reviews · ${data.kpis.length} KPIs`,
+      meta: `${scopedAppraisals.length} reviews · ${yearSummary.kpis.length} KPIs`,
       tone: "green" as const,
       icon: <TrendingUp size={16} />,
     },
     {
       id: "leave",
       title: "Leave Activity Report",
-      meta: `${scopedRequests.length} requests in period`,
+      meta: `${scopedRequests.length} requests in ${yearSummary.label}`,
       tone: "purple" as const,
       icon: <CalendarDays size={16} />,
     },
@@ -294,24 +352,48 @@ export function WorkspaceReportsView() {
     <div className="console-page studio-page">
       <PageHead
         icon={<BarChart3 size={24} />}
-        title="Reports"
-        subtitle="Generate and view insightful reports about your organization."
+        title={`Reports · ${yearSummary.label}`}
+        subtitle={`Generate and view insightful reports for ${yearSummary.label}. Switch years anytime to inspect historical activities and removals.`}
         actions={(
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="aegis-timeframe-bar" role="tablist" aria-label="Report period">
-              {TIMEFRAME_TABS.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={timeframe === tab.id}
-                  className={timeframe === tab.id ? "on" : undefined}
-                  onClick={() => setTimeframe(tab.id)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            <label className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)]">
+              <History size={14} className="text-[var(--primary)]" />
+              <select
+                aria-label="Filter reports by year"
+                className="cursor-pointer bg-transparent font-bold outline-none"
+                value={String(selectedYear)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedYear(val === "all" ? "all" : Number(val));
+                }}
+              >
+                {availableYears.map((yr) => (
+                  <option key={yr} value={String(yr)} className="bg-[var(--surface)] text-[var(--ink)]">
+                    {yr === currentYear ? `${yr} (Current)` : String(yr)}
+                  </option>
+                ))}
+                <option value="all" className="bg-[var(--surface)] text-[var(--ink)]">All Years</option>
+              </select>
+            </label>
+            {selectedYear === currentYear && (
+              <div className="aegis-timeframe-bar" role="tablist" aria-label="Report period">
+                {TIMEFRAME_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={timeframe === tab.id}
+                    className={timeframe === tab.id ? "on" : undefined}
+                    onClick={() => setTimeframe(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <Link href="/app/reports?tab=history" className="btn ghost slim">
+              <History size={14} /> Annual History
+            </Link>
             <ExportMenu getData={datasets.performance} label="Export" />
           </div>
         )}

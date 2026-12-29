@@ -30,6 +30,7 @@ import { Face, KpiCardGrid, PageHead, Panel } from "@/components/workspace/conso
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
 import { deleteAuditLogsAction } from "@/lib/suite-actions";
+import { matchesYear } from "@/lib/year-history";
 
 type ActionCategory = "Created" | "Updated" | "Deleted" | "Logged In" | "Exported" | "Viewed" | "Security";
 type Severity = "Info" | "Warning" | "Critical";
@@ -129,17 +130,19 @@ function severityTone(sev: Severity) {
 }
 
 export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "platform" }) {
-  const { data, setData, user, orgName } = useWorkspace();
+  const { data, setData, user, orgName, currentYear, selectedYear, setSelectedYear, availableYears } = useWorkspace();
 
   const [draftRange, setDraftRange] = useState("all");
   const [draftUser, setDraftUser] = useState("all");
   const [draftAction, setDraftAction] = useState("all");
   const [draftModule, setDraftModule] = useState("all");
+  const [platformYear, setPlatformYear] = useState<string>("all");
 
   const [appliedRange, setAppliedRange] = useState("all");
   const [appliedUser, setAppliedUser] = useState("all");
   const [appliedAction, setAppliedAction] = useState("all");
   const [appliedModule, setAppliedModule] = useState("all");
+  const activeYearFilter = scope === "workspace" ? selectedYear : platformYear === "all" ? "all" : Number(platformYear);
 
   const [sortBy, setSortBy] = useState<"at" | "actor" | "action" | "module" | "severity">("at");
   const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
@@ -261,6 +264,7 @@ export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "pl
             : 0;
 
     const list = allRows.filter((row) => {
+      if (activeYearFilter !== "all" && !matchesYear(row.at, activeYearFilter)) return false;
       if (cutoff > 0) {
         const ts = new Date(row.at).getTime();
         if (Number.isFinite(ts) && ts < cutoff) return false;
@@ -280,7 +284,7 @@ export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "pl
       if (sortBy === "module") return a.module.localeCompare(b.module) * mult;
       return (sevOrder[a.severity] - sevOrder[b.severity]) * mult;
     });
-  }, [allRows, appliedAction, appliedModule, appliedRange, appliedUser, sortBy, sortDir]);
+  }, [activeYearFilter, allRows, appliedAction, appliedModule, appliedRange, appliedUser, sortBy, sortDir]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -343,6 +347,8 @@ export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "pl
     setAppliedUser("all");
     setAppliedAction("all");
     setAppliedModule("all");
+    if (scope === "workspace") setSelectedYear("all");
+    else setPlatformYear("all");
     setPage(1);
   }
 
@@ -415,6 +421,33 @@ export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "pl
         className="aegis-filter-card"
         aria-label="Audit log filters"
       >
+        <label className="aegis-filter-group">
+          <span>Year</span>
+          <span className="aegis-filter-select">
+            <CalendarDays size={15} />
+            <select
+              value={String(activeYearFilter)}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (scope === "workspace") {
+                  setSelectedYear(val === "all" ? "all" : Number(val));
+                } else {
+                  setPlatformYear(val);
+                }
+                setPage(1);
+              }}
+              aria-label="Filter audit logs by year"
+            >
+              {availableYears.map((yr) => (
+                <option key={yr} value={String(yr)}>
+                  {yr === currentYear ? `${yr} (Current)` : String(yr)}
+                </option>
+              ))}
+              <option value="all">All Years</option>
+            </select>
+          </span>
+        </label>
+
         <label className="aegis-filter-group">
           <span>Date Range</span>
           <span className="aegis-filter-select">

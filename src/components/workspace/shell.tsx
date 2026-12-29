@@ -172,7 +172,7 @@ function allowed(role: Parameters<typeof can>[0], item: Item) {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { data, setData, user, t, copy, tx, mode, setMode, locale, setLocale, orgName, orgLogo, pack, activePlan, hasPlanFeature } = useWorkspace();
+  const { data, setData, user, t, copy, tx, mode, setMode, locale, setLocale, orgName, orgLogo, pack, activePlan, hasPlanFeature, currentYear, selectedYear, setSelectedYear, availableYears } = useWorkspace();
   const path = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -626,15 +626,46 @@ export function Shell({ children }: { children: ReactNode }) {
             </span>
           </Link>
           {user.role !== "super_admin" && (
-            <Link href="/app" className="hidden items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold lg:inline-flex">
-              {orgLogo ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img key={orgLogo} src={orgLogo} alt={orgName} className="h-5 w-5 rounded-md bg-white/95 object-contain p-0.5" />
-              ) : (
-                <span className="grid h-5 w-5 place-items-center rounded-md text-[0.6rem] font-bold text-white" style={{ background: "var(--primary)" }}>{initials(orgName)}</span>
-              )}
-              <span className="max-w-[10rem] truncate">{orgName}</span>
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link href="/app" className="hidden items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold lg:inline-flex">
+                {orgLogo ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img key={orgLogo} src={orgLogo} alt={orgName} className="h-5 w-5 rounded-md bg-white/95 object-contain p-0.5" />
+                ) : (
+                  <span className="grid h-5 w-5 place-items-center rounded-md text-[0.6rem] font-bold text-white" style={{ background: "var(--primary)" }}>{initials(orgName)}</span>
+                )}
+                <span className="max-w-[10rem] truncate">{orgName}</span>
+              </Link>
+              <label
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  selectedYear !== currentYear
+                    ? "border-amber-500/45 bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                    : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]"
+                }`}
+                title="Switch active reporting & history year"
+              >
+                <CalendarDays size={14} className={selectedYear !== currentYear ? "text-amber-600 dark:text-amber-400" : "text-[var(--primary)]"} />
+                <span className="hidden xl:inline text-[var(--muted)]">Year:</span>
+                <select
+                  aria-label="Select organisation year"
+                  className="cursor-pointer bg-transparent font-bold outline-none"
+                  value={String(selectedYear)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedYear(val === "all" ? "all" : Number(val));
+                  }}
+                >
+                  {availableYears.map((yr) => (
+                    <option key={yr} value={String(yr)} className="bg-[var(--surface)] text-[var(--ink)]">
+                      {yr === currentYear ? `${yr} (Current)` : String(yr)}
+                    </option>
+                  ))}
+                  <option value="all" className="bg-[var(--surface)] text-[var(--ink)]">
+                    All Years
+                  </option>
+                </select>
+              </label>
+            </div>
           )}
           <button type="button" className="command-btn group hidden md:inline-flex" onClick={() => setOpen(true)}>
             <span className="command-ico" aria-hidden>
@@ -879,6 +910,38 @@ export function Shell({ children }: { children: ReactNode }) {
             </div>
           </div>
         </header>
+        {user.role !== "super_admin" && selectedYear !== currentYear && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2.5 border-b border-amber-500/25 bg-[color-mix(in_oklab,#F59E0B_10%,var(--surface))] px-4 py-2 text-xs md:px-8"
+            role="status"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <CalendarDays size={15} className="shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="text-[var(--ink)]">
+                {selectedYear === "all" ? (
+                  <>Viewing <strong>All Years</strong> combined activity, exits, and reports for <strong>{orgName}</strong>.</>
+                ) : (
+                  <>Viewing <strong>{selectedYear}</strong> historical activity, employee exits, and reports for <strong>{orgName}</strong>.</>
+                )}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/app/reports?tab=history"
+                className="rounded-lg border border-amber-500/35 bg-[var(--surface)] px-2.5 py-1 font-semibold text-[var(--ink)] transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
+              >
+                Open Annual History Report
+              </Link>
+              <button
+                type="button"
+                className="rounded-lg bg-[var(--primary)] px-2.5 py-1 font-semibold text-white transition hover:opacity-90"
+                onClick={() => setSelectedYear(currentYear)}
+              >
+                Return to {currentYear} (Current)
+              </button>
+            </div>
+          </div>
+        )}
         {user.impersonation && (
           <div
             className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/35 px-4 py-2.5 text-xs text-white md:px-8"

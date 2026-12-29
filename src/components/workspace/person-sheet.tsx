@@ -356,7 +356,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
     if (!person || removing) return;
     const ok = await confirmDialog({
       title: `Remove ${fullName(person)}?`,
-      message: `Remove ${fullName(person)} from active staff? Their login access will be revoked immediately and reporting lines automatically repaired.`,
+      message: `Remove ${fullName(person)} from active staff? Their login access will be revoked immediately, reporting lines repaired, and this exit recorded in Annual History reports.`,
       confirmLabel: "Remove Employee",
       tone: "danger",
     });
@@ -365,7 +365,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
     }
     setRemoving(true);
     setActionMsg(null);
-    const res = await separatePersonAction(person.id);
+    const res = await separatePersonAction(person.id, "Removed from employee profile");
     setRemoving(false);
     if (!res.ok || !res.snapshot) {
       setActionMsg({ tone: "err", text: res.error ?? "Could not remove employee." });

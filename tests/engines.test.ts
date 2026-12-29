@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildSteps, businessDays, matchWorkflow, validateLeave } from "../src/lib/leave-engine";
+import { buildYearlyOrgSummary, collectExitRecords, extractYear, getAvailableYears } from "../src/lib/year-history";
 import { gradeFromScore, rag, weightedScore } from "../src/lib/performance-engine";
 import { getPack } from "../src/lib/packs";
 import { createCleanSnapshot, createSeed } from "../src/lib/seed";
@@ -2342,4 +2343,95 @@ test("multi-tenant organisation isolation preserves orgId in sessions and isolat
   assert.equal(reAddCheck.matched, false);
   assert.equal(reAddCheck.emailConflict, false);
   assert.equal(reAddCheck.staffIdConflict, false);
+});
+
+test("yearly organisation history switcher separates activities, hires, and removed employees by year", () => {
+  assert.equal(extractYear("2025-07-14T10:00:00.000Z"), 2025);
+  assert.equal(extractYear("FY2024"), 2024);
+  assert.equal(extractYear("2023-Q3"), 2023);
+  assert.equal(extractYear(2026), 2026);
+
+  const snap = createSeed();
+  snap.tenant.settings = {
+    ...(snap.tenant.settings ?? {
+      type: "Organisation",
+      industry: "Banking",
+      contactEmail: "hr@meridianbank.org",
+      contactPhone: "",
+      locations: ["Accra"],
+      financialYearStart: "01-01",
+      planningPeriod: "FY2026",
+      approvalOwner: "executive",
+      retentionYears: 7,
+      assessmentMethod: "Evidence-based",
+    }),
+    exitRecords: [
+      {
+        id: "exit-2025-1",
+        personId: "p-old-1",
+        staffId: "MB-901",
+        name: "Yaw Boateng",
+        email: "yaw@meridianbank.org",
+        title: "Branch Teller",
+        unitName: "Accra Branch",
+        role: "employee",
+        hiredOn: "2022-03-01",
+        removedAt: "2025-06-18T11:30:00.000Z",
+        year: 2025,
+        removedBy: "Akosua Mensah",
+        reason: "Termination / Dismissal — Policy breach",
+      },
+      {
+        id: "exit-2026-1",
+        personId: "p-old-2",
+        staffId: "MB-902",
+        name: "Kofi Asante",
+        email: "kofi@meridianbank.org",
+        title: "Operations Clerk",
+        unitName: "Operations",
+        role: "employee",
+        hiredOn: "2023-05-10",
+        removedAt: "2026-02-11T09:15:00.000Z",
+        year: 2026,
+        removedBy: "Akosua Mensah",
+        reason: "Resignation",
+      },
+    ],
+  };
+
+  // Legacy audit entry without a structured exitRecord should also be recovered into 2024 exits
+  snap.audit.push({
+    id: "aud-legacy-2024",
+    at: "2024-09-20T14:00:00.000Z",
+    actor: "Akosua Mensah",
+    action: "PERSON_REMOVED",
+    entity: "person:p-legacy-2024",
+    after: "legacy@meridianbank.org",
+    hash: "h1",
+    prevHash: "h0",
+  });
+
+  const hrUser = { id: "user-p-akosua", username: "akosua", role: "hr" as const, personId: "p-akosua", displayName: "Akosua Mensah" };
+  const years = getAvailableYears(snap, 2026);
+  assert.ok(years.includes(2026));
+  assert.ok(years.includes(2025));
+  assert.ok(years.includes(2024));
+  assert.ok(years[0] === 2026);
+
+  const allExits = collectExitRecords(snap);
+  assert.equal(allExits.length, 3);
+
+  const summary2025 = buildYearlyOrgSummary(snap, hrUser, 2025, 2026);
+  assert.equal(summary2025.isHistorical, true);
+  assert.equal(summary2025.exitsInYear.length, 1);
+  assert.equal(summary2025.exitsInYear[0].name, "Yaw Boateng");
+  assert.equal(summary2025.monthly[5].exits, 1); // June (index 5)
+
+  const summary2024 = buildYearlyOrgSummary(snap, hrUser, 2024, 2026);
+  assert.equal(summary2024.exitsInYear.length, 1);
+  assert.equal(summary2024.exitsInYear[0].email, "legacy@meridianbank.org");
+
+  const summaryAll = buildYearlyOrgSummary(snap, hrUser, "all", 2026);
+  assert.equal(summaryAll.exitsInYear.length, 3);
+  assert.equal(summaryAll.isHistorical, false);
 });

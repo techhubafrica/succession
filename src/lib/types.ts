@@ -705,6 +705,22 @@ export type WhiteLabelConfig = {
   customFooterText?: string;
 };
 
+export type EmployeeExitRecord = {
+  id: string;
+  personId: string;
+  staffId: string;
+  name: string;
+  email: string;
+  title: string;
+  unitName: string;
+  role: Role;
+  hiredOn?: string;
+  removedAt: string;
+  year: number;
+  removedBy: string;
+  reason?: string;
+};
+
 export type OrgSettings = {
   type: string;
   industry: string;
@@ -736,6 +752,7 @@ export type OrgSettings = {
   decisionMakers?: DecisionMaker[];
   successionChain?: SuccessionApprovalStep[];
   whiteLabel?: WhiteLabelConfig;
+  exitRecords?: EmployeeExitRecord[];
 };
 
 export type OrgHat =

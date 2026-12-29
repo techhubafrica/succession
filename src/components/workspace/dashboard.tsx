@@ -49,6 +49,7 @@ import { can } from "@/lib/permissions";
 import { ROLE_DISPLAY } from "@/lib/portal";
 import { fullName, monitoredPeople, peopleInScope, resolvePlacement, todayIso, unitChoices } from "@/lib/scope";
 import { successionHealth } from "@/lib/succession-engine";
+import { buildYearlyOrgSummary } from "@/lib/year-history";
 import { useWorkspace } from "@/components/workspace/state";
 
 const ROLE_DASHBOARD_SUBTITLE: Record<string, string> = {
@@ -470,7 +471,7 @@ function EmployeeDashboard() {
 }
 
 function LeadershipDashboard() {
-  const { data, setData, user, t, pack, copy, tx, orgName, orgCover, activePlan } = useWorkspace();
+  const { data, setData, user, t, pack, copy, tx, orgName, orgCover, activePlan, currentYear: workspaceCurrentYear, selectedYear, setSelectedYear } = useWorkspace();
   const [unitFilter, setUnitFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [actionBusy, setActionBusy] = useState<string | null>(null);
@@ -486,6 +487,10 @@ function LeadershipDashboard() {
   const activeUnits = unitChoices(data, user);
   const asOfToday = todayIso();
   const currentYear = Number(asOfToday.slice(0, 4));
+  const historicalSummary = useMemo(
+    () => (selectedYear !== workspaceCurrentYear ? buildYearlyOrgSummary(data, user, selectedYear, workspaceCurrentYear) : null),
+    [data, selectedYear, user, workspaceCurrentYear],
+  );
   const unitSet = useMemo(
     () => (unitFilter === "all" ? null : descendantUnitIds(activeUnits, unitFilter)),
     [activeUnits, unitFilter],
@@ -752,6 +757,71 @@ function LeadershipDashboard() {
       />
 
       <JoinInstitutionCard />
+
+      {historicalSummary && (
+        <section className="rounded-3xl border border-amber-500/35 bg-[color-mix(in_oklab,#F59E0B_7%,var(--surface))] p-4 shadow-sm sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                <CalendarDays size={14} /> {historicalSummary.label} Historical Snapshot
+              </p>
+              <h2 className="mt-0.5 text-base font-bold text-[var(--ink)]">
+                What {orgName} did in {historicalSummary.label}
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link href="/app/reports?tab=history" className="btn slim">
+                Full Annual History Report →
+              </Link>
+              <button
+                type="button"
+                className="btn ghost slim"
+                onClick={() => setSelectedYear(workspaceCurrentYear)}
+              >
+                Return to {workspaceCurrentYear}
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3.5 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5">
+              <p className="text-[0.7rem] font-semibold uppercase tracking-wide text-[var(--muted)]">Total Activities</p>
+              <p className="mt-0.5 text-xl font-bold text-[var(--ink)]">{historicalSummary.totalActivities}</p>
+            </div>
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5">
+              <p className="text-[0.7rem] font-semibold uppercase tracking-wide text-[var(--muted)]">Employees Removed</p>
+              <p className="mt-0.5 text-xl font-bold text-amber-700 dark:text-amber-300">{historicalSummary.exitsInYear.length}</p>
+            </div>
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5">
+              <p className="text-[0.7rem] font-semibold uppercase tracking-wide text-[var(--muted)]">Employees Hired</p>
+              <p className="mt-0.5 text-xl font-bold text-[var(--success)]">{historicalSummary.hiredInYear.length}</p>
+            </div>
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5">
+              <p className="text-[0.7rem] font-semibold uppercase tracking-wide text-[var(--muted)]">Leave Requests</p>
+              <p className="mt-0.5 text-xl font-bold text-[var(--ink)]">{historicalSummary.leaveRequests.length}</p>
+            </div>
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5">
+              <p className="text-[0.7rem] font-semibold uppercase tracking-wide text-[var(--muted)]">Assessments &amp; Training</p>
+              <p className="mt-0.5 text-xl font-bold text-[var(--ink)]">
+                {historicalSummary.assessments.length} / {historicalSummary.courses.length}
+              </p>
+            </div>
+          </div>
+
+          {historicalSummary.exitsInYear.length > 0 && (
+            <div className="mt-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-xs">
+              <span className="font-bold text-[var(--ink)]">Removed / Exited in {historicalSummary.label}: </span>
+              <span className="text-[var(--muted)]">
+                {historicalSummary.exitsInYear
+                  .slice(0, 4)
+                  .map((ex) => `${ex.name} (${ex.reason || "Removed"})`)
+                  .join(" · ")}
+                {historicalSummary.exitsInYear.length > 4 ? ` +${historicalSummary.exitsInYear.length - 4} more` : ""}
+              </span>
+            </div>
+          )}
+        </section>
+      )}
 
       {(user.role === "institution_admin" || user.role === "hr") && (() => {
         const pendingJoinReqs = data.users.filter(

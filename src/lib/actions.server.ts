@@ -24,7 +24,7 @@ import {
 import { gradeFromScore, nextStage, weightedScore } from "./performance-engine";
 import { assessSuccessor } from "./succession-engine";
 import { generateAutopilotDrafts } from "./ai-engine";
-import type { AssignedTask, CompetencyLevel, DevelopmentPlan, TaskCategory, TaskPriority, TaskStatus } from "./types";
+import type { AssignedTask, CompetencyLevel, DevelopmentPlan, EmployeeExitRecord, Person, TaskCategory, TaskPriority, TaskStatus } from "./types";
 import { portalCodeFor, validatePortalLoginBinding } from "./portal";
 import { managedUnitIds, matchesInviteAudience, messageRecipients, peopleInScope, type MessageAudience } from "./scope";
 import { formatAccountExpiry, hatsFor, isAccountExpired, redactForPlatform, resolvePlatformConfig, sanitizeSnapshotForClient } from "./suite";
@@ -1783,6 +1783,46 @@ function makeUniqueAutoEmail(draft: Snapshot, email: string): string {
   let seq = 2;
   while (taken.has(`${local}.${seq}@${domain}`)) seq += 1;
   return `${local}.${seq}@${domain}`;
+}
+
+function recordEmployeeExit(draft: Snapshot, target: Person, removedBy: string, reason?: string) {
+  const nowIso = new Date().toISOString();
+  const unitName = draft.units.find((u) => u.id === target.unitId)?.name ?? "Organisation";
+  const cleanReason = typeof reason === "string" ? reason.trim().slice(0, 240) : "";
+  const entry: EmployeeExitRecord = {
+    id: `exit-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    personId: target.id,
+    staffId: target.staffId,
+    name: `${target.firstName} ${target.lastName}`.trim() || target.email,
+    email: target.email,
+    title: target.title,
+    unitName,
+    role: target.role,
+    hiredOn: target.hiredOn,
+    removedAt: nowIso,
+    year: new Date(nowIso).getUTCFullYear(),
+    removedBy,
+    reason: cleanReason || "Removed from organisation",
+  };
+  if (!draft.tenant.settings) {
+    draft.tenant.settings = {
+      type: "Organisation",
+      industry: draft.tenant.sectorLabel || "Enterprise",
+      contactEmail: "",
+      contactPhone: "",
+      locations: [draft.tenant.country || "Headquarters"],
+      financialYearStart: "01-01",
+      planningPeriod: `FY${entry.year}`,
+      approvalOwner: "executive",
+      retentionYears: 7,
+      assessmentMethod: "Evidence-based position readiness assessment.",
+      exitRecords: [entry],
+    };
+  } else {
+    const existing = Array.isArray(draft.tenant.settings.exitRecords) ? draft.tenant.settings.exitRecords : [];
+    draft.tenant.settings.exitRecords = [entry, ...existing].slice(0, 2000);
+  }
+  return entry;
 }
 
 /**
@@ -3648,7 +3688,7 @@ export async function regenerateBackupCodesAction(input: { password: string }) {
   }
 }
 
-export async function separatePersonAction(personId: string) {
+export async function separatePersonAction(personId: string, reason?: string) {
   const session = await actor();
   if (!can(session.role, "people.remove")) return { ok: false, error: "You cannot remove people from this role." };
   try {
@@ -3665,10 +3705,11 @@ export async function separatePersonAction(personId: string) {
       if ((target.role === "institution_admin" || target.role === "super_admin") && !["institution_admin", "super_admin", "hr"].includes(session.role)) {
         throw new Error("Only HR or an institution admin can remove an executive.");
       }
-      const removedEmail = target.email;
+      const exitRec = recordEmployeeExit(draft, target, session.displayName, reason);
       purgePersonFromDraft(draft, target.id, session.id);
       syncOrgRelationships(draft);
-      appendAudit(draft, { actor: session.displayName, action: "PERSON_REMOVED", entity: `person:${target.id}`, after: removedEmail });
+      const summary = `${exitRec.name} (${exitRec.email}) · ${exitRec.title} · ${exitRec.unitName}${exitRec.reason ? ` — ${exitRec.reason}` : ""}`;
+      appendAudit(draft, { actor: session.displayName, action: "PERSON_REMOVED", entity: `person:${target.id}`, after: summary });
     });
     const refreshedAdmin = snapshot.users.find((u) => u.id === session.id);
     if (refreshedAdmin && refreshedAdmin.personId !== session.personId) {
@@ -3993,7 +4034,7 @@ export type DeletableKind =
   | "grade"
   | "ai";
 
-function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKind, id: string) {
+function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKind, id: string, reason?: string) {
   if (kind === "unit") {
     if (!can(session.role, "org.manage")) throw new Error("You cannot delete a unit.");
     const unit = draft.units.find((row) => row.id === id);
@@ -4092,8 +4133,11 @@ function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKi
     if ((target.role === "institution_admin" || target.role === "super_admin") && !["institution_admin", "super_admin", "hr"].includes(session.role)) {
       throw new Error("Only HR or an institution admin can remove an executive.");
     }
+    const exitRec = recordEmployeeExit(draft, target, session.displayName, reason);
     purgePersonFromDraft(draft, target.id, session.id);
     syncOrgRelationships(draft);
+    const summary = `${exitRec.name} (${exitRec.email}) · ${exitRec.title} · ${exitRec.unitName}${exitRec.reason ? ` — ${exitRec.reason}` : ""}`;
+    appendAudit(draft, { actor: session.displayName, action: "PERSON_REMOVED", entity: `person:${target.id}`, after: summary });
   } else if (kind === "position") {
     if (!can(session.role, "succession.edit")) throw new Error("You cannot delete positions.");
     const managed = managedUnitIds(draft, session);
@@ -4144,24 +4188,26 @@ function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKi
   }
 }
 
-export async function deleteEntryAction(kind: DeletableKind, id: string) {
-  return deleteEntriesAction(kind, [id]);
+export async function deleteEntryAction(kind: DeletableKind, id: string, reason?: string) {
+  return deleteEntriesAction(kind, [id], reason);
 }
 
-export async function deleteEntriesAction(kind: DeletableKind, ids: string[]) {
+export async function deleteEntriesAction(kind: DeletableKind, ids: string[], reason?: string) {
   const session = await actor();
   const uniqueIds = [...new Set(ids.filter(Boolean))];
   if (!uniqueIds.length) return { ok: false, error: "Select at least one item to delete." };
   try {
     const snapshot = await updateStore((draft) => {
       for (const id of uniqueIds) {
-        applyDeleteOne(draft, session, kind, id);
+        applyDeleteOne(draft, session, kind, id, reason);
       }
-      appendAudit(draft, {
-        actor: session.displayName,
-        action: uniqueIds.length === 1 ? "ENTRY_DELETED" : "ENTRIES_BULK_DELETED",
-        entity: `${kind}:${uniqueIds.length === 1 ? uniqueIds[0] : `${uniqueIds.length} items`}`,
-      });
+      if (kind !== "person") {
+        appendAudit(draft, {
+          actor: session.displayName,
+          action: uniqueIds.length === 1 ? "ENTRY_DELETED" : "ENTRIES_BULK_DELETED",
+          entity: `${kind}:${uniqueIds.length === 1 ? uniqueIds[0] : `${uniqueIds.length} items`}`,
+        });
+      }
     });
     const refreshedUser = snapshot.users.find((u) => u.id === session.id);
     if (refreshedUser && refreshedUser.personId !== session.personId) {

@@ -1,12 +1,13 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { BackgroundJobsProvider } from "@/components/workspace/background-jobs";
 import { ConfirmProvider } from "@/components/workspace/confirm-modal";
 import { translate, type Locale } from "@/lib/i18n";
 import { translatePhrase } from "@/lib/i18n-phrases";
 import { contrastRatio, cssVars, getPack, resolveTheme, term } from "@/lib/packs";
 import { DEFAULT_SUBSCRIPTION_PLANS, planAllowsEntitlement, type PlanEntitlementKey, type SubscriptionPlanCard } from "@/lib/payment-types";
+import { getAvailableYears, type YearSelection } from "@/lib/year-history";
 import type { ColorMode, IndustryPack, SessionUser, Snapshot } from "@/lib/types";
 
 type Workspace = {
@@ -26,6 +27,10 @@ type Workspace = {
   pack: IndustryPack;
   activePlan: SubscriptionPlanCard;
   hasPlanFeature: (key: PlanEntitlementKey) => boolean;
+  currentYear: number;
+  selectedYear: YearSelection;
+  setSelectedYear: (year: YearSelection) => void;
+  availableYears: number[];
 };
 
 const Ctx = createContext<Workspace | null>(null);
@@ -73,6 +78,37 @@ export function WorkspaceProvider({
   const [data, setDataRaw] = useState(snapshot);
   const [localMode, setLocalMode] = useState<ColorMode | null>(null);
   const pendingModeRef = useRef<{ mode: ColorMode; until: number } | null>(null);
+  const currentYear = new Date().getFullYear();
+  const availableYears = useMemo(() => getAvailableYears(data, currentYear), [data, currentYear]);
+  const yearStorageKey = `aegis-year-${data.tenant.id}`;
+  const [selectedYear, setSelectedYearState] = useState<YearSelection>(currentYear);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const saved = window.sessionStorage.getItem(yearStorageKey);
+    if (!saved) {
+      setSelectedYearState(currentYear);
+      return;
+    }
+    if (saved === "all") {
+      setSelectedYearState("all");
+      return;
+    }
+    const parsed = Number(saved);
+    if (Number.isInteger(parsed) && parsed >= 1990 && parsed <= 2100) {
+      setSelectedYearState(parsed);
+    }
+  }, [currentYear, yearStorageKey]);
+
+  const setSelectedYear = useCallback(
+    (next: YearSelection) => {
+      setSelectedYearState(next);
+      if (typeof window !== "undefined") {
+        window.sessionStorage.setItem(yearStorageKey, String(next));
+      }
+    },
+    [yearStorageKey],
+  );
 
   const setData = useCallback((next: Snapshot) => {
     const guard = pendingModeRef.current;
@@ -290,7 +326,7 @@ export function WorkspaceProvider({
   } as CSSProperties;
 
   return (
-    <Ctx.Provider value={{ data, setData, user: session, t, copy, tx, mode: effectiveMode, setMode, locale, setLocale, orgName, orgLogo, orgCover, pack, activePlan: resolvedPlan, hasPlanFeature }}>
+    <Ctx.Provider value={{ data, setData, user: session, t, copy, tx, mode: effectiveMode, setMode, locale, setLocale, orgName, orgLogo, orgCover, pack, activePlan: resolvedPlan, hasPlanFeature, currentYear, selectedYear, setSelectedYear, availableYears }}>
       <div className="studio min-h-screen" data-mode={theme.mode} data-bg={theme.background} data-density={theme.density} data-pack={data.tenant.packSlug} style={style}>
         <ConfirmProvider>
           <BackgroundJobsProvider>{children}</BackgroundJobsProvider>

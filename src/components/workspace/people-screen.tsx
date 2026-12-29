@@ -56,6 +56,11 @@ export function PeopleScreen() {
   const [page, setPage] = useState(0);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
+  const [removalTarget, setRemovalTarget] = useState<
+    { mode: "single"; person: Person } | { mode: "bulk"; ids: string[] } | null
+  >(null);
+  const [removalCategory, setRemovalCategory] = useState("Termination / Dismissal");
+  const [removalNote, setRemovalNote] = useState("");
   const needle = query.trim().toLowerCase();
   const matches = (person: Person) => {
     if (unitId !== "all" && person.unitId !== unitId) return false;
@@ -100,26 +105,47 @@ export function PeopleScreen() {
     };
   }
 
-  async function remove(person: Person) {
-    const confirmed = await confirmDialog({
-      title: `Remove ${fullName(person)}?`,
-      message: `${fullName(person)} will be removed from the institution and their login access will be revoked immediately.`,
-      confirmLabel: "Remove Employee",
-      tone: "danger",
-    });
-    if (!confirmed) return;
+  function remove(person: Person) {
+    setRemovalCategory("Termination / Dismissal");
+    setRemovalNote("");
+    setRemovalTarget({ mode: "single", person });
+  }
+
+  async function confirmRemoval() {
+    if (!removalTarget || deleting) return;
+    const reasonText = [removalCategory.trim(), removalNote.trim()].filter(Boolean).join(" — ");
+    setDeleting(true);
     try {
-      const result = await separatePersonAction(person.id);
-      if (!result.ok || !result.snapshot) {
-        setError(result.error ?? "Could not remove that person.");
-        setSavedMsg("");
+      if (removalTarget.mode === "single") {
+        const person = removalTarget.person;
+        const result = await separatePersonAction(person.id, reasonText || undefined);
+        if (!result.ok || !result.snapshot) {
+          setError(result.error ?? "Could not remove that person.");
+          setSavedMsg("");
+        } else {
+          setError("");
+          setData(result.snapshot);
+          setSavedMsg(`Removed ${fullName(person)} from the institution. Their exit has been recorded in Annual History and their login access revoked.`);
+          setRemovalTarget(null);
+        }
       } else {
-        setError("");
-        setData(result.snapshot);
-        setSavedMsg(`Removed ${fullName(person)} from the institution. Their login access has been revoked immediately.`);
+        const ids = removalTarget.ids;
+        const result = await deleteEntriesAction("person", ids, reasonText || undefined);
+        if (!result.ok || !result.snapshot) {
+          setError(result.error ?? "Could not remove selected employees.");
+          setSavedMsg("");
+        } else {
+          setError("");
+          setData(result.snapshot);
+          setSelectedIds([]);
+          setSavedMsg(`Removed ${ids.length} selected employee${ids.length === 1 ? "" : "s"} and recorded their exit${ids.length === 1 ? "" : "s"} in Annual History.`);
+          setRemovalTarget(null);
+        }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not remove that person.");
+      setError(err instanceof Error ? err.message : "Could not remove employee.");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -185,32 +211,11 @@ export function PeopleScreen() {
   const removableSlice = slice.filter((person) => canRemovePerson(person));
   const validSelected = selectedIds.filter((id) => roster.some((p) => p.id === id && canRemovePerson(p)));
 
-  async function removeMany() {
+  function removeMany() {
     if (!validSelected.length) return;
-    const ok = await confirmDialog({
-      title: `Remove ${validSelected.length} Employee${validSelected.length === 1 ? "" : "s"}?`,
-      message: `Remove ${validSelected.length} selected employee${validSelected.length === 1 ? "" : "s"} from the institution? Their login access will be revoked immediately.`,
-      confirmLabel: "Remove Selected",
-      tone: "danger",
-    });
-    if (!ok) return;
-    setDeleting(true);
-    try {
-      const result = await deleteEntriesAction("person", validSelected);
-      if (!result.ok || !result.snapshot) {
-        setError(result.error ?? "Could not remove selected employees.");
-        setSavedMsg("");
-      } else {
-        setError("");
-        setData(result.snapshot);
-        setSelectedIds([]);
-        setSavedMsg(`Removed ${validSelected.length} selected employee${validSelected.length === 1 ? "" : "s"}.`);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not remove selected employees.");
-    } finally {
-      setDeleting(false);
-    }
+    setRemovalCategory("Termination / Dismissal");
+    setRemovalNote("");
+    setRemovalTarget({ mode: "bulk", ids: validSelected });
   }
 
   return (
@@ -606,6 +611,62 @@ export function PeopleScreen() {
       {composer === "import" && (
         <Modal title="Import employees" wide onClose={() => setComposer(null)}>
           <ImportPanel />
+        </Modal>
+      )}
+      {removalTarget && (
+        <Modal
+          title={
+            removalTarget.mode === "single"
+              ? `Remove ${fullName(removalTarget.person)}`
+              : `Remove ${removalTarget.ids.length} Selected Employee${removalTarget.ids.length === 1 ? "" : "s"}`
+          }
+          onClose={() => !deleting && setRemovalTarget(null)}
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-[var(--muted)]">
+              {removalTarget.mode === "single"
+                ? `${fullName(removalTarget.person)} will be removed from the active directory and their login access revoked immediately. This exit will be preserved in your Annual History reports.`
+                : `${removalTarget.ids.length} employee${removalTarget.ids.length === 1 ? "" : "s"} will be removed from the active directory and their login access revoked immediately. Their exits will be preserved in your Annual History reports.`}
+            </p>
+            <label className="field-label">
+              Reason for removal
+              <select
+                className="field"
+                value={removalCategory}
+                onChange={(e) => setRemovalCategory(e.target.value)}
+              >
+                <option value="Termination / Dismissal">Termination / Dismissal</option>
+                <option value="Resignation">Resignation</option>
+                <option value="Contract Ended">Contract Ended</option>
+                <option value="Redundancy / Restructuring">Redundancy / Restructuring</option>
+                <option value="Retirement">Retirement</option>
+                <option value="Administrative Removal">Administrative Removal</option>
+                <option value="Other">Other</option>
+              </select>
+            </label>
+            <label className="field-label">
+              Additional notes (optional)
+              <textarea
+                className="field min-h-[72px]"
+                value={removalNote}
+                onChange={(e) => setRemovalNote(e.target.value)}
+                placeholder="e.g. Policy violation, end of probation, voluntary departure…"
+              />
+            </label>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button type="button" className="btn ghost slim" disabled={deleting} onClick={() => setRemovalTarget(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn slim !bg-[var(--danger)] !text-white hover:opacity-90"
+                disabled={deleting}
+                onClick={() => void confirmRemoval()}
+              >
+                {deleting ? "Removing…" : removalTarget.mode === "single" ? "Remove Employee" : `Remove ${removalTarget.ids.length} Selected`}
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
     </div>
