@@ -16,7 +16,10 @@ import {
   LifeBuoy,
   Lock,
   LogIn,
+  Mail,
+  MessageCircle,
   MessageSquarePlus,
+  Phone,
   Search,
   Send,
   ShieldAlert,
@@ -50,6 +53,7 @@ import {
   syncWorkspaceSnapshotAction,
 } from "@/lib/suite-actions";
 import { hasPlatformPermission, resolvePlatformConfig } from "@/lib/suite";
+import { DEFAULT_PUBLIC_CONTACT } from "@/lib/social";
 import type { SupportMessage, SupportTicket } from "@/lib/types";
 
 const CATEGORIES = ["Technical", "Account & Access", "Billing & Subscription", "Onboarding", "General"] as const;
@@ -473,7 +477,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
         subtitle={
           isPlatform
             ? "Chat with users in real time, run account diagnostics, and request consent-gated account login to fix issues directly."
-            : "Message the Aegis Platform Support team directly and optionally grant temporary assisted access if you need hands-on help."
+            : "Call, text, WhatsApp, or email your dedicated TechHub Support team when needed."
         }
         actions={(
           <div className="flex flex-wrap items-center gap-2">
@@ -502,6 +506,46 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
           </div>
         )}
       />
+
+      {!isPlatform && (() => {
+        const contact = resolvePlatformConfig(data.platformConfig).publicContact ?? DEFAULT_PUBLIC_CONTACT;
+        const phones = contact.phones?.length ? contact.phones : DEFAULT_PUBLIC_CONTACT.phones;
+        const primaryPhone = phones[0] || "+233 550 425 321";
+        const waDigits = primaryPhone.replace(/[^0-9]/g, "");
+        const supportEmail = contact.email || DEFAULT_PUBLIC_CONTACT.email;
+        return (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-xs shadow-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary)]/10 px-2.5 py-1 font-bold text-[var(--primary)]">
+                <Headphones size={13} /> TechHub Support Desk
+              </span>
+              {phones.map((phone) => (
+                <a
+                  key={phone}
+                  href={`tel:${phone.replace(/[^0-9+]/g, "")}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 px-2.5 py-1 font-semibold text-[var(--ink)] transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                >
+                  <Phone size={12} className="text-[var(--primary)]" /> {phone}
+                </a>
+              ))}
+              <a
+                href={`https://wa.me/${waDigits}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#25D366]/40 bg-[#25D366]/10 px-2.5 py-1 font-semibold text-[#128C7E] dark:text-[#25D366] transition hover:bg-[#25D366]/20"
+              >
+                <MessageCircle size={12} /> WhatsApp: {primaryPhone}
+              </a>
+              <a
+                href={`mailto:${supportEmail}`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--bg)]/60 px-2.5 py-1 font-semibold text-[var(--ink)] transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
+              >
+                <Mail size={12} className="text-[var(--primary)]" /> {supportEmail}
+              </a>
+            </div>
+          </section>
+        );
+      })()}
 
       {error && (
         <p className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2.5 text-sm text-[var(--danger)]" role="alert">

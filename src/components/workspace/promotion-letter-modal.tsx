@@ -106,10 +106,10 @@ export function PromotionLetterModal({
   if (!open) return null;
 
   return (
-    <Modal onClose={() => { if (!busy) onClose(); }} title="Submit Promotion Letter for Approval">
+    <Modal onClose={() => { if (!busy) onClose(); }} title="Issue Promotion Letter for Approval">
       <form className="grid gap-3.5" onSubmit={handleSubmit}>
         <p className="text-xs text-[var(--muted)]">
-          Upload an official promotion letter document or write the promotion letter directly below. It will be routed to HR and Executive approvers for review.
+          HR and Executive leadership can upload an official promotion letter document or write the promotion letter below for final approval.
         </p>
 
         {canSelectPerson && people.length > 0 && (

@@ -62,7 +62,7 @@ function dayLabel(iso: string): string {
 }
 
 export function MessagesScreen() {
-  const { data, setData, user, copy, tx, orgName } = useWorkspace();
+  const { data, setData, user, tx, orgName } = useWorkspace();
   const isAdmin = user.role === "institution_admin" || user.role === "hr";
 
   const [viewMode, setViewMode] = useState<"chat" | "admin">("chat");

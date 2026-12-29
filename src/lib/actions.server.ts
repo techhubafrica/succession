@@ -3242,8 +3242,8 @@ export async function submitPromotionLetterAction(input: {
   letterDataUrl?: string;
 }) {
   const session = await actor();
-  if (session.role === "super_admin") {
-    return { ok: false, error: "Platform accounts cannot submit employee promotion letters." };
+  if (!can(session.role, "appraisal.hr") && !can(session.role, "appraisal.finalize")) {
+    return { ok: false, error: "Only HR or Executive leadership can submit and decide on promotion letters." };
   }
   const toTitle = String(input.toTitle ?? "").trim();
   const notes = String(input.notes ?? "").trim().slice(0, 1000);
@@ -3255,10 +3255,10 @@ export async function submitPromotionLetterAction(input: {
     return { ok: false, error: "Enter the proposed promotion role or title (2–140 characters)." };
   }
   if (!letterBody && !letterDataUrl) {
-    return { ok: false, error: "Attach a promotion letter file or write your promotion letter before submitting." };
+    return { ok: false, error: "Attach a promotion letter file or write the promotion letter before submitting." };
   }
   if (letterBody && !letterDataUrl && letterBody.length < 10) {
-    return { ok: false, error: "Please write at least 10 characters in your promotion letter or attach a document." };
+    return { ok: false, error: "Please write at least 10 characters in the promotion letter or attach a document." };
   }
   if (letterDataUrl) {
     if (!letterName) {
@@ -3274,22 +3274,11 @@ export async function submitPromotionLetterAction(input: {
 
   try {
     const snapshot = await updateStore((draft) => {
-      const requestedPersonId = input.personId ? String(input.personId).trim() : "";
-      const targetPersonId = requestedPersonId || session.personId || "";
+      const targetPersonId = input.personId ? String(input.personId).trim() : "";
       if (!targetPersonId) {
         throw new Error("Select an employee for this promotion letter.");
       }
-      const isSelf = Boolean(session.personId && targetPersonId === session.personId);
-      const canSubmitForOthers =
-        can(session.role, "people.edit") ||
-        can(session.role, "succession.edit") ||
-        can(session.role, "appraisal.review") ||
-        can(session.role, "appraisal.hr") ||
-        can(session.role, "appraisal.finalize");
-      if (!isSelf && !canSubmitForOthers) {
-        throw new Error("You can only submit a promotion letter for yourself.");
-      }
-      const scoped = isSelf ? draft.people : peopleInScope(draft, session);
+      const scoped = peopleInScope(draft, session);
       const target = scoped.find((p) => p.id === targetPersonId && p.status !== "separated");
       if (!target) {
         throw new Error("Employee record not found in your scope.");

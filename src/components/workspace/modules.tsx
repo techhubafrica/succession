@@ -70,11 +70,6 @@ export function TalentScreen() {
   }, {});
   const board = Object.entries(points).sort((a, b) => b[1] - a[1]);
   const hr = can(user.role, "appraisal.hr") || can(user.role, "appraisal.finalize");
-  const canSubmitForOthers =
-    can(user.role, "people.edit") ||
-    can(user.role, "succession.edit") ||
-    can(user.role, "appraisal.review") ||
-    hr;
 
   const high = scopedPool.filter((row) => /high|leader/i.test(row.pool)).length;
   const ready = scopedNineBox.filter((row) => row.potential === "high" && row.performance !== "low").length;
@@ -172,7 +167,7 @@ export function TalentScreen() {
         subtitle="Helps you to identify, manage and develop talent."
         actions={(
           <div className="flex flex-wrap items-center gap-2">
-            {(user.personId || canSubmitForOthers) && (
+            {hr && (
               <button
                 type="button"
                 className="btn slim"
@@ -181,7 +176,7 @@ export function TalentScreen() {
                   setPromoModalOpen(true);
                 }}
               >
-                <FileText size={14} /> Submit Promotion Letter
+                <FileText size={14} /> Issue Promotion Letter
               </button>
             )}
             <ExportMenu
@@ -504,18 +499,20 @@ export function TalentScreen() {
           <div>
             <h2 className="font-semibold">Promotions &amp; Approval Letters</h2>
             <p className="text-xs text-[var(--muted)]">
-              Employees can submit promotion letters (uploaded documents or written letters) for HR and Executive approval.
+              Promotions and promotion letters are initiated and decided exclusively by HR and Executive leadership.
             </p>
           </div>
-          {(user.personId || canSubmitForOthers) && (
+          {hr && (
             <button type="button" className="btn slim" onClick={() => setPromoModalOpen(true)}>
-              <FileText size={14} /> Submit Promotion Letter
+              <FileText size={14} /> Issue Promotion Letter
             </button>
           )}
         </div>
         {scopedPromotions.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">
-            No promotion letters or recommendations submitted yet. Click &ldquo;Submit Promotion Letter&rdquo; to submit one for approval.
+            {hr
+              ? "No promotion letters or recommendations yet. Click \"Issue Promotion Letter\" to create one for approval."
+              : "No promotion letters recorded yet. Promotions are managed by HR."}
           </div>
         ) : (
           scopedPromotions.map((row) => (
@@ -535,18 +532,20 @@ export function TalentScreen() {
         )}
       </section>
       )}
-      <PromotionLetterModal
-        open={promoModalOpen}
-        onClose={() => setPromoModalOpen(false)}
-        people={activePeople}
-        defaultPersonId={user.personId}
-        canSelectPerson={canSubmitForOthers}
-        onSubmitted={(snapshot, message) => {
-          setError("");
-          setNoticeMsg(message);
-          setData(snapshot);
-        }}
-      />
+      {hr && (
+        <PromotionLetterModal
+          open={promoModalOpen}
+          onClose={() => setPromoModalOpen(false)}
+          people={activePeople}
+          defaultPersonId={activePeople[0]?.id}
+          canSelectPerson={true}
+          onSubmitted={(snapshot, message) => {
+            setError("");
+            setNoticeMsg(message);
+            setData(snapshot);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1068,7 +1067,6 @@ function NoticesScreenInner() {
       <PageHead
         icon={<Bell size={22} />}
         title="Notifications"
-        subtitle={copy("ui.noticesBody")}
         actions={(
           <>
             <ExportMenu

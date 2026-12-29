@@ -356,7 +356,7 @@ export function PeopleScreen() {
         variant="accent-bar"
         items={[
           { label: "Total", value: totalNonSep.toLocaleString(), tone: "blue" },
-          { label: "Registered Accounts", value: `${registeredCount}/${totalNonSep}`, tone: "green" },
+          { label: "Registered Employees", value: `${registeredCount}/${totalNonSep}`, tone: "green" },
           { label: "Active", value: activeCount.toLocaleString(), tone: "teal" },
           { label: "On Leave", value: onLeave.toLocaleString(), tone: "amber" },
         ]}

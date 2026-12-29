@@ -1928,7 +1928,7 @@ export function ReadinessScreen() {
       <PageHead
         icon={<Gauge size={22} />}
         title="Readiness Management"
-        subtitle="Ready now means the person meets the approved requirements for this chair."
+        subtitle="Helps To Identify Employees who have met all criteria and are ready to take on a new role."
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             <ExportMenu
@@ -2072,7 +2072,7 @@ export function DevelopmentScreen() {
       <PageHead
         icon={<GraduationCap size={22} />}
         title="Development Plans"
-        subtitle="The things we need to get them ready — skills, training, mentorship, certifications, and assignments to close readiness gaps."
+        subtitle="Required — skills, training, mentorship, certifications, and assignments to close readiness gaps."
         actions={(
           <>
             <ExportMenu
@@ -2115,7 +2115,7 @@ export function DevelopmentScreen() {
         onChange={setTab}
         tabs={[
           { id: "readiness", label: "What We Need (Readiness)" },
-          { id: "mine", label: "My Plans" },
+          { id: "mine", label: "Development Plan" },
           { id: "team", label: "Team" },
           { id: "progress", label: "Progress" },
         ]}
@@ -2129,7 +2129,7 @@ export function DevelopmentScreen() {
 
       {tab === "readiness" && (
         <Panel
-          title="The Things We Need to Get Them Ready"
+          title="The Skills Needed to Get Them Ready"
           icon={<GraduationCap size={15} />}
           extra={<span className={`pill ${gaps.length ? "wait" : "ok"}`}>{gaps.length} skill / competency gap{gaps.length === 1 ? "" : "s"}</span>}
         >
@@ -2945,11 +2945,6 @@ export function CareerScreen() {
   const activePeople = people.filter((p) => p.status !== "separated");
   const edit = canEditSuite(data, user);
   const hr = can(user.role, "appraisal.hr") || can(user.role, "appraisal.finalize");
-  const canSubmitForOthers =
-    can(user.role, "people.edit") ||
-    can(user.role, "succession.edit") ||
-    can(user.role, "appraisal.review") ||
-    hr;
   const me = data.people.find((person) => person.id === user.personId);
   const featured = data.paths.find((path) => path.rungs.some((rung) => rung.title === me?.title)) ?? data.paths[0];
   const currentLevel = featured?.rungs.find((rung) => rung.title === me?.title)?.level ?? featured?.rungs[0]?.level;
@@ -3022,7 +3017,7 @@ export function CareerScreen() {
       <PageHead
         icon={<Route size={22} />}
         title="Career Progression"
-        subtitle="Is the person's career progressing? Track role growth, promotions, completed development, training, and next career rungs."
+        subtitle="Is the person's career progressing? Track role growth, promotions, completed development, training, and next career progression ladder."
         actions={(
           <>
             <ExportMenu
@@ -3059,7 +3054,7 @@ export function CareerScreen() {
                     }
               }
             />
-            {(user.personId || canSubmitForOthers) && (
+            {hr && (
               <button
                 type="button"
                 className="btn"
@@ -3068,10 +3063,10 @@ export function CareerScreen() {
                   setPromoOpen(true);
                 }}
               >
-                <FileText size={14} /> {tx("Submit Promotion Letter")}
+                <FileText size={14} /> {tx("Issue Promotion Letter")}
               </button>
             )}
-            <button type="button" className="btn ghost" onClick={() => setPathTab("paths")}>{tx("Explore Paths")}</button>
+            <button type="button" className="btn ghost" onClick={() => setPathTab("paths")}>{tx("Cross Functional")}</button>
           </>
         )}
       />
@@ -3089,8 +3084,8 @@ export function CareerScreen() {
         tabs={[
           { id: "progression", label: "Is Career Progressing?" },
           { id: "promotions", label: `Promotions & Letters (${visiblePromotions.length})` },
-          { id: "mine", label: "My Progression" },
-          { id: "paths", label: "All Paths" },
+          { id: "mine", label: "Career Progression" },
+          { id: "paths", label: "Cross Functional" },
           { id: "people", label: "Aspirations" },
         ]}
       />
@@ -3098,18 +3093,20 @@ export function CareerScreen() {
         <Panel
           title="Promotions & Promotion Letters"
           icon={<FileText size={15} />}
-          extra={(user.personId || canSubmitForOthers) ? (
+          extra={hr ? (
             <button type="button" className="btn slim" onClick={() => setPromoOpen(true)}>
-              <Plus size={14} /> Submit Promotion Letter
+              <Plus size={14} /> Issue Promotion Letter
             </button>
           ) : undefined}
         >
           <p className="mb-3 text-xs text-[var(--muted)]">
-            Submit a formal promotion letter (file upload or written letter) for approval by HR and Executive leadership.
+            Promotions and promotion letters are initiated, reviewed, and decided by HR and Executive leadership.
           </p>
           {visiblePromotions.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">
-              No promotion letters submitted yet. Click &ldquo;Submit Promotion Letter&rdquo; to request promotion approval.
+              {hr
+                ? "No promotion letters issued yet. Click \"Issue Promotion Letter\" to create one for approval."
+                : "No promotion letters on your record yet. Promotion decisions are managed by HR."}
             </div>
           ) : (
             <div className="space-y-3">
@@ -3173,7 +3170,7 @@ export function CareerScreen() {
       )}
       {pathTab === "mine" && !featured && (
         <div className="panel text-sm text-[var(--muted)]">
-          No career paths have been published yet. HR or management can add structured progression tracks under All paths.
+          No career paths have been published yet. HR or management can add structured progression tracks under Cross Functional.
         </div>
       )}
       {pathTab === "mine" && featured && (
@@ -3294,18 +3291,20 @@ export function CareerScreen() {
           {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
         </form>
       )}
-      <PromotionLetterModal
-        open={promoOpen}
-        onClose={() => setPromoOpen(false)}
-        people={activePeople}
-        defaultPersonId={user.personId}
-        canSelectPerson={canSubmitForOthers}
-        onSubmitted={(snapshot, message) => {
-          setPromoErr("");
-          setPromoMsg(message);
-          setData(snapshot);
-        }}
-      />
+      {hr && (
+        <PromotionLetterModal
+          open={promoOpen}
+          onClose={() => setPromoOpen(false)}
+          people={activePeople}
+          defaultPersonId={activePeople[0]?.id}
+          canSelectPerson={true}
+          onSubmitted={(snapshot, message) => {
+            setPromoErr("");
+            setPromoMsg(message);
+            setData(snapshot);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -3609,8 +3608,8 @@ export function AssessmentDesk() {
     <section className="console-page studio-page">
       <PageHead
         icon={<ClipboardCheck size={22} />}
-        title="Assessments & Evaluations"
-        subtitle="Evaluate active employees across qualifications & experience, performance, competence, leadership readiness, potential, and development."
+        title="Assessment & Evaluation"
+        subtitle="Evaluate active employees based on qualifications, experience, performance, competence, leadership readiness, potential, and development."
         actions={(
           <>
             <ExportMenu

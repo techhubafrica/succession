@@ -563,8 +563,8 @@ export function InvitesScreen() {
               getData={() =>
                 tab === "registered"
                   ? {
-                      filename: `${orgName}-registered-accounts`,
-                      sheetName: "Registered Accounts",
+                      filename: `${orgName}-registered-employees`,
+                      sheetName: "Registered Employees",
                       headers: ["Name", "Username", "Email", "Role", "Title", "Unit", "Registration Method", "Portal Link"],
                       rows: registeredAccounts.map((r) => [
                         r.displayName,
@@ -897,7 +897,7 @@ export function InvitesScreen() {
 
       {tab === "registered" && (
         <Panel
-          title={`Registered Accounts in Scope (${registeredAccounts.length})`}
+          title={`Registered Employees in Scope (${registeredAccounts.length})`}
           extra={
             <div className="flex flex-wrap gap-1.5">
               {(
@@ -965,7 +965,7 @@ export function InvitesScreen() {
             </article>
           ))}
           {registeredAccounts.length === 0 && (
-            <p className="text-sm text-[var(--muted)]">No registered accounts match this filter yet.</p>
+            <p className="text-sm text-[var(--muted)]">No registered employees match this filter yet.</p>
           )}
         </Panel>
       )}

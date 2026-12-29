@@ -39,7 +39,7 @@ import {
   riskIndex,
   successionHealth,
 } from "@/lib/succession-engine";
-import { GitBranch, Plus, ShieldAlert, Users, X } from "lucide-react";
+import { GitBranch, Plus, ShieldAlert, UserCheck, Users, X } from "lucide-react";
 import { CountUp, Face, Modal, PageHead, Panel } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { FlashBanner } from "@/components/workspace/flash-banner";
@@ -192,6 +192,26 @@ export function SuccessionScreen() {
 
   const cycle = data.cycles[0];
   const successors = roles.flatMap((item) => item.successors.map((row) => ({ ...row, role: item.title }))).sort((a, b) => (a.rank ?? 9) - (b.rank ?? 9)).slice(0, 5);
+  const legacyHolders = [...roles]
+    .filter((item) => Boolean(item.holderId))
+    .sort((a, b) => (b.impact * b.vacancy) - (a.impact * a.vacancy))
+    .map((item) => {
+      const holder = data.people.find((p) => p.id === item.holderId);
+      const unitName = data.units.find((u) => u.id === item.unitId)?.name ?? "";
+      const readyCount = item.successors.filter((s) => s.readiness === "ready_now" && !s.provisional).length;
+      return holder
+        ? {
+            roleId: item.id,
+            roleTitle: item.title,
+            unitName,
+            holder,
+            readyCount,
+            benchCount: item.successors.length,
+          }
+        : null;
+    })
+    .filter((row): row is NonNullable<typeof row> => Boolean(row))
+    .slice(0, 5);
   const stage = cycle?.status === "approved" ? 4 : cycle?.status === "in_review" ? 3 : cycle?.status === "open" ? 2 : 1;
 
   // Live connection metrics across all 9 tabs for the selected position & workforce
@@ -267,7 +287,7 @@ export function SuccessionScreen() {
       <PageHead
         icon={<GitBranch size={22} />}
         title="Succession Planning"
-        subtitle="AI identifies successors across departments based on competencies and readiness indicators. A person still decides."
+        subtitle="System identifies eligible successors across departments based on competencies and readiness indicators. Approving bodies and Head of HR still decides on eligibility."
         actions={(
           <>
             <ExportMenu getData={successionDataset} />
@@ -312,10 +332,36 @@ export function SuccessionScreen() {
           <span key={label} className={index + 1 < stage ? "done" : index + 1 === stage ? "now" : ""}>{index + 1 < stage ? "✓" : index + 1} {label}</span>
         ))}
       </div>
-      <div className="grid gap-3 lg:grid-cols-[0.8fr_1.2fr]">
+      <div className="grid gap-3 lg:grid-cols-[0.75fr_1.15fr_1.15fr]">
         <Panel title="Strategic Roles" icon={<ShieldAlert size={15} />}>
           <p className="text-5xl font-extrabold tracking-tight"><CountUp value={health.critical} /></p>
           <p className="mt-2 text-sm text-[var(--muted)]">Strategic roles that need a named successor. Coverage is <b className="text-[var(--ink)]">{health.coverage}%</b>.</p>
+        </Panel>
+        <Panel title="Legacy Holders" icon={<UserCheck size={15} />}>
+          {legacyHolders.map((item) => (
+            <button
+              key={item.roleId + item.holder.id}
+              type="button"
+              className="contact-row"
+              onClick={() => openProfile(item.holder.id)}
+            >
+              <Face name={fullName(item.holder)} src={item.holder.avatarDataUrl} size={36} />
+              <div className="min-w-0 flex-1">
+                <p>{fullName(item.holder)}</p>
+                <span>{item.roleTitle}{item.unitName ? ` · ${item.unitName}` : ""}</span>
+              </div>
+              <span className={`pill ${item.readyCount > 0 ? "ok" : item.benchCount > 0 ? "wait" : "bad"}`}>
+                {item.readyCount > 0
+                  ? `${item.readyCount} Ready`
+                  : item.benchCount > 0
+                    ? `${item.benchCount} On Bench`
+                    : "No Successor"}
+              </span>
+            </button>
+          ))}
+          {legacyHolders.length === 0 && (
+            <p className="text-sm text-[var(--muted)]">No legacy holders assigned to strategic roles in view.</p>
+          )}
         </Panel>
         <Panel title="Top Successors" icon={<Users size={15} />}>
           {successors.map((row) => {

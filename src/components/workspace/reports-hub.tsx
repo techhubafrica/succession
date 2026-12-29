@@ -353,7 +353,7 @@ export function WorkspaceReportsView() {
       <PageHead
         icon={<BarChart3 size={24} />}
         title="Reports"
-        subtitle={`Generate and view insightful reports for ${yearSummary.label}. Switch years anytime to inspect historical activities and removals.`}
+        subtitle={`Generate and view insightful reports for ${yearSummary.label}. Switch years anytime to inspect historical data and activities.`}
         actions={(
           <div className="flex flex-wrap items-center gap-2.5">
             <label className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)]">
