@@ -1639,9 +1639,17 @@ export async function mergeUnitsAction(sourceId: string, targetId: string) {
   }
 }
 
+const GHANA_CARD_REGEX = /^GHA-\d{9}-\d$/;
+
+function normalizeGhanaCard(raw: unknown): string | undefined {
+  const clean = String(raw ?? "").trim().toUpperCase().replace(/\s+/g, "");
+  return clean || undefined;
+}
+
 const importRow = z.object({
   staffId: z.string().optional(),
   staffIdAuto: z.boolean().optional(),
+  ghanaCardNumber: z.string().optional(),
   firstName: z.string().min(1),
   lastName: z.string().optional().default(""),
   sex: z.enum(["male", "female"]).optional(),
@@ -1929,7 +1937,7 @@ function purgePersonFromDraft(draft: Snapshot, targetId: string, actorUserId?: s
 
 export async function importPeopleAction(
   rows: z.input<typeof importRow>[],
-  options?: { invite?: boolean; createMissingUnits?: boolean; defaultUnitId?: string },
+  options?: { invite?: boolean; createMissingUnits?: boolean; defaultUnitId?: string; requireGhanaCard?: boolean },
 ) {
   const session = await actor();
   if (!can(session.role, "people.import") && !can(session.role, "people.edit")) {
@@ -1951,9 +1959,19 @@ export async function importPeopleAction(
         : rawSexVal === "female" || rawSexVal === "f"
           ? "female"
           : undefined;
+    const normalizedGhanaCard = normalizeGhanaCard(row.ghanaCardNumber);
+    if (options?.requireGhanaCard && !normalizedGhanaCard) {
+      errors.push(`Row ${index + 2}: Ghana Card number is required (e.g. GHA-123456789-0).`);
+      return;
+    }
+    if (normalizedGhanaCard && !GHANA_CARD_REGEX.test(normalizedGhanaCard)) {
+      errors.push(`Row ${index + 2}: Enter a valid Ghana Card number in the format GHA-123456789-0.`);
+      return;
+    }
     const parsed = importRow.safeParse({
       ...row,
       sex: normalizedSex,
+      ghanaCardNumber: normalizedGhanaCard,
       email: row.email?.trim().toLowerCase(),
       staffId: row.staffId?.trim() || undefined,
       firstName: row.firstName?.trim(),
@@ -2086,9 +2104,27 @@ export async function importPeopleAction(
         const hiredOn = row.hiredOn && /^\d{4}-\d{2}-\d{2}$/.test(row.hiredOn) ? row.hiredOn : today;
         const status = row.status ?? "active";
         const resolvedImportSex = row.sex ?? inferSexFromName(`${row.firstName} ${row.lastName}`);
+        if (row.ghanaCardNumber) {
+          const cardConflict = draft.people.find(
+            (p) =>
+              p.status !== "separated" &&
+              p.ghanaCardNumber &&
+              p.ghanaCardNumber.trim().toUpperCase() === row.ghanaCardNumber!.toUpperCase(),
+          );
+          if (cardConflict) {
+            skipped += 1;
+            skippedDetails.push({
+              name: `${row.firstName} ${row.lastName}`.trim(),
+              email: row.email,
+              reason: `Ghana Card number ${row.ghanaCardNumber} is already registered to ${cardConflict.firstName} ${cardConflict.lastName}.`,
+            });
+            return;
+          }
+        }
         const createdPerson: Snapshot["people"][number] = {
           id,
           staffId,
+          ...(row.ghanaCardNumber ? { ghanaCardNumber: row.ghanaCardNumber } : {}),
           firstName: row.firstName,
           lastName: row.lastName,
           ...(resolvedImportSex ? { sex: resolvedImportSex } : {}),
@@ -3390,6 +3426,7 @@ export async function updatePersonAction(input: {
   personId: string;
   firstName?: string;
   lastName?: string;
+  ghanaCardNumber?: string;
   sex?: PersonSex | "";
   title?: string;
   email?: string;
@@ -3413,6 +3450,23 @@ export async function updatePersonAction(input: {
 
       if (input.firstName?.trim()) target.firstName = input.firstName.trim();
       if (input.lastName !== undefined) target.lastName = input.lastName.trim();
+      if (input.ghanaCardNumber !== undefined) {
+        const cleanCard = normalizeGhanaCard(input.ghanaCardNumber);
+        if (cleanCard) {
+          if (!GHANA_CARD_REGEX.test(cleanCard)) {
+            throw new Error("Enter a valid Ghana Card number in the format GHA-123456789-0.");
+          }
+          const cardConflict = draft.people.find(
+            (p) => p.id !== target.id && p.status !== "separated" && p.ghanaCardNumber?.toUpperCase() === cleanCard,
+          );
+          if (cardConflict) {
+            throw new Error(`Another active employee (${cardConflict.firstName} ${cardConflict.lastName}) already uses Ghana Card ${cleanCard}.`);
+          }
+          target.ghanaCardNumber = cleanCard;
+        } else {
+          target.ghanaCardNumber = undefined;
+        }
+      }
       if (input.sex !== undefined) {
         target.sex = input.sex === "male" || input.sex === "female" ? input.sex : undefined;
       }

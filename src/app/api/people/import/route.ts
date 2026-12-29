@@ -21,6 +21,7 @@ export async function POST(request: Request) {
       invite: Boolean(body.invite),
       createMissingUnits: body.createMissingUnits !== false,
       defaultUnitId: typeof body.defaultUnitId === "string" ? body.defaultUnitId : undefined,
+      requireGhanaCard: Boolean(body.requireGhanaCard),
     });
     return NextResponse.json(result, {
       status: result.ok ? 200 : 400,

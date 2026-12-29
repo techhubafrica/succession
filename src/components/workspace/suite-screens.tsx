@@ -1204,7 +1204,7 @@ export function PositionsScreen() {
     <div className="console-page studio-page">
       <PageHead
         icon={<Briefcase size={22} />}
-        title="Position & Strategic roles"
+        title="Position & Strategic Roles"
         subtitle="A position can exist without a succession plan. Strategic roles carry their own requirements."
         actions={(
           <>

@@ -240,7 +240,7 @@ export function WorkspaceProvider({
   const orgName = isPlatform
     ? "Platform Control"
     : (linkedPlatformOrg?.name || account?.testInstitutionName || rawBrand.brandName || data.tenant.name || "Organisation");
-  const fallbackLogo = data.tenant.id === "ten-meridian" ? "/brand/meridian-mark.jpg" : undefined;
+  const fallbackLogo = data.tenant.id === "ten-meridian" ? "/brand/meridian-mark.jpg" : "/brand/techhubafrica-icon.jpg?v=4";
   const fallbackCover = data.tenant.id === "ten-meridian" ? "/brand/meridian-hq.jpg" : undefined;
   const orgLogo = isPlatform
     ? "/brand/system-logo.jpg?v=4"

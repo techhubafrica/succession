@@ -73,7 +73,7 @@ export function PeopleScreen() {
     if (!needle) return true;
     const placement = resolvePlacement(data, person, pack);
     const reg = registrationInfoFor(person);
-    return [person.firstName, person.lastName, person.title, person.email, person.staffId, placement.pathText, placement.country, placement.region, placement.branch, placement.department, reg.label, ...person.skills].join(" ").toLowerCase().includes(needle);
+    return [person.firstName, person.lastName, person.title, person.email, person.staffId, person.ghanaCardNumber ?? "", placement.pathText, placement.country, placement.region, placement.branch, placement.department, reg.label, ...person.skills].join(" ").toLowerCase().includes(needle);
   };
   const active = people.filter((person) => person.status !== "separated" && matches(person));
   const former = people.filter((person) => person.status === "separated" && matches(person));
@@ -82,13 +82,14 @@ export function PeopleScreen() {
     return {
       filename: `${orgName}-employees`,
       sheetName: "Employees",
-      headers: ["Staff ID", "First Name", "Last Name", "Email", "Title", "Country", "Region", "Branch", "Department", "Role", "Status", "Account Registration"],
+      headers: ["Staff ID", "Ghana Card Number", "First Name", "Last Name", "Email", "Title", "Country", "Region", "Branch", "Department", "Role", "Status", "Account Registration"],
       rows: roster.map((person) => {
         const placement = resolvePlacement(data, person, pack);
         const unit = data.units.find((item) => item.id === person.unitId)?.name ?? person.unitId;
         const reg = registrationInfoFor(person);
         return [
           person.staffId,
+          person.ghanaCardNumber || "—",
           person.firstName,
           person.lastName,
           person.email,
@@ -520,7 +521,12 @@ export function PeopleScreen() {
                         {fullName(person)}
                       </button>
                     </td>
-                    <td className="font-mono text-xs font-medium text-[var(--muted)]">{person.staffId}</td>
+                    <td className="font-mono text-xs font-medium text-[var(--muted)]">
+                      <div>{person.staffId}</div>
+                      {person.ghanaCardNumber && (
+                        <div className="mt-0.5 text-[0.68rem] text-[var(--ink)]/75">{person.ghanaCardNumber}</div>
+                      )}
+                    </td>
                     <td className="font-medium">
                       {(() => {
                         const placement = resolvePlacement(data, person, pack);
@@ -690,14 +696,19 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
     const sex = sexRaw === "male" || sexRaw === "female" ? sexRaw : undefined;
     const email = String(form.get("email") ?? "").trim();
     const staffId = String(form.get("staffId") ?? "").trim();
+    const ghanaCardNumber = String(form.get("ghanaCardNumber") ?? "").trim().toUpperCase().replace(/\s+/g, "");
     const title = String(form.get("title") ?? "").trim();
     const unitId = String(form.get("unitId") ?? "").trim();
     const role = String(form.get("role") ?? "employee") as Role;
     const supervisorId = String(form.get("supervisorId") ?? "").trim() || undefined;
     const invite = form.get("invite") === "on";
 
-    if (!firstName || !email || !title) {
-      setModalError("Please fill in first name, work email, and position.");
+    if (!firstName || !email || !title || !ghanaCardNumber) {
+      setModalError("Please fill in first name, work email, Ghana Card number, and position.");
+      return;
+    }
+    if (!/^GHA-\d{9}-\d$/.test(ghanaCardNumber)) {
+      setModalError("Enter a valid Ghana Card number in the format GHA-123456789-0.");
       return;
     }
 
@@ -712,6 +723,7 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
         body: JSON.stringify({
           rows: [{
             staffId: staffId || undefined,
+            ghanaCardNumber,
             firstName,
             lastName,
             sex,
@@ -723,6 +735,7 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
           }],
           invite,
           createMissingUnits: true,
+          requireGhanaCard: true,
         }),
       });
       const result = await res.json().catch(() => null);
@@ -730,6 +743,7 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
         // Fallback to direct server action if API route fails unexpectedly
         const fallback = await importPeopleAction([{
           staffId: staffId || undefined,
+          ghanaCardNumber,
           firstName,
           lastName,
           sex,
@@ -738,7 +752,7 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
           unitId: unitId || "General",
           role,
           supervisorId,
-        }], { invite, createMissingUnits: true }).catch(() => null);
+        }], { invite, createMissingUnits: true, requireGhanaCard: true }).catch(() => null);
         if (fallback?.ok && fallback.snapshot && fallback.imported) {
           setData(fallback.snapshot);
           onAdded(`Added ${firstName} ${lastName}`.trim() + " to the employee directory.");
@@ -769,10 +783,21 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
             {modalError}
           </p>
         )}
-        <label className="field-label">Employee number<input className="field" name="staffId" placeholder="MB-1500 (auto if blank)" /></label>
-        <label className="field-label">Work email<input className="field" name="email" type="email" required placeholder="name@company.com" /></label>
-        <label className="field-label">First name<input className="field" name="firstName" required /></label>
-        <label className="field-label">Last name<input className="field" name="lastName" required /></label>
+        <label className="field-label">Employee Number<input className="field" name="staffId" placeholder="DG-1500 (auto if blank)" /></label>
+        <label className="field-label">
+          Ghana Card Number <span className="text-[var(--danger)]">*</span>
+          <input
+            className="field uppercase font-mono"
+            name="ghanaCardNumber"
+            required
+            pattern="[Gg][Hh][Aa]-\d{9}-\d"
+            title="Enter a valid Ghana Card number (e.g. GHA-123456789-0)"
+            placeholder="GHA-123456789-0"
+          />
+        </label>
+        <label className="field-label">Work Email <span className="text-[var(--danger)]">*</span><input className="field" name="email" type="email" required placeholder="name@company.com" /></label>
+        <label className="field-label">First Name <span className="text-[var(--danger)]">*</span><input className="field" name="firstName" required /></label>
+        <label className="field-label">Last Name <span className="text-[var(--danger)]">*</span><input className="field" name="lastName" required /></label>
         <label className="field-label">Sex
           <select className="field" name="sex" defaultValue="">
             <option value="">Select sex…</option>

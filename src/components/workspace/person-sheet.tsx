@@ -26,6 +26,7 @@ import {
   Phone,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trash2,
   UserCheck,
@@ -107,6 +108,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
   const person = data.people.find((item) => item.id === personId);
   const [editFirst, setEditFirst] = useState(person?.firstName ?? "");
   const [editLast, setEditLast] = useState(person?.lastName ?? "");
+  const [editGhanaCard, setEditGhanaCard] = useState(person?.ghanaCardNumber ?? "");
   const [editSex, setEditSex] = useState<"male" | "female" | "">(person?.sex ?? "");
   const [editTitle, setEditTitle] = useState(person?.title ?? "");
   const [editEmail, setEditEmail] = useState(person?.email ?? "");
@@ -130,6 +132,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
     if (!person) return;
     setEditFirst(person.firstName);
     setEditLast(person.lastName);
+    setEditGhanaCard(person.ghanaCardNumber ?? "");
     setEditSex(person.sex ?? "");
     setEditTitle(person.title);
     setEditEmail(person.email);
@@ -311,6 +314,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
       personId: person.id,
       firstName: editFirst,
       lastName: editLast,
+      ghanaCardNumber: editGhanaCard,
       sex: editSex,
       title: editTitle,
       email: editEmail,
@@ -526,6 +530,12 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
                     <Phone size={12} /> Phone
                   </span>
                   <p className="mt-1 font-medium">{person.phone ?? "Not recorded"}</p>
+                </div>
+                <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 text-sm sm:col-span-2">
+                  <span className="flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                    <ShieldCheck size={12} /> Ghana Card Number
+                  </span>
+                  <p className="mt-1 font-mono font-semibold">{person.ghanaCardNumber || "Not recorded"}</p>
                 </div>
                 <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 text-sm sm:col-span-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -865,6 +875,17 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
               <label className="field-label">
                 Last Name
                 <input className="field" value={editLast} onChange={(e) => setEditLast(e.target.value)} />
+              </label>
+              <label className="field-label">
+                Ghana Card Number
+                <input
+                  className="field font-mono uppercase"
+                  value={editGhanaCard}
+                  onChange={(e) => setEditGhanaCard(e.target.value.toUpperCase())}
+                  placeholder="GHA-123456789-0"
+                  pattern="[Gg][Hh][Aa]-\d{9}-\d"
+                  title="Enter a valid Ghana Card number (e.g. GHA-123456789-0)"
+                />
               </label>
               <label className="field-label">
                 Sex

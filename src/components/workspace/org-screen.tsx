@@ -214,7 +214,7 @@ export function OrgScreen() {
       <PageHead
         plain
         icon={<GitFork size={22} />}
-        title="Organizational structure"
+        title="Organizational Structure"
         subtitle="Head office hierarchy, departments, regional views, teams, and collaborators across your institution."
         actions={(
           <>

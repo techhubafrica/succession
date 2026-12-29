@@ -81,7 +81,7 @@ export function InboxScreen() {
     <div className="console-page">
       <PageHead
         icon={<Inbox size={22} />}
-        title="AutoPilot inbox"
+        title="AutoPilot Inbox"
         subtitle="Scan live leave requests, strategic roles, KPIs, and credentials to draft explainable recommendations. Every decision stays human-approved."
         actions={(
           <div className="flex flex-wrap items-center gap-2">

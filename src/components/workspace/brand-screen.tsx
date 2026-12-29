@@ -133,7 +133,7 @@ export function BrandScreen() {
     <div className="console-page">
       <PageHead
         icon={<Palette size={22} />}
-        title="Brand studio"
+        title="Brand Studio"
         subtitle="Customise colours, logo, name, typography, and personal sign-in links for every user in your organisation."
         actions={(
           <div className="flex flex-wrap items-center gap-2">

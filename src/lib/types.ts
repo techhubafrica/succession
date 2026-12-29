@@ -147,6 +147,7 @@ export type PersonSex = "male" | "female";
 export type Person = {
   id: string;
   staffId: string;
+  ghanaCardNumber?: string;
   firstName: string;
   lastName: string;
   sex?: PersonSex;

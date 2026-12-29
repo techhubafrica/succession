@@ -585,7 +585,12 @@ export function Shell({ children }: { children: ReactNode }) {
           ) : (
             <>
               <div className="account-chip mt-2.5 px-1">
-                <Face name={user.displayName} src={account?.avatarDataUrl || myPerson?.avatarDataUrl} sex={myPerson?.sex ?? account?.sex} size={32} />
+                <Face
+                  name={user.displayName}
+                  src={account?.avatarDataUrl || myPerson?.avatarDataUrl || (!myPerson ? (orgLogo || "/brand/techhubafrica-icon.jpg?v=4") : undefined)}
+                  sex={myPerson?.sex ?? account?.sex}
+                  size={32}
+                />
                 <div className="min-w-0">
                   <p className="truncate text-xs font-semibold">{user.displayName}</p>
                   <p className="role truncate">{platformDuty || pack.roleTitles[user.role] || user.role.replaceAll("_", " ")} · {orgName}</p>
@@ -821,7 +826,12 @@ export function Shell({ children }: { children: ReactNode }) {
                   </>
                 ) : (
                   <>
-                    <Face name={user.displayName} src={account?.avatarDataUrl || myPerson?.avatarDataUrl} sex={myPerson?.sex ?? account?.sex} size={34} />
+                    <Face
+                      name={user.displayName}
+                      src={account?.avatarDataUrl || myPerson?.avatarDataUrl || (!myPerson ? (orgLogo || "/brand/techhubafrica-icon.jpg?v=4") : undefined)}
+                      sex={myPerson?.sex ?? account?.sex}
+                      size={34}
+                    />
                     <i className="presence" />
                   </>
                 )}

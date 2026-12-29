@@ -294,6 +294,7 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
   const people: Person[] = peopleRes.rows.map((p) => ({
     id: p.id,
     staffId: p.staff_id,
+    ghanaCardNumber: p.ghana_card_number ?? undefined,
     firstName: p.first_name,
     lastName: p.last_name,
     sex: p.sex === "male" || p.sex === "female" ? p.sex : undefined,
@@ -1138,20 +1139,22 @@ export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string
     }
 
     // 3. People (delete removed people first so unique (organization_id, email / staff_id) never collides when re-adding)
+    await client.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS ghana_card_number TEXT`);
     const personIds = snapshot.people.map((p) => p.id);
     await deleteMissing(client, "people", personIds, "organization_id = $1", [primaryId]);
     for (const p of snapshot.people) {
       await client.query(
         `INSERT INTO people (
-          id, organization_id, staff_id, first_name, last_name, sex, email, title, unit_id, role,
+          id, organization_id, staff_id, ghana_card_number, first_name, last_name, sex, email, title, unit_id, role,
           supervisor_id, reviewer_id, hired_on, probation_ends, status, potential,
           skills, credentials, history, phone, aspirations, mobility, avatar_data_url,
           education, prior_employment, documents, leadership_potential, grade_id
         ) VALUES (
-          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28
+          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29
         )
         ON CONFLICT (id) DO UPDATE SET
           organization_id=EXCLUDED.organization_id, staff_id=EXCLUDED.staff_id,
+          ghana_card_number=EXCLUDED.ghana_card_number,
           first_name=EXCLUDED.first_name, last_name=EXCLUDED.last_name, sex=EXCLUDED.sex, email=EXCLUDED.email,
           title=EXCLUDED.title, unit_id=EXCLUDED.unit_id, role=EXCLUDED.role,
           supervisor_id=EXCLUDED.supervisor_id, reviewer_id=EXCLUDED.reviewer_id,
@@ -1163,7 +1166,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string
           prior_employment=EXCLUDED.prior_employment, documents=EXCLUDED.documents,
           leadership_potential=EXCLUDED.leadership_potential, grade_id=EXCLUDED.grade_id`,
         [
-          p.id, primaryId, p.staffId, p.firstName, p.lastName, p.sex ?? null, p.email, p.title, p.unitId, p.role,
+          p.id, primaryId, p.staffId, p.ghanaCardNumber ?? null, p.firstName, p.lastName, p.sex ?? null, p.email, p.title, p.unitId, p.role,
           p.supervisorId ?? null, p.reviewerId ?? null, p.hiredOn, p.probationEnds ?? null,
           p.status, p.potential, JSON.stringify(p.skills ?? []), JSON.stringify(p.credentials ?? []),
           JSON.stringify(p.history ?? []), p.phone ?? null, p.aspirations ?? null, p.mobility ?? null,

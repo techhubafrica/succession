@@ -556,7 +556,7 @@ export function WhiteLabelScreen() {
       <PageHead
         icon={<Globe2 size={22} />}
         title="White Labelling & Custom Domain"
-        subtitle="Present the platform exclusively under your own company domain (e.g. samsuccession.com or succession.ghipps.com) while TechHubAfrica manages everything behind the scenes."
+        subtitle="Present the platform exclusively under your own company domain (e.g. samsuccession.com or succession.yourcompany.com) while TechHubAfrica manages everything behind the scenes."
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             {savedSlug && (
