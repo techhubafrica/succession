@@ -193,6 +193,10 @@ export function addWellbeingAction(...args: Parameters<typeof ServerMod.addWellb
   return callRpc("actions", "addWellbeingAction", args) as ReturnType<typeof ServerMod.addWellbeingAction>;
 }
 
+export function submitPromotionLetterAction(...args: Parameters<typeof ServerMod.submitPromotionLetterAction>): ReturnType<typeof ServerMod.submitPromotionLetterAction> {
+  return callRpc("actions", "submitPromotionLetterAction", args) as ReturnType<typeof ServerMod.submitPromotionLetterAction>;
+}
+
 export function decidePromotionAction(...args: Parameters<typeof ServerMod.decidePromotionAction>): ReturnType<typeof ServerMod.decidePromotionAction> {
   return callRpc("actions", "decidePromotionAction", args) as ReturnType<typeof ServerMod.decidePromotionAction>;
 }

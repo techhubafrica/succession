@@ -721,6 +721,13 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
       status: r.status,
       eligibility: asNum(r.eligibility),
       notes: r.notes,
+      letterName: r.letter_name ?? undefined,
+      letterDataUrl: r.letter_data_url ?? undefined,
+      letterBody: r.letter_body ?? undefined,
+      submittedAt: r.submitted_at ?? undefined,
+      submittedByUserId: r.submitted_by_user_id ?? undefined,
+      reviewedBy: r.reviewed_by ?? undefined,
+      reviewedAt: r.reviewed_at ?? undefined,
     })),
     talentPool: talentRes.rows.map((r) => ({
       personId: r.person_id,
@@ -1576,13 +1583,36 @@ export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string
       );
     }
 
+    await client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS letter_name TEXT`);
+    await client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS letter_data_url TEXT`);
+    await client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS letter_body TEXT`);
+    await client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS submitted_at TEXT`);
+    await client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS submitted_by_user_id TEXT`);
+    await client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS reviewed_by TEXT`);
+    await client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS reviewed_at TEXT`);
     await deleteMissing(client, "promotions", snapshot.promotions.map((p) => p.id), "organization_id = $1", [primaryId]);
     for (const p of snapshot.promotions) {
       await client.query(
-        `INSERT INTO promotions (id, organization_id, person_id, from_title, to_title, status, eligibility, notes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-         ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status, eligibility=EXCLUDED.eligibility, notes=EXCLUDED.notes`,
-        [p.id, primaryId, p.personId, p.fromTitle, p.toTitle, p.status, p.eligibility, p.notes],
+        `INSERT INTO promotions (
+          id, organization_id, person_id, from_title, to_title, status, eligibility, notes,
+          letter_name, letter_data_url, letter_body, submitted_at, submitted_by_user_id, reviewed_by, reviewed_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+        ON CONFLICT (id) DO UPDATE SET
+          status=EXCLUDED.status,
+          eligibility=EXCLUDED.eligibility,
+          notes=EXCLUDED.notes,
+          letter_name=EXCLUDED.letter_name,
+          letter_data_url=EXCLUDED.letter_data_url,
+          letter_body=EXCLUDED.letter_body,
+          submitted_at=EXCLUDED.submitted_at,
+          submitted_by_user_id=EXCLUDED.submitted_by_user_id,
+          reviewed_by=EXCLUDED.reviewed_by,
+          reviewed_at=EXCLUDED.reviewed_at`,
+        [
+          p.id, primaryId, p.personId, p.fromTitle, p.toTitle, p.status, p.eligibility, p.notes,
+          p.letterName ?? null, p.letterDataUrl ?? null, p.letterBody ?? null,
+          p.submittedAt ?? null, p.submittedByUserId ?? null, p.reviewedBy ?? null, p.reviewedAt ?? null,
+        ],
       );
     }
 

@@ -75,16 +75,16 @@ export function Dashboard() {
 }
 
 function EmployeeDashboard() {
-  const { data, setData, user, t, pack, tx, orgName } = useWorkspace();
+  const { data, setData, user, t, pack, tx } = useWorkspace();
   const openProfile = useProfile();
-  const [hello, setHello] = useState("Good morning");
+  const [hello, setHello] = useState("Good Morning");
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
     const h = new Date().getHours();
-    setHello(h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening");
+    setHello(h < 12 ? "Good Morning" : h < 17 ? "Good Afternoon" : "Good Evening");
   }, []);
 
   const asOfToday = todayIso();
@@ -177,6 +177,7 @@ function EmployeeDashboard() {
         icon={<UserRound size={22} />}
         title={hello}
         subtitle={user.displayName}
+        subtitleClassName="!mt-1 !text-lg sm:!text-xl !font-extrabold !tracking-tight !text-[var(--ink)]"
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             <Link href="/app/leave" className="btn slim">
@@ -255,7 +256,7 @@ function EmployeeDashboard() {
             value: String(openTasks.length),
             icon: <ListChecks size={20} />,
             tone: openTasks.length > 0 ? "blue" : "green",
-            trend: `${completedTasks.length} completed`,
+            trend: `${completedTasks.length} Completed`,
             trendTone: completedTasks.length > 0 ? "up" : "flat",
           },
           {
@@ -263,7 +264,7 @@ function EmployeeDashboard() {
             value: `${primaryLeaveDays}d`,
             icon: <CalendarDays size={20} />,
             tone: "green",
-            trend: `${myRequests.filter((r) => ["submitted", "in_review"].includes(r.status)).length} pending request(s)`,
+            trend: `${myRequests.filter((r) => ["submitted", "in_review"].includes(r.status)).length} Pending Request(s)`,
             trendTone: "flat",
           },
           {
@@ -271,7 +272,7 @@ function EmployeeDashboard() {
             value: myScore ? formatScore(myScore) : "—",
             icon: <Activity size={20} />,
             tone: myScore >= 4 ? "green" : "amber",
-            trend: myKpis.length ? `${myKpis.length} active KPIs` : `${myGoals.length} goals`,
+            trend: myKpis.length ? `${myKpis.length} Active KPIs` : `${myGoals.length} Goals`,
             trendTone: myScore >= 4 ? "up" : "flat",
           },
           {
@@ -279,7 +280,7 @@ function EmployeeDashboard() {
             value: String(myDevPlans.length + myCourses.length),
             icon: <GraduationCap size={20} />,
             tone: "purple",
-            trend: `${myDevPlans.length} plans · ${myCourses.length} courses`,
+            trend: `${myDevPlans.length} Plans · ${myCourses.length} Courses`,
             trendTone: "up",
           },
         ]}
@@ -288,7 +289,7 @@ function EmployeeDashboard() {
       {/* Main Personal 2-Column Workspace */}
       <div className="grid gap-4 lg:grid-cols-2">
         {/* Left: My Assigned Tasks */}
-        <Panel title="My Assigned Tasks" icon={<ListChecks size={15} />} extra={<Link href="/app/tasks">Open all tasks →</Link>}>
+        <Panel title="My Assigned Tasks" icon={<ListChecks size={15} />} extra={<Link href="/app/tasks">Open All Tasks →</Link>}>
           {openTasks.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[var(--line)] p-6 text-center">
               <CheckCircle2 size={24} className="mx-auto text-[var(--success)]" />
@@ -307,7 +308,7 @@ function EmployeeDashboard() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className={`pill ${task.status === "in_progress" ? "info" : "wait"} text-[0.66rem]`}>
-                          {task.status === "in_progress" ? "In progress" : "Assigned"}
+                          {task.status === "in_progress" ? "In Progress" : "Assigned"}
                         </span>
                         {overdue && <span className="pill bad text-[0.66rem]">Overdue</span>}
                       </div>
@@ -344,13 +345,13 @@ function EmployeeDashboard() {
         </Panel>
 
         {/* Right: My Leave Balances & Requests */}
-        <Panel title={`My ${t("leave")} Balances · ${currentYear}`} icon={<CalendarDays size={15} />} extra={<Link href="/app/leave">Request leave →</Link>}>
+        <Panel title={`My ${t("leave")} Balances · ${currentYear}`} icon={<CalendarDays size={15} />} extra={<Link href="/app/leave">Request Leave →</Link>}>
           {myBalances.length > 0 && (
             <div className="grid gap-2.5 sm:grid-cols-2">
               {myBalances.map((item) => (
                 <div key={item.key} className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] p-3.5">
                   <p className="text-xs text-[var(--muted)]">{item.name}</p>
-                  <p className="display mt-1 text-2xl font-bold">{item.days} days</p>
+                  <p className="display mt-1 text-2xl font-bold">{item.days} Days</p>
                 </div>
               ))}
             </div>
@@ -466,11 +467,11 @@ function LeadershipDashboard() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState("");
-  const [hello, setHello] = useState("Good morning");
+  const [hello, setHello] = useState("Good Morning");
 
   useEffect(() => {
     const h = new Date().getHours();
-    setHello(h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening");
+    setHello(h < 12 ? "Good Morning" : h < 17 ? "Good Afternoon" : "Good Evening");
   }, []);
 
   const allPeople = peopleInScope(data, user).filter((person) => person.status !== "separated");
@@ -535,11 +536,11 @@ function LeadershipDashboard() {
     : [];
 
   const actions = [
-    { href: "/app/tasks", label: "Tasks & assignments", icon: ListChecks },
-    can(user.role, "leave.request") || can(user.role, "audit.view") ? { href: "/app/leave", label: `Request ${t("leave").toLowerCase()}`, icon: CalendarDays } : null,
+    { href: "/app/tasks", label: "Tasks & Assignments", icon: ListChecks },
+    can(user.role, "leave.request") || can(user.role, "audit.view") ? { href: "/app/leave", label: `Request ${t("leave")}`, icon: CalendarDays } : null,
     can(user.role, "people.view") ? { href: "/app/people", label: t("employees"), icon: Users } : null,
     { href: "/app/succession", label: t("successor"), icon: ShieldAlert },
-    can(user.role, "ai.review") ? { href: "/app/inbox", label: "AutoPilot inbox", icon: Sparkles } : null,
+    can(user.role, "ai.review") ? { href: "/app/inbox", label: "AutoPilot Inbox", icon: Sparkles } : null,
   ].filter((item): item is { href: string; label: string; icon: typeof Users } => Boolean(item));
 
   const staffing = branchLines(data, user).map((line) => ({ name: line.name.replace(" Branch", ""), value: line.fill }));
@@ -705,6 +706,7 @@ function LeadershipDashboard() {
         icon={<ShieldCheck size={22} />}
         title={hello}
         subtitle={user.displayName}
+        subtitleClassName="!mt-1 !text-lg sm:!text-xl !font-extrabold !tracking-tight !text-[var(--ink)]"
         actions={(
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             {user.role === "institution_admin" && (
@@ -874,7 +876,7 @@ function LeadershipDashboard() {
               ))}
               {myPlacement.orgWideFallback && (
                 <span className="inline-flex items-center gap-1 rounded-xl border border-[var(--primary)]/25 bg-[var(--primary)]/6 px-2.5 py-1 text-xs font-medium text-[var(--primary)]">
-                  Scope: Organisation-wide
+                  Scope: Organisation-Wide
                 </span>
               )}
               {me?.title && (
@@ -885,7 +887,7 @@ function LeadershipDashboard() {
               )}
               {myPlacement.supervisor && (
                 <span className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/40 px-2.5 py-1 text-xs">
-                  <span className="text-[var(--muted)]">Reports to:</span>
+                  <span className="text-[var(--muted)]">Reports To:</span>
                   <button
                     type="button"
                     className="font-semibold text-[var(--primary)] hover:underline"
@@ -937,7 +939,7 @@ function LeadershipDashboard() {
             value: headcount.toLocaleString(),
             icon: <Users size={20} />,
             tone: "blue",
-            trend: unitFilter === "all" ? (focus ? focus.name : "In scope") : (activeUnits.find((u) => u.id === unitFilter)?.name ?? "Filtered"),
+            trend: unitFilter === "all" ? (focus ? focus.name : "In Scope") : (activeUnits.find((u) => u.id === unitFilter)?.name ?? "Filtered"),
             trendTone: "flat",
           },
           {
@@ -945,15 +947,15 @@ function LeadershipDashboard() {
             value: can(user.role, "succession.view") ? (scopedRoles.length ? `${health.coverage}%` : "0%") : "—",
             icon: <ShieldCheck size={20} />,
             tone: "green",
-            trend: `${health.critical} strategic`,
+            trend: `${health.critical} Strategic`,
             trendTone: health.coverage >= 75 ? "up" : "flat",
           },
           {
-            label: "Single Points of Failure",
+            label: "Single Points Of Failure",
             value: can(user.role, "succession.view") ? String(gaps.length) : "—",
             icon: <ShieldAlert size={20} />,
             tone: gaps.length ? "amber" : "purple",
-            trend: gaps.length ? "Needs successor" : "Clear",
+            trend: gaps.length ? "Needs Successor" : "Clear",
             trendTone: gaps.length ? "down" : "up",
           },
           {
@@ -961,7 +963,7 @@ function LeadershipDashboard() {
             value: score ? formatScore(score) : "—",
             icon: <Activity size={20} />,
             tone: score >= 4 ? "green" : "amber",
-            trend: kpis.length ? `${kpis.length} KPIs` : "No KPIs yet",
+            trend: kpis.length ? `${kpis.length} KPIs` : "No KPIs Yet",
             trendTone: score >= 4 ? "up" : "flat",
           },
         ]}
@@ -1045,7 +1047,7 @@ function LeadershipDashboard() {
                         disabled={actionBusy === item.id}
                         onClick={() => void quickDecideAi(item.id, "approved")}
                       >
-                        <Check size={13} /> Approve draft
+                        <Check size={13} /> Approve Draft
                       </button>
                       <button
                         type="button"
@@ -1069,7 +1071,7 @@ function LeadershipDashboard() {
         <Panel title="Succession Readiness" icon={<PieChart size={15} />}>
           <Donut
             center={headcount.toLocaleString()}
-            caption="Total staff"
+            caption="Total Staff"
             legendFormat="count-pct"
             parts={[
               { name: "Ready Now", value: bands.ready_now, color: "#2563EB" },
@@ -1080,7 +1082,7 @@ function LeadershipDashboard() {
           />
         </Panel>
         )}
-        <Panel title="Performance Distribution" icon={<BarChart3 size={15} />} extra={<span className="text-xs font-semibold text-[var(--muted)]">{settings?.planningPeriod ?? "Current period"}</span>}>
+        <Panel title="Performance Distribution" icon={<BarChart3 size={15} />} extra={<span className="text-xs font-semibold text-[var(--muted)]">{settings?.planningPeriod ?? "Current Period"}</span>}>
           <Bars rows={[
             { label: "A", value: gradeBuckets.A, color: "#1D4ED8" },
             { label: "B", value: gradeBuckets.B, color: "#2563EB" },
@@ -1089,7 +1091,7 @@ function LeadershipDashboard() {
             { label: "E", value: gradeBuckets.E, color: "#93C5FD" },
           ]} />
         </Panel>
-        <Panel title="Recent Activities" icon={<Zap size={15} />} extra={<Link href="/app/notifications">View all →</Link>}>
+        <Panel title="Recent Activities" icon={<Zap size={15} />} extra={<Link href="/app/notifications">View All →</Link>}>
           {events.length === 0 ? (
             <div className="flex min-h-[10rem] items-center justify-center rounded-2xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">
               No recent activity yet. Leave requests, hires, and succession updates will appear here.
@@ -1125,16 +1127,16 @@ function LeadershipDashboard() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <span className={`pill ${badgeTone}`}>
-                      {severity === "critical" ? "Critical gap" : severity === "elevated" ? "Thin bench" : "Covered"}
+                      {severity === "critical" ? "Critical Gap" : severity === "elevated" ? "Thin Bench" : "Covered"}
                     </span>
                     <span className="text-xs font-semibold text-[var(--muted)]">Risk {riskScore}/25</span>
                   </div>
                   <h3 className="mt-2 font-semibold">{role.title}</h3>
                   <p className="mt-0.5 text-xs text-[var(--muted)]">
-                    {holder ? `Holder: ${fullName(holder)}` : "Vacant chair"}
+                    {holder ? `Holder: ${fullName(holder)}` : "Vacant Chair"}
                   </p>
                   <div className="mt-3 flex items-center justify-between text-xs">
-                    <span>Ready now: <b>{readyNow}</b></span>
+                    <span>Ready Now: <b>{readyNow}</b></span>
                     <span>Bench: <b>{totalBench}</b></span>
                   </div>
                   <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--line)]">
@@ -1165,31 +1167,32 @@ function LeadershipDashboard() {
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <p className="eyebrow inline-flex items-center gap-1.5"><Building2 size={13} className="text-[var(--primary)]" /> {tx("Organisation overview")}</p>
+              <p className="eyebrow inline-flex items-center gap-1.5"><Building2 size={13} className="text-[var(--primary)]" /> {tx("Organisation Overview")}</p>
               <span className="verified-pill !py-0.5 !text-[0.7rem]"><CheckCircle2 size={12} /> Verified Organisation</span>
             </div>
             <h2>{orgName}</h2>
             <ul className="spotlight-facts">
               <li><span>Headquarters</span><b>{settings?.locations?.slice(0, 2).join(", ") || data.tenant.country}</b></li>
               <li><span>Industry</span><b>{settings?.industry ?? data.tenant.sectorLabel}</b></li>
-              <li><span>Planning year</span><b>{settings?.planningPeriod?.replace("FY", "") ?? String(currentYear)}</b></li>
+              <li><span>Planning Year</span><b>{settings?.planningPeriod?.replace("FY", "") ?? String(currentYear)}</b></li>
             </ul>
           </div>
-          <Link href="/app/organisation" className="btn">{tx("View organisation profile")} →</Link>
+          <Link href="/app/organisation" className="btn">{tx("View Organisation Profile")} →</Link>
         </div>
       </Panel>
 
-      <Panel title="From headquarters down" icon={<Network size={15} />} extra={(can(user.role, "org.manage") || can(user.role, "people.view")) ? <Link href="/app/org">{copy("app.org")} →</Link> : undefined}>
+      <Panel title="From Headquarters Down" icon={<Network size={15} />} extra={(can(user.role, "org.manage") || can(user.role, "people.view")) ? <Link href="/app/org">{copy("app.org")} →</Link> : undefined}>
         <p className="text-sm text-[var(--muted)]">Each card is a live unit synchronized directly from organisation and employee records.</p>
         <div className="pulse-row">
           {ladder.map((pulse, idx) => {
             const canOpenOrg = can(user.role, "org.manage") || can(user.role, "people.view");
+            const headLabel = pulse.head === "No lead" ? "No Lead" : pulse.head;
             const cardInner = (
               <>
                 <Face name={pulse.head === "No lead" ? pulse.name : pulse.head} mark={pulse.head === "No lead" ? "place" : "person"} size={42} />
                 <b>{pulse.name}</b>
-                <span>{pulse.head}</span>
-                <small>{pulse.people} people · {pulse.openLeave} leave · {pulse.coverage}% covered</small>
+                <span>{headLabel}</span>
+                <small>{pulse.people} People · {pulse.openLeave} Leave · {pulse.coverage}% Covered</small>
               </>
             );
             return (
@@ -1205,7 +1208,7 @@ function LeadershipDashboard() {
         </div>
       </Panel>
 
-      <Trend label="Posts filled against each branch establishment" points={staffing} />
+      <Trend label="Posts Filled Against Each Branch Establishment" points={staffing} />
       {me && <ReportingLine unitId={me.unitId} supervisorId={me.supervisorId} company={data.tenant.name} />}
       <MonitorStrip />
 
@@ -1221,7 +1224,7 @@ function LeadershipDashboard() {
       </div>
 
       {pack.widgets.includes("balances") && me && (
-        <Panel title={`${t("leave")} balances · ${currentYear}`}>
+        <Panel title={`${t("leave")} Balances · ${currentYear}`}>
           <div className="grid gap-3 sm:grid-cols-3">
             {balances.map(([name, days]) => (
               <div key={String(name)} className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] p-4">
@@ -1234,7 +1237,7 @@ function LeadershipDashboard() {
       )}
 
       {pack.widgets.includes("credentials-radar") && (
-        <Panel title="Credentials Compliance Radar" extra={expiringCredentials.length > 0 ? <span className="pill bad"><AlertTriangle size={12} className="mr-1 inline" />{expiringCredentials.length} flagged</span> : <span className="pill ok">All valid</span>}>
+        <Panel title="Credentials Compliance Radar" extra={expiringCredentials.length > 0 ? <span className="pill bad"><AlertTriangle size={12} className="mr-1 inline" />{expiringCredentials.length} Flagged</span> : <span className="pill ok">All Valid</span>}>
           <div className="grid gap-2 sm:grid-cols-2">
             {expiringCredentials.map(({ person, credential }) => (
               <div key={person.id + credential.key} className="row-link text-sm">
@@ -1248,7 +1251,7 @@ function LeadershipDashboard() {
       )}
 
       <section className="grid gap-3 md:grid-cols-2">
-        <Panel title="Holding the queue" icon={<Clock size={15} />} extra={<Link href="/app/leave">Leave desk →</Link>}>
+        <Panel title="Holding The Queue" icon={<Clock size={15} />} extra={<Link href="/app/leave">Leave Desk →</Link>}>
           <ul className="space-y-2 text-sm">
             {openLeave.slice(0, 4).map((request) => {
               const owner = data.people.find((person) => person.id === request.personId);
@@ -1267,7 +1270,7 @@ function LeadershipDashboard() {
           </ul>
         </Panel>
         {pack.widgets.includes("pulse") && (
-          <Panel title={`${t("kpi")} pulse`} icon={<Activity size={15} />} extra={<Link href="/app/performance">Reviews →</Link>}>
+          <Panel title={`${t("kpi")} Pulse`} icon={<Activity size={15} />} extra={<Link href="/app/performance">Reviews →</Link>}>
             <ul className="space-y-2 text-sm">
               {kpis.slice(0, 4).map((kpi) => (
                 <li key={kpi.id} className="row-link">
@@ -1308,7 +1311,7 @@ function MonitorStrip() {
             </span>
           )}
           <Link href="/app/people" className="text-xs font-semibold text-[var(--primary)]">
-            View all →
+            View All →
           </Link>
         </div>
       }

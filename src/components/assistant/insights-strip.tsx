@@ -78,7 +78,7 @@ export function AiInsightsStrip({
 
   return (
     <Panel
-      title={title ?? (user.role === "super_admin" ? "Aegis Platform AI Briefing" : "Aegis AI Insights & AutoPilot")}
+      title={title ?? (user.role === "super_admin" ? "Platform AI Briefing" : "AI Insights & AutoPilot")}
       icon={<Sparkles size={15} />}
       extra={(
         <div className="flex flex-wrap items-center gap-2">
@@ -98,7 +98,7 @@ export function AiInsightsStrip({
             className="btn slim"
             onClick={() => openAegisAssistant("Executive briefing")}
           >
-            <Sparkles size={13} /> Ask Aegis AI
+            <Sparkles size={13} /> Ask AI
           </button>
         </div>
       )}
@@ -143,7 +143,7 @@ export function AiInsightsStrip({
                   onClick={() => openAegisAssistant(insight.prompt)}
                   className="inline-flex items-center gap-1 font-semibold text-[var(--primary)] hover:underline"
                 >
-                  <Sparkles size={12} /> Explain with AI
+                  <Sparkles size={12} /> Explain With AI
                 </button>
                 {insight.href && (
                   <Link

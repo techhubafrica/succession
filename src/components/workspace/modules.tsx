@@ -12,6 +12,7 @@ import {
   CheckCheck,
   Copy,
   ExternalLink,
+  FileText,
   Flag,
   HeartPulse,
   MailOpen,
@@ -23,7 +24,8 @@ import {
   Users,
 } from "lucide-react";
 import { motion } from "framer-motion";
-import { addWellbeingAction, decidePromotionAction, deleteEntriesAction, deleteEntryAction, giveKudoAction, respondSurveyAction } from "@/lib/actions";
+import { addWellbeingAction, deleteEntriesAction, deleteEntryAction, giveKudoAction, respondSurveyAction } from "@/lib/actions";
+import { PromotionCard, PromotionLetterModal } from "@/components/workspace/promotion-letter-modal";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
@@ -51,19 +53,39 @@ export function TalentScreen() {
   const scopedPlans = data.developmentPlans.filter((plan) => scopeIds.has(plan.personId));
   const scopedPromotions = data.promotions.filter((row) => scopeIds.has(row.personId));
   const [error, setError] = useState("");
+  const [noticeMsg, setNoticeMsg] = useState("");
   const [desk, setDesk] = useState("pool");
+  const [promoModalOpen, setPromoModalOpen] = useState(false);
   const [selectedKudos, setSelectedKudos] = useState<string[]>([]);
   const [deletingKudos, setDeletingKudos] = useState(false);
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (tab === "promotions" || tab === "recognition" || tab === "pool") {
+      setDesk(tab);
+    }
+  }, []);
   const points = scopedKudos.reduce<Record<string, number>>((sum, row) => {
     sum[row.toId] = (sum[row.toId] ?? 0) + row.points;
     return sum;
   }, {});
   const board = Object.entries(points).sort((a, b) => b[1] - a[1]);
   const hr = can(user.role, "appraisal.hr") || can(user.role, "appraisal.finalize");
+  const canSubmitForOthers =
+    can(user.role, "people.edit") ||
+    can(user.role, "succession.edit") ||
+    can(user.role, "appraisal.review") ||
+    hr;
 
   const high = scopedPool.filter((row) => /high|leader/i.test(row.pool)).length;
   const ready = scopedNineBox.filter((row) => row.potential === "high" && row.performance !== "low").length;
   const developing = scopedPlans.filter((plan) => plan.status !== "completed").length;
+  const completedDev = scopedPlans.filter((plan) => plan.status === "completed").length;
+  const avgDevCompletion = scopedPlans.length
+    ? Math.round(
+        scopedPlans.reduce((sum, plan) => sum + (plan.status === "completed" ? 100 : (plan.progress ?? 0)), 0) /
+          scopedPlans.length,
+      )
+    : 0;
   const [poolSearch, setPoolSearch] = useState("");
 
   // Compute real activity-driven placement (KPIs, appraisals, completed tasks, or explicit 9-box review)
@@ -146,57 +168,82 @@ export function TalentScreen() {
     <div className="console-page studio-page">
       <PageHead
         icon={<Award size={22} />}
-        title="Talent Pool"
-        subtitle="Identification is a development signal. It does not appoint anyone to a vacant chair."
+        title="Talent Management"
+        subtitle="Helps you to identify, manage and develop talent."
         actions={(
-          <ExportMenu
-            getData={() =>
-              desk === "recognition"
-                ? {
-                    filename: `${orgName}-recognition`,
-                    sheetName: "Recognition",
-                    headers: ["Recipient", "From", "Badge", "Points", "Message", "Date"],
-                    rows: data.kudos.map((k) => [
-                      fullName(data.people.find((p) => p.id === k.toId)),
-                      fullName(data.people.find((p) => p.id === k.fromId)),
-                      k.badge,
-                      k.points,
-                      k.message,
-                      k.at,
-                    ]),
-                  }
-                : desk === "promotions"
+          <div className="flex flex-wrap items-center gap-2">
+            {(user.personId || canSubmitForOthers) && (
+              <button
+                type="button"
+                className="btn slim"
+                onClick={() => {
+                  setDesk("promotions");
+                  setPromoModalOpen(true);
+                }}
+              >
+                <FileText size={14} /> Submit Promotion Letter
+              </button>
+            )}
+            <ExportMenu
+              getData={() =>
+                desk === "recognition"
                   ? {
-                      filename: `${orgName}-promotions`,
-                      sheetName: "Promotions",
-                      headers: ["Employee", "From", "To", "Eligibility", "Status", "Notes"],
-                      rows: data.promotions.map((r) => [
-                        fullName(data.people.find((p) => p.id === r.personId)),
-                        r.fromTitle,
-                        r.toTitle,
-                        r.eligibility,
-                        r.status,
-                        r.notes,
+                      filename: `${orgName}-recognition`,
+                      sheetName: "Recognition",
+                      headers: ["Recipient", "From", "Badge", "Points", "Message", "Date"],
+                      rows: data.kudos.map((k) => [
+                        fullName(data.people.find((p) => p.id === k.toId)),
+                        fullName(data.people.find((p) => p.id === k.fromId)),
+                        k.badge,
+                        k.points,
+                        k.message,
+                        k.at,
                       ]),
                     }
-                  : {
-                      filename: `${orgName}-talent-pool`,
-                      sheetName: "Talent Pool",
-                      headers: ["Employee", "Title", "Potential", "Pool", "Reason"],
-                      rows: data.talentPool.map((row) => {
-                        const p = data.people.find((item) => item.id === row.personId);
-                        return [fullName(p), p?.title ?? "", p?.potential ?? "", row.pool, row.reason];
-                      }),
-                    }
-            }
-          />
+                  : desk === "promotions"
+                    ? {
+                        filename: `${orgName}-promotions`,
+                        sheetName: "Promotions",
+                        headers: ["Employee", "From", "To", "Eligibility", "Status", "Letter", "Notes"],
+                        rows: data.promotions.map((r) => [
+                          fullName(data.people.find((p) => p.id === r.personId)),
+                          r.fromTitle,
+                          r.toTitle,
+                          r.eligibility,
+                          r.status,
+                          r.letterName ?? (r.letterBody ? "Written Letter" : ""),
+                          r.notes,
+                        ]),
+                      }
+                    : {
+                        filename: `${orgName}-talent-management`,
+                        sheetName: "Talent Management",
+                        headers: ["Employee", "Title", "Potential", "Pool", "Reason"],
+                        rows: data.talentPool.map((row) => {
+                          const p = data.people.find((item) => item.id === row.personId);
+                          return [fullName(p), p?.title ?? "", p?.potential ?? "", row.pool, row.reason];
+                        }),
+                      }
+              }
+            />
+          </div>
         )}
       />
+      {noticeMsg && (
+        <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">
+          {noticeMsg}
+        </p>
+      )}
       <StatTiles items={[
         { label: "High Potential", value: String(high || people.filter((person) => person.potential === 3).length), tone: "blue" },
         { label: "Leadership Ready", value: String(ready || people.filter((person) => person.potential === 3).length), tone: "green" },
         { label: "In Development", value: String(developing), tone: "amber" },
-        { label: "Total Kudos", value: String(scopedKudos.length), tone: "teal" },
+        {
+          label: "Completion of Development",
+          value: `${avgDevCompletion}%`,
+          note: scopedPlans.length ? `${completedDev}/${scopedPlans.length} Completed` : "No Plans Yet",
+          tone: "teal",
+        },
       ]} />
       <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "pool", label: "Pool" }, { id: "recognition", label: "Recognition" }, { id: "promotions", label: "Promotions" }]} />
       {desk === "pool" && (
@@ -443,7 +490,7 @@ export function TalentScreen() {
             </ol>
           </article>
           <article className="glass p-4">
-            <h2 className="font-semibold">Talent pool</h2>
+            <h2 className="font-semibold">Cross Functional Talent Pool Beneficiaries</h2>
             <ul className="mt-3 space-y-2 text-sm">
               {scopedPool.map((row) => <li key={row.personId}><span className="font-semibold">{fullName(data.people.find((p) => p.id === row.personId))}</span> · {row.pool}. {row.reason}</li>)}
             </ul>
@@ -453,28 +500,53 @@ export function TalentScreen() {
       )}
       {desk === "promotions" && (
       <section className="panel space-y-3">
-        <h2 className="font-semibold">Promotions</h2>
-        {scopedPromotions.map((row) => (
-          <article key={row.id} className="glass p-4 text-sm">
-            <p className="font-semibold">{fullName(data.people.find((p) => p.id === row.personId))} · {row.fromTitle} → {row.toTitle}</p>
-            <p className="mt-1 text-[var(--muted)]">Eligibility {row.eligibility} · {row.status}</p>
-            <p className="mt-2">{row.notes}</p>
-            {hr && row.status === "pending" && (
-              <div className="mt-3 flex gap-2">
-                <button className="btn" onClick={() => decidePromotionAction(row.id, "approved").then((result) => {
-                  if (result.ok && result.snapshot) { setError(""); setData(result.snapshot); }
-                  else setError(result.error ?? "Could not approve promotion.");
-                })}>Approve</button>
-                <button className="btn ghost" onClick={() => decidePromotionAction(row.id, "declined").then((result) => {
-                  if (result.ok && result.snapshot) { setError(""); setData(result.snapshot); }
-                  else setError(result.error ?? "Could not decline promotion.");
-                })}>Decline</button>
-              </div>
-            )}
-          </article>
-        ))}
+        <div className="panel-head flex-wrap gap-2">
+          <div>
+            <h2 className="font-semibold">Promotions &amp; Approval Letters</h2>
+            <p className="text-xs text-[var(--muted)]">
+              Employees can submit promotion letters (uploaded documents or written letters) for HR and Executive approval.
+            </p>
+          </div>
+          {(user.personId || canSubmitForOthers) && (
+            <button type="button" className="btn slim" onClick={() => setPromoModalOpen(true)}>
+              <FileText size={14} /> Submit Promotion Letter
+            </button>
+          )}
+        </div>
+        {scopedPromotions.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">
+            No promotion letters or recommendations submitted yet. Click &ldquo;Submit Promotion Letter&rdquo; to submit one for approval.
+          </div>
+        ) : (
+          scopedPromotions.map((row) => (
+            <PromotionCard
+              key={row.id}
+              row={row}
+              person={data.people.find((p) => p.id === row.personId)}
+              canDecide={hr}
+              onDecided={(snapshot, message) => {
+                setError("");
+                setNoticeMsg(message);
+                setData(snapshot);
+              }}
+              onError={(msg) => setError(msg)}
+            />
+          ))
+        )}
       </section>
       )}
+      <PromotionLetterModal
+        open={promoModalOpen}
+        onClose={() => setPromoModalOpen(false)}
+        people={activePeople}
+        defaultPersonId={user.personId}
+        canSelectPerson={canSubmitForOthers}
+        onSubmitted={(snapshot, message) => {
+          setError("");
+          setNoticeMsg(message);
+          setData(snapshot);
+        }}
+      />
     </div>
   );
 }

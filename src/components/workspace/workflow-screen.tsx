@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CheckCircle2, Clock, Plus, ShieldCheck, Trash2, Users, Workflow } from "lucide-react";
+import { CheckCircle2, Clock, Download, FileText, Plus, ShieldCheck, Trash2, Users, Workflow } from "lucide-react";
 import { decideLeaveAction, decidePromotionAction, saveWorkflowAction } from "@/lib/actions";
 import { saveCycleAction, saveDecisionMakersAction, saveSuccessionChainAction } from "@/lib/suite-actions";
 import { Face, LineTabs, Modal, PageHead, Panel, StatTiles, ago } from "@/components/workspace/console";
@@ -353,11 +353,33 @@ export function WorkflowScreen() {
             </article>
           ))}
           {pendingPromotions.map((row) => (
-            <article key={row.id} className="approval-card">
+            <article key={row.id} className="approval-card flex-wrap">
               <Face name={fullName(data.people.find((person) => person.id === row.personId))} size={40} />
               <div className="min-w-0 flex-1">
-                <p className="font-semibold">Promotion</p>
-                <p className="text-sm text-[var(--muted)]">{fullName(data.people.find((person) => person.id === row.personId))} · {row.fromTitle} → {row.toTitle}</p>
+                <p className="font-semibold">
+                  Promotion{row.letterName || row.letterBody ? " Letter" : ""}
+                </p>
+                <p className="text-sm text-[var(--muted)]">
+                  {fullName(data.people.find((person) => person.id === row.personId))} · {row.fromTitle} → {row.toTitle}
+                  {row.submittedAt ? ` · ${ago(row.submittedAt)}` : ""}
+                </p>
+                {row.notes && <p className="mt-1 text-xs text-[var(--ink)]">{row.notes}</p>}
+                {(row.letterName || row.letterBody) && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1 text-[var(--primary)] font-medium">
+                      <FileText size={12} /> {row.letterName || "Promotion Letter Attached"}
+                    </span>
+                    {row.letterDataUrl && (
+                      <a
+                        href={row.letterDataUrl}
+                        download={row.letterName || "promotion-letter"}
+                        className="inline-flex items-center gap-1 font-semibold text-[var(--primary)] hover:underline"
+                      >
+                        <Download size={12} /> Download Letter
+                      </a>
+                    )}
+                  </div>
+                )}
               </div>
               {canDecidePromotion ? (
                 <>

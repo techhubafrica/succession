@@ -28,6 +28,7 @@ import {
   Users,
 } from "lucide-react";
 import { addDevelopmentPlanAction, deleteEntriesAction, deleteEntryAction } from "@/lib/actions";
+import { PromotionCard, PromotionLetterModal } from "@/components/workspace/promotion-letter-modal";
 import { optimizeImageFileToDataUrl } from "@/lib/image-client";
 import { AuthenticatorCard } from "@/components/workspace/mfa-card";
 import {
@@ -2938,19 +2939,40 @@ export function TrainingScreen() {
 }
 
 export function CareerScreen() {
-  const { data, user, orgName, tx } = useWorkspace();
+  const { data, setData, user, orgName, tx } = useWorkspace();
   const { error, savedMsg, busy, run } = useSave();
   const people = activePeopleInScope(data, user);
   const activePeople = people.filter((p) => p.status !== "separated");
   const edit = canEditSuite(data, user);
+  const hr = can(user.role, "appraisal.hr") || can(user.role, "appraisal.finalize");
+  const canSubmitForOthers =
+    can(user.role, "people.edit") ||
+    can(user.role, "succession.edit") ||
+    can(user.role, "appraisal.review") ||
+    hr;
   const me = data.people.find((person) => person.id === user.personId);
   const featured = data.paths.find((path) => path.rungs.some((rung) => rung.title === me?.title)) ?? data.paths[0];
   const currentLevel = featured?.rungs.find((rung) => rung.title === me?.title)?.level ?? featured?.rungs[0]?.level;
   const next = featured?.rungs.find((rung) => rung.level === (currentLevel ?? 0) + 1);
   const [pathTab, setPathTab] = useState("progression");
+  const [promoOpen, setPromoOpen] = useState(false);
+  const [promoMsg, setPromoMsg] = useState("");
+  const [promoErr, setPromoErr] = useState("");
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
   const validPaths = selectedPaths.filter((id) => data.paths.some((p) => p.id === id));
+
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (tab === "promotions" || tab === "mine" || tab === "paths" || tab === "people" || tab === "progression") {
+      setPathTab(tab);
+    }
+  }, []);
+
+  const scopeIds = new Set(activePeople.map((p) => p.id));
+  const visiblePromotions = data.promotions.filter(
+    (row) => (user.personId && row.personId === user.personId) || scopeIds.has(row.personId),
+  );
 
   const progressionRows = useMemo(() => {
     return activePeople.map((person) => {
@@ -3037,27 +3059,78 @@ export function CareerScreen() {
                     }
               }
             />
-            <button type="button" className="btn" onClick={() => setPathTab("paths")}>{tx("Explore Paths")}</button>
+            {(user.personId || canSubmitForOthers) && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setPathTab("promotions");
+                  setPromoOpen(true);
+                }}
+              >
+                <FileText size={14} /> {tx("Submit Promotion Letter")}
+              </button>
+            )}
+            <button type="button" className="btn ghost" onClick={() => setPathTab("paths")}>{tx("Explore Paths")}</button>
           </>
         )}
       />
-      {savedMsg && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{savedMsg}</p>}
+      {(savedMsg || promoMsg) && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2 text-sm text-[var(--success)]">{promoMsg || savedMsg}</p>}
+      {promoErr && <p className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2 text-sm text-[var(--danger)]">{promoErr}</p>}
       <StatTiles items={[
         { label: "Progressing", value: String(progressingCount), tone: "green" },
         { label: "On Track", value: String(onTrackCount), tone: "blue" },
         { label: "Needs Attention", value: String(stagnantCount), tone: stagnantCount ? "amber" : "teal" },
-        { label: "Career Tracks", value: String(data.paths.length), tone: "teal" },
+        { label: "Promotion Letters", value: String(visiblePromotions.length), tone: "teal" },
       ]} />
       <LineTabs
         value={pathTab}
         onChange={setPathTab}
         tabs={[
           { id: "progression", label: "Is Career Progressing?" },
-          { id: "mine", label: "My progression" },
-          { id: "paths", label: "All paths" },
+          { id: "promotions", label: `Promotions & Letters (${visiblePromotions.length})` },
+          { id: "mine", label: "My Progression" },
+          { id: "paths", label: "All Paths" },
           { id: "people", label: "Aspirations" },
         ]}
       />
+      {pathTab === "promotions" && (
+        <Panel
+          title="Promotions & Promotion Letters"
+          icon={<FileText size={15} />}
+          extra={(user.personId || canSubmitForOthers) ? (
+            <button type="button" className="btn slim" onClick={() => setPromoOpen(true)}>
+              <Plus size={14} /> Submit Promotion Letter
+            </button>
+          ) : undefined}
+        >
+          <p className="mb-3 text-xs text-[var(--muted)]">
+            Submit a formal promotion letter (file upload or written letter) for approval by HR and Executive leadership.
+          </p>
+          {visiblePromotions.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">
+              No promotion letters submitted yet. Click &ldquo;Submit Promotion Letter&rdquo; to request promotion approval.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {visiblePromotions.map((row) => (
+                <PromotionCard
+                  key={row.id}
+                  row={row}
+                  person={data.people.find((p) => p.id === row.personId)}
+                  canDecide={hr}
+                  onDecided={(snapshot, message) => {
+                    setPromoErr("");
+                    setPromoMsg(message);
+                    setData(snapshot);
+                  }}
+                  onError={(msg) => setPromoErr(msg)}
+                />
+              ))}
+            </div>
+          )}
+        </Panel>
+      )}
       {pathTab === "progression" && (
         <Panel title="Career Progression Tracker — Is the Person's Career Progressing?" icon={<Route size={15} />}>
           <div className="overflow-auto">
@@ -3221,6 +3294,18 @@ export function CareerScreen() {
           {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
         </form>
       )}
+      <PromotionLetterModal
+        open={promoOpen}
+        onClose={() => setPromoOpen(false)}
+        people={activePeople}
+        defaultPersonId={user.personId}
+        canSelectPerson={canSubmitForOthers}
+        onSubmitted={(snapshot, message) => {
+          setPromoErr("");
+          setPromoMsg(message);
+          setData(snapshot);
+        }}
+      />
     </div>
   );
 }

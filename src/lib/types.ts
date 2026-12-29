@@ -496,7 +496,22 @@ export type Assessment = {
 };
 export type Feedback360 = { id: string; subjectId: string; raterId: string; relationship: string; score: number; comments: string };
 export type Survey = { id: string; title: string; question: string; responses: { personId: string; score: number; comment: string }[] };
-export type Promotion = { id: string; personId: string; fromTitle: string; toTitle: string; status: "pending" | "approved" | "declined"; eligibility: number; notes: string };
+export type Promotion = {
+  id: string;
+  personId: string;
+  fromTitle: string;
+  toTitle: string;
+  status: "pending" | "approved" | "declined";
+  eligibility: number;
+  notes: string;
+  letterName?: string;
+  letterDataUrl?: string;
+  letterBody?: string;
+  submittedAt?: string;
+  submittedByUserId?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+};
 export type TalentMember = { personId: string; pool: string; reason: string };
 export type WellbeingNote = { id: string; personId?: string; kind: "pulse" | "indicator" | "anonymous"; body: string; at: string };
 

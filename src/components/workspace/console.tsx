@@ -255,12 +255,14 @@ export function Modal({ title, onClose, children, wide = false }: { title: strin
 export function PageHead({
   title,
   subtitle,
+  subtitleClassName,
   actions,
   icon,
   plain = true,
 }: {
   title: string;
   subtitle?: string;
+  subtitleClassName?: string;
   actions?: ReactNode;
   icon?: ReactNode;
   plain?: boolean;
@@ -277,7 +279,7 @@ export function PageHead({
         {icon && <div className="page-head-ico shrink-0">{icon}</div>}
         <div className="min-w-0">
           <h1>{tx(title)}</h1>
-          {subtitle && <p>{tx(subtitle)}</p>}
+          {subtitle && <p className={subtitleClassName}>{tx(subtitle)}</p>}
         </div>
       </div>
       {actions && <div className="page-head-actions">{actions}</div>}

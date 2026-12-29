@@ -3231,6 +3231,145 @@ export async function addWellbeingAction(kind: "pulse" | "indicator" | "anonymou
   return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
 
+const PROMOTION_LETTER_MIME_RE = /^data:(application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|image\/png|image\/jpeg|image\/webp|text\/plain);base64,[A-Za-z0-9+/=]+$/i;
+
+export async function submitPromotionLetterAction(input: {
+  personId?: string;
+  toTitle: string;
+  notes?: string;
+  letterBody?: string;
+  letterName?: string;
+  letterDataUrl?: string;
+}) {
+  const session = await actor();
+  if (session.role === "super_admin") {
+    return { ok: false, error: "Platform accounts cannot submit employee promotion letters." };
+  }
+  const toTitle = String(input.toTitle ?? "").trim();
+  const notes = String(input.notes ?? "").trim().slice(0, 1000);
+  const letterBody = String(input.letterBody ?? "").trim().slice(0, 12000);
+  const letterName = input.letterName ? String(input.letterName).trim().slice(0, 160) : undefined;
+  const letterDataUrl = input.letterDataUrl ? String(input.letterDataUrl).trim() : undefined;
+
+  if (toTitle.length < 2 || toTitle.length > 140) {
+    return { ok: false, error: "Enter the proposed promotion role or title (2–140 characters)." };
+  }
+  if (!letterBody && !letterDataUrl) {
+    return { ok: false, error: "Attach a promotion letter file or write your promotion letter before submitting." };
+  }
+  if (letterBody && !letterDataUrl && letterBody.length < 10) {
+    return { ok: false, error: "Please write at least 10 characters in your promotion letter or attach a document." };
+  }
+  if (letterDataUrl) {
+    if (!letterName) {
+      return { ok: false, error: "Attached promotion letter must have a file name." };
+    }
+    if (letterDataUrl.length > 4_800_000) {
+      return { ok: false, error: "Promotion letter file is too large (max ~3.5 MB)." };
+    }
+    if (!PROMOTION_LETTER_MIME_RE.test(letterDataUrl)) {
+      return { ok: false, error: "Unsupported file format. Upload PDF, DOC, DOCX, PNG, JPG, WEBP, or TXT." };
+    }
+  }
+
+  try {
+    const snapshot = await updateStore((draft) => {
+      const requestedPersonId = input.personId ? String(input.personId).trim() : "";
+      const targetPersonId = requestedPersonId || session.personId || "";
+      if (!targetPersonId) {
+        throw new Error("Select an employee for this promotion letter.");
+      }
+      const isSelf = Boolean(session.personId && targetPersonId === session.personId);
+      const canSubmitForOthers =
+        can(session.role, "people.edit") ||
+        can(session.role, "succession.edit") ||
+        can(session.role, "appraisal.review") ||
+        can(session.role, "appraisal.hr") ||
+        can(session.role, "appraisal.finalize");
+      if (!isSelf && !canSubmitForOthers) {
+        throw new Error("You can only submit a promotion letter for yourself.");
+      }
+      const scoped = isSelf ? draft.people : peopleInScope(draft, session);
+      const target = scoped.find((p) => p.id === targetPersonId && p.status !== "separated");
+      if (!target) {
+        throw new Error("Employee record not found in your scope.");
+      }
+
+      const personKpis = draft.kpis.filter((k) => k.personId === target.id);
+      const kpiScore = personKpis.length ? weightedScore(personKpis) : 0;
+      const personAppraisal = draft.appraisals.find(
+        (a) => a.personId === target.id && (a.finalScore ?? a.managerScore ?? a.selfScore) !== undefined,
+      );
+      const appraisalRaw = personAppraisal
+        ? (personAppraisal.finalScore ?? personAppraisal.managerScore ?? personAppraisal.selfScore ?? 0)
+        : 0;
+      const readyNowBonus = draft.roles.some((r) =>
+        r.successors.some((s) => s.personId === target.id && s.readiness === "ready_now" && !s.provisional),
+      ) ? 8 : 0;
+      let baseScore = target.potential === 3 ? 85 : target.potential === 2 ? 74 : 62;
+      if (kpiScore > 0) baseScore = Math.round(kpiScore * 20);
+      else if (appraisalRaw > 0) baseScore = Math.round(appraisalRaw > 5 ? appraisalRaw : appraisalRaw * 20);
+      const eligibility = Math.max(40, Math.min(99, baseScore + readyNowBonus));
+
+      const id = `pr-${Date.now()}-${randomBytes(2).toString("hex")}`;
+      const submittedAt = new Date().toISOString();
+      const summaryNote =
+        notes ||
+        (letterBody ? letterBody.slice(0, 220) : `Promotion letter attached: ${letterName}`);
+
+      draft.promotions.unshift({
+        id,
+        personId: target.id,
+        fromTitle: target.title || "Current Role",
+        toTitle,
+        eligibility,
+        status: "pending",
+        notes: summaryNote,
+        letterName,
+        letterDataUrl,
+        letterBody: letterBody || undefined,
+        submittedAt,
+        submittedByUserId: session.id,
+      });
+
+      const approverIds = new Set<string>();
+      for (const uid of superiorUserIdsForUnit(draft, target.unitId, {
+        supervisorPersonId: target.supervisorId,
+        excludeUserIds: [session.id],
+      })) {
+        approverIds.add(uid);
+      }
+      for (const u of draft.users) {
+        if (!u.platformRole && !u.blocked && (u.role === "hr" || u.role === "institution_admin")) {
+          approverIds.add(u.id);
+        }
+      }
+      approverIds.delete(session.id);
+
+      const personLabel = `${target.firstName} ${target.lastName}`.trim();
+      for (const uid of approverIds) {
+        notice(
+          draft,
+          uid,
+          "Promotion Letter Submitted for Approval",
+          `${personLabel} submitted a promotion letter (${target.title} → ${toTitle}) for review.`,
+          "/app/talent?tab=promotions",
+        );
+      }
+
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PROMOTION_LETTER_SUBMITTED",
+        entity: `promotion:${id}`,
+        after: `${personLabel}: ${target.title} → ${toTitle}${letterName ? ` (${letterName})` : ""}`,
+      });
+    });
+    return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
 export async function decidePromotionAction(id: string, status: "approved" | "declined") {
   const session = await actor();
   if (!can(session.role, "appraisal.hr") && !can(session.role, "appraisal.finalize")) return { ok: false, error: "Promotions wait for HR or an executive." };
@@ -3238,7 +3377,35 @@ export async function decidePromotionAction(id: string, status: "approved" | "de
     const row = draft.promotions.find((p) => p.id === id);
     if (!row) throw new Error("Recommendation missing.");
     row.status = status;
-    appendAudit(draft, { actor: session.displayName, action: status === "approved" ? "PROMOTION_APPROVED" : "PROMOTION_DECLINED", entity: `promotion:${id}` });
+    row.reviewedBy = session.displayName;
+    row.reviewedAt = new Date().toISOString();
+    const person = draft.people.find((p) => p.id === row.personId);
+    if (status === "approved" && person && row.toTitle) {
+      const today = new Date().toISOString().slice(0, 10);
+      const unitName = draft.units.find((u) => u.id === person.unitId)?.name ?? draft.tenant.name;
+      const history = Array.isArray(person.history) ? [...person.history] : [];
+      if (history.length > 0 && !history[history.length - 1].to) {
+        history[history.length - 1] = { ...history[history.length - 1], to: today };
+      }
+      history.push({ title: row.toTitle, unit: unitName, from: today });
+      person.title = row.toTitle;
+      person.history = history;
+    }
+    const notifyIds = new Set<string>();
+    const owner = draft.users.find((u) => u.personId === row.personId && !u.blocked);
+    if (owner) notifyIds.add(owner.id);
+    if (row.submittedByUserId) notifyIds.add(row.submittedByUserId);
+    notifyIds.delete(session.id);
+    for (const uid of notifyIds) {
+      notice(
+        draft,
+        uid,
+        status === "approved" ? "Promotion Approved" : "Promotion Declined",
+        `Your promotion request (${row.fromTitle} → ${row.toTitle}) was ${status} by ${session.displayName}.`,
+        "/app/career?tab=promotions",
+      );
+    }
+    appendAudit(draft, { actor: session.displayName, action: status === "approved" ? "PROMOTION_APPROVED" : "PROMOTION_DECLINED", entity: `promotion:${id}`, after: `${row.fromTitle} → ${row.toTitle}` });
   });
   return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
