@@ -1763,7 +1763,9 @@ function resolveUnitDynamic(
 }
 
 function makeUniqueStaffId(draft: Snapshot, preferred: string, fallbackPrefix: string): string {
-  const taken = new Set(draft.people.map((p) => p.staffId.trim().toLowerCase()));
+  const taken = new Set(
+    draft.people.filter((p) => p.status !== "separated").map((p) => p.staffId.trim().toLowerCase()),
+  );
   const base = preferred.trim() || `${fallbackPrefix}-${draft.people.length + 1}`;
   if (!taken.has(base.toLowerCase())) return base;
   let seq = 2;
@@ -1772,13 +1774,117 @@ function makeUniqueStaffId(draft: Snapshot, preferred: string, fallbackPrefix: s
 }
 
 function makeUniqueAutoEmail(draft: Snapshot, email: string): string {
-  const taken = new Set(draft.people.map((p) => p.email.trim().toLowerCase()));
+  const taken = new Set(
+    draft.people.filter((p) => p.status !== "separated").map((p) => p.email.trim().toLowerCase()),
+  );
   const lower = email.trim().toLowerCase();
   if (!taken.has(lower)) return lower;
   const [local, domain = "directory.local"] = lower.split("@");
   let seq = 2;
   while (taken.has(`${local}.${seq}@${domain}`)) seq += 1;
   return `${local}.${seq}@${domain}`;
+}
+
+/**
+ * Permanently removes an employee record and cleans up all associated directory,
+ * operational, invite, and login references so their email and staff ID are
+ * immediately freed for clean re-addition without suffix mangling or DB unique collisions.
+ */
+function purgePersonFromDraft(draft: Snapshot, targetId: string, actorUserId?: string) {
+  const target = draft.people.find((row) => row.id === targetId);
+  if (!target) return;
+  const targetEmail = target.email.trim().toLowerCase();
+  const activeOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+
+  draft.people = draft.people.filter((row) => row.id !== targetId);
+  for (const personRow of draft.people) {
+    if (personRow.supervisorId === targetId) personRow.supervisorId = undefined;
+    if (personRow.reviewerId === targetId) personRow.reviewerId = undefined;
+  }
+  for (const unit of draft.units) {
+    if (unit.headId === targetId) unit.headId = undefined;
+  }
+  for (const role of draft.roles) {
+    if (role.holderId === targetId) role.holderId = undefined;
+    role.successors = role.successors.filter((s) => s.personId !== targetId);
+  }
+  for (const course of draft.courses) {
+    course.enrolments = course.enrolments.filter((e) => e.personId !== targetId);
+  }
+  draft.talentPool = (draft.talentPool ?? []).filter((t) => t.personId !== targetId);
+  draft.nineBox = (draft.nineBox ?? []).filter((b) => b.personId !== targetId);
+  draft.balances = (draft.balances ?? []).filter((b) => b.personId !== targetId);
+  draft.requests = (draft.requests ?? []).filter((r) => r.personId !== targetId);
+  for (const req of draft.requests ?? []) {
+    if (req.relieverId === targetId) req.relieverId = undefined;
+  }
+  draft.goals = (draft.goals ?? []).filter((g) => g.personId !== targetId);
+  draft.kpis = (draft.kpis ?? []).filter((k) => k.personId !== targetId);
+  draft.appraisals = (draft.appraisals ?? []).filter((a) => a.personId !== targetId);
+  draft.checkins = (draft.checkins ?? []).filter((c) => c.personId !== targetId && c.managerId !== targetId);
+  draft.competencyRatings = (draft.competencyRatings ?? []).filter((r) => r.personId !== targetId);
+  draft.developmentPlans = (draft.developmentPlans ?? []).filter((d) => d.personId !== targetId);
+  draft.appointments = (draft.appointments ?? []).map((a) => ({
+    ...a,
+    candidateIds: (a.candidateIds ?? []).filter((cid) => cid !== targetId),
+    appointedId: a.appointedId === targetId ? undefined : a.appointedId,
+  }));
+  draft.transfers = (draft.transfers ?? []).filter((t) => t.personId !== targetId);
+  draft.tasks = (draft.tasks ?? []).filter((t) => t.assigneePersonId !== targetId);
+  draft.delegations = (draft.delegations ?? []).filter((d) => d.fromId !== targetId && d.toId !== targetId);
+  draft.pips = (draft.pips ?? []).filter((p) => p.personId !== targetId && p.managerId !== targetId);
+  draft.assessments = (draft.assessments ?? []).filter((a) => a.personId !== targetId);
+  draft.feedback360 = (draft.feedback360 ?? []).filter((f) => f.subjectId !== targetId && f.raterId !== targetId);
+  draft.promotions = (draft.promotions ?? []).filter((p) => p.personId !== targetId);
+  draft.wellbeing = (draft.wellbeing ?? []).filter((w) => w.personId !== targetId);
+  draft.kudos = (draft.kudos ?? []).filter((k) => k.toId !== targetId && k.fromId !== targetId);
+  draft.readinessLog = (draft.readinessLog ?? []).filter((r) => r.personId !== targetId);
+  if (draft.tenant.settings?.decisionMakers) {
+    draft.tenant.settings.decisionMakers = draft.tenant.settings.decisionMakers.filter((dm) => dm.personId !== targetId);
+  }
+
+  // Unlink if the acting admin was accidentally linked to this non-admin employee record
+  if (actorUserId) {
+    const selfAdmin = draft.users.find((u) => u.id === actorUserId);
+    if (selfAdmin && selfAdmin.personId === targetId) {
+      selfAdmin.personId = undefined;
+    }
+  }
+
+  // Remove the employee's non-platform, non-self workspace login account(s) so their email & username are freed
+  const removedUserIds = new Set<string>();
+  draft.users = draft.users.filter((user) => {
+    if (user.id === actorUserId || user.platformRole || user.role === "super_admin") return true;
+    const uOrg = user.linkedOrgId === "ten-meridian" ? "org-meridian" : user.linkedOrgId;
+    const sameOrg = !uOrg || uOrg === activeOrgId;
+    const matchesPerson = user.personId === targetId;
+    const matchesEmail =
+      sameOrg &&
+      Boolean(targetEmail) &&
+      user.email.trim().toLowerCase() === targetEmail &&
+      user.role !== "institution_admin";
+    if (matchesPerson || matchesEmail) {
+      removedUserIds.add(user.id);
+      return false;
+    }
+    return true;
+  });
+
+  if (removedUserIds.size > 0) {
+    draft.hats = (draft.hats ?? []).filter((h) => !removedUserIds.has(h.userId));
+    draft.noticePrefs = (draft.noticePrefs ?? []).filter((n) => !removedUserIds.has(n.userId));
+    draft.notices = (draft.notices ?? []).filter((n) => !removedUserIds.has(n.userId));
+    draft.sessions = (draft.sessions ?? []).filter((s) => !removedUserIds.has(s.userId));
+    draft.messages = (draft.messages ?? []).filter(
+      (m) =>
+        !removedUserIds.has(m.fromUserId) &&
+        !removedUserIds.has(m.toUserId) &&
+        m.toUserId !== `person:${targetId}`,
+    );
+  }
+  draft.invites = (draft.invites ?? []).filter(
+    (invite) => invite.email.trim().toLowerCase() !== targetEmail,
+  );
 }
 
 export async function importPeopleAction(
@@ -1904,12 +2010,24 @@ export async function importPeopleAction(
         }
 
         let email = row.email.toLowerCase();
-        if (match.emailConflict) {
-          email = makeUniqueAutoEmail(draft, email);
-        }
+        // Clear any legacy separated employee rows still holding this email or staffId so we keep the exact email cleanly
         const preferredStaffId =
           row.staffId?.trim() ||
           `EMP-${String(draft.people.length + 1001).padStart(4, "0")}`;
+        const staleSeparatedIds = draft.people
+          .filter(
+            (p) =>
+              p.status === "separated" &&
+              (p.email.trim().toLowerCase() === email ||
+                (Boolean(row.staffId?.trim()) && p.staffId.trim().toLowerCase() === preferredStaffId.toLowerCase())),
+          )
+          .map((p) => p.id);
+        for (const staleId of staleSeparatedIds) {
+          purgePersonFromDraft(draft, staleId, session.id);
+        }
+        if (match.emailConflict) {
+          email = makeUniqueAutoEmail(draft, email);
+        }
         const staffId = match.staffIdConflict || !row.staffId?.trim()
           ? makeUniqueStaffId(draft, preferredStaffId, "EMP")
           : preferredStaffId;
@@ -3265,6 +3383,13 @@ export async function updatePersonAction(input: {
         if (!isValidEmail(nextEmail)) throw new Error("Enter a valid email address.");
         const conflict = draft.people.find((p) => p.id !== target.id && p.status !== "separated" && p.email.toLowerCase() === nextEmail);
         if (conflict) throw new Error("Another active employee already uses that email address.");
+        // Purge any legacy separated employee row holding this email so the DB unique constraint never collides
+        const staleSeparatedIds = draft.people
+          .filter((p) => p.id !== target.id && p.status === "separated" && p.email.trim().toLowerCase() === nextEmail)
+          .map((p) => p.id);
+        for (const staleId of staleSeparatedIds) {
+          purgePersonFromDraft(draft, staleId, session.id);
+        }
         target.email = nextEmail;
       }
       if (input.role && STAFF_ROLES.includes(input.role)) {
@@ -3540,42 +3665,10 @@ export async function separatePersonAction(personId: string) {
       if ((target.role === "institution_admin" || target.role === "super_admin") && !["institution_admin", "super_admin", "hr"].includes(session.role)) {
         throw new Error("Only HR or an institution admin can remove an executive.");
       }
-      target.status = "separated";
-      for (const unit of draft.units) {
-        if (unit.headId === target.id) unit.headId = undefined;
-      }
-      for (const role of draft.roles) {
-        if (role.holderId === target.id) role.holderId = undefined;
-        role.successors = role.successors.filter((s) => s.personId !== target.id);
-      }
-      for (const course of draft.courses) {
-        course.enrolments = course.enrolments.filter((e) => e.personId !== target.id);
-      }
-      draft.talentPool = (draft.talentPool ?? []).filter((t) => t.personId !== target.id);
-      draft.nineBox = (draft.nineBox ?? []).filter((b) => b.personId !== target.id);
-      if (draft.tenant.settings?.decisionMakers) {
-        draft.tenant.settings.decisionMakers = draft.tenant.settings.decisionMakers.filter((dm) => dm.personId !== target.id);
-      }
-      if (isAccidentalAdminEmployeeLink) {
-        const selfAdmin = draft.users.find((u) => u.id === session.id);
-        if (selfAdmin && selfAdmin.personId === target.id) {
-          selfAdmin.personId = undefined;
-        }
-      }
-      for (const account of draft.users.filter(
-        (user) =>
-          user.id !== session.id &&
-          !user.platformRole &&
-          (user.personId === target.id || user.email.toLowerCase() === target.email.toLowerCase()),
-      )) {
-        account.blocked = true;
-        account.blockedReason = "Removed from the institution";
-        account.portalCode = undefined;
-        account.sessionVersion = (account.sessionVersion ?? 0) + 1;
-      }
-      draft.invites = (draft.invites ?? []).filter((invite) => invite.email.toLowerCase() !== target.email.toLowerCase() || invite.status === "registered");
+      const removedEmail = target.email;
+      purgePersonFromDraft(draft, target.id, session.id);
       syncOrgRelationships(draft);
-      appendAudit(draft, { actor: session.displayName, action: "PERSON_REMOVED", entity: `person:${target.id}`, after: target.email });
+      appendAudit(draft, { actor: session.displayName, action: "PERSON_REMOVED", entity: `person:${target.id}`, after: removedEmail });
     });
     const refreshedAdmin = snapshot.users.find((u) => u.id === session.id);
     if (refreshedAdmin && refreshedAdmin.personId !== session.personId) {
@@ -3999,40 +4092,7 @@ function applyDeleteOne(draft: Snapshot, session: SessionUser, kind: DeletableKi
     if ((target.role === "institution_admin" || target.role === "super_admin") && !["institution_admin", "super_admin", "hr"].includes(session.role)) {
       throw new Error("Only HR or an institution admin can remove an executive.");
     }
-    target.status = "separated";
-    for (const unit of draft.units) {
-      if (unit.headId === target.id) unit.headId = undefined;
-    }
-    for (const role of draft.roles) {
-      if (role.holderId === target.id) role.holderId = undefined;
-      role.successors = role.successors.filter((s) => s.personId !== target.id);
-    }
-    for (const course of draft.courses) {
-      course.enrolments = course.enrolments.filter((e) => e.personId !== target.id);
-    }
-    draft.talentPool = (draft.talentPool ?? []).filter((t) => t.personId !== target.id);
-    draft.nineBox = (draft.nineBox ?? []).filter((b) => b.personId !== target.id);
-    if (draft.tenant.settings?.decisionMakers) {
-      draft.tenant.settings.decisionMakers = draft.tenant.settings.decisionMakers.filter((dm) => dm.personId !== target.id);
-    }
-    if (isAccidentalAdminEmployeeLink) {
-      const selfAdmin = draft.users.find((u) => u.id === session.id);
-      if (selfAdmin && selfAdmin.personId === target.id) {
-        selfAdmin.personId = undefined;
-      }
-    }
-    for (const account of draft.users.filter(
-      (user) =>
-        user.id !== session.id &&
-        !user.platformRole &&
-        (user.personId === target.id || user.email.toLowerCase() === target.email.toLowerCase()),
-    )) {
-      account.blocked = true;
-      account.blockedReason = "Removed from the institution";
-      account.portalCode = undefined;
-      account.sessionVersion = (account.sessionVersion ?? 0) + 1;
-    }
-    draft.invites = (draft.invites ?? []).filter((invite) => invite.email.toLowerCase() !== target.email.toLowerCase() || invite.status === "registered");
+    purgePersonFromDraft(draft, target.id, session.id);
     syncOrgRelationships(draft);
   } else if (kind === "position") {
     if (!can(session.role, "succession.edit")) throw new Error("You cannot delete positions.");

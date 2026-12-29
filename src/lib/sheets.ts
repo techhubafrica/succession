@@ -1171,12 +1171,6 @@ export function compareEmployeeAgainstDirectory(
     if (sameEmail) emailConflict = true;
   }
 
-  // Also ensure no staffId or email collides with separated records
-  for (const sep of existingPeople.filter((p) => p.status === "separated")) {
-    if (inStaffId && sep.staffId.trim().toLowerCase() === inStaffId) staffIdConflict = true;
-    if (inEmail && sep.email.trim().toLowerCase() === inEmail) emailConflict = true;
-  }
-
   return { matched: false, staffIdConflict, emailConflict };
 }
 

@@ -1131,8 +1131,9 @@ export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string
       }
     }
 
-    // 3. People
+    // 3. People (delete removed people first so unique (organization_id, email / staff_id) never collides when re-adding)
     const personIds = snapshot.people.map((p) => p.id);
+    await deleteMissing(client, "people", personIds, "organization_id = $1", [primaryId]);
     for (const p of snapshot.people) {
       await client.query(
         `INSERT INTO people (

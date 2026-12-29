@@ -2311,4 +2311,23 @@ test("multi-tenant organisation isolation preserves orgId in sessions and isolat
   assert.equal(scoped.platformOrgs[0].name, "TechHubAfrica LLC");
   // Secondary org user sees ONLY their own organisation's users (never Meridian Bank's staff)
   assert.deepEqual(scoped.users.map((u) => u.id), ["u-org-2"]);
+
+  // Re-adding a previously separated employee with the exact same email/staffId must NEVER flag emailConflict or append suffixes
+  const sepSnap = createSeed();
+  sepSnap.people[0].status = "separated";
+  const reAddCheck = compareEmployeeAgainstDirectory(
+    {
+      staffId: sepSnap.people[0].staffId,
+      firstName: sepSnap.people[0].firstName,
+      lastName: sepSnap.people[0].lastName,
+      email: sepSnap.people[0].email,
+      title: sepSnap.people[0].title,
+      unitId: sepSnap.people[0].unitId,
+    },
+    sepSnap.people,
+    sepSnap.units,
+  );
+  assert.equal(reAddCheck.matched, false);
+  assert.equal(reAddCheck.emailConflict, false);
+  assert.equal(reAddCheck.staffIdConflict, false);
 });

@@ -79,9 +79,10 @@ export async function POST(request: Request) {
       if (draft.users.some((user) => user.email.toLowerCase() === invite.email.toLowerCase() && !user.blocked)) {
         throw new Error("This email already has an active account. Please sign in instead.");
       }
-      if (draft.people.some((row) => row.email.toLowerCase() === invite.email.toLowerCase() && row.status === "separated")) {
-        throw new Error("This person has been removed from the institution.");
-      }
+      // Clean up any legacy separated directory row holding this email so a re-invited employee joins cleanly
+      draft.people = draft.people.filter(
+        (row) => !(row.status === "separated" && row.email.trim().toLowerCase() === invite.email.trim().toLowerCase()),
+      );
 
       const activeUnits = draft.units.filter((u) => !u.archived);
       const unit =
