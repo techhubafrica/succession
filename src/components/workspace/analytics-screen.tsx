@@ -43,7 +43,7 @@ export function AnalyticsScreen() {
     <div className="console-page studio-page">
       <PageHead
         icon={<BarChart3 size={22} />}
-        title="Workforce & Performance Analytics"
+        title="Analytics"
         subtitle={`Quarter intelligence as of ${today}. Establishment fill, KPI achievement, readiness coverage, and compliance flags.`}
         actions={(
           <ExportMenu

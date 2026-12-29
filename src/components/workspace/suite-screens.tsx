@@ -377,7 +377,7 @@ export function OrganisationScreen() {
     <div className="console-page">
       <PageHead
         plain
-        title="Organisation Profile"
+        title="Organization"
         actions={edit ? <button type="button" className="btn" onClick={() => setTab("settings")}>Edit Profile</button> : undefined}
       />
       <LineTabs
@@ -1927,7 +1927,7 @@ export function ReadinessScreen() {
     <div className="console-page studio-page">
       <PageHead
         icon={<Gauge size={22} />}
-        title="Readiness Overview"
+        title="Readiness Management"
         subtitle="Ready now means the person meets the approved requirements for this chair."
         actions={(
           <div className="flex flex-wrap items-center gap-2">
@@ -2460,7 +2460,7 @@ export function TrainingScreen() {
     <div className="console-page studio-page">
       <PageHead
         icon={<BookOpen size={22} />}
-        title="Training Programmes"
+        title="Training Management"
         subtitle="Browse scheduled learning programmes, enrol in open sessions, and track completion toward your development goals."
         actions={(
           <>
@@ -3609,7 +3609,7 @@ export function AssessmentDesk() {
     <section className="console-page studio-page">
       <PageHead
         icon={<ClipboardCheck size={22} />}
-        title="Assessment & Evaluation"
+        title="Assessments & Evaluations"
         subtitle="Evaluate active employees across qualifications & experience, performance, competence, leadership readiness, potential, and development."
         actions={(
           <>

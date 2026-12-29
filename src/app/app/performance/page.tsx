@@ -15,7 +15,7 @@ export default function Page() {
           className={view === "assessments" ? "btn slim" : "btn ghost slim"}
           onClick={() => setView("assessments")}
         >
-          Assessment &amp; Evaluation
+          Assessments &amp; Evaluations
         </button>
         <button
           type="button"

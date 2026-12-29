@@ -352,7 +352,7 @@ export function WorkspaceReportsView() {
     <div className="console-page studio-page">
       <PageHead
         icon={<BarChart3 size={24} />}
-        title={`Reports · ${yearSummary.label}`}
+        title="Reports"
         subtitle={`Generate and view insightful reports for ${yearSummary.label}. Switch years anytime to inspect historical activities and removals.`}
         actions={(
           <div className="flex flex-wrap items-center gap-2.5">

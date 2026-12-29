@@ -90,7 +90,7 @@ export function SettingsScreen() {
 
   return (
     <div className="console-page studio-page">
-      <PageHead icon={<SlidersHorizontal size={22} />} title={copy("ui.settingsTitle")} subtitle={copy("ui.settingsLead")} />
+      <PageHead icon={<SlidersHorizontal size={22} />} title="Settings" subtitle={copy("ui.settingsLead")} />
       <FlashBanner tone="success" message={saved} onClose={() => setSaved("")} />
       <FlashBanner tone="error" message={error} onClose={() => setError("")} />
       <LineTabs

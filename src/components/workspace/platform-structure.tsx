@@ -383,7 +383,7 @@ export function PlatformStructureView({
     <div className="space-y-5">
       <PageHead
         icon={<Network size={22} />}
-        title="Network & Structure"
+        title="Structure"
         subtitle="Visual hierarchy command center across every connected organisation, region, branch, department, and leadership unit."
       />
 

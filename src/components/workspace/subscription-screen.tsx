@@ -205,7 +205,7 @@ export function SubscriptionUpgradePanel({ compact = false }: { compact?: boolea
       {!compact && (
         <PageHead
           icon={<CreditCard size={22} />}
-          title="Subscription & Plan Upgrade"
+          title="Subscription & Plans"
           subtitle={`Manage ${orgName}'s active plan, seat capacity, unlocked workspace modules, and upgrades directly from your dashboard.`}
         />
       )}

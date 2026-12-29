@@ -1890,7 +1890,7 @@ function Staff({ data, onRun }: { data: Snapshot; onRun: Runner }) {
     <>
       <PageHead
         icon={<Users size={22} />}
-        title="Platform Staff & Monitors"
+        title="Platform Staff"
         subtitle="Manage platform administrators, support officers, and system monitors with granular access control. Organisation employees are never listed here."
         actions={(
           <ExportMenu

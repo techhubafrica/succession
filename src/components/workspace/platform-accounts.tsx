@@ -279,7 +279,7 @@ export function PlatformAccountsHub() {
     <div className="space-y-5">
       <PageHead
         icon={<Users size={22} />}
-        title="All Accounts"
+        title="Accounts"
         subtitle="Review every user and administrator account across the platform, inspect sign-in activity, suspend or unlock access, reset passwords or 2FA, and delete accounts."
         actions={
           <div className="flex flex-wrap items-center gap-2">

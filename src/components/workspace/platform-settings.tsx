@@ -1335,7 +1335,7 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
     <div className="space-y-5">
       <PageHead
         icon={<Settings size={22} />}
-        title="Platform Settings"
+        title="Settings"
         subtitle="Configure global security policies, delegate system monitors with access control, publish system-wide announcements, manage feature flags, and verify system health."
       />
 

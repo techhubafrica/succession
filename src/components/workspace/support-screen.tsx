@@ -469,7 +469,7 @@ export function SupportDesk({ mode }: { mode: "user" | "platform" }) {
     <div className="console-page studio-page">
       <PageHead
         icon={<Headphones size={24} />}
-        title={isPlatform ? "Support Center" : "Support"}
+        title="Support"
         subtitle={
           isPlatform
             ? "Chat with users in real time, run account diagnostics, and request consent-gated account login to fix issues directly."

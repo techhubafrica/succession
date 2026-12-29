@@ -555,7 +555,7 @@ export function InvitesScreen() {
     <div className="console-page">
       <PageHead
         icon={<Mail size={22} />}
-        title={copy("ui.invitesTitle")}
+        title="Invitations"
         subtitle={copy("ui.invitesLead")}
         actions={(
           <>

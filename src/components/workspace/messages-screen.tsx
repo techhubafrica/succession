@@ -331,7 +331,7 @@ export function MessagesScreen() {
     <div className="console-page studio-page">
       <PageHead
         icon={<MessageSquare size={22} />}
-        title={copy("ui.messagesTitle")}
+        title="Messages"
         subtitle="Instant team messaging with unread badges, photos, and document sharing."
         actions={(
           <>

@@ -127,7 +127,7 @@ export function PerformanceScreen() {
     <div className="console-page studio-page">
       <PageHead
         icon={<Target size={22} />}
-        title={copy("ui.perfLead")}
+        title="Assessments & Evaluations"
         subtitle={prorateForLeave(0, paused, 180).note ?? "No protected leave is pausing the clock right now."}
         actions={<ExportMenu getData={perfDataset} />}
       />

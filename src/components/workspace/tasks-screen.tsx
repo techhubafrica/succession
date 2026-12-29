@@ -75,7 +75,7 @@ const CATEGORY_LABEL: Record<TaskCategory, string> = {
 const STATUS_META: Record<TaskStatus, { label: string; cls: string }> = {
   pending: { label: "Assigned", cls: "wait" },
   in_progress: { label: "In Progress", cls: "info" },
-  completed: { label: "Done", cls: "ok" },
+  completed: { label: "Completed", cls: "ok" },
 };
 
 export function TasksScreen() {
@@ -247,9 +247,9 @@ export function TasksScreen() {
     setCompletingTaskId(null);
     setCompletionNote("");
     if (nextStatus === "completed") {
-      const doneMsg = `Marked "${task.title}" done. ${task.assignedByName || "Your superior"} has been notified automatically.`;
+      const doneMsg = `Marked "${task.title}" completed. ${task.assignedByName || "Your superior"} has been notified automatically.`;
       setFeedback({ tone: "ok", text: doneMsg });
-      notify({ title: "Task marked done", detail: doneMsg, tone: "ok" });
+      notify({ title: "Task marked completed", detail: doneMsg, tone: "ok" });
     } else if (nextStatus === "in_progress") {
       setFeedback({ tone: "ok", text: `Started "${task.title}". Your superior can now see it is in progress.` });
     } else {
@@ -274,15 +274,15 @@ export function TasksScreen() {
   const tabs = [
     { id: "mine", label: `My Tasks (${myTasks.filter((t) => t.status !== "completed").length})` },
     ...(canAssign ? [{ id: "team", label: `Team & Assigned (${teamTasks.length})` }] : []),
-    ...(canSeeOrgAll ? [{ id: "org", label: `All Organisation (${allTasks.length})` }] : []),
+    ...(canSeeOrgAll ? [{ id: "org", label: `Entire Organization (${allTasks.length})` }] : []),
   ];
 
   return (
     <div className="console-page studio-page">
       <PageHead
         icon={<ListChecks size={22} />}
-        title="Tasks & Activity Tracking"
-        subtitle="Superiors assign tasks, track progress live, and staff mark them done. Completed work automatically feeds performance, talent, and AI succession readiness."
+        title="Tasks & Activity Tracker"
+        subtitle="Superiors assign task and track progress. Completed work automatically feeds performance, talent, and succession readiness."
         actions={
           <>
             <ExportMenu
@@ -346,7 +346,7 @@ export function TasksScreen() {
         <Sparkles size={15} className="mt-0.5 shrink-0 text-[var(--primary)]" />
         <p>
           <strong>Live Activity Engine:</strong> Every task assigned and completed here automatically builds real work evidence for{" "}
-          <strong>Succession Planning (AI Random Selector)</strong>, <strong>Talent Pool placement</strong>, and{" "}
+          <strong>Succession Planning (AI Random Selector)</strong>, <strong>Talent Management placement</strong>, and{" "}
           <strong>Employee Profiles</strong> — no synthetic scores, only real platform activity.
         </p>
       </div>
@@ -636,7 +636,7 @@ export function TasksScreen() {
               { id: "all", label: "All" },
               { id: "pending", label: "Assigned" },
               { id: "in_progress", label: "In Progress" },
-              { id: "completed", label: "Done" },
+              { id: "completed", label: "Completed" },
               { id: "overdue", label: `Overdue${overdueCount > 0 ? ` (${overdueCount})` : ""}` },
             ] as const
           ).map((f) => (
@@ -740,7 +740,7 @@ export function TasksScreen() {
                       )}
                       {task.completedAt && (
                         <span className="inline-flex items-center gap-1 text-[var(--success)]">
-                          <CheckCircle2 size={12} /> Done {task.completedAt.slice(0, 10)}
+                          <CheckCircle2 size={12} /> Completed {task.completedAt.slice(0, 10)}
                         </span>
                       )}
                     </div>
@@ -776,7 +776,7 @@ export function TasksScreen() {
                             setCompletionNote("");
                           }}
                         >
-                          <CheckCircle2 size={14} /> Mark Done
+                          <CheckCircle2 size={14} /> Mark Completed
                         </button>
                       )}
                       {task.status === "completed" && (
@@ -823,7 +823,7 @@ export function TasksScreen() {
                     <div className="flex gap-1.5">
                       <button type="submit" className="btn slim" disabled={busy}>
                         {busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={14} />}
-                        Confirm Done
+                        Confirm Completed
                       </button>
                       <button
                         type="button"
@@ -864,9 +864,9 @@ export function TasksScreen() {
 
         {/* Right Sidebar: Live Execution & Succession Feed Tracker */}
         <aside className="space-y-4">
-          <Panel title="Team Task Execution" icon={<Users size={15} />}>
+          <Panel title="Assigned Team Task & Execution" icon={<Users size={15} />}>
             <p className="mb-3 text-xs text-[var(--muted)]">
-              Real delivery metrics tracked from assigned tasks. These numbers automatically feed AI succession candidate scoring.
+              Real delivery metrics tracked from assigned tasks. These numbers automatically feed succession candidate scoring.
             </p>
             {teamScoreboard.length > 0 ? (
               <div className="space-y-2.5">
@@ -881,7 +881,7 @@ export function TasksScreen() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-bold text-[var(--ink)]">{fullName(row.person)}</p>
                       <p className="truncate text-[0.68rem] text-[var(--muted)]">
-                        {row.done}/{row.total} done{row.onTimeRate !== null ? ` · ${row.onTimeRate}% on-time` : ""}
+                        {row.done}/{row.total} completed{row.onTimeRate !== null ? ` · ${row.onTimeRate}% on-time` : ""}
                       </p>
                       <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--line)]">
                         <div

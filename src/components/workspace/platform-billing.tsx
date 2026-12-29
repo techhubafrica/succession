@@ -761,7 +761,7 @@ export function PlatformBillingHub({
     <div className="space-y-5">
       <PageHead
         icon={<CreditCard size={22} />}
-        title="Subscriptions & Payments"
+        title="Subscriptions"
         subtitle="Manage your 3 subscription plan cards, configure RushPay and Paystack payment gateways, and monitor organisation renewals and transactions."
         actions={
           <ExportMenu

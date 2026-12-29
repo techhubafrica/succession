@@ -562,7 +562,7 @@ export function OkrScreen() {
     <div className="console-page studio-page">
       <PageHead
         icon={<Flag size={22} />}
-        title={copy("ui.okrTitle")}
+        title="OKRs"
         subtitle={copy("ui.okrBody")}
         actions={(
           <ExportMenu
@@ -732,7 +732,7 @@ export function CalibrationScreen() {
     <div className="console-page">
       <PageHead
         icon={<Scale size={22} />}
-        title={copy("ui.calibrationTitle")}
+        title="Calibration"
         subtitle={copy("ui.calibrationBody")}
         actions={(
           <ExportMenu
@@ -804,7 +804,7 @@ export function WellbeingScreen() {
     <div className="console-page studio-page">
       <PageHead
         icon={<HeartPulse size={22} />}
-        title={copy("ui.wellbeingTitle")}
+        title="Wellbeing"
         subtitle={copy("ui.wellbeingBody")}
         actions={manager ? (
           <ExportMenu
@@ -936,7 +936,7 @@ export function GovernanceScreen() {
     <div className="console-page studio-page">
       <PageHead
         icon={<ScrollText size={22} />}
-        title={copy("ui.governanceTitle")}
+        title="Governance"
         subtitle={copy("ui.governanceBody")}
         actions={(
           <ExportMenu
@@ -1067,7 +1067,7 @@ function NoticesScreenInner() {
     <div className="console-page studio-page">
       <PageHead
         icon={<Bell size={22} />}
-        title={copy("ui.noticesTitle")}
+        title="Notifications"
         subtitle={copy("ui.noticesBody")}
         actions={(
           <>
@@ -1254,7 +1254,7 @@ export function AdminScreen() {
     <div className="console-page">
       <PageHead
         icon={<Users size={22} />}
-        title={copy("ui.adminTitle")}
+        title="Administration"
         subtitle={copy("ui.adminBody")}
         actions={(
           <ExportMenu

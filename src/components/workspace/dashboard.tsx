@@ -536,11 +536,11 @@ function LeadershipDashboard() {
     : [];
 
   const actions = [
-    { href: "/app/tasks", label: "Tasks & Assignments", icon: ListChecks },
+    { href: "/app/tasks", label: "Tasks & Activity Tracker", icon: ListChecks },
     can(user.role, "leave.request") || can(user.role, "audit.view") ? { href: "/app/leave", label: `Request ${t("leave")}`, icon: CalendarDays } : null,
     can(user.role, "people.view") ? { href: "/app/people", label: t("employees"), icon: Users } : null,
     { href: "/app/succession", label: t("successor"), icon: ShieldAlert },
-    can(user.role, "ai.review") ? { href: "/app/inbox", label: "AutoPilot Inbox", icon: Sparkles } : null,
+    can(user.role, "ai.review") ? { href: "/app/inbox", label: "AI Inbox", icon: Sparkles } : null,
   ].filter((item): item is { href: string; label: string; icon: typeof Users } => Boolean(item));
 
   const staffing = branchLines(data, user).map((line) => ({ name: line.name.replace(" Branch", ""), value: line.fill }));

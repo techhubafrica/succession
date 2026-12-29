@@ -225,7 +225,7 @@ export function WorkflowScreen() {
     <div className="console-page studio-page">
       <PageHead
         icon={<Workflow size={22} />}
-        title="Approvals & Decision Makers"
+        title="Approvals & Workflows"
         subtitle="Set the institution's chain of approval and assign decision makers for the organization, regions, branches, departments, and teams."
         actions={(
           <div className="flex flex-wrap items-center gap-2">

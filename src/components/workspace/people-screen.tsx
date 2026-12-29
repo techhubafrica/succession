@@ -223,7 +223,7 @@ export function PeopleScreen() {
     <div className="console-page">
       <PageHead
         plain
-        title="Employees"
+        title="Employee Management"
         actions={(
           <>
             {former.length > 0 && (
