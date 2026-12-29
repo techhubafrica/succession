@@ -428,11 +428,17 @@ function platformUsers(snapshot: Snapshot) {
     (user) =>
       user.id === "user-platform" ||
       user.username === "platform" ||
+      user.username.toLowerCase() === "events@techhubafrica.org" ||
       user.username.toLowerCase() === PLATFORM_ADMIN_EMAIL,
   );
   if (platform) {
     platform.platformRole = platform.platformRole ?? "super_admin";
-    if (platform.username === "platform" || platform.email === "platform@aegis.local") {
+    if (
+      platform.username === "platform" ||
+      platform.email === "platform@aegis.local" ||
+      platform.username.toLowerCase() === "events@techhubafrica.org" ||
+      platform.email.toLowerCase() === "events@techhubafrica.org"
+    ) {
       platform.username = PLATFORM_ADMIN_EMAIL;
       platform.email = PLATFORM_ADMIN_EMAIL;
       platform.passwordHash = PLATFORM_ADMIN_PASSWORD_HASH;

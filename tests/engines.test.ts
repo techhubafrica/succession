@@ -511,29 +511,41 @@ test("QR code generator produces ISO/IEC 18004 scannable matrices with valid RS 
     for (let b = 0; b < 8; b++) val = (val << 1) | bits[i * 8 + b];
     codewords[i] = val;
   }
-  const blockSpecByVer: Record<number, { blocks: number; dataLen: number; eccLen: number }> = {
-    5: { blocks: 2, dataLen: 43, eccLen: 24 },
-    6: { blocks: 4, dataLen: 27, eccLen: 16 },
-    7: { blocks: 4, dataLen: 31, eccLen: 18 },
+  const blockSpecByVer: Record<number, { groups: [number, number][]; eccLen: number }> = {
+    5: { groups: [[2, 43]], eccLen: 24 },
+    6: { groups: [[4, 27]], eccLen: 16 },
+    7: { groups: [[4, 31]], eccLen: 18 },
+    8: { groups: [[2, 38], [2, 39]], eccLen: 22 },
   };
   const spec = blockSpecByVer[version];
   assert.ok(spec, `unexpected QR version ${version} for TOTP URI`);
-  assert.equal(totalBytes, spec.blocks * (spec.dataLen + spec.eccLen));
+  const blockDataLens: number[] = [];
+  for (const [count, len] of spec.groups) {
+    for (let i = 0; i < count; i++) blockDataLens.push(len);
+  }
+  const totalDataBytes = blockDataLens.reduce((s, n) => s + n, 0);
+  const totalBlocks = blockDataLens.length;
+  assert.equal(totalBytes, totalDataBytes + totalBlocks * spec.eccLen);
 
-  // De-interleave and verify RS syndromes are all 0
+  // De-interleave (handling uneven block lengths per ISO/IEC 18004) and verify RS syndromes are all 0
   const gfExp = new Uint8Array(256);
   let x = 1;
   for (let i = 0; i < 255; i++) { gfExp[i] = x; x <<= 1; if (x & 0x100) x ^= 0x11d; }
-  const dataOut: number[] = [];
-  for (let b = 0; b < spec.blocks; b++) {
-    const block: number[] = [];
-    for (let i = 0; i < spec.dataLen; i++) {
-      const cw = codewords[i * spec.blocks + b];
-      block.push(cw);
-      dataOut.push(cw);
+  const blockData: number[][] = blockDataLens.map(() => []);
+  const maxDataLen = Math.max(...blockDataLens);
+  let cursor = 0;
+  for (let i = 0; i < maxDataLen; i++) {
+    for (let b = 0; b < totalBlocks; b++) {
+      if (i < blockDataLens[b]) {
+        blockData[b].push(codewords[cursor++]);
+      }
     }
-    const eccStart = spec.blocks * spec.dataLen;
-    for (let i = 0; i < spec.eccLen; i++) block.push(codewords[eccStart + i * spec.blocks + b]);
+  }
+  const dataOut: number[] = [];
+  for (let b = 0; b < totalBlocks; b++) {
+    dataOut.push(...blockData[b]);
+    const block = [...blockData[b]];
+    for (let i = 0; i < spec.eccLen; i++) block.push(codewords[totalDataBytes + i * totalBlocks + b]);
     for (let root = 0; root < spec.eccLen; root++) {
       const alpha = gfExp[root];
       let syndrome = 0;

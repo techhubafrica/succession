@@ -20,7 +20,7 @@ export function verifyPassword(password: string, stored: string) {
 export const DEMO_PASSWORD = "Admin123!";
 export const DEMO_PASSWORD_HASH = hashPassword(DEMO_PASSWORD, LEGACY_DEMO_SALT);
 
-export const PLATFORM_ADMIN_EMAIL = "events@techhubafrica.org";
+export const PLATFORM_ADMIN_EMAIL = "succession@techhubafrica.org";
 export const PLATFORM_ADMIN_PASSWORD_HASH = hashPassword(
   process.env.AEGIS_BOOTSTRAP_ADMIN_PASSWORD || PLATFORM_ADMIN_EMAIL,
   LEGACY_DEMO_SALT,
