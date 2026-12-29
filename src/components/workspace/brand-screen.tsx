@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Copy, ExternalLink, Palette, Sparkles, Trash2 } from "lucide-react";
 import { saveBrandAction, saveTermsAction } from "@/lib/actions";
+import { optimizeImageFileToDataUrl } from "@/lib/image-client";
 import { LineTabs, PageHead, Panel, StatTiles, initials } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { contrastRatio, term } from "@/lib/packs";
@@ -45,6 +46,14 @@ export function BrandScreen() {
   const [logoPreview, setLogoPreview] = useState<string>(orgLogo ?? "");
   const [coverPreview, setCoverPreview] = useState<string>(orgCover ?? "");
   const [terms, setTerms] = useState<Record<string, string>>({ ...data.tenant.terms });
+
+  useEffect(() => {
+    setLogoPreview(orgLogo ?? "");
+  }, [orgLogo]);
+
+  useEffect(() => {
+    setCoverPreview(orgCover ?? "");
+  }, [orgCover]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,6 +65,18 @@ export function BrandScreen() {
     setBusy(true);
     setError("");
     setNotice("");
+    const nextLogo =
+      overrides?.logoDataUrl !== undefined
+        ? overrides.logoDataUrl
+        : logoPreview && logoPreview !== (orgLogo ?? "")
+          ? logoPreview
+          : undefined;
+    const nextCover =
+      overrides?.coverDataUrl !== undefined
+        ? overrides.coverDataUrl
+        : coverPreview && coverPreview !== (orgCover ?? "")
+          ? coverPreview
+          : undefined;
     const result = await saveBrandAction({
       brandName: name.trim() || data.tenant.name,
       welcome,
@@ -68,11 +89,13 @@ export function BrandScreen() {
       fontBody: fontDisplay,
       density,
       defaultMode,
-      ...(overrides?.logoDataUrl !== undefined ? { logoDataUrl: overrides.logoDataUrl } : {}),
-      ...(overrides?.coverDataUrl !== undefined ? { coverDataUrl: overrides.coverDataUrl } : {}),
+      ...(nextLogo !== undefined ? { logoDataUrl: nextLogo } : {}),
+      ...(nextCover !== undefined ? { coverDataUrl: nextCover } : {}),
     });
     setBusy(false);
     if (!result.ok || !result.snapshot) {
+      if (overrides?.logoDataUrl !== undefined) setLogoPreview(orgLogo ?? "");
+      if (overrides?.coverDataUrl !== undefined) setCoverPreview(orgCover ?? "");
       setError(result.error ?? "Could not publish brand settings.");
     } else {
       setData(result.snapshot);
@@ -80,14 +103,10 @@ export function BrandScreen() {
     }
   }
 
-  function handleImageUpload(file: File, kind: "logo" | "cover") {
-    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      setError("Use a PNG, JPEG or WebP. SVG files are refused.");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = String(reader.result ?? "");
+  async function handleImageUpload(file: File, kind: "logo" | "cover") {
+    setError("");
+    try {
+      const dataUrl = await optimizeImageFileToDataUrl(file, kind);
       if (kind === "logo") {
         setLogoPreview(dataUrl);
         await publishBrand({ logoDataUrl: dataUrl });
@@ -95,8 +114,9 @@ export function BrandScreen() {
         setCoverPreview(dataUrl);
         await publishBrand({ coverDataUrl: dataUrl });
       }
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Use a PNG, JPEG or WebP. SVG files are refused.");
+    }
   }
 
   const orgAccounts = data.users.filter((account) => {
@@ -210,7 +230,7 @@ export function BrandScreen() {
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="rounded-2xl border border-[var(--line)] p-3">
                   <label className="block text-sm font-medium">Organisation logo
-                    <input className="mt-2 block w-full text-xs" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const file = e.target.files?.[0]; if (file) handleImageUpload(file, "logo"); }} />
+                    <input className="mt-2 block w-full text-xs" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void handleImageUpload(file, "logo"); }} />
                   </label>
                   {logoPreview && (
                     <button
@@ -224,7 +244,7 @@ export function BrandScreen() {
                 </div>
                 <div className="rounded-2xl border border-[var(--line)] p-3">
                   <label className="block text-sm font-medium">Cover banner
-                    <input className="mt-2 block w-full text-xs" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const file = e.target.files?.[0]; if (file) handleImageUpload(file, "cover"); }} />
+                    <input className="mt-2 block w-full text-xs" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void handleImageUpload(file, "cover"); }} />
                   </label>
                   {coverPreview && (
                     <button

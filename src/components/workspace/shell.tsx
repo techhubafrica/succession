@@ -478,7 +478,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <ShieldMark className="h-9 w-9 shrink-0 drop-shadow-[0_4px_12px_rgba(215,105,9,0.45)]" />
             ) : orgLogo ? (
               /* eslint-disable-next-line @next/next/no-img-element */
-              <img src={orgLogo} alt={orgName} className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-white/20" />
+              <img key={orgLogo} src={orgLogo} alt={orgName} className="h-9 w-9 shrink-0 rounded-lg bg-white/95 object-contain p-0.5 ring-1 ring-white/25" />
             ) : (
               <span
                 className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-xs font-bold text-white ring-1 ring-white/20"
@@ -617,7 +617,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <ShieldMark className="h-7 w-7 shrink-0" />
             ) : orgLogo ? (
               /* eslint-disable-next-line @next/next/no-img-element */
-              <img src={orgLogo} alt={orgName} className="h-7 w-7 shrink-0 rounded-lg object-cover" />
+              <img key={orgLogo} src={orgLogo} alt={orgName} className="h-7 w-7 shrink-0 rounded-lg bg-white/95 object-contain p-0.5 ring-1 ring-black/10" />
             ) : (
               <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[0.65rem] font-bold text-white" style={{ background: "var(--primary)" }}>{initials(orgName)}</span>
             )}
@@ -629,7 +629,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <Link href="/app" className="hidden items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold lg:inline-flex">
               {orgLogo ? (
                 /* eslint-disable-next-line @next/next/no-img-element */
-                <img src={orgLogo} alt={orgName} className="h-5 w-5 rounded-md object-cover" />
+                <img key={orgLogo} src={orgLogo} alt={orgName} className="h-5 w-5 rounded-md bg-white/95 object-contain p-0.5" />
               ) : (
                 <span className="grid h-5 w-5 place-items-center rounded-md text-[0.6rem] font-bold text-white" style={{ background: "var(--primary)" }}>{initials(orgName)}</span>
               )}

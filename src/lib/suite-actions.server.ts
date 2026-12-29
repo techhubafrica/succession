@@ -121,8 +121,18 @@ export async function saveOrgMediaAction(input: { logoDataUrl?: string; coverDat
     if (!logoCheck.ok) throw new Error(logoCheck.error);
     const coverCheck = validateImageDataUrl(input.coverDataUrl, "The cover photo", 1_800_000);
     if (!coverCheck.ok) throw new Error(coverCheck.error);
-    if (input.logoDataUrl) draft.tenant.brand.logoDataUrl = input.logoDataUrl;
-    if (input.coverDataUrl) draft.tenant.brand.coverDataUrl = input.coverDataUrl;
+    if (input.logoDataUrl !== undefined) {
+      draft.tenant.brand.logoDataUrl = input.logoDataUrl || undefined;
+    }
+    if (input.coverDataUrl !== undefined) {
+      draft.tenant.brand.coverDataUrl = input.coverDataUrl || undefined;
+    }
+    const activeOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+    const platOrg = draft.platformOrgs?.find((org) => org.id === activeOrgId || org.id === draft.tenant.id);
+    if (platOrg) {
+      if (input.logoDataUrl !== undefined) platOrg.logoUrl = input.logoDataUrl || undefined;
+      if (input.coverDataUrl !== undefined) platOrg.coverUrl = input.coverDataUrl || undefined;
+    }
     appendAudit(draft, { actor: session.displayName, action: "ORG_MEDIA_SAVED", entity: "tenant", after: draft.tenant.name });
   }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }

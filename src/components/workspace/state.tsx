@@ -206,8 +206,12 @@ export function WorkspaceProvider({
     : (linkedPlatformOrg?.name || account?.testInstitutionName || rawBrand.brandName || data.tenant.name || "Organisation");
   const fallbackLogo = data.tenant.id === "ten-meridian" ? "/brand/meridian-mark.jpg" : undefined;
   const fallbackCover = data.tenant.id === "ten-meridian" ? "/brand/meridian-hq.jpg" : undefined;
-  const orgLogo = isPlatform ? "/brand/system-logo.jpg" : (rawBrand.logoDataUrl || fallbackLogo);
-  const orgCover = isPlatform ? undefined : (rawBrand.coverDataUrl || fallbackCover);
+  const orgLogo = isPlatform
+    ? "/brand/system-logo.jpg"
+    : (rawBrand.logoDataUrl || linkedPlatformOrg?.logoUrl || fallbackLogo);
+  const orgCover = isPlatform
+    ? undefined
+    : (rawBrand.coverDataUrl || linkedPlatformOrg?.coverUrl || fallbackCover);
 
   useEffect(() => {
     document.documentElement.lang = locale;

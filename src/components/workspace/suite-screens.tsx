@@ -28,6 +28,7 @@ import {
   Users,
 } from "lucide-react";
 import { addDevelopmentPlanAction, deleteEntriesAction, deleteEntryAction } from "@/lib/actions";
+import { optimizeImageFileToDataUrl } from "@/lib/image-client";
 import { AuthenticatorCard } from "@/components/workspace/mfa-card";
 import {
   acknowledgeOrgPolicyAction,
@@ -298,16 +299,14 @@ export function OrganisationScreen() {
     if (!file) return;
     setMediaError("");
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result ?? ""));
-        reader.onerror = () => reject(new Error("Could not read that image."));
-        reader.readAsDataURL(file);
-      });
-      const saved = await run(saveOrgMediaAction(kind === "logo" ? { logoDataUrl: dataUrl } : { coverDataUrl: dataUrl }), kind === "logo" ? "Organisation logo updated." : "Cover photo updated.");
-      if (!saved) setMediaError("Could not save that image. Try a smaller PNG, JPEG, or WebP file.");
+      const dataUrl = await optimizeImageFileToDataUrl(file, kind);
+      const saved = await run(
+        saveOrgMediaAction(kind === "logo" ? { logoDataUrl: dataUrl } : { coverDataUrl: dataUrl }),
+        kind === "logo" ? "Organisation logo updated." : "Cover photo updated.",
+      );
+      if (!saved) setMediaError("Could not save that image. Try a PNG, JPEG, or WebP file.");
     } catch (err) {
-      setMediaError(err instanceof Error ? err.message : "Could not upload that image. Try a smaller PNG, JPEG, or WebP file.");
+      setMediaError(err instanceof Error ? err.message : "Could not upload that image. Try a PNG, JPEG, or WebP file.");
     }
   }
   const staff = data.people.filter((person) => person.status !== "separated");
@@ -358,11 +357,11 @@ export function OrganisationScreen() {
                 <div className="flex flex-wrap gap-1.5">
                   <label className="btn ghost slim text-xs">
                     <Camera size={13} /> Logo
-                    <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void onMedia(event.target.files?.[0], "logo")} />
+                    <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void onMedia(file, "logo"); }} />
                   </label>
                   <label className="btn ghost slim text-xs">
                     <Building2 size={13} /> Cover
-                    <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void onMedia(event.target.files?.[0], "cover")} />
+                    <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void onMedia(file, "cover"); }} />
                   </label>
                 </div>
               )}
@@ -887,6 +886,19 @@ export function OrganisationScreen() {
               )}
               <h2 className="text-xl font-bold">{orgName}</h2>
               <p className="text-sm text-[var(--muted)]">{data.tenant.welcome}</p>
+              {edit && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <label className="btn ghost slim text-xs cursor-pointer">
+                    <Camera size={13} /> Change Logo
+                    <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void onMedia(file, "logo"); }} />
+                  </label>
+                  <label className="btn ghost slim text-xs cursor-pointer">
+                    <Building2 size={13} /> Change Cover
+                    <input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void onMedia(file, "cover"); }} />
+                  </label>
+                </div>
+              )}
+              {mediaError && <p className="mt-2 text-sm text-[var(--danger)]">{mediaError}</p>}
             </div>
           </Panel>
           <Panel title="Company Setup">
