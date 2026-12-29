@@ -46,20 +46,10 @@ import { ExportMenu } from "@/components/workspace/export-menu";
 import { FlashBanner } from "@/components/workspace/flash-banner";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { can } from "@/lib/permissions";
-import { ROLE_DISPLAY } from "@/lib/portal";
 import { fullName, monitoredPeople, peopleInScope, resolvePlacement, todayIso, unitChoices } from "@/lib/scope";
 import { successionHealth } from "@/lib/succession-engine";
 import { buildYearlyOrgSummary } from "@/lib/year-history";
 import { useWorkspace } from "@/components/workspace/state";
-
-const ROLE_DASHBOARD_SUBTITLE: Record<string, string> = {
-  institution_admin: "Executive & Organisation Admin Command",
-  hr: "HR, Talent & Succession Command",
-  regional_director: "Regional Director Oversight Console",
-  branch_manager: "Branch Manager Operations Console",
-  supervisor: "Supervisor Team Management Console",
-  auditor: "Governance & Compliance Audit Console",
-};
 
 function descendantUnitIds(units: { id: string; parentId: string | null; archived?: boolean }[], rootId: string) {
   const ids = new Set<string>([rootId]);
@@ -185,8 +175,8 @@ function EmployeeDashboard() {
       <PageHead
         plain
         icon={<UserRound size={22} />}
-        title={`${hello}, ${user.displayName}`}
-        subtitle={`Employee Self-Service Workspace · ${me?.title || "Employee"} at ${orgName}`}
+        title={hello}
+        subtitle={user.displayName}
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             <Link href="/app/leave" className="btn slim">
@@ -713,8 +703,8 @@ function LeadershipDashboard() {
       <PageHead
         plain
         icon={<ShieldCheck size={22} />}
-        title={`${hello}, ${user.displayName}`}
-        subtitle={`${ROLE_DASHBOARD_SUBTITLE[user.role] ?? (ROLE_DISPLAY[user.role] || "Management Console")} · ${orgName}`}
+        title={hello}
+        subtitle={user.displayName}
         actions={(
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             {user.role === "institution_admin" && (

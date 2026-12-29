@@ -593,7 +593,6 @@ export function Shell({ children }: { children: ReactNode }) {
                 />
                 <div className="min-w-0">
                   <p className="truncate text-xs font-semibold">{user.displayName}</p>
-                  <p className="role truncate">{platformDuty || pack.roleTitles[user.role] || user.role.replaceAll("_", " ")} · {orgName}</p>
                 </div>
               </div>
               <button
@@ -839,10 +838,9 @@ export function Shell({ children }: { children: ReactNode }) {
               {accountOpen && (
                 <div className="account-menu">
                   <p className="text-sm font-semibold">{user.displayName}</p>
-                  <p className="text-xs text-[var(--muted)]">
-                    {platformDuty || pack.roleTitles[user.role] || user.role}
-                    {user.role !== "super_admin" ? ` · ${orgName}` : ""}
-                  </p>
+                  {user.role === "super_admin" && platformDuty && (
+                    <p className="text-xs text-[var(--muted)]">{platformDuty}</p>
+                  )}
                   {myPlacement && myPlacement.levels.length > 0 && (
                     <div className="mt-2 rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] px-2.5 py-2 text-[0.7rem]">
                       <span className="flex items-center gap-1 font-bold uppercase tracking-[0.08em] text-[var(--muted)]">

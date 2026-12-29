@@ -1455,7 +1455,7 @@ export function CompetencyScreen() {
       <PageHead
         icon={<Library size={22} />}
         title="Required Competencies"
-        subtitle="Proficiency is basic, intermediate, advanced, or expert, scored against each strategic role."
+        subtitle="Basic, Intermediate, Advanced, or Expert"
         actions={(
           <>
             <ExportMenu
