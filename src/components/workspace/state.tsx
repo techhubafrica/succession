@@ -196,7 +196,14 @@ export function WorkspaceProvider({
 
   const account = data.users.find((row) => row.id === user.id);
   const session = account ? { ...user, displayName: account.displayName } : user;
-  const orgName = isPlatform ? "Platform Control" : (rawBrand.brandName || data.tenant.name || "Organisation");
+  const primaryOrgId = data.tenant.id === "ten-meridian" ? "org-meridian" : data.tenant.id;
+  const linkedPlatformOrg =
+    !isPlatform && account?.linkedOrgId && account.linkedOrgId !== primaryOrgId && account.linkedOrgId !== data.tenant.id
+      ? data.platformOrgs?.find((o) => o.id === account.linkedOrgId)
+      : undefined;
+  const orgName = isPlatform
+    ? "Platform Control"
+    : (linkedPlatformOrg?.name || account?.testInstitutionName || rawBrand.brandName || data.tenant.name || "Organisation");
   const fallbackLogo = data.tenant.id === "ten-meridian" ? "/brand/meridian-mark.jpg" : undefined;
   const fallbackCover = data.tenant.id === "ten-meridian" ? "/brand/meridian-hq.jpg" : undefined;
   const orgLogo = isPlatform ? "/brand/system-logo.jpg" : (rawBrand.logoDataUrl || fallbackLogo);

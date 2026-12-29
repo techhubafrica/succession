@@ -37,7 +37,7 @@ function normalizeSnapshot(parsed: Snapshot): { snapshot: Snapshot; dirty: boole
   let dirty = false;
   const orgName = parsed.tenant?.brand?.brandName || parsed.tenant?.name || "";
   if (Array.isArray(parsed.users)) {
-    const refreshed = withPortalCodes(parsed.users, orgName);
+    const refreshed = withPortalCodes(parsed.users, orgName, parsed.platformOrgs);
     if (refreshed.some((u, idx) => u.portalCode !== parsed.users[idx]?.portalCode)) {
       parsed.users = refreshed;
       dirty = true;
@@ -177,7 +177,7 @@ export async function updateStore(mutate: (draft: Snapshot) => void) {
     mutate(draft);
     const orgName = draft.tenant?.brand?.brandName || draft.tenant?.name || "";
     if (Array.isArray(draft.users)) {
-      draft.users = withPortalCodes(draft.users, orgName);
+      draft.users = withPortalCodes(draft.users, orgName, draft.platformOrgs);
     }
     syncOrgRelationships(draft);
     if (isDatabaseConfigured()) {

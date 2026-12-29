@@ -6,7 +6,7 @@ import { can } from "./permissions";
 import { validateImageDataUrl } from "./media";
 import { peopleInScope, todayIso } from "./scope";
 import { hashPassword } from "./password";
-import { portalCodeFor } from "./portal";
+import { orgPortalCodeFor, portalCodeFor } from "./portal";
 import { sanitizePublicContact, sanitizeSocialLinks } from "./social";
 import { getPublicMailConfig, institutionMailScopeKey } from "./mail-store";
 import { buildComposedEmailHtml, sendMailForScope } from "./mailer";
@@ -1027,6 +1027,40 @@ function plusOneYear(iso: string) {
   return `${Number(year) + 1}-${month}-${day}`;
 }
 
+export type ProvisionedOrgAdminCredentials = {
+  userId: string;
+  displayName: string;
+  username: string;
+  email: string;
+  password: string;
+  orgId: string;
+  orgName: string;
+  orgPortalUrl: string;
+  personalPortalUrl: string;
+  loginUrl: string;
+};
+
+function makeUniqueOrgAdminUsername(draft: Snapshot, preferred: string, email: string, name: string): string {
+  const baseRaw =
+    preferred.trim() ||
+    email.split("@")[0] ||
+    name.trim() ||
+    "orgadmin";
+  const base =
+    baseRaw
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, ".")
+      .replace(/^\.+|\.+$/g, "")
+      .slice(0, 28) || "orgadmin";
+  let candidate = base;
+  let counter = 1;
+  while (draft.users.some((u) => u.username.toLowerCase() === candidate)) {
+    counter += 1;
+    candidate = `${base}${counter}`;
+  }
+  return candidate;
+}
+
 export async function platformOrgAction(input: {
   id?: string;
   name?: string;
@@ -1039,8 +1073,14 @@ export async function platformOrgAction(input: {
   contact?: string;
   renewsOn?: string;
   locations?: string;
+  adminName?: string;
+  adminEmail?: string;
+  adminUsername?: string;
+  adminPassword?: string;
+  activateNow?: boolean;
 }) {
   const session = await gate();
+  let createdAdmin: ProvisionedOrgAdminCredentials | undefined;
   return updateStore((draft) => {
     const actor = platformActor(draft, session.id);
     const isSubscriptionOnly = Boolean(input.id && !input.name && !input.industry && !input.type && !input.country && !input.contact && !input.locations && !input.status && (input.plan || input.renewsOn || input.seats != null));
@@ -1082,26 +1122,201 @@ export async function platformOrgAction(input: {
     const name = input.name?.trim() ?? "";
     if (name.length < 2) throw new Error("Name the organisation.");
     if (draft.platformOrgs.some((org) => org.name.toLowerCase() === name.toLowerCase())) throw new Error("That organisation is already registered.");
+
+    const rawAdminEmail = (input.adminEmail ?? "").trim().toLowerCase();
+    const rawAdminPassword = String(input.adminPassword ?? "");
+    const rawAdminName = (input.adminName ?? "").trim();
+    const wantsAdmin = Boolean(rawAdminEmail || rawAdminPassword || rawAdminName || input.adminUsername?.trim());
+    if (wantsAdmin) {
+      if (!rawAdminEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawAdminEmail)) {
+        throw new Error("Enter a valid admin email address for the organisation's login account.");
+      }
+      if (rawAdminPassword.length < 6) {
+        throw new Error("Set an admin password of at least 6 characters so the organisation can sign in.");
+      }
+      if (draft.users.some((u) => u.email.toLowerCase() === rawAdminEmail)) {
+        throw new Error("That admin email is already used by another account. Choose a unique email.");
+      }
+    }
+
     const id = `org-${Date.now()}`;
+    const orgNameClean = cleanLine(name, name, 80);
     const org: PlatformAccount = {
       id,
-      name: cleanLine(name, name, 80),
+      name: orgNameClean,
       industry: cleanLine(input.industry, "Not set"),
       type: cleanLine(input.type, "Organisation"),
       country: cleanLine(input.country, "Not set"),
       plan: plan ?? "standard",
-      status: "pending",
+      status: input.activateNow ? "active" : "pending",
       seats: seatCount(input.seats ?? 25, 0),
-      usedSeats: 0,
+      usedSeats: wantsAdmin ? 1 : 0,
       renewsOn: input.renewsOn && /^\d{4}-\d{2}-\d{2}$/.test(input.renewsOn) ? input.renewsOn : plusOneYear(todayIso()),
-      contact: cleanLine(input.contact, "pending", 120),
+      contact: cleanLine(input.contact || rawAdminEmail, "pending", 120),
       locations: (input.locations ?? "").split(",").map((item) => item.trim()).filter(Boolean).slice(0, 8),
-      units: [{ id: `${id}-root`, parentId: null, name: cleanLine(name, name, 80), kind: "organisation", headcount: seatCount(input.seats ?? 25, 0), lead: "" }],
+      units: [{ id: `${id}-root`, parentId: null, name: orgNameClean, kind: "organisation", headcount: seatCount(input.seats ?? 25, 0), lead: rawAdminName }],
       members: [],
     };
     draft.platformOrgs.push(org);
-    appendAudit(draft, { actor: session.displayName, action: "PLATFORM_ORG_REGISTERED", entity: "platform", after: name });
-  }).then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+
+    if (wantsAdmin) {
+      const adminDisplay = cleanLine(rawAdminName || `${orgNameClean} Admin`, `${orgNameClean} Admin`, 80);
+      const username = makeUniqueOrgAdminUsername(draft, input.adminUsername ?? "", rawAdminEmail, adminDisplay);
+      const userId = `u-org-${Date.now()}`;
+      const personalCode = portalCodeFor(username, { orgName: orgNameClean, displayName: adminDisplay });
+      draft.users.push({
+        id: userId,
+        username,
+        email: rawAdminEmail,
+        displayName: adminDisplay,
+        passwordHash: hashPassword(rawAdminPassword),
+        role: "institution_admin",
+        linkedOrgId: org.id,
+        portalCode: personalCode,
+        failedAttempts: 0,
+        sessionVersion: 0,
+      });
+      draft.hats.push({ userId, hats: ["org_admin", "executive"] });
+      createdAdmin = {
+        userId,
+        displayName: adminDisplay,
+        username,
+        email: rawAdminEmail,
+        password: rawAdminPassword,
+        orgId: org.id,
+        orgName: orgNameClean,
+        orgPortalUrl: `/portal/${orgPortalCodeFor(orgNameClean)}`,
+        personalPortalUrl: `/portal/${personalCode}`,
+        loginUrl: "/login",
+      };
+    }
+
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "PLATFORM_ORG_REGISTERED",
+      entity: org.id,
+      after: createdAdmin ? `${orgNameClean} (admin: ${createdAdmin.username})` : orgNameClean,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot), createdAdmin }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function platformProvisionOrgAdminAction(input: {
+  orgId: string;
+  mode: "create" | "reset";
+  userId?: string;
+  displayName?: string;
+  email?: string;
+  username?: string;
+  password: string;
+  activateOrg?: boolean;
+}) {
+  const session = await gate();
+  let credentials: ProvisionedOrgAdminCredentials | undefined;
+  return updateStore((draft) => {
+    const actor = platformActor(draft, session.id);
+    if (!hasPlatformPermission(actor, "platform.orgs.manage") && !hasPlatformPermission(actor, "platform.staff.manage")) {
+      throw new Error("Your platform role cannot create or reset organisation admin logins.");
+    }
+    const org = draft.platformOrgs.find((o) => o.id === input.orgId);
+    if (!org) throw new Error("That organisation is not registered.");
+    const password = String(input.password ?? "");
+    if (password.length < 6) {
+      throw new Error("Password must be at least 6 characters long.");
+    }
+    if (input.activateOrg && org.status !== "active") {
+      org.status = "active";
+    }
+
+    if (input.mode === "reset") {
+      const target = draft.users.find(
+        (u) =>
+          u.id === input.userId &&
+          !u.platformRole &&
+          u.role !== "super_admin",
+      );
+      if (!target) throw new Error("Organisation administrator account was not found.");
+      target.passwordHash = hashPassword(password);
+      target.failedAttempts = 0;
+      target.lockedUntil = undefined;
+      target.blocked = false;
+      target.blockedReason = undefined;
+      target.sessionVersion = (target.sessionVersion ?? 0) + 1;
+      if (!target.linkedOrgId) target.linkedOrgId = org.id;
+      const personalCode =
+        target.portalCode ||
+        portalCodeFor(target.username, { orgName: org.name, displayName: target.displayName });
+      target.portalCode = personalCode;
+      credentials = {
+        userId: target.id,
+        displayName: target.displayName,
+        username: target.username,
+        email: target.email,
+        password,
+        orgId: org.id,
+        orgName: org.name,
+        orgPortalUrl: `/portal/${orgPortalCodeFor(org.name)}`,
+        personalPortalUrl: `/portal/${personalCode}`,
+        loginUrl: "/login",
+      };
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PLATFORM_ORG_ADMIN_PASSWORD_RESET",
+        entity: target.id,
+        after: `${org.name} (${target.username})`,
+      });
+      return;
+    }
+
+    const email = (input.email ?? "").trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new Error("Enter a valid email address for the organisation administrator.");
+    }
+    if (draft.users.some((u) => u.email.toLowerCase() === email)) {
+      throw new Error("That email is already linked to another account. Use Reset Password on the existing account or enter a different email.");
+    }
+    const displayName = cleanLine(input.displayName || `${org.name} Admin`, `${org.name} Admin`, 80);
+    const username = makeUniqueOrgAdminUsername(draft, input.username ?? "", email, displayName);
+    const userId = `u-org-${Date.now()}`;
+    const personalCode = portalCodeFor(username, { orgName: org.name, displayName });
+    draft.users.push({
+      id: userId,
+      username,
+      email,
+      displayName,
+      passwordHash: hashPassword(password),
+      role: "institution_admin",
+      linkedOrgId: org.id,
+      portalCode: personalCode,
+      failedAttempts: 0,
+      sessionVersion: 0,
+    });
+    draft.hats.push({ userId, hats: ["org_admin", "executive"] });
+    if (org.usedSeats < 1) org.usedSeats = 1;
+    if (!org.contact || org.contact === "pending") org.contact = email;
+
+    credentials = {
+      userId,
+      displayName,
+      username,
+      email,
+      password,
+      orgId: org.id,
+      orgName: org.name,
+      orgPortalUrl: `/portal/${orgPortalCodeFor(org.name)}`,
+      personalPortalUrl: `/portal/${personalCode}`,
+      loginUrl: "/login",
+    };
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "PLATFORM_ORG_ADMIN_CREATED",
+      entity: userId,
+      after: `${org.name} (${username})`,
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot), credentials }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
 
 function seatCount(value: number, used: number) {

@@ -111,6 +111,10 @@ export function platformOrgAction(...args: Parameters<typeof ServerMod.platformO
   return callRpc("suite", "platformOrgAction", args) as ReturnType<typeof ServerMod.platformOrgAction>;
 }
 
+export function platformProvisionOrgAdminAction(...args: Parameters<typeof ServerMod.platformProvisionOrgAdminAction>): ReturnType<typeof ServerMod.platformProvisionOrgAdminAction> {
+  return callRpc("suite", "platformProvisionOrgAdminAction", args) as ReturnType<typeof ServerMod.platformProvisionOrgAdminAction>;
+}
+
 export function platformTicketAction(...args: Parameters<typeof ServerMod.platformTicketAction>): ReturnType<typeof ServerMod.platformTicketAction> {
   return callRpc("suite", "platformTicketAction", args) as ReturnType<typeof ServerMod.platformTicketAction>;
 }

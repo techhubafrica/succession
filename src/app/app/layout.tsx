@@ -101,19 +101,19 @@ export default async function Layout({ children }: { children: React.ReactNode }
       />
     );
   }
+  const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
+  const matchedOrg = snapshot.platformOrgs?.find(
+    (o) => o.id === (account.linkedOrgId || primaryOrgId) || o.id === primaryOrgId || o.id === snapshot.tenant.id,
+  );
   if (effectiveSession.role !== "super_admin" && !effectiveSession.impersonation && !account.isTestAccount) {
-    const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
-    const primaryOrg = snapshot.platformOrgs?.find(
-      (o) => o.id === (account.linkedOrgId || primaryOrgId) || o.id === primaryOrgId || o.id === snapshot.tenant.id,
-    );
-    if (primaryOrg?.status === "suspended") {
+    if (matchedOrg?.status === "suspended") {
       redirect("/api/auth/logout?next=/login?closed=1");
     }
-    if (primaryOrg?.status === "pending" && effectiveSession.role === "institution_admin") {
+    if (matchedOrg?.status === "pending" && effectiveSession.role === "institution_admin") {
       redirect("/subscribe");
     }
   }
-  const activePlan = resolvePlanForTenant(paymentCfg.plans, stored.tenant.plan);
+  const activePlan = resolvePlanForTenant(paymentCfg.plans, matchedOrg?.plan || stored.tenant.plan);
   const safeSnapshot = sanitizeSnapshotForClient(snapshot, effectiveSession);
   return (
     <WorkspaceProvider snapshot={safeSnapshot} user={effectiveSession} activePlan={activePlan}>

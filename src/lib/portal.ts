@@ -98,18 +98,22 @@ export function withPortalCodes<
     portalCode?: string;
     role?: Role;
     platformRole?: PlatformRole;
+    linkedOrgId?: string;
     testInstitutionName?: string;
     blocked?: boolean;
     joinApprovalStatus?: "pending" | "approved" | "rejected";
   },
->(users: T[], orgName?: string): T[] {
+>(users: T[], orgName?: string, platformOrgs?: { id: string; name: string }[]): T[] {
   const used = new Set<string>();
   return users.map((user) => {
     if (user.blocked || user.joinApprovalStatus === "rejected") {
       return user.portalCode ? { ...user, portalCode: undefined } : user;
     }
     const isPlatform = Boolean(user.platformRole) || user.role === "super_admin";
-    const effectiveOrg = user.testInstitutionName || orgName;
+    const linkedOrgName = user.linkedOrgId
+      ? platformOrgs?.find((o) => o.id === user.linkedOrgId)?.name
+      : undefined;
+    const effectiveOrg = linkedOrgName || user.testInstitutionName || orgName;
     const expected = portalCodeFor(user.username, {
       orgName: isPlatform ? undefined : effectiveOrg,
       displayName: user.displayName,
@@ -152,8 +156,14 @@ function extractWhiteLabel(snapshot: Snapshot, hostOverride?: string): PortalWhi
 
 export function buildPortalProfile(snapshot: Snapshot, account: User): PortalProfile {
   const person = account.personId ? snapshot.people.find((p) => p.id === account.personId) : undefined;
-  const orgName = account.testInstitutionName || snapshot.tenant.brand.brandName || snapshot.tenant.name || "Organisation";
-  const fallbackLogo = !account.testInstitutionName && snapshot.tenant.id === "ten-meridian" ? "/brand/meridian-mark.jpg" : undefined;
+  const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
+  const linkedOrg =
+    account.linkedOrgId && account.linkedOrgId !== primaryOrgId && account.linkedOrgId !== snapshot.tenant.id
+      ? snapshot.platformOrgs?.find((o) => o.id === account.linkedOrgId)
+      : undefined;
+  const isSecondaryOrg = Boolean(linkedOrg || account.testInstitutionName);
+  const orgName = linkedOrg?.name || account.testInstitutionName || snapshot.tenant.brand.brandName || snapshot.tenant.name || "Organisation";
+  const fallbackLogo = !isSecondaryOrg && snapshot.tenant.id === "ten-meridian" ? "/brand/meridian-mark.jpg" : undefined;
   const isPlatform = account.role === "super_admin" || Boolean(account.platformRole);
   const expired = isAccountExpired(account);
   return {
@@ -169,7 +179,7 @@ export function buildPortalProfile(snapshot: Snapshot, account: User): PortalPro
     roleLabel: ROLE_DISPLAY[account.role] ?? account.role.replaceAll("_", " "),
     title: person?.title,
     orgName,
-    orgLogoUrl: account.testInstitutionName ? undefined : snapshot.tenant.brand.logoDataUrl || fallbackLogo,
+    orgLogoUrl: isSecondaryOrg ? linkedOrg?.logoUrl : snapshot.tenant.brand.logoDataUrl || fallbackLogo,
     orgPrimary: snapshot.tenant.brand.primary,
     orgAccent: snapshot.tenant.brand.accent,
     orgSecondary: snapshot.tenant.brand.secondary,

@@ -12,14 +12,19 @@ import {
   Building2,
   CalendarCheck,
   CalendarDays,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleCheck,
+  Copy,
   CreditCard,
   Database,
+  Eye,
+  EyeOff,
   Headphones,
   Info,
+  KeyRound,
   ListChecks,
   Megaphone,
   MoreHorizontal,
@@ -56,7 +61,9 @@ import {
   platformDeleteOrgsAction,
   platformNoticeAction,
   platformOrgAction,
+  platformProvisionOrgAdminAction,
 } from "@/lib/suite-actions";
+import type { ProvisionedOrgAdminCredentials } from "@/lib/suite-actions.server";
 import type { DbHealth } from "@/lib/db";
 import { PLATFORM_LABEL, hasPlatformPermission } from "@/lib/suite";
 import { orgPortalCodeFor } from "@/lib/portal";
@@ -1137,12 +1144,150 @@ function OrgTable({ orgs, onOpen }: { orgs: PlatformAccount[]; onOpen?: (id: str
   );
 }
 
+function generateStrongPassword(length = 12): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$%";
+  const bytes = new Uint8Array(length);
+  if (typeof window !== "undefined" && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => chars[b % chars.length]).join("");
+}
+
+function CredentialsBanner({
+  creds,
+  onDismiss,
+}: {
+  creds: ProvisionedOrgAdminCredentials;
+  onDismiss?: () => void;
+}) {
+  const [copiedKey, setCopiedKey] = useState("");
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const fullOrgUrl = `${origin}${creds.orgPortalUrl}`;
+  const fullPersonalUrl = `${origin}${creds.personalPortalUrl}`;
+  const fullLoginUrl = `${origin}${creds.loginUrl}`;
+
+  async function copyText(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(""), 2000);
+    } catch {
+      /* ignore clipboard denial */
+    }
+  }
+
+  const allText = [
+    `Organisation: ${creds.orgName}`,
+    `Admin Name: ${creds.displayName}`,
+    `Username: ${creds.username}`,
+    `Email: ${creds.email}`,
+    `Password: ${creds.password}`,
+    `Admin Portal Link: ${fullPersonalUrl}`,
+    `Organisation Portal Link: ${fullOrgUrl}`,
+    `Standard Login: ${fullLoginUrl}`,
+  ].join("\n");
+
+  return (
+    <div className="rounded-2xl border-2 border-emerald-500/40 bg-emerald-500/10 p-4 text-sm space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="inline-flex items-center gap-1.5 font-bold text-emerald-700 dark:text-emerald-300">
+            <KeyRound size={15} /> Admin Login Credentials Ready for {creds.orgName}
+          </p>
+          <p className="mt-0.5 text-xs text-[var(--muted)]">
+            Copy and save these credentials now — the plain-text password is only shown once.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="btn slim"
+            onClick={() => void copyText("all", allText)}
+          >
+            {copiedKey === "all" ? <Check size={13} /> : <Copy size={13} />}
+            {copiedKey === "all" ? "Copied All" : "Copy All Credentials"}
+          </button>
+          {onDismiss && (
+            <button type="button" className="btn ghost slim" onClick={onDismiss}>
+              Dismiss
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5">
+          <span className="block text-[0.68rem] font-bold uppercase tracking-wider text-[var(--muted)]">Username</span>
+          <div className="mt-1 flex items-center justify-between gap-1">
+            <code className="truncate font-mono text-xs font-bold">{creds.username}</code>
+            <button type="button" className="btn ghost slim !px-1.5 !py-0.5 text-[0.7rem]" onClick={() => void copyText("user", creds.username)}>
+              {copiedKey === "user" ? "Copied" : "Copy"}
+            </button>
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5">
+          <span className="block text-[0.68rem] font-bold uppercase tracking-wider text-[var(--muted)]">Admin Email</span>
+          <div className="mt-1 flex items-center justify-between gap-1">
+            <code className="truncate font-mono text-xs font-bold">{creds.email}</code>
+            <button type="button" className="btn ghost slim !px-1.5 !py-0.5 text-[0.7rem]" onClick={() => void copyText("email", creds.email)}>
+              {copiedKey === "email" ? "Copied" : "Copy"}
+            </button>
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5">
+          <span className="block text-[0.68rem] font-bold uppercase tracking-wider text-[var(--muted)]">Password</span>
+          <div className="mt-1 flex items-center justify-between gap-1">
+            <code className="truncate font-mono text-xs font-bold">{creds.password}</code>
+            <button type="button" className="btn ghost slim !px-1.5 !py-0.5 text-[0.7rem]" onClick={() => void copyText("pass", creds.password)}>
+              {copiedKey === "pass" ? "Copied" : "Copy"}
+            </button>
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2.5">
+          <span className="block text-[0.68rem] font-bold uppercase tracking-wider text-[var(--muted)]">Direct Admin Sign-in</span>
+          <div className="mt-1 flex items-center justify-between gap-1">
+            <a href={creds.personalPortalUrl} target="_blank" rel="noreferrer" className="truncate font-mono text-xs font-bold text-[var(--primary)] hover:underline">
+              {creds.personalPortalUrl}
+            </a>
+            <button type="button" className="btn ghost slim !px-1.5 !py-0.5 text-[0.7rem]" onClick={() => void copyText("url", fullPersonalUrl)}>
+              {copiedKey === "url" ? "Copied" : "Copy"}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+        <span>Sign in at</span>
+        <a href={creds.personalPortalUrl} target="_blank" rel="noreferrer" className="font-semibold text-[var(--primary)] hover:underline">
+          Personal Admin Portal ({creds.personalPortalUrl})
+        </a>
+        <span>·</span>
+        <a href={creds.orgPortalUrl} target="_blank" rel="noreferrer" className="font-semibold text-[var(--primary)] hover:underline">
+          Organisation Portal ({creds.orgPortalUrl})
+        </a>
+        <span>·</span>
+        <a href={creds.loginUrl} target="_blank" rel="noreferrer" className="font-semibold text-[var(--primary)] hover:underline">
+          Standard Login (/login)
+        </a>
+      </div>
+    </div>
+  );
+}
+
 function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: PlatformAccount[]; primaryOrgId: string; canWrite: boolean; onRun: Runner }) {
+  const { setData } = useWorkspace();
   const [openId, setOpenId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedOrgs, setSelectedOrgs] = useState<string[]>([]);
   const [deletingOrgs, setDeletingOrgs] = useState(false);
+  const [regPassword, setRegPassword] = useState("");
+  const [showRegPass, setShowRegPass] = useState(false);
+  const [regBusy, setRegBusy] = useState(false);
+  const [regError, setRegError] = useState("");
+  const [freshCreds, setFreshCreds] = useState<ProvisionedOrgAdminCredentials | null>(null);
   const consumedUrlOrgRef = useRef(false);
   useEffect(() => {
     if (consumedUrlOrgRef.current) return;
@@ -1251,35 +1396,73 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
         )}
       </div>
       {open && (
-        <Modal wide title="Organisation structure" onClose={() => setOpenId(null)}>
-          <OrgPortrait org={open} canWrite={canWrite} onRun={onRun} />
+        <Modal wide title={`${open.name} · Organisation Details & Admin Login`} onClose={() => setOpenId(null)}>
+          <OrgPortrait org={open} primaryOrgId={primaryOrgId} canWrite={canWrite} onRun={onRun} />
           <StructureMap units={open.units ?? []} members={open.members ?? []} />
           {(open.units ?? []).length === 0 && <p className="text-sm text-[var(--muted)]">No regions or branches are recorded yet.</p>}
         </Modal>
+      )}
+      {freshCreds && (
+        <CredentialsBanner creds={freshCreds} onDismiss={() => setFreshCreds(null)} />
       )}
       {canWrite && (
         <form className="suite-card grid gap-3 md:grid-cols-2" onSubmit={async (event) => {
           event.preventDefault();
           const formEl = event.currentTarget;
           const form = new FormData(formEl);
-          const saved = await onRun(platformOrgAction({
+          setRegError("");
+          const adminEmail = String(form.get("adminEmail") ?? "").trim();
+          const adminName = String(form.get("adminName") ?? "").trim();
+          const adminUsername = String(form.get("adminUsername") ?? "").trim();
+          if (regPassword.length < 6) {
+            setRegError("Set an admin password of at least 6 characters so the organisation can sign in.");
+            return;
+          }
+          setRegBusy(true);
+          const result = await platformOrgAction({
             name: String(form.get("name") ?? ""),
             industry: String(form.get("industry") ?? ""),
             type: String(form.get("type") ?? ""),
             country: String(form.get("country") ?? ""),
-            contact: String(form.get("contact") ?? ""),
+            contact: String(form.get("contact") ?? "") || adminEmail,
             locations: String(form.get("locations") ?? ""),
             seats: Number(form.get("seats")),
             plan: String(form.get("plan")) as PlatformAccount["plan"],
-          }));
-          if (saved) formEl.reset();
+            adminName,
+            adminEmail,
+            adminUsername,
+            adminPassword: regPassword,
+            activateNow: form.get("activateNow") === "on",
+          });
+          setRegBusy(false);
+          if (!result.ok) {
+            setRegError(result.error || "Could not register organisation.");
+            return;
+          }
+          if (!result.snapshot) {
+            setRegError("Could not load updated organisation list.");
+            return;
+          }
+          setData(result.snapshot);
+          if (result.createdAdmin) {
+            setFreshCreds(result.createdAdmin);
+          }
+          formEl.reset();
+          setRegPassword("");
         }}>
-          <h2 id="register" className="font-semibold md:col-span-2">Register an organisation</h2>
-          <label className="field-label">Name<input className="field" name="name" required placeholder="Institution name" /></label>
+          <div className="md:col-span-2">
+            <h2 id="register" className="font-semibold">Register an organisation</h2>
+            <p className="mt-0.5 text-xs text-[var(--muted)]">
+              Create the organisation workspace and its initial Institution Administrator login credentials together so they can sign in immediately.
+            </p>
+          </div>
+
+          <p className="text-xs font-bold uppercase tracking-wider text-[var(--primary)] md:col-span-2">1. Organisation Profile</p>
+          <label className="field-label">Organisation Name *<input className="field" name="name" required placeholder="e.g. Acme Financial Group" /></label>
           <label className="field-label">Type<input className="field" name="type" placeholder="Bank, hospital, ministry" /></label>
           <label className="field-label">Industry<input className="field" name="industry" placeholder="Commercial banking" /></label>
           <label className="field-label">Country<input className="field" name="country" placeholder="Ghana" /></label>
-          <label className="field-label">Contact<input className="field" name="contact" placeholder="people@institution.example" /></label>
+          <label className="field-label">Contact Email<input className="field" name="contact" type="email" placeholder="contact@institution.com" /></label>
           <label className="field-label">Locations<input className="field" name="locations" placeholder="Accra, Kumasi" /></label>
           <label className="field-label">Seats<input className="field" name="seats" type="number" min={1} defaultValue={25} /></label>
           <label className="field-label">Plan
@@ -1289,15 +1472,124 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
               <option value="comprehensive">Comprehensive</option>
             </select>
           </label>
-          <button className="btn w-fit">Register</button>
+
+          <p className="mt-2 border-t border-[var(--line)] pt-3 text-xs font-bold uppercase tracking-wider text-[var(--primary)] md:col-span-2">
+            2. Organisation Admin Login Account
+          </p>
+          <label className="field-label">Admin Full Name *<input className="field" name="adminName" required placeholder="e.g. Ama Boateng" /></label>
+          <label className="field-label">Admin Login Email *<input className="field" name="adminEmail" type="email" required placeholder="admin@institution.com" /></label>
+          <label className="field-label">Admin Username (Optional)<input className="field" name="adminUsername" placeholder="Auto-generated from email if blank" /></label>
+          <div className="field-label">
+            <span>Admin Password *</span>
+            <div className="flex items-center gap-1.5">
+              <input
+                className="field flex-1"
+                type={showRegPass ? "text" : "password"}
+                value={regPassword}
+                onChange={(e) => setRegPassword(e.target.value)}
+                placeholder="Min 6 characters"
+                minLength={6}
+                required
+              />
+              <button
+                type="button"
+                className="icon-btn grid shrink-0"
+                aria-label={showRegPass ? "Hide password" : "Show password"}
+                onClick={() => setShowRegPass((v) => !v)}
+              >
+                {showRegPass ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+              <button
+                type="button"
+                className="btn ghost slim shrink-0 text-xs"
+                onClick={() => {
+                  setRegPassword(generateStrongPassword());
+                  setShowRegPass(true);
+                }}
+              >
+                Generate
+              </button>
+            </div>
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-sm md:col-span-2">
+            <input type="checkbox" name="activateNow" defaultChecked />
+            Activate organisation immediately so the admin can sign in right away
+          </label>
+
+          {regError && (
+            <p className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3 py-2 text-sm text-[var(--danger)] md:col-span-2">
+              {regError}
+            </p>
+          )}
+
+          <button type="submit" className="btn w-fit" disabled={regBusy}>
+            {regBusy ? "Registering…" : "Register Organisation & Create Login"}
+          </button>
         </form>
       )}
     </>
   );
 }
 
-function OrgPortrait({ org, canWrite, onRun }: { org: PlatformAccount; canWrite: boolean; onRun: Runner }) {
+function OrgPortrait({ org, primaryOrgId, canWrite, onRun }: { org: PlatformAccount; primaryOrgId: string; canWrite: boolean; onRun: Runner }) {
+  const { data, setData } = useWorkspace();
   const named = org.members?.length ?? 0;
+  const isPrimaryOrg = org.id === primaryOrgId || org.id === data.tenant.id;
+  const orgAdmins = data.users.filter((u) => {
+    if (u.platformRole || u.role === "super_admin") return false;
+    if (u.role !== "institution_admin") return false;
+    const uOrg = u.linkedOrgId === "ten-meridian" ? "org-meridian" : u.linkedOrgId;
+    if (uOrg) return uOrg === org.id;
+    return isPrimaryOrg && !u.testInstitutionName;
+  });
+
+  const [mode, setMode] = useState<"idle" | "create" | "reset">("idle");
+  const [resetTargetId, setResetTargetId] = useState("");
+  const [adminName, setAdminName] = useState("");
+  const [adminEmail, setAdminEmail] = useState(org.contact && org.contact.includes("@") ? org.contact : "");
+  const [adminUsername, setAdminUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPass, setShowPass] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [creds, setCreds] = useState<ProvisionedOrgAdminCredentials | null>(null);
+
+  async function submitAdminForm(event: React.FormEvent) {
+    event.preventDefault();
+    setErr("");
+    if (password.length < 6) {
+      setErr("Password must be at least 6 characters.");
+      return;
+    }
+    setBusy(true);
+    const res = await platformProvisionOrgAdminAction({
+      orgId: org.id,
+      mode: mode === "reset" ? "reset" : "create",
+      userId: mode === "reset" ? resetTargetId : undefined,
+      displayName: adminName,
+      email: adminEmail,
+      username: adminUsername,
+      password,
+      activateOrg: true,
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setErr(res.error || "Could not save admin login.");
+      return;
+    }
+    if (!res.snapshot) {
+      setErr("Could not refresh organisation details.");
+      return;
+    }
+    setData(res.snapshot);
+    if (res.credentials) setCreds(res.credentials);
+    setMode("idle");
+    setPassword("");
+    setAdminName("");
+    setAdminUsername("");
+  }
+
   return (
     <>
       <div className="org-banner">
@@ -1325,6 +1617,128 @@ function OrgPortrait({ org, canWrite, onRun }: { org: PlatformAccount; canWrite:
         <div><dt>Locations</dt><dd>{org.locations.join(", ") || "—"}</dd></div>
         <div><dt>Portal URL</dt><dd><a href={`/portal/${orgPortalCodeFor(org.name)}`} target="_blank" rel="noreferrer" className="font-mono text-xs text-[var(--primary)] hover:underline">/portal/{orgPortalCodeFor(org.name)}</a></dd></div>
       </dl>
+
+      <div className="mt-4 space-y-3 rounded-2xl border border-[var(--line)] bg-[var(--bg)]/45 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="inline-flex items-center gap-1.5 text-sm font-bold text-[var(--ink)]">
+              <KeyRound size={15} className="text-[var(--primary)]" /> Organisation Admin Login &amp; Access
+            </h3>
+            <p className="text-xs text-[var(--muted)]">
+              Administrators sign in at <a href={`/portal/${orgPortalCodeFor(org.name)}`} target="_blank" rel="noreferrer" className="font-mono text-[var(--primary)] hover:underline">/portal/{orgPortalCodeFor(org.name)}</a> or <a href="/login" target="_blank" rel="noreferrer" className="font-mono text-[var(--primary)] hover:underline">/login</a>.
+            </p>
+          </div>
+          {canWrite && (
+            <button
+              type="button"
+              className="btn slim"
+              onClick={() => {
+                setMode(mode === "create" ? "idle" : "create");
+                setPassword(generateStrongPassword());
+                setShowPass(true);
+                setErr("");
+              }}
+            >
+              <UserPlus size={14} /> {mode === "create" ? "Close Form" : orgAdmins.length ? "Add Another Admin Login" : "Create Admin Login"}
+            </button>
+          )}
+        </div>
+
+        {creds && <CredentialsBanner creds={creds} onDismiss={() => setCreds(null)} />}
+
+        {orgAdmins.length > 0 ? (
+          <ul className="space-y-2">
+            {orgAdmins.map((adminUser) => (
+              <li key={adminUser.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-sm">
+                <div className="min-w-0">
+                  <p className="font-semibold text-[var(--ink)]">{adminUser.displayName}</p>
+                  <p className="text-xs text-[var(--muted)]">
+                    Username: <code className="font-mono font-semibold text-[var(--ink)]">{adminUser.username}</code> · Email: <code className="font-mono">{adminUser.email}</code>
+                  </p>
+                  {adminUser.portalCode && (
+                    <p className="mt-0.5 text-xs">
+                      Personal login:{" "}
+                      <a href={`/portal/${adminUser.portalCode}`} target="_blank" rel="noreferrer" className="font-mono text-[var(--primary)] hover:underline">
+                        /portal/{adminUser.portalCode}
+                      </a>
+                    </p>
+                  )}
+                </div>
+                {canWrite && (
+                  <button
+                    type="button"
+                    className="btn ghost slim text-xs"
+                    onClick={() => {
+                      setResetTargetId(adminUser.id);
+                      setMode("reset");
+                      setPassword(generateStrongPassword());
+                      setShowPass(true);
+                      setErr("");
+                    }}
+                  >
+                    <KeyRound size={13} /> Reset Password
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+            No administrator login account is linked to <b>{org.name}</b> yet. Click <b>Create Admin Login</b> above to set an email and password so you can log into their dashboard.
+          </p>
+        )}
+
+        {canWrite && mode !== "idle" && (
+          <form className="grid gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3.5 md:grid-cols-2" onSubmit={submitAdminForm}>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--primary)] md:col-span-2">
+              {mode === "reset" ? "Reset Organisation Admin Password" : `Create Admin Login for ${org.name}`}
+            </p>
+            {mode === "create" && (
+              <>
+                <label className="field-label">
+                  Admin Full Name *
+                  <input className="field" value={adminName} onChange={(e) => setAdminName(e.target.value)} placeholder={`e.g. ${org.name} Admin`} required />
+                </label>
+                <label className="field-label">
+                  Admin Email *
+                  <input className="field" type="email" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} placeholder="admin@organisation.com" required />
+                </label>
+                <label className="field-label">
+                  Username (Optional)
+                  <input className="field" value={adminUsername} onChange={(e) => setAdminUsername(e.target.value)} placeholder="Auto-generated if blank" />
+                </label>
+              </>
+            )}
+            <div className={`field-label ${mode === "reset" ? "md:col-span-2" : ""}`}>
+              <span>{mode === "reset" ? "New Password *" : "Admin Password *"}</span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  className="field flex-1"
+                  type={showPass ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  minLength={6}
+                  required
+                  placeholder="Min 6 characters"
+                />
+                <button type="button" className="icon-btn grid shrink-0" aria-label={showPass ? "Hide password" : "Show password"} onClick={() => setShowPass((v) => !v)}>
+                  {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+                <button type="button" className="btn ghost slim shrink-0 text-xs" onClick={() => { setPassword(generateStrongPassword()); setShowPass(true); }}>
+                  Generate
+                </button>
+              </div>
+            </div>
+            {err && <p className="text-xs text-[var(--danger)] md:col-span-2">{err}</p>}
+            <div className="flex flex-wrap justify-end gap-2 md:col-span-2">
+              <button type="button" className="btn ghost slim" disabled={busy} onClick={() => setMode("idle")}>Cancel</button>
+              <button type="submit" className="btn slim" disabled={busy}>
+                {busy ? "Saving…" : mode === "reset" ? "Save New Password" : "Create Admin Login"}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
     </>
   );
 }
