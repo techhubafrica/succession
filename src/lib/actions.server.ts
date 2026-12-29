@@ -81,6 +81,7 @@ function sessionUser(user: User, loginOrigin?: string): SessionUser {
     displayName: user.displayName,
     role: user.role,
     personId: user.personId,
+    ...(user.linkedOrgId && !user.platformRole ? { orgId: user.linkedOrgId } : {}),
     sv: user.sessionVersion ?? 0,
     ...(loginOrigin ? { loginOrigin } : {}),
   };
@@ -96,9 +97,10 @@ function accountClosed(snapshot: Snapshot, user: { id: string; personId?: string
 function isOrgSuspendedForUser(snapshot: Snapshot, account?: User): boolean {
   if (!account || account.platformRole || account.role === "super_admin") return false;
   const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
-  const org = (snapshot.platformOrgs ?? []).find(
-    (o) => o.id === (account.linkedOrgId || primaryOrgId) || o.id === primaryOrgId,
-  );
+  const targetOrgId = account.linkedOrgId === "ten-meridian" ? "org-meridian" : account.linkedOrgId;
+  const org =
+    (targetOrgId ? (snapshot.platformOrgs ?? []).find((o) => o.id === targetOrgId) : undefined) ??
+    (snapshot.platformOrgs ?? []).find((o) => o.id === primaryOrgId || o.id === snapshot.tenant.id);
   return org?.status === "suspended";
 }
 
@@ -253,12 +255,6 @@ export async function loginAction(formData: FormData) {
     return { ok: false, error: "This organisation's workspace is currently suspended. Contact platform support." };
   }
   const isPlatformStaff = Boolean(user.platformRole);
-  if (door === "platform" && !isPlatformStaff) {
-    return { ok: false, error: "Restricted access. Platform administrator or monitor credentials required." };
-  }
-  if (door !== "platform" && isPlatformStaff) {
-    return { ok: false, error: "Those credentials do not match a workspace account. Use the Platform Admin portal." };
-  }
   // Enforce strict unique portal link isolation: a user cannot sign into their dashboard via another user's or company's unique link
   const rawLoginOrigin = sanitizeLoginOrigin(formData.get("loginOrigin"));
   const portalCodeFromOrigin = rawLoginOrigin?.startsWith("/portal/") ? rawLoginOrigin.slice("/portal/".length) : "";
@@ -278,6 +274,12 @@ export async function loginAction(formData: FormData) {
         draft.sessions = draft.sessions.slice(0, 40);
       });
       return { ok: false, error: binding.error };
+    }
+    if (door === "platform" && !isPlatformStaff) {
+      return { ok: false, error: "Restricted access. Platform administrator or monitor credentials required." };
+    }
+    if (door !== "platform" && isPlatformStaff) {
+      return { ok: false, error: "Those credentials do not match a workspace account. Use the Platform Admin portal." };
     }
   }
   const otp = normalizeOtpInput(String(formData.get("otp") ?? ""));
@@ -338,13 +340,20 @@ export async function loginAction(formData: FormData) {
     draft.sessions.unshift({ id: `ses-${Date.now()}`, userId: user.id, at: new Date().toISOString(), result: "success", note: user.platformRole ? "Platform console. Employee records were not opened." : "Organisation workspace." });
     draft.sessions = draft.sessions.slice(0, 40);
   });
-  const loginOrigin = sanitizeLoginOrigin(formData.get("loginOrigin"));
+  const loginOrigin =
+    effectivePortalCode
+      ? rawLoginOrigin
+      : isPlatformStaff
+        ? "/admin"
+        : "/login";
   await setSession(sessionUser(user, loginOrigin), cfg.sessionMinutes);
-  return { ok: true, role: user.role };
+  const redirectTo = isPlatformStaff ? "/app/platform" : "/app";
+  return { ok: true, role: user.role, redirectTo };
 }
 
 export async function logoutAction() {
   const session = await getSession();
+  const surface = session?.role === "super_admin" ? "platform" : "workspace";
   const redirectTo =
     sanitizeLoginOrigin(session?.loginOrigin) ??
     (session?.role === "super_admin" ? "/admin" : "/login");
@@ -354,7 +363,7 @@ export async function logoutAction() {
       if (u) u.sessionVersion = (u.sessionVersion ?? 0) + 1;
     }).catch(() => undefined);
   }
-  await clearSession();
+  await clearSession(surface);
   return { redirectTo };
 }
 

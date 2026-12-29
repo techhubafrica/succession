@@ -17,7 +17,7 @@ import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
 export const dynamic = "force-dynamic";
 
 async function authorizePlatformBilling(requireWrite = false) {
-  const session = await getSession();
+  const session = await getSession("platform");
   if (!session) throw new Error("Sign in required.");
   const snapshot = await readStore();
   const user = snapshot.users.find((u) => u.id === session.id);

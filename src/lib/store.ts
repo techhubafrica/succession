@@ -3,10 +3,11 @@ import path from "path";
 import { createHash } from "crypto";
 import { isDatabaseConfigured } from "./db";
 import { syncOrgRelationships } from "./org-sync";
-import { hasAnyOrgInPg, readSnapshotFromPg, writeSnapshotToPg } from "./pg-store";
+import { hasAnyOrgInPg, lookupUserOrgIdInPg, readSnapshotFromPg, writeSnapshotToPg } from "./pg-store";
 import { PLATFORM_ADMIN_EMAIL, PLATFORM_ADMIN_PASSWORD_HASH } from "./password";
 import { portalCodeFor, withPortalCodes } from "./portal";
 import { createCleanSnapshot } from "./seed";
+import { getSession } from "./session";
 import type { AuditEntry, Snapshot } from "./types";
 
 const bundledFile = path.join(process.cwd(), "data", "aegis.json");
@@ -147,7 +148,21 @@ async function ensureJson(): Promise<Snapshot> {
   return seed;
 }
 
-async function ensurePg(): Promise<Snapshot> {
+async function resolveRequestOrgId(): Promise<string | undefined> {
+  try {
+    const session = await getSession();
+    if (!session || session.role === "super_admin") return undefined;
+    if (session.orgId) return session.orgId;
+    if (isDatabaseConfigured()) {
+      return await lookupUserOrgIdInPg(session.id);
+    }
+  } catch {
+    // Outside Next.js request context (unit tests / scripts)
+  }
+  return undefined;
+}
+
+async function ensurePg(targetOrgId?: string): Promise<Snapshot> {
   const populated = await hasAnyOrgInPg();
   if (!populated) {
     const existingJson = await readJsonFileIfPresent();
@@ -155,10 +170,10 @@ async function ensurePg(): Promise<Snapshot> {
     await writeSnapshotToPg(initial);
     return initial;
   }
-  const snap = await readSnapshotFromPg();
+  const snap = await readSnapshotFromPg(targetOrgId);
   if (snap) {
     const { snapshot, dirty } = normalizeSnapshot(snap);
-    if (dirty) await writeSnapshotToPg(snapshot);
+    if (dirty) await writeSnapshotToPg(snapshot, targetOrgId);
     return snapshot;
   }
   const seed = syncOrgRelationships(createCleanSnapshot());
@@ -166,20 +181,22 @@ async function ensurePg(): Promise<Snapshot> {
   return seed;
 }
 
-async function ensure(): Promise<Snapshot> {
+async function ensure(targetOrgId?: string): Promise<Snapshot> {
   if (isDatabaseConfigured()) {
-    return ensurePg();
+    return ensurePg(targetOrgId);
   }
   return ensureJson();
 }
 
-export async function readStore() {
-  return ensure();
+export async function readStore(orgIdOverride?: string) {
+  const targetOrgId = orgIdOverride ?? (await resolveRequestOrgId());
+  return ensure(targetOrgId);
 }
 
-export async function updateStore(mutate: (draft: Snapshot) => void) {
+export async function updateStore(mutate: (draft: Snapshot) => void, orgIdOverride?: string) {
+  const targetOrgId = orgIdOverride ?? (await resolveRequestOrgId());
   const run = queue.then(async () => {
-    const draft = await ensure();
+    const draft = await ensure(targetOrgId);
     mutate(draft);
     const orgName = draft.tenant?.brand?.brandName || draft.tenant?.name || "";
     if (Array.isArray(draft.users)) {
@@ -187,7 +204,7 @@ export async function updateStore(mutate: (draft: Snapshot) => void) {
     }
     syncOrgRelationships(draft);
     if (isDatabaseConfigured()) {
-      await writeSnapshotToPg(draft);
+      await writeSnapshotToPg(draft, targetOrgId);
     } else {
       await persistJson(draft);
     }

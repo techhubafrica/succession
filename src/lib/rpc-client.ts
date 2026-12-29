@@ -21,11 +21,19 @@ export async function callRpc<T>(
   args: unknown[],
 ): Promise<T> {
   try {
+    const surface =
+      typeof window !== "undefined" &&
+      (window.location.pathname.startsWith("/app/platform") ||
+        window.location.pathname === "/admin" ||
+        window.location.pathname.startsWith("/login/platform"))
+        ? "platform"
+        : "workspace";
     const res = await fetch("/api/rpc", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
+        "x-aegis-surface": surface,
       },
       credentials: "same-origin",
       cache: "no-store",

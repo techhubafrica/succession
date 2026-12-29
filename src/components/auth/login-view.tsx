@@ -121,7 +121,13 @@ export function LoginView({
         setError(result.error ?? "Try again.");
         return;
       }
-      window.location.assign(destination);
+      const target =
+        "redirectTo" in result && typeof result.redirectTo === "string" && result.redirectTo
+          ? result.redirectTo === "/app"
+            ? destination
+            : result.redirectTo
+          : destination;
+      window.location.assign(target);
     } catch {
       setPending(false);
       setError("Could not complete sign-in. Please refresh the page and try again.");

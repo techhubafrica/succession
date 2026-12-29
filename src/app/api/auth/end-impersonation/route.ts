@@ -11,12 +11,13 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(request: Request) {
   const origin = publicOriginFromRequest(request);
-  const session = await getSession();
+  const session = await getSession("workspace");
   if (session?.impersonation) {
     const stored = await readStore();
     const admin = stored.users.find(
       (u) => u.id === session.impersonation?.adminId && Boolean(u.platformRole) && !u.blocked,
     );
+    await clearSession("workspace");
     if (admin) {
       await setSession({
         id: admin.id,
@@ -29,6 +30,6 @@ export async function GET(request: Request) {
       return NextResponse.redirect(new URL(`/app/platform/support?ticket=${ticketId}`, origin));
     }
   }
-  await clearSession();
+  await clearSession("workspace");
   return NextResponse.redirect(new URL("/admin", origin));
 }

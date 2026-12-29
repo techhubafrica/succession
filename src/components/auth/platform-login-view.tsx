@@ -98,7 +98,13 @@ export function PlatformLoginView({
         setError(result.error ?? "Authentication failed.");
         return;
       }
-      window.location.assign(destination);
+      const target =
+        "redirectTo" in result && typeof result.redirectTo === "string" && result.redirectTo
+          ? result.redirectTo === "/app/platform"
+            ? destination
+            : result.redirectTo
+          : destination;
+      window.location.assign(target);
     } catch {
       setPending(false);
       setError("Could not complete sign-in. Please refresh the page and try again.");

@@ -67,6 +67,36 @@ export async function hasAnyOrgInPg(): Promise<boolean> {
   return Boolean(res.rows[0]?.exists);
 }
 
+/**
+ * Looks up a workspace user's linked organisation ID directly in PostgreSQL
+ * (supports multi-tenant isolation even for cookies issued before orgId was embedded).
+ */
+export async function lookupUserOrgIdInPg(userId: string): Promise<string | undefined> {
+  if (!userId) return undefined;
+  await ensurePgReady();
+  const res = await getPool().query<{ org_id: string | null; linked_org_id: string | null; platform_role: string | null }>(
+    `SELECT organization_id AS org_id, prefs->>'__linkedOrgId' AS linked_org_id, platform_role
+       FROM users
+      WHERE id = $1
+      LIMIT 1`,
+    [userId],
+  );
+  const row = res.rows[0];
+  if (!row || row.platform_role) return undefined;
+  return row.linked_org_id || row.org_id || undefined;
+}
+
+const DEFAULT_ORG_LEAVE_TYPES: Snapshot["leaveTypes"] = [
+  { key: "annual", name: "Annual", paid: true, requiresAttachment: false, entitlement: 21, accrual: "monthly", carryMax: 5, carryAllowed: true, probationRestricted: true, excludeWeekends: true, minNoticeDays: 7, maxDaysPerRequest: 15, minServiceMonths: 0, requiresReliever: true, protected: false },
+  { key: "sick", name: "Sick", paid: true, requiresAttachment: true, entitlement: 14, accrual: "annual", carryMax: 0, carryAllowed: false, probationRestricted: false, excludeWeekends: true, minNoticeDays: 0, maxDaysPerRequest: 14, minServiceMonths: 0, requiresReliever: false, protected: true },
+  { key: "casual", name: "Casual", paid: true, requiresAttachment: false, entitlement: 5, accrual: "annual", carryMax: 0, carryAllowed: false, probationRestricted: true, excludeWeekends: true, minNoticeDays: 1, maxDaysPerRequest: 2, minServiceMonths: 0, requiresReliever: false, protected: false },
+  { key: "maternity", name: "Maternity", paid: true, requiresAttachment: true, entitlement: 90, accrual: "none", carryMax: 0, carryAllowed: false, probationRestricted: false, excludeWeekends: true, minNoticeDays: 30, maxDaysPerRequest: 90, minServiceMonths: 0, requiresReliever: false, protected: true },
+  { key: "paternity", name: "Paternity", paid: true, requiresAttachment: false, entitlement: 5, accrual: "annual", carryMax: 0, carryAllowed: false, probationRestricted: false, excludeWeekends: true, minNoticeDays: 14, maxDaysPerRequest: 5, minServiceMonths: 0, requiresReliever: true, protected: true },
+  { key: "compassionate", name: "Compassionate", paid: true, requiresAttachment: true, entitlement: 5, accrual: "none", carryMax: 0, carryAllowed: false, probationRestricted: false, excludeWeekends: true, minNoticeDays: 0, maxDaysPerRequest: 5, minServiceMonths: 0, requiresReliever: false, protected: false },
+  { key: "study", name: "Study", paid: true, requiresAttachment: true, entitlement: 10, accrual: "annual", carryMax: 0, carryAllowed: false, probationRestricted: true, excludeWeekends: true, minNoticeDays: 14, maxDaysPerRequest: 30, minServiceMonths: 12, requiresReliever: true, protected: true },
+  { key: "emergency", name: "Emergency", paid: true, requiresAttachment: false, entitlement: 3, accrual: "annual", carryMax: 0, carryAllowed: false, probationRestricted: false, excludeWeekends: true, minNoticeDays: 0, maxDaysPerRequest: 3, minServiceMonths: 0, requiresReliever: true, protected: false },
+];
+
 function primaryOrgIdFor(snapshot: Snapshot): string {
   return snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
 }
@@ -82,14 +112,18 @@ function asOptNum(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-export async function readSnapshotFromPg(): Promise<Snapshot | null> {
+export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot | null> {
   await ensurePgReady();
   const pool = getPool();
   const orgRows = await pool.query(`SELECT * FROM organizations ORDER BY is_primary_workspace DESC, created_at ASC`);
   if (orgRows.rows.length === 0) return null;
 
   const primaryRow = orgRows.rows.find((r) => r.is_primary_workspace) ?? orgRows.rows[0];
-  const orgId: string = primaryRow.id;
+  const normalizedTarget = targetOrgId === "ten-meridian" ? "org-meridian" : targetOrgId;
+  const activeRow =
+    (normalizedTarget ? orgRows.rows.find((r) => r.id === normalizedTarget) : undefined) ?? primaryRow;
+  const orgId: string = activeRow.id;
+  const isScopedTenantRead = Boolean(normalizedTarget && activeRow.id === normalizedTarget);
 
   const [
     unitsRes,
@@ -169,7 +203,9 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     pool.query(`SELECT * FROM wellbeing_notes WHERE organization_id = $1 ORDER BY at DESC`, [orgId]),
     pool.query(`SELECT * FROM ai_items WHERE organization_id = $1 ORDER BY created_at DESC`, [orgId]),
     pool.query(`SELECT * FROM notices ORDER BY at DESC`),
-    pool.query(`SELECT * FROM audit_entries ORDER BY seq ASC`),
+    isScopedTenantRead
+      ? pool.query(`SELECT * FROM audit_entries WHERE organization_id = $1 ORDER BY seq ASC`, [orgId])
+      : pool.query(`SELECT * FROM audit_entries ORDER BY seq ASC`),
     pool.query(`SELECT * FROM leads ORDER BY at DESC`),
     pool.query(`SELECT * FROM invites WHERE organization_id = $1 ORDER BY created_at DESC`, [orgId]),
     pool.query(`SELECT * FROM direct_messages WHERE organization_id = $1 ORDER BY at DESC`, [orgId]),
@@ -187,22 +223,38 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     pool.query(`SELECT * FROM assigned_tasks WHERE organization_id = $1 ORDER BY created_at DESC`, [orgId]).catch(() => ({ rows: [] })),
   ]);
 
+  const rawBrand = (activeRow.brand && typeof activeRow.brand === "object" ? { ...activeRow.brand } : {}) as Tenant["brand"];
+  if (!rawBrand.logoDataUrl && activeRow.logo_url) rawBrand.logoDataUrl = activeRow.logo_url;
+  if (!rawBrand.coverDataUrl && activeRow.cover_url) rawBrand.coverDataUrl = activeRow.cover_url;
+  const defaultSettings: NonNullable<Tenant["settings"]> = {
+    type: activeRow.org_type || "Organisation",
+    industry: activeRow.sector_label || "Enterprise",
+    contactEmail: activeRow.contact && activeRow.contact !== "pending" ? activeRow.contact : "",
+    contactPhone: "",
+    locations: Array.isArray(activeRow.locations) && activeRow.locations.length ? activeRow.locations : [activeRow.country || "Headquarters"],
+    financialYearStart: "01-01",
+    planningPeriod: "FY2026",
+    approvalOwner: "executive",
+    retentionYears: 7,
+    assessmentMethod: "Evidence-based position readiness assessment.",
+  };
+
   const tenant: Tenant = {
     id: orgId === "org-meridian" ? "ten-meridian" : orgId,
-    name: primaryRow.name,
-    sectorLabel: primaryRow.sector_label,
-    sectorTags: primaryRow.sector_tags ?? [],
-    packSlug: primaryRow.pack_slug,
-    packVersion: primaryRow.pack_version,
-    country: primaryRow.country,
-    timezone: primaryRow.timezone,
-    size: primaryRow.size,
-    plan: primaryRow.plan,
-    brand: primaryRow.brand ?? {},
-    terms: primaryRow.terms ?? {},
-    welcome: primaryRow.welcome ?? "",
-    workflow: primaryRow.workflow ?? undefined,
-    settings: primaryRow.settings ?? undefined,
+    name: activeRow.name,
+    sectorLabel: activeRow.sector_label || "Organisation",
+    sectorTags: activeRow.sector_tags ?? [],
+    packSlug: activeRow.pack_slug || "generic",
+    packVersion: activeRow.pack_version || "1.0.0",
+    country: activeRow.country || "Ghana",
+    timezone: activeRow.timezone || "Africa/Accra",
+    size: activeRow.size || "",
+    plan: activeRow.plan || "standard",
+    brand: rawBrand,
+    terms: activeRow.terms ?? {},
+    welcome: activeRow.welcome || `Welcome to ${activeRow.name}.`,
+    workflow: activeRow.workflow ?? undefined,
+    settings: activeRow.settings ? { ...defaultSettings, ...activeRow.settings } : defaultSettings,
   };
 
   const units: OrgUnit[] = unitsRes.rows
@@ -216,6 +268,14 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
       headcountTarget: u.headcount_target ?? undefined,
       archived: Boolean(u.archived),
     }));
+  if (units.length === 0) {
+    units.push({
+      id: `${orgId}-root`,
+      parentId: null,
+      name: activeRow.name,
+      kind: "organisation",
+    });
+  }
 
   const people: Person[] = peopleRes.rows.map((p) => ({
     id: p.id,
@@ -269,7 +329,12 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
         : undefined;
     const pendingOrgName = typeof rawPrefs.__pendingOrgName === "string" ? rawPrefs.__pendingOrgName : undefined;
     const pendingJobTitle = typeof rawPrefs.__pendingJobTitle === "string" ? rawPrefs.__pendingJobTitle : undefined;
-    const linkedOrgId = typeof rawPrefs.__linkedOrgId === "string" ? rawPrefs.__linkedOrgId : undefined;
+    const linkedOrgId =
+      typeof rawPrefs.__linkedOrgId === "string"
+        ? rawPrefs.__linkedOrgId
+        : !u.platform_role && u.organization_id && u.organization_id !== primaryRow.id
+          ? u.organization_id
+          : undefined;
     const isTestAccount = rawPrefs.__isTestAccount === true ? true : undefined;
     const testInstitutionName = typeof rawPrefs.__testInstitutionName === "string" ? rawPrefs.__testInstitutionName : undefined;
     const expiresAt = typeof rawPrefs.__expiresAt === "string" ? rawPrefs.__expiresAt : undefined;
@@ -385,23 +450,26 @@ export async function readSnapshotFromPg(): Promise<Snapshot | null> {
     units,
     people,
     users,
-    leaveTypes: leaveTypesRes.rows.map((r) => ({
-      key: r.key,
-      name: r.name,
-      paid: Boolean(r.paid),
-      requiresAttachment: Boolean(r.requires_attachment),
-      entitlement: asNum(r.entitlement),
-      accrual: r.accrual,
-      carryMax: asNum(r.carry_max),
-      carryAllowed: Boolean(r.carry_allowed),
-      probationRestricted: Boolean(r.probation_restricted),
-      excludeWeekends: Boolean(r.exclude_weekends),
-      minNoticeDays: asNum(r.min_notice_days),
-      maxDaysPerRequest: r.max_days_per_request === null ? null : asNum(r.max_days_per_request),
-      minServiceMonths: asNum(r.min_service_months),
-      requiresReliever: Boolean(r.requires_reliever),
-      protected: Boolean(r.protected),
-    })),
+    leaveTypes:
+      leaveTypesRes.rows.length > 0
+        ? leaveTypesRes.rows.map((r) => ({
+            key: r.key,
+            name: r.name,
+            paid: Boolean(r.paid),
+            requiresAttachment: Boolean(r.requires_attachment),
+            entitlement: asNum(r.entitlement),
+            accrual: r.accrual,
+            carryMax: asNum(r.carry_max),
+            carryAllowed: Boolean(r.carry_allowed),
+            probationRestricted: Boolean(r.probation_restricted),
+            excludeWeekends: Boolean(r.exclude_weekends),
+            minNoticeDays: asNum(r.min_notice_days),
+            maxDaysPerRequest: r.max_days_per_request === null ? null : asNum(r.max_days_per_request),
+            minServiceMonths: asNum(r.min_service_months),
+            requiresReliever: Boolean(r.requires_reliever),
+            protected: Boolean(r.protected),
+          }))
+        : DEFAULT_ORG_LEAVE_TYPES,
     holidays: holidaysRes.rows.map((r) => ({ date: r.date, name: r.name })),
     blackouts: blackoutsRes.rows.map((r) => ({
       id: r.id,
@@ -843,16 +911,24 @@ async function deleteMissing(client: PoolClient, table: string, ids: string[], e
   }
 }
 
-export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
+export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string): Promise<Snapshot> {
   await ensurePgReady();
   syncOrgRelationships(snapshot);
-  const primaryId = primaryOrgIdFor(snapshot);
+  const normalizedTarget = targetOrgId === "ten-meridian" ? "org-meridian" : targetOrgId;
+  const primaryId = normalizedTarget || primaryOrgIdFor(snapshot);
+  const isScopedTenantWrite = Boolean(normalizedTarget);
 
   await withTransaction(async (client) => {
     await client.query(`SELECT pg_advisory_xact_lock($1)`, [ADVISORY_LOCK_KEY]);
     await client.query(`SET CONSTRAINTS ALL DEFERRED`);
 
-    // 1. Organizations (always persist the primary workspace anchor row in PG even when 0 real orgs exist)
+    // Resolve which organization row is the persistent primary workspace anchor so secondary org writes never hijack it
+    const existingPrimaryRes = await client.query<{ id: string }>(
+      `SELECT id FROM organizations WHERE is_primary_workspace = TRUE LIMIT 1`,
+    );
+    const dbPrimaryWorkspaceId = existingPrimaryRes.rows[0]?.id ?? primaryId;
+
+    // 1. Organizations (always persist the active workspace org row in PG even when 0 real orgs exist)
     const orgsToPersist: PlatformAccount[] = snapshot.platformOrgs.some((o) => o.id === primaryId)
       ? snapshot.platformOrgs
       : [
@@ -876,65 +952,125 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
         ];
     const orgIds = orgsToPersist.map((o) => o.id);
     for (const org of orgsToPersist) {
-      const isPrimary = org.id === primaryId;
-      await client.query(
-        `INSERT INTO organizations (
-          id, name, is_primary_workspace, sector_label, sector_tags, org_type,
-          pack_slug, pack_version, country, timezone, size, plan, status,
-          seats, used_seats, renews_on, contact, locations, logo_url, cover_url,
-          brand, terms, welcome, workflow, settings, platform_members, updated_at
-        ) VALUES (
-          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,NOW()
-        )
-        ON CONFLICT (id) DO UPDATE SET
-          name=EXCLUDED.name, is_primary_workspace=EXCLUDED.is_primary_workspace,
-          sector_label=EXCLUDED.sector_label, sector_tags=EXCLUDED.sector_tags,
-          org_type=EXCLUDED.org_type, pack_slug=EXCLUDED.pack_slug,
-          pack_version=EXCLUDED.pack_version, country=EXCLUDED.country,
-          timezone=EXCLUDED.timezone, size=EXCLUDED.size, plan=EXCLUDED.plan,
-          status=EXCLUDED.status, seats=EXCLUDED.seats, used_seats=EXCLUDED.used_seats,
-          renews_on=EXCLUDED.renews_on, contact=EXCLUDED.contact, locations=EXCLUDED.locations,
-          logo_url=EXCLUDED.logo_url, cover_url=EXCLUDED.cover_url, brand=EXCLUDED.brand,
-          terms=EXCLUDED.terms, welcome=EXCLUDED.welcome, workflow=EXCLUDED.workflow,
-          settings=EXCLUDED.settings, platform_members=EXCLUDED.platform_members, updated_at=NOW()`,
-        [
-          org.id,
-          isPrimary ? snapshot.tenant.name : org.name,
-          isPrimary,
-          isPrimary ? snapshot.tenant.sectorLabel : org.industry,
-          JSON.stringify(isPrimary ? snapshot.tenant.sectorTags : []),
-          org.type,
-          isPrimary ? snapshot.tenant.packSlug : "generic",
-          isPrimary ? snapshot.tenant.packVersion : "1.0.0",
-          isPrimary ? snapshot.tenant.country : org.country,
-          isPrimary ? snapshot.tenant.timezone : "UTC",
-          isPrimary ? snapshot.tenant.size : "",
-          org.plan,
-          org.status,
-          org.seats,
-          org.usedSeats,
-          org.renewsOn,
-          org.contact,
-          JSON.stringify(org.locations ?? []),
-          org.logoUrl ?? null,
-          org.coverUrl ?? null,
-          JSON.stringify(isPrimary ? snapshot.tenant.brand ?? {} : {}),
-          JSON.stringify(isPrimary ? snapshot.tenant.terms ?? {} : {}),
-          isPrimary ? snapshot.tenant.welcome ?? "" : "",
-          isPrimary && snapshot.tenant.workflow ? JSON.stringify(snapshot.tenant.workflow) : null,
-          isPrimary && snapshot.tenant.settings ? JSON.stringify(snapshot.tenant.settings) : null,
-          JSON.stringify(org.members ?? []),
-        ],
-      );
+      const isActiveOrg = org.id === primaryId;
+      const isPrimaryAnchor = org.id === dbPrimaryWorkspaceId;
+      if (isActiveOrg) {
+        await client.query(
+          `INSERT INTO organizations (
+            id, name, is_primary_workspace, sector_label, sector_tags, org_type,
+            pack_slug, pack_version, country, timezone, size, plan, status,
+            seats, used_seats, renews_on, contact, locations, logo_url, cover_url,
+            brand, terms, welcome, workflow, settings, platform_members, updated_at
+          ) VALUES (
+            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,NOW()
+          )
+          ON CONFLICT (id) DO UPDATE SET
+            name=EXCLUDED.name,
+            is_primary_workspace=organizations.is_primary_workspace,
+            sector_label=EXCLUDED.sector_label, sector_tags=EXCLUDED.sector_tags,
+            org_type=EXCLUDED.org_type, pack_slug=EXCLUDED.pack_slug,
+            pack_version=EXCLUDED.pack_version, country=EXCLUDED.country,
+            timezone=EXCLUDED.timezone, size=EXCLUDED.size, plan=EXCLUDED.plan,
+            status=EXCLUDED.status, seats=EXCLUDED.seats, used_seats=EXCLUDED.used_seats,
+            renews_on=EXCLUDED.renews_on, contact=EXCLUDED.contact, locations=EXCLUDED.locations,
+            logo_url=EXCLUDED.logo_url, cover_url=EXCLUDED.cover_url, brand=EXCLUDED.brand,
+            terms=EXCLUDED.terms, welcome=EXCLUDED.welcome, workflow=EXCLUDED.workflow,
+            settings=EXCLUDED.settings, platform_members=EXCLUDED.platform_members, updated_at=NOW()`,
+          [
+            org.id,
+            snapshot.tenant.name || org.name,
+            isPrimaryAnchor,
+            snapshot.tenant.sectorLabel || org.industry,
+            JSON.stringify(snapshot.tenant.sectorTags ?? []),
+            org.type,
+            snapshot.tenant.packSlug || "generic",
+            snapshot.tenant.packVersion || "1.0.0",
+            snapshot.tenant.country || org.country,
+            snapshot.tenant.timezone || "Africa/Accra",
+            snapshot.tenant.size || "",
+            org.plan,
+            org.status,
+            org.seats,
+            org.usedSeats,
+            org.renewsOn,
+            org.contact,
+            JSON.stringify(org.locations ?? []),
+            snapshot.tenant.brand?.logoDataUrl ?? org.logoUrl ?? null,
+            snapshot.tenant.brand?.coverDataUrl ?? org.coverUrl ?? null,
+            JSON.stringify(snapshot.tenant.brand ?? {}),
+            JSON.stringify(snapshot.tenant.terms ?? {}),
+            snapshot.tenant.welcome ?? "",
+            snapshot.tenant.workflow ? JSON.stringify(snapshot.tenant.workflow) : null,
+            snapshot.tenant.settings ? JSON.stringify(snapshot.tenant.settings) : null,
+            JSON.stringify(org.members ?? []),
+          ],
+        );
+      } else {
+        // Non-active organisation: NEVER wipe its brand, terms, welcome, workflow, or settings!
+        await client.query(
+          `INSERT INTO organizations (
+            id, name, is_primary_workspace, sector_label, sector_tags, org_type,
+            pack_slug, pack_version, country, timezone, size, plan, status,
+            seats, used_seats, renews_on, contact, locations, logo_url, cover_url,
+            brand, terms, welcome, workflow, settings, platform_members, updated_at
+          ) VALUES (
+            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,NOW()
+          )
+          ON CONFLICT (id) DO UPDATE SET
+            name=EXCLUDED.name,
+            sector_label=EXCLUDED.sector_label,
+            org_type=EXCLUDED.org_type,
+            country=EXCLUDED.country,
+            plan=EXCLUDED.plan,
+            status=EXCLUDED.status,
+            seats=EXCLUDED.seats,
+            used_seats=EXCLUDED.used_seats,
+            renews_on=EXCLUDED.renews_on,
+            contact=EXCLUDED.contact,
+            locations=EXCLUDED.locations,
+            logo_url=COALESCE(EXCLUDED.logo_url, organizations.logo_url),
+            cover_url=COALESCE(EXCLUDED.cover_url, organizations.cover_url),
+            platform_members=EXCLUDED.platform_members,
+            updated_at=NOW()`,
+          [
+            org.id,
+            org.name,
+            isPrimaryAnchor,
+            org.industry,
+            JSON.stringify([]),
+            org.type,
+            "generic",
+            "1.0.0",
+            org.country,
+            "Africa/Accra",
+            "",
+            org.plan,
+            org.status,
+            org.seats,
+            org.usedSeats,
+            org.renewsOn,
+            org.contact,
+            JSON.stringify(org.locations ?? []),
+            org.logoUrl ?? null,
+            org.coverUrl ?? null,
+            JSON.stringify({}),
+            JSON.stringify({}),
+            `Welcome to ${org.name}.`,
+            null,
+            null,
+            JSON.stringify(org.members ?? []),
+          ],
+        );
+      }
     }
 
-    // 2. Org units (primary + other platform orgs)
+    // 2. Org units (active org + platform-level secondary org units only on global/platform writes)
     const peopleNameById = new Map(snapshot.people.map((p) => [p.id, `${p.firstName} ${p.lastName}`]));
-    const allUnitIds: string[] = [];
+    const activeUnitIds: string[] = [];
 
     for (let i = 0; i < snapshot.units.length; i++) {
       const u = snapshot.units[i];
-      allUnitIds.push(u.id);
+      activeUnitIds.push(u.id);
       await client.query(
         `INSERT INTO org_units (id, organization_id, parent_id, name, kind, head_person_id, lead_name, headcount_target, archived, sort_order)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
@@ -958,20 +1094,26 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
       );
     }
 
-    for (const org of snapshot.platformOrgs) {
-      if (org.id === primaryId) continue;
-      for (let i = 0; i < (org.units ?? []).length; i++) {
-        const u = org.units[i];
-        allUnitIds.push(u.id);
-        await client.query(
-          `INSERT INTO org_units (id, organization_id, parent_id, name, kind, head_person_id, lead_name, headcount_target, archived, sort_order)
-           VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,FALSE,$8)
-           ON CONFLICT (id) DO UPDATE SET
-             organization_id=EXCLUDED.organization_id, parent_id=EXCLUDED.parent_id,
-             name=EXCLUDED.name, kind=EXCLUDED.kind, lead_name=EXCLUDED.lead_name,
-             headcount_target=EXCLUDED.headcount_target, archived=FALSE, sort_order=EXCLUDED.sort_order`,
-          [u.id, org.id, u.parentId ?? null, u.name, u.kind, u.lead ?? "", u.headcount ?? 0, i],
-        );
+    if (!isScopedTenantWrite) {
+      for (const org of snapshot.platformOrgs) {
+        if (org.id === primaryId) continue;
+        const secUnitIds: string[] = [];
+        for (let i = 0; i < (org.units ?? []).length; i++) {
+          const u = org.units[i];
+          secUnitIds.push(u.id);
+          await client.query(
+            `INSERT INTO org_units (id, organization_id, parent_id, name, kind, head_person_id, lead_name, headcount_target, archived, sort_order)
+             VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,FALSE,$8)
+             ON CONFLICT (id) DO UPDATE SET
+               organization_id=EXCLUDED.organization_id, parent_id=EXCLUDED.parent_id,
+               name=EXCLUDED.name, kind=EXCLUDED.kind, lead_name=EXCLUDED.lead_name,
+               headcount_target=EXCLUDED.headcount_target, sort_order=EXCLUDED.sort_order`,
+            [u.id, org.id, u.parentId ?? null, u.name, u.kind, u.lead ?? "", u.headcount ?? 0, i],
+          );
+        }
+        if (secUnitIds.length > 0) {
+          await deleteMissing(client, "org_units", secUnitIds, "organization_id = $1 AND archived = FALSE", [org.id]);
+        }
       }
     }
 
@@ -1011,11 +1153,17 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
     }
 
     // 4. Users (remove obsolete users first so unique username / portal_code never collides)
+    const knownOrgIds = new Set<string>(orgIds);
     const hatsByUser = new Map((snapshot.hats ?? []).map((h) => [h.userId, h.hats]));
     const noticePrefByUser = new Map((snapshot.noticePrefs ?? []).map((n) => [n.userId, n]));
     const userIds = snapshot.users.map((u) => u.id);
     await deleteMissing(client, "users", userIds);
     for (const u of snapshot.users) {
+      const userOrgId = u.platformRole
+        ? null
+        : u.linkedOrgId && knownOrgIds.has(u.linkedOrgId)
+          ? u.linkedOrgId
+          : dbPrimaryWorkspaceId;
       await client.query(
         `INSERT INTO users (
           id, organization_id, person_id, username, email, password_hash, role, display_name,
@@ -1035,7 +1183,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
           notice_prefs=EXCLUDED.notice_prefs, session_version=EXCLUDED.session_version`,
         [
           u.id,
-          u.platformRole ? null : primaryId,
+          userOrgId,
           u.personId ?? null,
           u.username,
           u.email,
@@ -1520,7 +1668,16 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
       );
     }
 
-    const userOrgMap = new Map(snapshot.users.map((u) => [u.id, u.platformRole ? null : primaryId]));
+    const userOrgMap = new Map(
+      snapshot.users.map((u) => [
+        u.id,
+        u.platformRole
+          ? null
+          : u.linkedOrgId && knownOrgIds.has(u.linkedOrgId)
+            ? u.linkedOrgId
+            : dbPrimaryWorkspaceId,
+      ]),
+    );
     const validNotices = snapshot.notices.filter((n) => userOrgMap.has(n.userId));
     await deleteMissing(client, "notices", validNotices.map((n) => n.id));
     for (const n of validNotices) {
@@ -1562,7 +1719,6 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
       );
     }
 
-    const knownOrgIds = new Set<string>([primaryId, ...(snapshot.platformOrgs ?? []).map((o) => o.id)]);
     await deleteMissing(client, "support_tickets", snapshot.tickets.map((t) => t.id));
     for (const t of snapshot.tickets) {
       const pgOrgId = t.orgId && t.orgId !== "public-visitor" && knownOrgIds.has(t.orgId) ? t.orgId : null;
@@ -1647,7 +1803,11 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
       );
     }
 
-    await deleteMissing(client, "audit_entries", snapshot.audit.map((a) => a.id));
+    if (isScopedTenantWrite) {
+      await deleteMissing(client, "audit_entries", snapshot.audit.map((a) => a.id), "organization_id = $1", [primaryId]);
+    } else {
+      await deleteMissing(client, "audit_entries", snapshot.audit.map((a) => a.id));
+    }
     for (const a of snapshot.audit) {
       const isPlatform = a.action.startsWith("PLATFORM_");
       await client.query(
@@ -1686,8 +1846,10 @@ export async function writeSnapshotToPg(snapshot: Snapshot): Promise<Snapshot> {
     // 9. Clean up removed users, people, org_units, organizations last (safe FK order)
     await deleteMissing(client, "users", userIds);
     await deleteMissing(client, "people", personIds, "organization_id = $1", [primaryId]);
-    await deleteMissing(client, "org_units", allUnitIds);
-    await deleteMissing(client, "organizations", orgIds);
+    await deleteMissing(client, "org_units", activeUnitIds, "organization_id = $1", [primaryId]);
+    if (!isScopedTenantWrite) {
+      await deleteMissing(client, "organizations", orgIds);
+    }
   });
 
   return snapshot;

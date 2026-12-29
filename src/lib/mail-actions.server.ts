@@ -39,9 +39,9 @@ import {
 } from "./mail-types";
 
 async function authorizeMailScope(scope: MailScope, requireWrite = false) {
-  const session = await getSession();
+  const session = await getSession(scope === "platform" ? "platform" : "workspace");
   if (!session) throw new Error("Sign in required.");
-  const snapshot = await readStore();
+  const snapshot = await readStore(scope === "platform" ? undefined : session.orgId);
   const user = snapshot.users.find((row) => row.id === session.id);
   const linked = user?.personId ? snapshot.people.find((p) => p.id === user.personId) : undefined;
   const sessionRevoked = typeof user?.sessionVersion === "number" && (session.sv ?? 0) < user.sessionVersion;

@@ -9,12 +9,15 @@ export const dynamic = "force-dynamic";
  * Refreshes the active user's sliding idle timestamp (`lastActive`) inside the
  * signed HttpOnly session cookie while the user is actively interacting.
  */
-export async function POST() {
+export async function POST(request: Request) {
   try {
-    const session = await getSession();
+    const hdr = request.headers.get("x-aegis-surface");
+    const surface = hdr === "platform" || hdr === "workspace" ? hdr : undefined;
+    const session = await getSession(surface);
     if (!session) {
       return NextResponse.json({ ok: false, expired: true }, { status: 401 });
     }
+    const resolvedSurface = surface ?? (session.role === "super_admin" ? "platform" : "workspace");
     const stored = await readStore();
     const cfg = resolvePlatformConfig(stored.platformConfig);
     const account = stored.users.find((u) => u.id === session.id);
@@ -30,13 +33,13 @@ export async function POST() {
       sessionRevoked ||
       account.joinApprovalStatus === "rejected"
     ) {
-      await clearSession();
+      await clearSession(resolvedSurface);
       return NextResponse.json({ ok: false, expired: true }, { status: 401 });
     }
 
     const idleMs = cfg.idleTimeoutMinutes * 60 * 1000;
     if (typeof session.lastActive === "number" && Date.now() - session.lastActive > idleMs + 30_000) {
-      await clearSession();
+      await clearSession(resolvedSurface);
       return NextResponse.json({ ok: false, timedOut: true }, { status: 401 });
     }
 

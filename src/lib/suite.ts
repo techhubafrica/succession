@@ -292,6 +292,12 @@ export function sanitizeSnapshotForClient(
   const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
   const role: Role = session?.role ?? "employee";
   const userId = session?.id ?? "";
+  const signedAccount = userId ? snapshot.users.find((u) => u.id === userId) : undefined;
+  const activeOrgId =
+    signedAccount?.linkedOrgId === "ten-meridian"
+      ? "org-meridian"
+      : signedAccount?.linkedOrgId || primaryOrgId;
+  const isSecondaryView = activeOrgId !== primaryOrgId && activeOrgId !== snapshot.tenant.id;
   const fullSession: SessionUser = {
     id: userId,
     username: session?.username ?? "",
@@ -309,7 +315,7 @@ export function sanitizeSnapshotForClient(
 
   // Keep only the current user's own organisation entry in platformOrgs (never leak other companies)
   const ownPlatformOrgs = (snapshot.platformOrgs ?? []).filter(
-    (o) => o.id === primaryOrgId || o.id === snapshot.tenant.id,
+    (o) => o.id === activeOrgId || (!isSecondaryView && o.id === snapshot.tenant.id),
   );
 
   // Scope invites strictly to managers/HR within their managed units
@@ -332,7 +338,12 @@ export function sanitizeSnapshotForClient(
 
   // Scope support tickets strictly to this organisation or created by this user, stripping internalNotes
   const safeTickets = (snapshot.tickets ?? [])
-    .filter((t) => t.orgId === primaryOrgId || t.orgId === snapshot.tenant.id || (userId && t.createdByUserId === userId))
+    .filter(
+      (t) =>
+        t.orgId === activeOrgId ||
+        (!isSecondaryView && t.orgId === snapshot.tenant.id) ||
+        (userId && t.createdByUserId === userId),
+    )
     .map((t) => {
       const { internalNotes: _in, ...rest } = t;
       void _in;
@@ -342,9 +353,15 @@ export function sanitizeSnapshotForClient(
   // Scope sensitive HR records to peopleInScope
   const inScopePerson = (personId?: string) => orgWideHr || (Boolean(personId) && scopedIds.has(personId as string));
 
-  // Filter out platform-staff accounts from workspace user lists and strip all secrets
+  // Filter out platform-staff accounts and users belonging to OTHER organisations, and strip all secrets
   const visibleUsers = sanitizeUsersForClient(
-    snapshot.users.filter((u) => !u.platformRole || u.id === userId),
+    snapshot.users.filter((u) => {
+      if (u.id === userId) return true;
+      if (u.platformRole || u.role === "super_admin") return false;
+      const uOrg = u.linkedOrgId === "ten-meridian" ? "org-meridian" : u.linkedOrgId;
+      if (uOrg) return uOrg === activeOrgId;
+      return !isSecondaryView;
+    }),
     userId,
   );
 

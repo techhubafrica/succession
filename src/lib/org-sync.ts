@@ -173,9 +173,12 @@ export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
     }
   }
 
-  // 5. Align User <-> Person records (email, blocked status, displayName)
+  // 5. Align User <-> Person records (email, blocked status, displayName) strictly within this tenant's org
+  const activeOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
   for (const user of snapshot.users) {
     if (user.platformRole) continue;
+    const userOrg = user.linkedOrgId === "ten-meridian" ? "org-meridian" : user.linkedOrgId;
+    if (userOrg && userOrg !== activeOrgId) continue;
     let linked = user.personId ? peopleById.get(user.personId) : undefined;
     // Never auto-link institution_admin or pending-approval users onto employee rows, and never auto-link to separated records
     if (!linked && user.email && user.role !== "institution_admin" && user.joinApprovalStatus !== "pending") {
@@ -394,9 +397,12 @@ export function superiorUserIdsForUnit(
     cursor = cursor.parentId ? snapshot.units.find((u) => u.id === cursor?.parentId && !u.archived) : undefined;
   }
 
+  const activeOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
   const userIds = new Set<string>();
   for (const u of snapshot.users) {
     if (u.blocked || excluded.has(u.id)) continue;
+    const uOrg = u.linkedOrgId === "ten-meridian" ? "org-meridian" : u.linkedOrgId;
+    if (!u.platformRole && u.role !== "super_admin" && uOrg && uOrg !== activeOrgId) continue;
     if (
       u.role === "institution_admin" ||
       u.role === "hr" ||

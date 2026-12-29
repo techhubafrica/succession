@@ -63,13 +63,14 @@ export function IdleSessionGuard() {
       } catch {
         // ignore storage errors
       }
+      const surface = user.role === "super_admin" ? "platform" : "workspace";
       try {
         const res = await fetch("/api/auth/logout", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "x-aegis-surface": surface },
           credentials: "same-origin",
           cache: "no-store",
-          body: JSON.stringify({ reason }),
+          body: JSON.stringify({ reason, surface }),
         });
         const json = await res.json().catch(() => null);
         const dest = typeof json?.redirectTo === "string" && json.redirectTo ? json.redirectTo : fallbackLoginUrl;
@@ -78,7 +79,7 @@ export function IdleSessionGuard() {
         window.location.assign(fallbackLoginUrl);
       }
     },
-    [fallbackLoginUrl, logoutKey],
+    [fallbackLoginUrl, logoutKey, user.role],
   );
 
   const recordActivity = useCallback(() => {
@@ -111,8 +112,10 @@ export function IdleSessionGuard() {
       // ignore
     }
     try {
+      const surface = user.role === "super_admin" ? "platform" : "workspace";
       const res = await fetch("/api/auth/keepalive", {
         method: "POST",
+        headers: { "x-aegis-surface": surface },
         credentials: "same-origin",
         cache: "no-store",
       });
@@ -125,7 +128,7 @@ export function IdleSessionGuard() {
     } finally {
       setStayingBusy(false);
     }
-  }, [activityKey, triggerLogout]);
+  }, [activityKey, triggerLogout, user.role]);
 
   useEffect(() => {
     const now = Date.now();
@@ -175,8 +178,10 @@ export function IdleSessionGuard() {
         const keepaliveInterval = Math.min(120_000, Math.max(20_000, Math.floor(timeoutMs / 3)));
         if (currentNow - lastKeepaliveRef.current >= keepaliveInterval && elapsed < keepaliveInterval) {
           lastKeepaliveRef.current = currentNow;
+          const surface = user.role === "super_admin" ? "platform" : "workspace";
           void fetch("/api/auth/keepalive", {
             method: "POST",
+            headers: { "x-aegis-surface": surface },
             credentials: "same-origin",
             cache: "no-store",
           }).then((res) => {
@@ -204,7 +209,7 @@ export function IdleSessionGuard() {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", checkIdle);
     };
-  }, [activityKey, fallbackLoginUrl, logoutKey, recordActivity, timeoutMs, triggerLogout, warningWindowSec]);
+  }, [activityKey, fallbackLoginUrl, logoutKey, recordActivity, timeoutMs, triggerLogout, user.role, warningWindowSec]);
 
   if (warningRemainingSec === null) return null;
 

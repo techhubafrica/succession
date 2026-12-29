@@ -61,7 +61,7 @@ export type PlatformAccountRow = {
 };
 
 async function authorizeAccounts(requireWrite = false) {
-  const session = await getSession();
+  const session = await getSession("platform");
   if (!session) throw new Error("Sign in required.");
   const snapshot = await readStore();
   const actor = snapshot.users.find((u) => u.id === session.id);

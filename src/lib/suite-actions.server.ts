@@ -72,11 +72,12 @@ async function gate() {
   }
   if (!account.platformRole && account.role !== "super_admin") {
     const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
-    const org = (snapshot.platformOrgs ?? []).find(
-      (o) => o.id === (account.linkedOrgId || primaryOrgId) || o.id === primaryOrgId,
-    );
+    const targetOrgId = account.linkedOrgId === "ten-meridian" ? "org-meridian" : account.linkedOrgId;
+    const org =
+      (targetOrgId ? (snapshot.platformOrgs ?? []).find((o) => o.id === targetOrgId) : undefined) ??
+      (snapshot.platformOrgs ?? []).find((o) => o.id === primaryOrgId || o.id === snapshot.tenant.id);
     if (org?.status === "suspended") {
-      await clearSession();
+      await clearSession("workspace");
       throw new Error("This organisation's workspace has been suspended. Contact platform support.");
     }
   }
@@ -85,6 +86,7 @@ async function gate() {
     role: account.role,
     personId: account.personId,
     displayName: account.displayName,
+    ...(account.linkedOrgId && !account.platformRole ? { orgId: account.linkedOrgId } : {}),
   };
 }
 

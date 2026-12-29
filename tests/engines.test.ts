@@ -2237,3 +2237,57 @@ test("employee import never auto-links institution_admin accounts onto employee 
   snapshot.users = refreshedUsers;
   assert.equal(findPortalProfile(snapshot, oldCode), null);
 });
+
+test("multi-tenant organisation isolation preserves orgId in sessions and isolates platformOrgs and users per organisation", () => {
+  const token = encodeSession({
+    id: "u-org-2",
+    username: "events",
+    displayName: "TechHubAfrica Admin",
+    role: "institution_admin",
+    orgId: "org-techhub",
+    loginOrigin: "/login",
+  });
+  const decoded = decodeSession(token);
+  assert.equal(decoded?.orgId, "org-techhub");
+
+  const snap = createSeed();
+  snap.platformOrgs.push({
+    id: "org-techhub",
+    name: "TechHubAfrica LLC",
+    industry: "Technology",
+    type: "Company",
+    country: "Ghana",
+    plan: "standard",
+    status: "active",
+    seats: 25,
+    usedSeats: 1,
+    renewsOn: "2027-12-29",
+    contact: "events@techhubafrica.org",
+    locations: ["Accra"],
+    units: [{ id: "org-techhub-root", parentId: null, name: "TechHubAfrica LLC", kind: "organisation", headcount: 25, lead: "Admin" }],
+    members: [],
+  });
+  snap.users.push({
+    id: "u-org-2",
+    username: "events",
+    email: "events@techhubafrica.org",
+    passwordHash: "hash",
+    role: "institution_admin",
+    linkedOrgId: "org-techhub",
+    displayName: "TechHubAfrica Admin",
+    failedAttempts: 0,
+  });
+
+  const scoped = sanitizeSnapshotForClient(snap, {
+    id: "u-org-2",
+    username: "events",
+    displayName: "TechHubAfrica Admin",
+    role: "institution_admin",
+    orgId: "org-techhub",
+  });
+  // Secondary org user sees ONLY their own organisation in platformOrgs (never Meridian Bank)
+  assert.deepEqual(scoped.platformOrgs.map((o) => o.id), ["org-techhub"]);
+  assert.equal(scoped.platformOrgs[0].name, "TechHubAfrica LLC");
+  // Secondary org user sees ONLY their own organisation's users (never Meridian Bank's staff)
+  assert.deepEqual(scoped.users.map((u) => u.id), ["u-org-2"]);
+});

@@ -202,18 +202,24 @@ export function Shell({ children }: { children: ReactNode }) {
     setSigningOut(true);
     setAccountOpen(false);
     setMenu(false);
+    const surface = user.role === "super_admin" ? "platform" : "workspace";
     const fallback = user.loginOrigin || (user.role === "super_admin" ? "/admin" : "/login");
     try {
       const res = await fetch("/api/auth/logout", {
         method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-aegis-surface": surface,
+        },
         credentials: "same-origin",
         cache: "no-store",
+        body: JSON.stringify({ surface }),
       });
       const data = res.ok ? await res.json().catch(() => null) : null;
       const target = typeof data?.redirectTo === "string" && data.redirectTo ? data.redirectTo : fallback;
       window.location.assign(target);
     } catch {
-      window.location.assign(`/api/auth/logout`);
+      window.location.assign(`/api/auth/logout?surface=${surface}`);
     }
   }
   const { scrollYProgress } = useScroll();

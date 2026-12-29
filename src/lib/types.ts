@@ -1035,6 +1035,8 @@ export type SessionUser = {
   displayName: string;
   role: Role;
   personId?: string;
+  /** Linked organisation ID for multi-tenant workspace isolation. */
+  orgId?: string;
   loginOrigin?: string;
   lastActive?: number;
   /** Session revocation version matching User.sessionVersion. */
