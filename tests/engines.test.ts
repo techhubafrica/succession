@@ -1000,6 +1000,18 @@ test("dynamic subscription plans support adding custom cards with enforced entit
   assert.equal("rushpayApiKey" in pubPay, false);
   assert.equal("paystackSecretKey" in pubPay, false);
 
+  // Public plan visibility: hiding all plans or individual plans hides them publicly while preserving workspace visibility
+  const hiddenAllSummary = toPublicBillingSummary({ ...payCfg, showPlansOnPublicSite: false });
+  assert.equal(hiddenAllSummary.showPlansOnPublicSite, false);
+  assert.equal(hiddenAllSummary.plans.length, 0);
+  const wsWhileHidden = toPublicBillingSummary({ ...payCfg, showPlansOnPublicSite: false }, { includeHidden: true });
+  assert.equal(wsWhileHidden.plans.length, 3);
+
+  const oneHiddenPlans = payCfg.plans.map((p) => (p.id === "comprehensive" ? { ...p, hiddenFromPublic: true } : p));
+  const partialPublic = toPublicBillingSummary({ ...payCfg, plans: oneHiddenPlans, showPlansOnPublicSite: true });
+  assert.equal(partialPublic.showPlansOnPublicSite, true);
+  assert.deepEqual(partialPublic.plans.map((p) => p.id), ["standard", "premium"]);
+
   // RushPay HMAC-SHA256 & Paystack HMAC-SHA512 webhook signature verification
   const rawBody = JSON.stringify({ event: "payment.completed", data: { payment_reference: "RP-1" } });
   const rushSig = createHmac("sha256", "whsec_rush_456").update(rawBody).digest("hex");

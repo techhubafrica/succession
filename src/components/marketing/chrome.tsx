@@ -67,9 +67,14 @@ export function PublicShell({ children }: { children: ReactNode }) {
   const [cookie, setCookie] = useState(false);
   const [chat, setChat] = useState(false);
   const [menu, setMenu] = useState<null | "product" | "industries" | "resources">(null);
-  const [siteInfo, setSiteInfo] = useState<{ contact: PublicContactInfo; socialLinks: SocialLink[] }>({
+  const [siteInfo, setSiteInfo] = useState<{
+    contact: PublicContactInfo;
+    socialLinks: SocialLink[];
+    showPlansOnPublicSite: boolean;
+  }>({
     contact: DEFAULT_PUBLIC_CONTACT,
     socialLinks: DEFAULT_SOCIAL_LINKS,
+    showPlansOnPublicSite: true,
   });
   const { mode, toggle } = useColorMode();
 
@@ -83,6 +88,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
           setSiteInfo({
             contact: payload.contact,
             socialLinks: payload.socialLinks,
+            showPlansOnPublicSite: payload.showPlansOnPublicSite !== false,
           });
         }
       })
@@ -111,14 +117,25 @@ export function PublicShell({ children }: { children: ReactNode }) {
     { href: "/ai", title: copy.t("nav.ai"), body: "AutoPilot drafts coverage and readiness notes. People decide." },
     { href: "/security", title: copy.t("nav.security"), body: "Scoped roles, hash-chained audit trail, and isolated tenancy." },
   ];
+  const showPricing = siteInfo.showPlansOnPublicSite !== false;
   const resources = [
-    { href: "/pricing", title: copy.t("nav.pricing"), body: "Transparent plans for trials, growing institutions, and enterprises." },
+    ...(showPricing
+      ? [{ href: "/pricing", title: copy.t("nav.pricing"), body: "Transparent plans for trials, growing institutions, and enterprises." }]
+      : []),
     { href: "/contact", title: "Contact", body: "Speak directly with the implementation team." },
     { href: "/book", title: copy.t("nav.demo"), body: "Walk through a live workspace configured for your sector." },
   ];
 
   const footer = [
-    [copy.t("footer.product"), [["/features", copy.t("footer.features")], ["/ai", copy.t("footer.autopilot")], ["/pricing", copy.t("footer.pricing")], ["/security", copy.t("footer.security")]]],
+    [
+      copy.t("footer.product"),
+      [
+        ["/features", copy.t("footer.features")],
+        ["/ai", copy.t("footer.autopilot")],
+        ...(showPricing ? [["/pricing", copy.t("footer.pricing")]] : []),
+        ["/security", copy.t("footer.security")],
+      ],
+    ],
     [copy.t("footer.company"), [["/contact", copy.t("footer.contact")], ["/book", copy.t("footer.book")], ["/legal/privacy", copy.t("footer.privacy")], ["/legal/terms", copy.t("footer.terms")]]],
     [copy.t("footer.workspace"), [["/login", copy.t("footer.signin")], ["/register", copy.t("footer.trial")], ["/industries/banking", copy.t("footer.banking")], ["/industries/schools", copy.t("footer.schools")]]],
   ] as const;
@@ -157,7 +174,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
               >
                 {copy.t("nav.industries")} <ChevronDown size={14} className={menu === "industries" ? "chev on" : "chev"} />
               </button>
-              <Link className="site-link" href="/pricing">{copy.t("nav.pricing")}</Link>
+              {showPricing && <Link className="site-link" href="/pricing">{copy.t("nav.pricing")}</Link>}
               <Link className="site-link" href="/security">{copy.t("nav.security")}</Link>
               <button
                 type="button"
@@ -401,9 +418,14 @@ export function useCopy() {
   return value;
 }
 
-const PublicSiteInfoContext = createContext<{ contact: PublicContactInfo; socialLinks: SocialLink[] }>({
+const PublicSiteInfoContext = createContext<{
+  contact: PublicContactInfo;
+  socialLinks: SocialLink[];
+  showPlansOnPublicSite: boolean;
+}>({
   contact: DEFAULT_PUBLIC_CONTACT,
   socialLinks: DEFAULT_SOCIAL_LINKS,
+  showPlansOnPublicSite: true,
 });
 
 export function usePublicSiteInfo() {

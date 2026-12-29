@@ -55,6 +55,7 @@ export function defaultPaymentConfig(): StoredPaymentConfig {
     flutterwaveCurrency: "USD",
     fxSettings: { ...DEFAULT_FX_SETTINGS },
     plans: DEFAULT_SUBSCRIPTION_PLANS.map((p) => ({ ...p, features: [...p.features], entitlements: [...p.entitlements] })),
+    showPlansOnPublicSite: true,
     updatedAt: new Date().toISOString(),
     updatedBy: "",
   };
@@ -68,6 +69,16 @@ function normalizeConfigRow(row: Record<string, unknown>): StoredPaymentConfig {
         ? row.extraGateways
         : {}
   ) as Record<string, unknown>;
+  const hiddenPlanIdSet = new Set(
+    Array.isArray(extra.hiddenPlanIds) ? extra.hiddenPlanIds.map((id) => String(id)) : [],
+  );
+  const rawPlans = sanitizeSubscriptionPlans(row.plans_json ?? row.plans).map((p) =>
+    hiddenPlanIdSet.has(p.id) ? { ...p, hiddenFromPublic: true } : p,
+  );
+  const showPlansRaw =
+    extra.showPlansOnPublicSite !== undefined
+      ? extra.showPlansOnPublicSite
+      : row.showPlansOnPublicSite;
 
   return {
     rushpayEnabled: Boolean(row.rushpay_enabled ?? row.rushpayEnabled ?? false),
@@ -100,7 +111,8 @@ function normalizeConfigRow(row: Record<string, unknown>): StoredPaymentConfig {
     flutterwaveWebhookHash: unsealMailSecret(String(extra.flutterwaveWebhookHash ?? row.flutterwaveWebhookHash ?? "")),
     flutterwaveCurrency: String(extra.flutterwaveCurrency ?? row.flutterwaveCurrency ?? "USD").toUpperCase(),
     fxSettings: sanitizeFxSettings(row.fx_settings ?? row.fxSettings),
-    plans: sanitizeSubscriptionPlans(row.plans_json ?? row.plans),
+    plans: rawPlans,
+    showPlansOnPublicSite: showPlansRaw !== false,
     updatedAt: String(row.updated_at ?? row.updatedAt ?? new Date().toISOString()),
     updatedBy: String(row.updated_by ?? row.updatedBy ?? ""),
   };
@@ -157,36 +169,43 @@ export async function readPaymentConfig(): Promise<StoredPaymentConfig> {
       const res = await getPool().query<Record<string, unknown>>(
         `SELECT * FROM payment_configs WHERE id = 'default' LIMIT 1`,
       );
-      if (res.rows[0]) {
-        const cfg = normalizeConfigRow(res.rows[0]);
-        // Also prefer normalized subscription_plans rows if populated
-        try {
-          const planRows = await getPool().query<Record<string, unknown>>(
-            `SELECT * FROM subscription_plans ORDER BY sort_order ASC, id ASC`,
+        if (res.rows[0]) {
+          const cfg = normalizeConfigRow(res.rows[0]);
+          const hiddenFromExtra = new Set(
+            cfg.plans.filter((p) => p.hiddenFromPublic).map((p) => p.id),
           );
-          if (planRows.rows.length > 0) {
-            cfg.plans = sanitizeSubscriptionPlans(
-              planRows.rows.map((p) => ({
-                id: String(p.id),
-                name: String(p.name),
-                tagline: String(p.tagline ?? ""),
-                badge: String(p.badge ?? ""),
-                monthlyPrice: Number(p.monthly_price ?? 0),
-                annualPrice: Number(p.annual_price ?? 0),
-                currency: String(p.currency ?? "GHS"),
-                seats: Number(p.seats ?? 25),
-                featured: Boolean(p.featured),
-                ctaLabel: String(p.cta_label ?? "Choose Plan"),
-                features: Array.isArray(p.features) ? p.features : [],
-                entitlements: Array.isArray(p.entitlements) ? p.entitlements : undefined,
-              })),
+          // Also prefer normalized subscription_plans rows if populated
+          try {
+            const planRows = await getPool().query<Record<string, unknown>>(
+              `SELECT * FROM subscription_plans ORDER BY sort_order ASC, id ASC`,
             );
+            if (planRows.rows.length > 0) {
+              cfg.plans = sanitizeSubscriptionPlans(
+                planRows.rows.map((p) => {
+                  const id = String(p.id);
+                  return {
+                    id,
+                    name: String(p.name),
+                    tagline: String(p.tagline ?? ""),
+                    badge: String(p.badge ?? ""),
+                    monthlyPrice: Number(p.monthly_price ?? 0),
+                    annualPrice: Number(p.annual_price ?? 0),
+                    currency: String(p.currency ?? "GHS"),
+                    seats: Number(p.seats ?? 25),
+                    featured: Boolean(p.featured),
+                    ctaLabel: String(p.cta_label ?? "Choose Plan"),
+                    features: Array.isArray(p.features) ? p.features : [],
+                    entitlements: Array.isArray(p.entitlements) ? p.entitlements : undefined,
+                    ...(hiddenFromExtra.has(id) ? { hiddenFromPublic: true } : {}),
+                  };
+                }),
+              );
+            }
+          } catch {
+            // subscription_plans table not migrated yet; fall back cleanly to payment_configs.plans_json
           }
-        } catch {
-          // subscription_plans table not migrated yet; fall back cleanly to payment_configs.plans_json
+          return cfg;
         }
-        return cfg;
-      }
       return defaultPaymentConfig();
     } catch (error) {
       console.warn("[aegis-payments] PG read fallback to JSON:", error instanceof Error ? error.message : error);
@@ -231,6 +250,8 @@ export async function writePaymentConfig(config: StoredPaymentConfig): Promise<S
     flutterwaveSecretKey: sealMailSecret(next.flutterwaveSecretKey),
     flutterwaveWebhookHash: sealMailSecret(next.flutterwaveWebhookHash),
     flutterwaveCurrency: next.flutterwaveCurrency.trim().toUpperCase() || "USD",
+    showPlansOnPublicSite: next.showPlansOnPublicSite !== false,
+    hiddenPlanIds: next.plans.filter((p) => p.hiddenFromPublic).map((p) => p.id),
   };
 
   if (isDatabaseConfigured()) {

@@ -171,8 +171,10 @@ export function PlatformBillingHub({
   const [transactions, setTransactions] = useState<PaymentTransactionRecord[]>([]);
   const [canEditBilling, setCanEditBilling] = useState(canWrite);
 
-  // Editable 3 plan cards
+  // Editable plan cards & public site visibility
   const [plans, setPlans] = useState<SubscriptionPlanCard[]>(DEFAULT_SUBSCRIPTION_PLANS);
+  const [showPlansOnPublicSite, setShowPlansOnPublicSite] = useState(true);
+  const [togglingVisibility, setTogglingVisibility] = useState<string | null>(null);
   const [savingPlans, setSavingPlans] = useState(false);
   const [plansMsg, setPlansMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
 
@@ -251,6 +253,7 @@ export function PlatformBillingHub({
   const hydrate = useCallback((cfg: PublicPaymentConfig) => {
     setConfig(cfg);
     setPlans(cfg.plans);
+    setShowPlansOnPublicSite(cfg.showPlansOnPublicSite !== false);
     setFx(cfg.fxSettings ?? { ...DEFAULT_FX_SETTINGS });
     setRushpayEnabled(cfg.rushpayEnabled);
     setRushpayMode(cfg.rushpayMode);
@@ -638,6 +641,69 @@ export function PlatformBillingHub({
     );
   }
 
+  async function togglePublicSiteVisibility(nextShow: boolean) {
+    if (!canEditBilling || togglingVisibility) return;
+    setTogglingVisibility("all");
+    setPlansMsg(null);
+    try {
+      const res = await fetch("/api/payments/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          action: "setPublicVisibility",
+          payload: { showPlansOnPublicSite: nextShow },
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data?.ok) {
+        setPlansMsg({ tone: "err", text: data?.error || "Could not update public visibility." });
+      } else {
+        hydrate(data.config);
+        setPlansMsg({
+          tone: "ok",
+          text: nextShow
+            ? "Subscription plans are now visible on the public website (/ and /pricing)."
+            : "Subscription plans are now hidden from the public website (/ and /pricing). Logged-in institutions can still manage their plan inside their dashboard.",
+        });
+      }
+    } finally {
+      setTogglingVisibility(null);
+    }
+  }
+
+  async function toggleSinglePlanPublicVisibility(planId: string, currentlyHidden: boolean) {
+    if (!canEditBilling || togglingVisibility) return;
+    setTogglingVisibility(planId);
+    setPlansMsg(null);
+    try {
+      const res = await fetch("/api/payments/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          action: "setPublicVisibility",
+          payload: { togglePlanId: planId, hiddenFromPublic: !currentlyHidden },
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data?.ok) {
+        setPlansMsg({ tone: "err", text: data?.error || "Could not update plan visibility." });
+      } else {
+        hydrate(data.config);
+        const updated = (data.config.plans as SubscriptionPlanCard[]).find((p) => p.id === planId);
+        setPlansMsg({
+          tone: "ok",
+          text: updated?.hiddenFromPublic
+            ? `"${updated.name}" is now hidden from the public website.`
+            : `"${updated?.name ?? "Plan"}" is now visible on the public website.`,
+        });
+      }
+    } finally {
+      setTogglingVisibility(null);
+    }
+  }
+
   async function savePlans(event: React.FormEvent) {
     event.preventDefault();
     if (!canEditBilling || savingPlans) return;
@@ -648,7 +714,7 @@ export function PlatformBillingHub({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ action: "savePlans", payload: { plans, fxSettings: fx } }),
+        body: JSON.stringify({ action: "savePlans", payload: { plans, fxSettings: fx, showPlansOnPublicSite } }),
       });
       const data = await res.json().catch(() => null);
       if (!data?.ok) {
@@ -859,6 +925,52 @@ export function PlatformBillingHub({
             </div>
           )}
 
+          {/* Master Public Site Visibility Control */}
+          <section className="panel flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span
+                className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl ${
+                  showPlansOnPublicSite
+                    ? "bg-emerald-500/14 text-emerald-600 dark:text-emerald-400"
+                    : "bg-amber-500/14 text-amber-600 dark:text-amber-400"
+                }`}
+              >
+                {showPlansOnPublicSite ? <Eye size={17} /> : <EyeOff size={17} />}
+              </span>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-bold text-[var(--ink)]">Public Website Plan Visibility</h3>
+                  <span className={`pill ${showPlansOnPublicSite ? "ok" : "wait"}`}>
+                    {showPlansOnPublicSite ? "Visible on Public Site" : "Hidden from Public Site"}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--muted)]">
+                  {showPlansOnPublicSite
+                    ? `${plans.filter((p) => !p.hiddenFromPublic).length} of ${plans.length} plan card${plans.length === 1 ? "" : "s"} currently shown on the public homepage and /pricing page.`
+                    : "Pricing navigation links and all subscription plan cards are hidden from public visitors. You can unhide them anytime in one click."}
+                </p>
+              </div>
+            </div>
+
+            {canEditBilling && (
+              <button
+                type="button"
+                disabled={togglingVisibility !== null}
+                className={showPlansOnPublicSite ? "btn ghost slim" : "btn slim"}
+                onClick={() => void togglePublicSiteVisibility(!showPlansOnPublicSite)}
+              >
+                {togglingVisibility === "all" ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : showPlansOnPublicSite ? (
+                  <EyeOff size={14} />
+                ) : (
+                  <Eye size={14} />
+                )}
+                {showPlansOnPublicSite ? "Hide Plans from Public Site" : "Unhide Plans on Public Site"}
+              </button>
+            )}
+          </section>
+
           {/* Public Currency Display & GHS <-> USD / EUR / GBP Converter */}
           <section className="panel space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1024,9 +1136,14 @@ export function PlatformBillingHub({
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--primary)]">
-                        {card.name}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--primary)]">
+                          {card.name}
+                        </span>
+                        <span className={`pill !py-0.5 !text-[0.62rem] ${!showPlansOnPublicSite || card.hiddenFromPublic ? "wait" : "ok"}`}>
+                          {!showPlansOnPublicSite || card.hiddenFromPublic ? "Hidden Publicly" : "Public"}
+                        </span>
+                      </div>
                       {card.badge && (
                         <span
                           className={`rounded-full px-2.5 py-0.5 text-[0.65rem] font-bold uppercase tracking-wider ${
@@ -1085,12 +1202,32 @@ export function PlatformBillingHub({
                     </ul>
                   </div>
 
-                  <div className="mt-6 flex items-center justify-between gap-2 border-t border-[var(--line)] pt-4 text-xs text-[var(--muted)]">
+                  <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-4 text-xs text-[var(--muted)]">
                     <span>
                       {orgs.filter((o) => o.plan === card.id).length} org
                       {orgs.filter((o) => o.plan === card.id).length === 1 ? "" : "s"} on this tier
                     </span>
-                    <span className="font-semibold text-[var(--primary)]">{card.ctaLabel}</span>
+                    <div className="flex items-center gap-2">
+                      {canEditBilling && (
+                        <button
+                          type="button"
+                          disabled={togglingVisibility !== null}
+                          className="btn ghost slim !px-2.5 !py-1 !text-[0.7rem]"
+                          title={card.hiddenFromPublic ? "Show this plan on the public website" : "Hide this plan from the public website"}
+                          onClick={() => void toggleSinglePlanPublicVisibility(card.id, Boolean(card.hiddenFromPublic))}
+                        >
+                          {togglingVisibility === card.id ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : card.hiddenFromPublic ? (
+                            <Eye size={12} />
+                          ) : (
+                            <EyeOff size={12} />
+                          )}
+                          {card.hiddenFromPublic ? "Unhide" : "Hide"}
+                        </button>
+                      )}
+                      <span className="font-semibold text-[var(--primary)]">{card.ctaLabel}</span>
+                    </div>
                   </div>
                 </motion.article>
               );
@@ -1124,6 +1261,19 @@ export function PlatformBillingHub({
                         Card {index + 1} · {card.id}
                       </span>
                       <div className="flex items-center gap-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold">
+                          <input
+                            type="checkbox"
+                            className="h-3.5 w-3.5 rounded accent-[var(--primary)]"
+                            checked={!card.hiddenFromPublic}
+                            onChange={(e) =>
+                              setPlans((prev) =>
+                                prev.map((p, i) => (i === index ? { ...p, hiddenFromPublic: !e.target.checked } : p)),
+                              )
+                            }
+                          />
+                          Public
+                        </label>
                         <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold">
                           <input
                             type="checkbox"

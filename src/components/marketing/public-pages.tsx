@@ -435,6 +435,7 @@ export function PricingPageView() {
   const [annual, setAnnual] = useState(false);
   const [billing, setBilling] = useState<PublicBillingSummary>({
     plans: DEFAULT_SUBSCRIPTION_PLANS,
+    showPlansOnPublicSite: true,
     fx: DEFAULT_FX_SETTINGS,
     providers: {
       rushpay: { enabled: false, ready: false, mode: "sandbox", currency: "GHS" },
@@ -469,7 +470,12 @@ export function PricingPageView() {
           paypal: data.providers?.paypal ?? { enabled: false, ready: false, mode: "sandbox", currency: "USD" },
           flutterwave: data.providers?.flutterwave ?? { enabled: false, ready: false, mode: "test", currency: "USD" },
         };
-        setBilling({ plans: data.plans, fx, providers });
+        setBilling({
+          plans: Array.isArray(data.plans) ? data.plans : [],
+          showPlansOnPublicSite: data.showPlansOnPublicSite !== false,
+          fx,
+          providers,
+        });
         setDisplayCurrency(fx.displayCurrency);
         const firstReady = PROVIDER_ORDER.find((p) => providers[p]?.ready);
         if (firstReady) setProvider(firstReady);
@@ -550,6 +556,31 @@ export function PricingPageView() {
           secondaryCta={{ href: "/book", label: "Request enterprise quote" }}
         />
 
+        {!billing.showPlansOnPublicSite || billing.plans.length === 0 ? (
+          <section className="pb-20 pt-2">
+            <div className="pub-wrap">
+              <div className="pub-card mx-auto max-w-2xl p-8 text-center sm:p-10">
+                <p className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--primary)]">
+                  Tailored Institutional Packages
+                </p>
+                <h2 className="display mt-2 text-2xl font-bold sm:text-3xl">
+                  Custom pricing for your organisation
+                </h2>
+                <p className="mt-3 text-sm leading-relaxed text-[var(--muted)] sm:text-base">
+                  Public plan cards are currently paused while our team tailors packages directly for each institution. Book a quick walkthrough or reach out to get pricing matched to your headcount and branches.
+                </p>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <Link href="/book" className="btn">
+                    Book a walkthrough <ArrowRight size={15} />
+                  </Link>
+                  <Link href="/contact" className="btn ghost">
+                    Contact our team
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </section>
+        ) : (
         <section className="pb-16 pt-2">
           <div className="pub-wrap">
             <div className="mb-10 flex flex-col items-center gap-3">
@@ -862,6 +893,7 @@ export function PricingPageView() {
             </Reveal>
           </div>
         </section>
+        )}
 
         <PageCta
           kicker="No credit card required"

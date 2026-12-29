@@ -74,13 +74,14 @@ export function SubscriptionUpgradePanel({ compact = false }: { compact?: boolea
 
   useEffect(() => {
     let alive = true;
-    fetch("/api/payments/public", { credentials: "same-origin", cache: "no-store" })
+    fetch("/api/payments/public?scope=workspace", { credentials: "same-origin", cache: "no-store" })
       .then((res) => res.json())
       .then((json) => {
         if (!alive) return;
         if (json?.ok && Array.isArray(json.plans)) {
           const summary: PublicBillingSummary = {
             plans: json.plans,
+            showPlansOnPublicSite: json.showPlansOnPublicSite !== false,
             providers: json.providers,
             fx: json.fx,
           };

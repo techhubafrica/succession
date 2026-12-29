@@ -255,15 +255,65 @@ export async function POST(request: Request) {
       );
     }
 
+    if (action === "setPublicVisibility") {
+      const nextShowPublic =
+        payload?.showPlansOnPublicSite !== undefined
+          ? Boolean(payload.showPlansOnPublicSite)
+          : current.showPlansOnPublicSite !== false;
+      const togglePlanId = typeof payload?.togglePlanId === "string" ? payload.togglePlanId.trim() : "";
+      const nextPlans = togglePlanId
+        ? current.plans.map((p) =>
+            p.id === togglePlanId
+              ? {
+                  ...p,
+                  hiddenFromPublic:
+                    payload?.hiddenFromPublic !== undefined
+                      ? Boolean(payload.hiddenFromPublic)
+                      : !p.hiddenFromPublic,
+                }
+              : p,
+          )
+        : current.plans;
+
+      const next = await writePaymentConfig({
+        ...current,
+        showPlansOnPublicSite: nextShowPublic,
+        plans: nextPlans,
+        updatedBy: auth.session.displayName,
+      });
+
+      await updateStore((draft) => {
+        const targetPlan = togglePlanId ? next.plans.find((p) => p.id === togglePlanId) : undefined;
+        appendAudit(draft, {
+          actor: auth.session.displayName,
+          action: "SUBSCRIPTION_PUBLIC_VISIBILITY_UPDATED",
+          entity: "billing",
+          after: targetPlan
+            ? `${targetPlan.name} ${targetPlan.hiddenFromPublic ? "hidden from" : "shown on"} public site`
+            : `Public site subscription plans ${next.showPlansOnPublicSite ? "visible" : "hidden"}`,
+        });
+      });
+
+      return NextResponse.json(
+        { ok: true, config: toPublicPaymentConfig(next) },
+        { headers: { "Cache-Control": "no-store, max-age=0" } },
+      );
+    }
+
     if (action === "savePlans") {
       const plans = sanitizeSubscriptionPlans(payload?.plans);
       const fxSettings = payload?.fxSettings
         ? sanitizeFxSettings({ ...current.fxSettings, ...payload.fxSettings, ratesUpdatedAt: new Date().toISOString() })
         : current.fxSettings;
+      const showPlansOnPublicSite =
+        payload?.showPlansOnPublicSite !== undefined
+          ? Boolean(payload.showPlansOnPublicSite)
+          : current.showPlansOnPublicSite !== false;
       const next = await writePaymentConfig({
         ...current,
         plans,
         fxSettings,
+        showPlansOnPublicSite,
         updatedBy: auth.session.displayName,
       });
       await updateStore((draft) => {

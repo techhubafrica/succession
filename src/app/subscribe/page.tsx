@@ -32,7 +32,7 @@ export default async function SubscribePage({
 
   return (
     <SubscribeView
-      billing={toPublicBillingSummary(paymentCfg)}
+      billing={toPublicBillingSummary(paymentCfg, { includeHidden: true })}
       userName={user?.displayName || session.displayName}
       userEmail={user?.email || snapshot.tenant.settings?.contactEmail || ""}
       orgName={orgName}

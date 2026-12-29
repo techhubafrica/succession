@@ -227,6 +227,7 @@ export function Home() {
   // Live subscription plans, Platform Admin display currency & enabled payment gateways
   const [billing, setBilling] = useState<PublicBillingSummary>({
     plans: DEFAULT_SUBSCRIPTION_PLANS,
+    showPlansOnPublicSite: true,
     fx: DEFAULT_FX_SETTINGS,
     providers: {
       rushpay: { enabled: false, ready: false, mode: "sandbox", currency: "GHS" },
@@ -251,7 +252,12 @@ export function Home() {
           paypal: data.providers?.paypal ?? { enabled: false, ready: false, mode: "sandbox", currency: "USD" },
           flutterwave: data.providers?.flutterwave ?? { enabled: false, ready: false, mode: "test", currency: "USD" },
         };
-        setBilling({ plans: data.plans, fx, providers });
+        setBilling({
+          plans: Array.isArray(data.plans) ? data.plans : [],
+          showPlansOnPublicSite: data.showPlansOnPublicSite !== false,
+          fx,
+          providers,
+        });
       })
       .catch(() => undefined);
     return () => {
@@ -825,6 +831,7 @@ export function Home() {
       </section>
 
       {/* ==================== 6. DYNAMIC PRICING SECTION ==================== */}
+      {billing.showPlansOnPublicSite && billing.plans.length > 0 && (
       <section id="pricing" className="py-24">
         <div className="pub-wrap">
           <motion.div
@@ -1038,6 +1045,7 @@ export function Home() {
           </div>
         </div>
       </section>
+      )}
 
       {/* ==================== 7. BOLD FINAL CTA SECTION ==================== */}
       <section className="relative overflow-hidden bg-slate-900 py-24 text-white">

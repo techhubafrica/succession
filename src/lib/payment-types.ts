@@ -255,6 +255,8 @@ export type SubscriptionPlanCard = {
   ctaLabel: string;
   features: string[];
   entitlements: PlanEntitlementKey[];
+  /** When true, this individual plan card is hidden from the public website (/ and /pricing). */
+  hiddenFromPublic?: boolean;
 };
 
 export type StoredPaymentConfig = {
@@ -290,6 +292,8 @@ export type StoredPaymentConfig = {
   flutterwaveCurrency: string;
   fxSettings: FxSettings;
   plans: SubscriptionPlanCard[];
+  /** Master switch: when false, subscription plans & Pricing links are hidden across the public site. */
+  showPlansOnPublicSite: boolean;
   updatedAt: string;
   updatedBy: string;
 };
@@ -324,6 +328,7 @@ export type PublicPaymentConfig = Omit<
 
 export type PublicBillingSummary = {
   plans: SubscriptionPlanCard[];
+  showPlansOnPublicSite: boolean;
   fx: FxSettings;
   providers: {
     rushpay: { enabled: boolean; ready: boolean; mode: "sandbox" | "live"; currency: string };
@@ -538,6 +543,7 @@ export function sanitizeSubscriptionPlans(raw?: unknown): SubscriptionPlanCard[]
       ctaLabel,
       features: features.length ? features : [`Up to ${seats.toLocaleString()} seats included`],
       entitlements,
+      ...(rec.hiddenFromPublic ? { hiddenFromPublic: true } : {}),
     });
   }
 
@@ -639,10 +645,20 @@ export function toPublicPaymentConfig(cfg: StoredPaymentConfig): PublicPaymentCo
   };
 }
 
-export function toPublicBillingSummary(cfg: StoredPaymentConfig): PublicBillingSummary {
+export function toPublicBillingSummary(
+  cfg: StoredPaymentConfig,
+  opts?: { includeHidden?: boolean },
+): PublicBillingSummary {
   const pub = toPublicPaymentConfig(cfg);
+  const showPlansOnPublicSite = pub.showPlansOnPublicSite !== false;
+  const visiblePlans = opts?.includeHidden
+    ? pub.plans
+    : showPlansOnPublicSite
+      ? pub.plans.filter((p) => !p.hiddenFromPublic)
+      : [];
   return {
-    plans: pub.plans,
+    plans: visiblePlans,
+    showPlansOnPublicSite: showPlansOnPublicSite && (opts?.includeHidden ? true : visiblePlans.length > 0),
     fx: sanitizeFxSettings(pub.fxSettings),
     providers: {
       rushpay: {

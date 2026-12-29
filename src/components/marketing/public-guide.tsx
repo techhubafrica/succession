@@ -86,7 +86,12 @@ export function PublicAskAegis({
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (active && data?.ok) {
-          setBilling({ plans: data.plans, fx: data.fx, providers: data.providers });
+          setBilling({
+            plans: Array.isArray(data.plans) ? data.plans : [],
+            showPlansOnPublicSite: data.showPlansOnPublicSite !== false,
+            fx: data.fx,
+            providers: data.providers,
+          });
         }
       })
       .catch(() => undefined);
