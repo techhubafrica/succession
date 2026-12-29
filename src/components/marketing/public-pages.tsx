@@ -945,7 +945,7 @@ export function SecurityPageView() {
         <PageHero
           kicker="Security & Trust"
           title="Scoped, signed, and append-only by design."
-          subtitle="Institutions rely on Aegis for executive continuity and employee records. Every layer — from authentication and personal portals to audit hashing — is built for accountability."
+          subtitle="Institutions rely on Workforce Development & Continuity for executive continuity and employee records. Every layer — from authentication and personal portals to audit hashing — is built for accountability."
           primaryCta={{ href: "/book", label: "Request security briefing" }}
           secondaryCta={{ href: "/features", label: "Explore capabilities" }}
         />

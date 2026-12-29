@@ -1,13 +1,13 @@
 {
-  "name": "TechHubAfrica — Aegis",
-  "short_name": "TechHubAfrica",
+  "name": "Workforce Development & Continuity — TechHubAfrica",
+  "short_name": "Workforce Continuity",
   "start_url": "/app",
   "display": "standalone",
-  "background_color": "#07090f",
-  "theme_color": "#07111c",
-  "description": "Succession planning, performance management, and leave governance by TechHubAfrica.",
+  "background_color": "#094F2A",
+  "theme_color": "#0E7A40",
+  "description": "Workforce Development & Continuity by TechHubAfrica — Succession planning, performance management, and leave governance.",
   "icons": [
-    { "src": "/brand/techhubafrica-icon.jpg", "sizes": "512x512", "type": "image/jpeg", "purpose": "any" },
+    { "src": "/brand/techhubafrica-icon.jpg?v=4", "sizes": "512x512", "type": "image/jpeg", "purpose": "any" },
     { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ]
 }

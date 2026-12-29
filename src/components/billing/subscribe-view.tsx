@@ -172,7 +172,7 @@ export function SubscribeView({ billing, userName, userEmail, orgName, orgId, ne
               <ShieldMark className="h-10 w-10" />
             </div>
             <div className="leading-tight">
-              <span className="display block text-xl font-bold">Aegis</span>
+              <span className="display block text-base font-bold sm:text-lg">Workforce Development &amp; Continuity</span>
               <span className="block text-[0.68rem] font-bold uppercase tracking-[0.16em] text-[var(--primary)]">
                 Final Step · Choose Subscription Plan
               </span>

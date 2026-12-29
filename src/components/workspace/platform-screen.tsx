@@ -510,7 +510,7 @@ function Operations({
           </span>
           <div>
             <h1>Platform Administration</h1>
-            <p>Monitor and manage the entire Aegis platform</p>
+            <p>Monitor and manage the Workforce Development &amp; Continuity platform</p>
           </div>
         </div>
         <div className="plat-status-bar">

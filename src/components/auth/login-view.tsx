@@ -173,9 +173,9 @@ export function LoginView({
                   <ShieldMark className="h-11 w-11 rounded-2xl" />
                 </div>
                 <div className="leading-none">
-                  <span className="display block text-2xl text-white">Aegis</span>
+                  <span className="display block text-lg leading-tight text-white">Workforce Development &amp; Continuity</span>
                   <span className="mt-1 block text-[0.62rem] font-bold uppercase tracking-[0.2em] text-[#C4F2DE]">
-                    Workspace Portal
+                    TechHubAfrica · Workspace Portal
                   </span>
                 </div>
               </Link>
@@ -242,7 +242,7 @@ export function LoginView({
             ) : (
               <>
                 <Link href="/" className="transition hover:text-white">
-                  ← Return to Aegis
+                  ← Return to Home
                 </Link>
                 <Link href="/register" className="font-semibold text-[#C4F2DE] transition hover:text-white">
                   Create institution account →
@@ -261,7 +261,7 @@ export function LoginView({
                 ) : (
                   <Link href="/" className="flex items-center gap-2 lg:hidden">
                     <ShieldMark className="h-8 w-8" />
-                    <span className="display text-xl">Aegis</span>
+                    <span className="display text-sm font-bold leading-tight">Workforce Development &amp; Continuity</span>
                   </Link>
                 )}
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_10%,var(--surface))] px-3 py-1 text-[0.7rem] font-bold uppercase tracking-[0.14em] text-[var(--primary)]">

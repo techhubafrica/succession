@@ -33,7 +33,7 @@ import type { ColorMode, CycleIndicator, CycleIndicatorCategory, Density, OrgSet
 const KEYS = ["employee", "manager", "unit", "kpi", "leave", "workspace", "goal"];
 
 const PRESETS = [
-  { name: "TechHub Africa", primary: "#D76909", accent: "#1F8A4C", secondary: "#172620", sidebar: "#172620" },
+  { name: "TechHub Africa", primary: "#D76909", accent: "#11924D", secondary: "#0E7A40", sidebar: "#0E7A40" },
   { name: "Forest Grove", primary: "#14804A", accent: "#D76909", secondary: "#0F291E", sidebar: "#0F291E" },
   { name: "Executive Blue", primary: "#2563EB", accent: "#16A34A", secondary: "#0B1F3A", sidebar: "#0B1F3A" },
   { name: "Royal Indigo", primary: "#4F46E5", accent: "#0EA5E9", secondary: "#1E1B4B", sidebar: "#1E1B4B" },
@@ -79,9 +79,9 @@ export function CompanySetupScreen() {
 
   // Brand state
   const [primary, setPrimary] = useState(data.tenant.brand.primary ?? "#D76909");
-  const [accent, setAccent] = useState(data.tenant.brand.accent ?? "#1F8A4C");
-  const [secondary, setSecondary] = useState(data.tenant.brand.secondary ?? "#172620");
-  const [sidebarColor, setSidebarColor] = useState(data.tenant.brand.sidebarColor ?? "#172620");
+  const [accent, setAccent] = useState(data.tenant.brand.accent ?? "#11924D");
+  const [secondary, setSecondary] = useState(data.tenant.brand.secondary ?? "#0E7A40");
+  const [sidebarColor, setSidebarColor] = useState(data.tenant.brand.sidebarColor ?? "#0E7A40");
   const [name, setName] = useState(data.tenant.brand.brandName || data.tenant.name);
   const [welcome, setWelcome] = useState(data.tenant.welcome);
   const [radius, setRadius] = useState(data.tenant.brand.radius ?? "16px");
@@ -142,6 +142,15 @@ export function CompanySetupScreen() {
   const [noticePeriodDays, setNoticePeriodDays] = useState(settings.noticePeriodDays ?? 30);
   const [reviewCadence, setReviewCadence] = useState<"quarterly" | "biannual" | "annual">(settings.reviewCadence ?? "quarterly");
   const [assessmentMethod, setAssessmentMethod] = useState(settings.assessmentMethod ?? "Evidence-based position readiness assessment.");
+  const [assessmentMethods, setAssessmentMethods] = useState<string[]>(
+    settings.assessmentMethods?.length
+      ? settings.assessmentMethods
+      : settings.assessmentMethod?.trim()
+        ? [settings.assessmentMethod.trim()]
+        : ["Evidence-based position readiness assessment."],
+  );
+  const [newMethodDraft, setNewMethodDraft] = useState("");
+  const [showAddMethod, setShowAddMethod] = useState(false);
   const [defaultIndicators, setDefaultIndicators] = useState<CycleIndicator[]>(
     settings.defaultCycleIndicators?.length ? settings.defaultCycleIndicators : BUILTIN_DEFAULT_INDICATORS,
   );
@@ -249,7 +258,10 @@ export function CompanySetupScreen() {
         probationDays: Number(probationDays) || 90,
         noticePeriodDays: Number(noticePeriodDays) || 30,
         reviewCadence,
-        assessmentMethod: assessmentMethod.trim(),
+        assessmentMethod: assessmentMethod.trim() || assessmentMethods[0] || "Evidence-based position readiness assessment.",
+        assessmentMethods: Array.from(
+          new Set([assessmentMethod.trim(), ...assessmentMethods].filter(Boolean)),
+        ),
         defaultCycleIndicators: defaultIndicators,
       };
       const res = await saveOrgSettingsAction(next);
@@ -630,9 +642,74 @@ export function CompanySetupScreen() {
               <label className="field-label">Audit &amp; HR record retention (years)
                 <input className="field" type="number" min={1} max={25} value={retentionYears} onChange={(e) => setRetentionYears(Number(e.target.value))} />
               </label>
-              <label className="field-label md:col-span-2">Assessment methodology
-                <textarea className="field" value={assessmentMethod} onChange={(e) => setAssessmentMethod(e.target.value)} />
-              </label>
+              <div className="md:col-span-2 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="field-label m-0" htmlFor="setup-assessment-method">Assessment methodology</label>
+                  <button
+                    type="button"
+                    className="btn ghost slim"
+                    onClick={() => setShowAddMethod((v) => !v)}
+                  >
+                    <Plus size={14} /> Add New
+                  </button>
+                </div>
+                <textarea id="setup-assessment-method" className="field" value={assessmentMethod} onChange={(e) => setAssessmentMethod(e.target.value)} />
+                {showAddMethod && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--primary)]/30 bg-[color-mix(in_oklab,var(--primary)_5%,var(--surface))] p-2.5">
+                    <input
+                      className="field min-w-[200px] flex-1"
+                      value={newMethodDraft}
+                      onChange={(e) => setNewMethodDraft(e.target.value)}
+                      placeholder="Add another assessment method (e.g. 360-degree leadership review)"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          const clean = newMethodDraft.trim();
+                          if (clean && !assessmentMethods.includes(clean)) {
+                            setAssessmentMethods((prev) => [...prev, clean]);
+                          }
+                          setNewMethodDraft("");
+                          setShowAddMethod(false);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn slim"
+                      disabled={!newMethodDraft.trim()}
+                      onClick={() => {
+                        const clean = newMethodDraft.trim();
+                        if (clean && !assessmentMethods.includes(clean)) {
+                          setAssessmentMethods((prev) => [...prev, clean]);
+                        }
+                        setNewMethodDraft("");
+                        setShowAddMethod(false);
+                      }}
+                    >
+                      <Plus size={13} /> Add Method
+                    </button>
+                  </div>
+                )}
+                {assessmentMethods.filter((m) => m !== assessmentMethod.trim()).length > 0 && (
+                  <ul className="space-y-1.5">
+                    {assessmentMethods
+                      .filter((m) => m !== assessmentMethod.trim())
+                      .map((method) => (
+                        <li key={method} className="flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs">
+                          <span>{method}</span>
+                          <button
+                            type="button"
+                            className="icon-btn text-[var(--muted)] hover:text-[var(--danger)]"
+                            onClick={() => setAssessmentMethods((prev) => prev.filter((item) => item !== method))}
+                            title="Remove method"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </li>
+                      ))}
+                  </ul>
+                )}
+              </div>
 
               {/* Default Readiness Indicators Manager */}
               <div className="md:col-span-2 space-y-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] p-4">

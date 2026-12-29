@@ -1689,15 +1689,15 @@ input[type="color"] {
 }
 .studio .rail a { color: inherit; }
 .studio .nav-link {
-  color: #A9B6CB;
+  color: rgba(255, 255, 255, 0.86);
   border-radius: 10px;
   font-weight: 500;
   font-size: 0.86rem;
   padding: 0.52rem 0.7rem;
   gap: 0.7rem;
 }
-.studio .nav-link:hover { background: rgba(255, 255, 255, 0.06); color: #fff; }
-.studio .nav-link.on { background: #2563EB; color: #fff; box-shadow: none; }
+.studio .nav-link:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.studio .nav-link.on { background: var(--primary, #D76909); color: #fff; box-shadow: none; }
 .studio .rail nav p { color: color-mix(in oklab, var(--rail-ink, #F2F7F4) 55%, transparent); letter-spacing: 0.12em; }
 .studio .rail-user { border-top-color: color-mix(in oklab, var(--rail-ink, #F2F7F4) 12%, transparent) !important; color: var(--rail-ink, #F2F7F4); }
 .studio .workspace-bar {
@@ -1740,7 +1740,7 @@ input[type="color"] {
 }
 .account-chip { display: flex; align-items: center; gap: 0.65rem; color: #fff; }
 .account-chip p { margin: 0; }
-.account-chip .role { color: #93A4BE; font-size: 0.75rem; }
+.account-chip .role { color: rgba(255, 255, 255, 0.78); font-size: 0.75rem; }
 .avatar-btn { position: relative; display: grid; place-items: center; border: 0; background: transparent; padding: 0; cursor: pointer; }
 .avatar-btn .presence {
   position: absolute;
@@ -2755,18 +2755,18 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
     var(--bg, #091020) !important;
 }
 
-/* Deep navy Aegis sidebar matching reference screenshots */
+/* TechHubAfrica Green Sidebar */
 .studio .rail {
   background:
-    radial-gradient(360px 220px at 0% 0%, color-mix(in oklab, var(--primary, #1E63F5) 20%, transparent), transparent 65%),
+    radial-gradient(360px 220px at 0% 0%, color-mix(in oklab, var(--primary, #EA9121) 18%, transparent), transparent 65%),
     linear-gradient(
       180deg,
-      var(--rail, #0D1B3E) 0%,
-      color-mix(in oklab, var(--rail, #0D1B3E) 92%, #071029) 62%,
-      color-mix(in oklab, var(--rail, #0D1B3E) 84%, #050B1C) 100%
+      var(--rail, #0E7A40) 0%,
+      color-mix(in oklab, var(--rail, #0E7A40) 90%, #09582D) 62%,
+      color-mix(in oklab, var(--rail, #0E7A40) 82%, #063F20) 100%
     ) !important;
-  color: var(--rail-ink, #F1F5F9);
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--rail-ink, #FFFFFF);
+  border-right: 1px solid rgba(255, 255, 255, 0.14);
   padding: 1.15rem 0.85rem 0.95rem;
 }
 @media (min-width: 768px) {
@@ -2785,7 +2785,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   right: -25%;
   bottom: 4.5rem;
   height: 15rem;
-  background: radial-gradient(70% 60% at 30% 50%, rgba(59, 130, 246, 0.16), transparent 72%);
+  background: radial-gradient(70% 60% at 30% 50%, rgba(234, 145, 33, 0.16), transparent 72%);
   border-radius: 50%;
   transform: rotate(-14deg);
   pointer-events: none;
@@ -2798,8 +2798,8 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   bottom: -4rem;
   height: 12rem;
   background:
-    radial-gradient(65% 70% at 38% 60%, color-mix(in oklab, var(--primary, #1E63F5) 30%, transparent), transparent 72%),
-    radial-gradient(55% 65% at 78% 45%, rgba(56, 189, 248, 0.16), transparent 70%);
+    radial-gradient(65% 70% at 38% 60%, color-mix(in oklab, var(--primary, #D76909) 26%, transparent), transparent 72%),
+    radial-gradient(55% 65% at 78% 45%, rgba(34, 197, 94, 0.18), transparent 70%);
   border-radius: 50%;
   filter: blur(10px);
   pointer-events: none;
@@ -2814,7 +2814,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 }
 .studio .nav-link {
   position: relative;
-  color: color-mix(in oklab, var(--rail-ink, #F1F5F9) 76%, transparent);
+  color: color-mix(in oklab, var(--rail-ink, #FFFFFF) 86%, transparent);
   border-radius: 12px;
   font-weight: 500;
   font-size: 0.87rem;
@@ -2824,7 +2824,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   transition: color 0.18s ease, background 0.18s ease, transform 0.18s ease;
 }
 .studio .nav-link:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.12);
   color: #FFFFFF;
   transform: translateX(2px);
 }
@@ -2841,10 +2841,10 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   border-radius: 12px;
   background: linear-gradient(
     95deg,
-    var(--primary, #1E63F5) 0%,
-    color-mix(in oklab, var(--primary, #1E63F5) 84%, #2563EB) 100%
+    var(--primary, #D76909) 0%,
+    color-mix(in oklab, var(--primary, #D76909) 76%, #EA9121) 100%
   );
-  box-shadow: 0 8px 22px color-mix(in oklab, var(--primary, #1E63F5) 42%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  box-shadow: 0 8px 22px color-mix(in oklab, var(--primary, #D76909) 42%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 .studio .rail-section-label {
   padding: 0 0.8rem;
@@ -2853,14 +2853,14 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: rgba(148, 163, 184, 0.72);
+  color: rgba(255, 255, 255, 0.72);
 }
 .studio .rail-status-card {
   margin-top: 0.55rem;
   padding: 0.65rem 0.8rem;
   border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
   backdrop-filter: blur(8px);
 }
 .studio .rail-status-row {
@@ -2869,12 +2869,12 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   gap: 0.45rem;
   font-size: 0.75rem;
   font-weight: 600;
-  color: #E2E8F0;
+  color: #FFFFFF;
 }
 .studio .rail-status-time {
   margin-top: 0.25rem;
   font-size: 0.68rem;
-  color: rgba(148, 163, 184, 0.85);
+  color: rgba(255, 255, 255, 0.78);
 }
 .studio .rail-version {
   margin-top: 0.65rem;
@@ -2884,7 +2884,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   justify-content: space-between;
   gap: 0.45rem;
   font-size: 0.72rem;
-  color: rgba(148, 163, 184, 0.72);
+  color: rgba(255, 255, 255, 0.76);
 }
 @media (min-width: 768px) {
   .app-frame.is-collapsed .rail-section-label,

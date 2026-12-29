@@ -128,7 +128,7 @@ export function PlatformLoginView({
                 <ShieldMark className="h-11 w-11 rounded-2xl" />
               </div>
               <div className="leading-none">
-                <span className="display block text-2xl text-white">Aegis</span>
+                <span className="display block text-lg leading-tight text-white">Workforce Development &amp; Continuity</span>
                 <span className="mt-1 block text-[0.62rem] font-bold uppercase tracking-[0.2em] text-[#C4F2DE]">
                   Control Plane
                 </span>
@@ -150,8 +150,8 @@ export function PlatformLoginView({
             </h2>
             <p className="mt-3.5 max-w-sm text-sm leading-relaxed text-white/80">
               {welcomeName
-                ? "Your dedicated platform console portal. Authenticate to monitor and manage Aegis within your granted access controls."
-                : "Dedicated sign-in portal for Aegis platform administrators, support officers, and system monitors."}
+                ? "Your dedicated platform console portal. Authenticate to monitor and manage Workforce Development & Continuity within your granted access controls."
+                : "Dedicated sign-in portal for Workforce Development & Continuity platform administrators, support officers, and system monitors."}
             </p>
 
             <ul className="mt-7 space-y-3.5">
@@ -177,7 +177,7 @@ export function PlatformLoginView({
 
           <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-white/12 pt-4 text-xs text-white/65">
             <Link href="/" className="transition hover:text-white">
-              ← Return to Aegis
+              ← Return to Home
             </Link>
             <Link href="/login" className="font-semibold text-[#C4F2DE] transition hover:text-white">
               Organisation sign-in →
@@ -191,7 +191,7 @@ export function PlatformLoginView({
               <div className="flex items-center gap-2">
                 <Link href="/" className="flex items-center gap-2 lg:hidden">
                   <ShieldMark className="h-8 w-8" />
-                  <span className="display text-xl">Aegis</span>
+                  <span className="display text-sm font-bold leading-tight">Workforce Development &amp; Continuity</span>
                 </Link>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_10%,var(--surface))] px-3 py-1 text-[0.7rem] font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
                   {needsOtp ? (
@@ -252,7 +252,7 @@ export function PlatformLoginView({
             <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
               {needsOtp
                 ? "Enter your verification code."
-                : "Sign in to open the Aegis control plane."}
+                : "Sign in to open the Workforce Development & Continuity control plane."}
             </p>
 
             <form onSubmit={onSubmit} autoComplete="off" className="mt-6 space-y-4">

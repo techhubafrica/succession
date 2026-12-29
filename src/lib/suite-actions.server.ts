@@ -142,9 +142,24 @@ export async function saveOrgSettingsAction(input: OrgSettings) {
   return updateStore((draft) => {
     if (!can(session.role, "org.settings") && session.role !== "institution_admin") throw new Error("Organisation settings are for the organisation administrator and HR.");
     const existing = draft.tenant.settings;
+    const cleanedMethods = Array.isArray(input.assessmentMethods)
+      ? Array.from(new Set(input.assessmentMethods.map((item) => item.trim()).filter(Boolean)))
+      : existing?.assessmentMethods;
+    const primaryMethod =
+      input.assessmentMethod?.trim() ||
+      cleanedMethods?.[0] ||
+      existing?.assessmentMethod ||
+      "Evidence-based position readiness assessment.";
+    const mergedMethods = cleanedMethods?.length
+      ? cleanedMethods
+      : primaryMethod
+        ? [primaryMethod]
+        : [];
     draft.tenant.settings = {
       ...existing,
       ...input,
+      assessmentMethod: primaryMethod,
+      assessmentMethods: mergedMethods,
       locations: input.locations.map((item) => item.trim()).filter(Boolean),
       approvalOwner: input.approvalOwner === "committee" ? "committee" : "executive",
       retentionYears: Math.min(25, Math.max(1, Number(input.retentionYears) || 7)),

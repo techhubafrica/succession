@@ -2720,10 +2720,10 @@ export async function registerAction(input: {
       draft.tenant.size = sizeLabel;
       draft.tenant.brand = {
         brandName: orgName,
-        primary: input.primary || "#1E63F5",
-        accent: input.accent || "#16A34A",
-        secondary: "#0D1B3E",
-        sidebarColor: "#0D1B3E",
+        primary: input.primary || "#D76909",
+        accent: input.accent || "#11924D",
+        secondary: "#0E7A40",
+        sidebarColor: "#0E7A40",
         radius: "16px",
         logoDataUrl: input.logoDataUrl || undefined,
       };

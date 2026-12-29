@@ -488,11 +488,11 @@ export function Shell({ children }: { children: ReactNode }) {
               </span>
             )}
             <span className="min-w-0">
-              <span className="display block truncate text-[1.22rem] leading-tight tracking-tight" style={{ color: "var(--rail-ink)" }}>
-                {user.role === "super_admin" ? "Aegis" : orgName}
+              <span className="display block truncate text-[0.98rem] font-bold leading-tight tracking-tight" style={{ color: "var(--rail-ink)" }}>
+                {user.role === "super_admin" ? "Workforce Development & Continuity" : orgName}
               </span>
               <small className="brand-sub block truncate">
-                {user.role === "super_admin" ? tx("Succession. Performance. Leave.") : data.tenant.sectorLabel}
+                {user.role === "super_admin" ? tx("TechHubAfrica · Control Plane") : data.tenant.sectorLabel}
               </small>
             </span>
           </Link>
@@ -578,8 +578,8 @@ export function Shell({ children }: { children: ReactNode }) {
                 <span>{signingOut ? "Signing out..." : copy("app.signout")}</span>
               </button>
               <div className="rail-version">
-                <span>Aegis</span>
-                <span>v1.0.0</span>
+                <span className="truncate">Workforce Development &amp; Continuity</span>
+                <span className="shrink-0">v1.0.0</span>
               </div>
             </>
           ) : (
@@ -601,8 +601,8 @@ export function Shell({ children }: { children: ReactNode }) {
                 <span>{signingOut ? "Signing out..." : copy("app.signout")}</span>
               </button>
               <div className="rail-version">
-                <span>Aegis</span>
-                <span>v1.0.0</span>
+                <span className="truncate">Workforce Development &amp; Continuity</span>
+                <span className="shrink-0">v1.0.0</span>
               </div>
             </>
           )}
@@ -622,7 +622,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[0.65rem] font-bold text-white" style={{ background: "var(--primary)" }}>{initials(orgName)}</span>
             )}
             <span className="truncate text-sm font-bold tracking-tight text-[var(--ink)]">
-              {user.role === "super_admin" ? "Aegis Admin" : orgName}
+              {user.role === "super_admin" ? "Workforce Development & Continuity" : orgName}
             </span>
           </Link>
           {user.role !== "super_admin" && (
@@ -789,14 +789,14 @@ export function Shell({ children }: { children: ReactNode }) {
                 title={
                   user.role !== "super_admin" && data.tenant.settings?.whiteLabel?.hidePlatformBranding
                     ? `Open ${orgName} AI Assistant (Alt+A)`
-                    : "Open Aegis AI Assistant (Alt+A)"
+                    : "Open Workforce Development & Continuity AI Assistant (Alt+A)"
                 }
               >
                 <Sparkles size={15} className="text-[var(--primary)]" />
                 <span className="hidden sm:inline font-semibold">
                   {user.role !== "super_admin" && data.tenant.settings?.whiteLabel?.hidePlatformBranding
                     ? `${orgName} AI`
-                    : "Aegis AI"}
+                    : "AI Assistant"}
                 </span>
                 {pendingAiCount > 0 && <span className="badge absolute -right-1 -top-1">{pendingAiCount}</span>}
               </button>
@@ -1239,10 +1239,10 @@ export function Shell({ children }: { children: ReactNode }) {
             <AssistantPanel
               kicker={
                 user.role === "super_admin"
-                  ? "Ask Aegis Control Plane AI"
+                  ? "Control Plane AI Assistant"
                   : data.tenant.settings?.whiteLabel?.hidePlatformBranding
                     ? `Ask ${orgName} AI`
-                    : "Ask Aegis AI"
+                    : "Workforce Development & Continuity AI"
               }
               contextBadge={aiContextLabel}
               scopeBadge={

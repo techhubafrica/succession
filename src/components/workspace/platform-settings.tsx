@@ -278,7 +278,7 @@ export function PlatformTeamManager({ onRun }: { onRun: Runner }) {
               className="btn ghost slim"
               onClick={async () => {
                 await navigator.clipboard.writeText(
-                  `Aegis Platform Console\nURL: ${window.location.origin}/admin\nEmail: ${createdCreds.email}\nPassword: ${createdCreds.password}`,
+                  `Workforce Development & Continuity Platform Console\nURL: ${window.location.origin}/admin\nEmail: ${createdCreds.email}\nPassword: ${createdCreds.password}`,
                 );
                 setCopiedId("new-creds");
                 window.setTimeout(() => setCopiedId(null), 2000);
@@ -955,7 +955,7 @@ const FEATURE_META: { key: keyof PlatformFeatureFlags; title: string; descriptio
   },
   {
     key: "aiAssistant",
-    title: "Aegis AI Assistant & AutoPilot",
+    title: "AI Assistant & AutoPilot",
     description: "Enable contextual AI insights and human-in-the-loop AutoPilot drafts across workspaces.",
   },
   {

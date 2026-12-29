@@ -225,6 +225,61 @@ export function OrganisationScreen() {
   const [policyBusyId, setPolicyBusyId] = useState<string | null>(null);
   const [policySaving, setPolicySaving] = useState(false);
   const [expandedAckId, setExpandedAckId] = useState<string | null>(null);
+  const [addingMethod, setAddingMethod] = useState(false);
+  const [newMethodText, setNewMethodText] = useState("");
+  const [methodBusy, setMethodBusy] = useState(false);
+
+  const savedAssessmentMethods = useMemo(() => {
+    const list = (settings.assessmentMethods ?? []).map((item) => item.trim()).filter(Boolean);
+    if (list.length > 0) return list;
+    return settings.assessmentMethod?.trim() ? [settings.assessmentMethod.trim()] : [];
+  }, [settings.assessmentMethod, settings.assessmentMethods]);
+
+  async function addAssessmentMethod(rawText?: string) {
+    const value = (rawText ?? newMethodText).trim();
+    if (!value) return;
+    if (savedAssessmentMethods.some((m) => m.toLowerCase() === value.toLowerCase())) {
+      setNewMethodText("");
+      setAddingMethod(false);
+      return;
+    }
+    setMethodBusy(true);
+    try {
+      const nextMethods = [...savedAssessmentMethods, value];
+      const ok = await run(
+        await saveOrgSettingsAction({
+          ...settings,
+          assessmentMethod: nextMethods[0] ?? value,
+          assessmentMethods: nextMethods,
+        }),
+        "Assessment method added.",
+      );
+      if (ok) {
+        setNewMethodText("");
+        setAddingMethod(false);
+      }
+    } finally {
+      setMethodBusy(false);
+    }
+  }
+
+  async function removeAssessmentMethod(index: number) {
+    if (savedAssessmentMethods.length <= 1) return;
+    setMethodBusy(true);
+    try {
+      const nextMethods = savedAssessmentMethods.filter((_, i) => i !== index);
+      await run(
+        await saveOrgSettingsAction({
+          ...settings,
+          assessmentMethod: nextMethods[0] ?? "",
+          assessmentMethods: nextMethods,
+        }),
+        "Assessment method removed.",
+      );
+    } finally {
+      setMethodBusy(false);
+    }
+  }
 
   const allPolicies = useMemo(() => settings.policies ?? [], [settings.policies]);
   const activeOrgUsers = useMemo(
@@ -435,6 +490,97 @@ export function OrganisationScreen() {
             </div>
 
             <div className="border-t border-[var(--line)] pt-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold">Assessment Methods</h3>
+                  <p className="text-xs text-[var(--muted)]">Methods used to evaluate staff readiness, competencies, and promotions.</p>
+                </div>
+                {canManagePolicies && (
+                  <button
+                    type="button"
+                    className="btn slim"
+                    onClick={() => setAddingMethod((open) => !open)}
+                  >
+                    <Plus size={14} /> Add New
+                  </button>
+                )}
+              </div>
+
+              {addingMethod && canManagePolicies && (
+                <div className="mb-3 space-y-2 rounded-2xl border border-[var(--primary)]/30 bg-[color-mix(in_oklab,var(--primary)_5%,var(--surface))] p-3">
+                  <label className="field-label">
+                    New assessment method
+                    <input
+                      className="field"
+                      value={newMethodText}
+                      onChange={(e) => setNewMethodText(e.target.value)}
+                      placeholder="e.g. 360-degree leadership feedback & competency panel review"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void addAssessmentMethod();
+                        }
+                      }}
+                    />
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="btn slim"
+                      disabled={methodBusy || !newMethodText.trim()}
+                      onClick={() => void addAssessmentMethod()}
+                    >
+                      <Plus size={13} /> {methodBusy ? "Saving…" : "Save Method"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost slim"
+                      disabled={methodBusy}
+                      onClick={() => {
+                        setAddingMethod(false);
+                        setNewMethodText("");
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <ul className="space-y-2">
+                {savedAssessmentMethods.map((method, idx) => (
+                  <li
+                    key={`${method}-${idx}`}
+                    className="flex items-start justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_45%,var(--surface))] px-3 py-2.5 text-sm"
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      <ClipboardCheck size={16} className="mt-0.5 shrink-0 text-[var(--primary)]" />
+                      <div className="min-w-0">
+                        <p className="font-medium text-[var(--ink)]">{method}</p>
+                        {idx === 0 && (
+                          <span className="mt-1 inline-block rounded-full bg-[var(--primary)]/12 px-2 py-0.5 text-[0.66rem] font-semibold text-[var(--primary)]">
+                            Primary method
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {canManagePolicies && savedAssessmentMethods.length > 1 && (
+                      <button
+                        type="button"
+                        className="icon-btn shrink-0 text-[var(--muted)] hover:text-[var(--danger)]"
+                        title="Remove assessment method"
+                        disabled={methodBusy}
+                        onClick={() => void removeAssessmentMethod(idx)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="border-t border-[var(--line)] pt-5">
               <h3 className="mb-3 text-base font-bold">Security & Compliance</h3>
               <ul className="space-y-1.5">
                 <li className="compliance-item">
@@ -464,7 +610,14 @@ export function OrganisationScreen() {
         <div className="space-y-5">
           <div className="policy-grid">
             <Panel title="How decisions are made">
-              <p className="text-sm">{settings.assessmentMethod}</p>
+              <ul className="space-y-1.5 text-sm">
+                {savedAssessmentMethods.map((method, idx) => (
+                  <li key={`pol-method-${idx}`} className="flex items-start gap-2">
+                    <ClipboardCheck size={15} className="mt-0.5 shrink-0 text-[var(--primary)]" />
+                    <span>{method}</span>
+                  </li>
+                ))}
+              </ul>
             </Panel>
             <Panel title="Who approves a plan">
               <p className="text-2xl font-semibold">{settings.approvalOwner === "committee" ? "Succession committee" : "Executive management"}</p>
@@ -926,7 +1079,12 @@ export function OrganisationScreen() {
           planningPeriod: String(form.get("period")),
           approvalOwner: String(form.get("owner")) === "committee" ? "committee" : "executive",
           retentionYears: Number(form.get("retention")),
-          assessmentMethod: String(form.get("method")),
+          assessmentMethod: String(form.get("method")).trim() || savedAssessmentMethods[0] || settings.assessmentMethod,
+          assessmentMethods: (() => {
+            const primary = String(form.get("method")).trim();
+            const rest = savedAssessmentMethods.slice(1);
+            return primary ? Array.from(new Set([primary, ...rest])) : savedAssessmentMethods;
+          })(),
         };
         await run(await saveOrgSettingsAction(next));
       }}>
@@ -944,7 +1102,71 @@ export function OrganisationScreen() {
           </select>
         </label>
         <label className="field-label">Retention, years<input className="field" name="retention" type="number" min={1} max={25} defaultValue={settings.retentionYears} disabled={!edit} /></label>
-        <label className="field-label md:col-span-2">Assessment method<textarea className="field" name="method" defaultValue={settings.assessmentMethod} disabled={!edit} /></label>
+        <div className="md:col-span-2 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="field-label m-0" htmlFor="org-primary-assessment-method">Primary assessment method</label>
+            {edit && (
+              <button
+                type="button"
+                className="btn ghost slim"
+                onClick={() => setAddingMethod((open) => !open)}
+              >
+                <Plus size={14} /> Add New
+              </button>
+            )}
+          </div>
+          <textarea id="org-primary-assessment-method" className="field" name="method" defaultValue={settings.assessmentMethod} disabled={!edit} />
+          {addingMethod && edit && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--primary)]/30 bg-[color-mix(in_oklab,var(--primary)_5%,var(--surface))] p-2.5">
+              <input
+                className="field min-w-[200px] flex-1"
+                value={newMethodText}
+                onChange={(e) => setNewMethodText(e.target.value)}
+                placeholder="Enter another assessment method (e.g. Competency Panel Interview)"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void addAssessmentMethod();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn slim"
+                disabled={methodBusy || !newMethodText.trim()}
+                onClick={() => void addAssessmentMethod()}
+              >
+                <Plus size={13} /> Save Method
+              </button>
+            </div>
+          )}
+          {savedAssessmentMethods.length > 1 && (
+            <div className="space-y-1.5 pt-1">
+              <p className="text-xs font-semibold text-[var(--muted)]">Additional assessment methods</p>
+              <ul className="space-y-1.5">
+                {savedAssessmentMethods.slice(1).map((method, idx) => (
+                  <li key={`set-method-${idx}`} className="flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm">
+                    <span className="inline-flex items-center gap-2">
+                      <ClipboardCheck size={14} className="shrink-0 text-[var(--primary)]" />
+                      {method}
+                    </span>
+                    {edit && (
+                      <button
+                        type="button"
+                        className="icon-btn text-[var(--muted)] hover:text-[var(--danger)]"
+                        title="Remove assessment method"
+                        disabled={methodBusy}
+                        onClick={() => void removeAssessmentMethod(idx + 1)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
         {edit && <button className="btn md:col-span-2 w-fit">Save organisation settings</button>}
         {error && <p className="text-sm text-[var(--danger)] md:col-span-2">{error}</p>}
       </form>

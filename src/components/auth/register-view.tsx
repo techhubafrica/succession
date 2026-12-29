@@ -169,8 +169,8 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
   const [phone, setPhone] = useState("");
   const [sectorSlug, setSectorSlug] = useState("banking");
   const [customSector, setCustomSector] = useState("");
-  const [primary, setPrimary] = useState("#1E63F5");
-  const [accent, setAccent] = useState("#16A34A");
+  const [primary, setPrimary] = useState("#D76909");
+  const [accent, setAccent] = useState("#11924D");
   const [logoDataUrl, setLogoDataUrl] = useState("");
 
   // Personal account category & optional role + join existing company autocomplete state
@@ -391,7 +391,7 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
                 <ShieldMark className="h-11 w-11 rounded-2xl" />
               </div>
               <div className="leading-none">
-                <span className="display block text-2xl text-white">Aegis</span>
+                <span className="display block text-lg leading-tight text-white">Workforce Development &amp; Continuity</span>
                 <span className="mt-1 block text-[0.62rem] font-bold uppercase tracking-[0.2em] text-[#C4F2DE]">
                   {accountType === "institution" ? "Institution Onboarding" : "Personal Account"}
                 </span>
@@ -417,7 +417,7 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
             <p className="mt-3.5 max-w-sm text-sm leading-relaxed text-white/80">
               {accountType === "institution"
                 ? "Register your company or institution first without adding personal employee profiles. Bulk-import your workforce via CSV, Excel, or Word tables whenever ready."
-                : "Already working at a registered company on Aegis? Type your company name on step 2 to join directly and alert your administrator — or create your own workspace."}
+                : "Already working at a registered company on Workforce Development & Continuity? Type your company name on step 2 to join directly and alert your administrator — or create your own workspace."}
             </p>
 
             <ol className="mt-7 space-y-3">
@@ -459,7 +459,7 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
 
           <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-white/12 pt-4 text-xs text-white/65">
             <Link href="/" className="transition hover:text-white">
-              ← Return to Aegis
+              ← Return to Home
             </Link>
             <Link href="/login" className="font-semibold text-[#C4F2DE] transition hover:text-white">
               Sign in to workspace →
@@ -474,7 +474,7 @@ export function RegisterView({ existingOrgs = [] }: { existingOrgs?: PublicOrgSu
               <div className="flex items-center gap-2">
                 <Link href="/" className="flex items-center gap-2 lg:hidden">
                   <ShieldMark className="h-8 w-8" />
-                  <span className="display text-xl">Aegis</span>
+                  <span className="display text-sm font-bold leading-tight">Workforce Development &amp; Continuity</span>
                 </Link>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[color-mix(in_oklab,var(--primary)_10%,var(--surface))] px-3 py-1 text-[0.7rem] font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
                   <ShieldCheck size={12} /> Step {step + 1} of {steps.length}

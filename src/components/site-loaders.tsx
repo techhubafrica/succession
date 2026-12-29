@@ -5,11 +5,11 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { CheckCircle2, Lock, ShieldCheck, Sparkles } from "lucide-react";
 
-const BOOT_KEY = "aegis-boot-v2";
-const LOGO_SRC = "/brand/system-logo.jpg";
+const BOOT_KEY = "aegis-boot-v3";
+const LOGO_SRC = "/brand/system-logo.jpg?v=4";
 
 const BOOT_STAGES = [
-  { at: 0, label: "Initializing Aegis core platform…" },
+  { at: 0, label: "Initializing Workforce Development & Continuity…" },
   { at: 32, label: "Securing institutional session & tenancy…" },
   { at: 66, label: "Loading succession & analytics modules…" },
   { at: 96, label: "Workspace ready" },
@@ -114,7 +114,7 @@ export function CircularNavigationOverlay({ label = "Loading page" }: { label?: 
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={LOGO_SRC}
-            alt="Aegis"
+            alt="Workforce Development & Continuity"
             className="h-full w-full rounded-full object-cover"
           />
         </div>
@@ -146,7 +146,7 @@ function WebsitePreloader({
         <motion.div
           role="status"
           aria-live="polite"
-          aria-label="Loading Aegis platform"
+          aria-label="Loading Workforce Development & Continuity platform"
           initial={{ opacity: 1 }}
           exit={{ opacity: 0, scale: 1.025, filter: "blur(6px)" }}
           transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
@@ -232,11 +232,11 @@ function WebsitePreloader({
             </div>
 
             {/* Brand wordmark & institutional tagline */}
-            <h1 className="display mt-6 text-4xl font-bold tracking-tight text-white sm:text-5xl">
-              Aegis
+            <h1 className="display mt-6 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+              Workforce Development &amp; Continuity
             </h1>
             <p className="mt-1.5 text-[0.68rem] font-bold uppercase tracking-[0.26em] text-[#F4A657]">
-              Succession · Performance · Continuity
+              TechHubAfrica · Succession · Performance · Leave
             </p>
 
             {/* Realistic live progress bar + percentage readout */}

@@ -8,7 +8,7 @@ export default function Page() {
     <Article
       kicker="Legal · Privacy"
       title="Privacy Policy"
-      summary="How Aegis handles workspace records, personal portal preferences, and institutional data residency."
+      summary="How Workforce Development & Continuity handles workspace records, personal portal preferences, and institutional data residency."
     >
       <h2 className="display text-2xl">1. Institutional Data Ownership</h2>
       <p>
@@ -17,7 +17,7 @@ export default function Page() {
 
       <h2 className="display text-2xl">2. Essential Device Preferences</h2>
       <p>
-        Aegis stores lightweight local preferences on your device solely for your selected interface language, colour mode (light or dark), and acknowledgement of the privacy notice. Authentication sessions use HTTP-only HMAC-SHA256 signed cookies.
+        Workforce Development &amp; Continuity stores lightweight local preferences on your device solely for your selected interface language, colour mode (light or dark), and acknowledgement of the privacy notice. Authentication sessions use HTTP-only HMAC-SHA256 signed cookies.
       </p>
 
       <h2 className="display text-2xl">3. Regulatory Alignment</h2>

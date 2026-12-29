@@ -152,8 +152,8 @@ export function PublicShell({ children }: { children: ReactNode }) {
             <Link href="/" className="flex shrink-0 items-center gap-2 font-bold sm:gap-2.5">
               <ShieldMark className="h-8 w-8 sm:h-9 sm:w-9" />
               <div className="leading-none">
-                <span className="display block text-xl sm:text-2xl">Aegis</span>
-                <span className="hidden text-[0.6rem] font-semibold uppercase tracking-[0.18em] text-[var(--muted)] sm:block">TechHubAfrica</span>
+                <span className="display block text-sm sm:text-base font-bold leading-tight">Workforce Development &amp; Continuity</span>
+                <span className="hidden text-[0.58rem] font-semibold uppercase tracking-[0.18em] text-[var(--muted)] sm:block">TechHubAfrica</span>
               </div>
             </Link>
 
@@ -296,7 +296,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
                 <Link href="/" className="inline-flex items-center gap-3">
                   <ShieldMark className="h-11 w-11" />
                   <div>
-                    <p className="display text-3xl leading-none">Aegis</p>
+                    <p className="display text-xl leading-tight sm:text-2xl">Workforce Development &amp; Continuity</p>
                     <p className="mt-1 text-[0.65rem] font-bold uppercase tracking-[0.2em] text-[var(--primary)]">Powered by TechHubAfrica</p>
                   </div>
                 </Link>
@@ -377,7 +377,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
             </div>
 
             <div className="mt-8 flex flex-wrap items-center justify-between gap-4 text-xs text-[var(--muted)]">
-              <p>© {new Date().getFullYear()} Aegis · TechHubAfrica. All rights reserved.</p>
+              <p>© {new Date().getFullYear()} Workforce Development &amp; Continuity · TechHubAfrica. All rights reserved.</p>
               <div className="flex flex-wrap items-center gap-5">
                 <Link href="/security" className="footer-link">Security Posture</Link>
                 <Link href="/legal/privacy" className="footer-link">{copy.t("footer.privacy")}</Link>
@@ -446,14 +446,14 @@ function Guide({ onClose }: { onClose: () => void }) {
   );
 }
 
-export const SYSTEM_LOGO = "/brand/techhubafrica-icon.jpg";
+export const SYSTEM_LOGO = "/brand/techhubafrica-icon.jpg?v=4";
 
 export function ShieldMark({ className }: { className?: string }) {
   return (
     /* eslint-disable-next-line @next/next/no-img-element */
     <img
       src={SYSTEM_LOGO}
-      alt="System logo"
+      alt="Workforce Development & Continuity logo"
       className={`rounded-xl object-cover shadow-sm ring-1 ring-black/10 ${className ?? "h-8 w-8"}`}
     />
   );

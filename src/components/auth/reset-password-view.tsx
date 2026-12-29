@@ -97,7 +97,7 @@ export function ResetPasswordView({ token }: { token: string }) {
           <Link href="/" className="inline-flex items-center gap-2.5">
             <ShieldMark className="h-9 w-9" />
             <div>
-              <span className="display block text-xl leading-none">Aegis</span>
+              <span className="display block text-base font-bold leading-tight">Workforce Development &amp; Continuity</span>
               <span className="mt-0.5 block text-[0.62rem] font-bold uppercase tracking-[0.18em] text-[var(--primary)]">
                 Password Reset
               </span>

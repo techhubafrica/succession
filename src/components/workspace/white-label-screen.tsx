@@ -1058,7 +1058,7 @@ export function WhiteLabelScreen() {
                       onChange={(e) => setHidePlatformBranding(e.target.checked)}
                     />
                     <span>
-                      <strong className="block text-sm">Remove &ldquo;Powered by TechHubAfrica / Aegis&rdquo; branding</strong>
+                      <strong className="block text-sm">Remove &ldquo;Powered by TechHubAfrica&rdquo; branding</strong>
                       <span className="block text-xs text-[var(--muted)]">
                         Present the portal 100% under {orgName}&apos;s identity across sign-in screens, browser tab titles, AI assistant labels, and page footers.
                       </span>
@@ -1216,7 +1216,7 @@ function PlanDomainTierGrid({ currentTier }: { currentTier: "shared" | "subdomai
       highlights: [
         "Full White Labelling & 22-Provider DNS Setup Guide",
         "Live CNAME, A & TXT DNS verification + Managed HTTPS/SSL",
-        "Remove all TechHubAfrica / Aegis platform branding",
+        "Remove all TechHubAfrica / Workforce Development & Continuity platform branding",
       ],
     },
   ];

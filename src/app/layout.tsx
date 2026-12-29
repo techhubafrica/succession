@@ -19,23 +19,23 @@ import { BRAND_ICON_URL, OG_IMAGE_URL, SITE_URL } from "@/lib/seo";
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "TechHubAfrica — Aegis Succession, Performance & Leave",
-    template: "%s · TechHubAfrica",
+    default: "Workforce Development & Continuity — TechHubAfrica",
+    template: "%s · Workforce Development & Continuity",
   },
   description:
-    "One platform for every institution by TechHubAfrica. Succession planning, performance management, task tracking, and leave governance.",
+    "Workforce Development & Continuity by TechHubAfrica. Succession planning, performance management, task tracking, and leave governance for every institution.",
   manifest: "/manifest.json",
-  applicationName: "TechHubAfrica",
+  applicationName: "Workforce Development & Continuity",
   icons: {
     icon: BRAND_ICON_URL,
     apple: BRAND_ICON_URL,
   },
   openGraph: {
     type: "website",
-    siteName: "TechHubAfrica",
-    title: "TechHubAfrica — Succession, Performance & Leave Platform",
+    siteName: "Workforce Development & Continuity · TechHubAfrica",
+    title: "Workforce Development & Continuity — TechHubAfrica",
     description:
-      "One platform for every institution by TechHubAfrica. Succession planning, performance management, task tracking, and leave governance.",
+      "Workforce Development & Continuity by TechHubAfrica. Succession planning, performance management, task tracking, and leave governance.",
     images: [
       {
         url: OG_IMAGE_URL,
@@ -43,21 +43,21 @@ export const metadata: Metadata = {
         width: 1200,
         height: 630,
         type: "image/jpeg",
-        alt: "TechHubAfrica — Succession, Performance & Leave Platform",
+        alt: "Workforce Development & Continuity — TechHubAfrica",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "TechHubAfrica — Succession, Performance & Leave Platform",
+    title: "Workforce Development & Continuity — TechHubAfrica",
     description:
-      "One platform for every institution by TechHubAfrica. Succession planning, performance management, task tracking, and leave governance.",
+      "Workforce Development & Continuity by TechHubAfrica. Succession planning, performance management, task tracking, and leave governance.",
     images: [OG_IMAGE_URL],
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#D76909",
+  themeColor: "#0E7A40",
   width: "device-width",
   initialScale: 1,
 };

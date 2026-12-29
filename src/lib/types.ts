@@ -732,6 +732,7 @@ export type OrgSettings = {
   approvalOwner: "committee" | "executive";
   retentionYears: number;
   assessmentMethod: string;
+  assessmentMethods?: string[];
   legalName?: string;
   registrationNumber?: string;
   taxId?: string;

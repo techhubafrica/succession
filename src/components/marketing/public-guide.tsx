@@ -213,8 +213,8 @@ export function PublicAskAegis({
         {
           id: `a-sent-${stamp}`,
           role: "ai",
-          text: `Thank you, ${visitorName.trim()}! Your message and our conversation have been delivered to the Aegis Platform team. We'll reply to you at ${confirmedEmail} shortly. Feel free to keep chatting here anytime!`,
-          followUps: ["What does Aegis do?", "Plans & pricing", "Create an account"],
+          text: `Thank you, ${visitorName.trim()}! Your message and our conversation have been delivered to the TechHubAfrica team. We'll reply to you at ${confirmedEmail} shortly. Feel free to keep chatting here anytime!`,
+          followUps: ["What does this platform do?", "Plans & pricing", "Create an account"],
           links: [{ label: "Create Account", href: "/register" }],
         },
       ]);
@@ -235,7 +235,7 @@ export function PublicAskAegis({
   }
 
   const lastAi = [...thread].reverse().find((item) => item.role === "ai");
-  const activePrompts = lastAi?.followUps?.length ? lastAi.followUps : ["What does Aegis do?", "Plans & pricing", "Talk to the team"];
+  const activePrompts = lastAi?.followUps?.length ? lastAi.followUps : ["What does this platform do?", "Plans & pricing", "Talk to the team"];
 
   return (
     <div className="assistant flex max-h-[80dvh] flex-col overflow-hidden bg-[var(--surface)] text-[var(--ink)]">
@@ -290,7 +290,7 @@ export function PublicAskAegis({
           >
             <SquarePen size={13} />
           </button>
-          <button type="button" className="icon-btn grid h-8 w-8" aria-label="Close Ask Aegis" onClick={onClose}>
+          <button type="button" className="icon-btn grid h-8 w-8" aria-label="Close Assistant" onClick={onClose}>
             <X size={16} />
           </button>
         </div>
@@ -321,7 +321,7 @@ export function PublicAskAegis({
           <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] p-3 text-xs text-[var(--muted)]">
             <p className="flex items-center gap-1.5 font-bold text-[var(--ink)]">
               <UserCheck size={14} className="text-[var(--primary)]" />
-              Send directly to the Aegis Team
+              Send directly to the TechHubAfrica Team
             </p>
             <p className="mt-1 leading-relaxed">
               Share your name and email so our Platform Admin team receives your message (along with our chat) and can reply directly to you.
@@ -516,8 +516,8 @@ export function PublicAskAegis({
                 className="min-h-[32px] flex-1 bg-transparent text-sm text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
-                placeholder={locale === "fr" ? "Dites bonjour ou posez une question…" : "Message Ask Aegis… (say hi or ask anything)"}
-                aria-label="Message Ask Aegis"
+                placeholder={locale === "fr" ? "Dites bonjour ou posez une question…" : "Message Assistant… (say hi or ask anything)"}
+                aria-label="Message Assistant"
               />
               <button
                 type="submit"

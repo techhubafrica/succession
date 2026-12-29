@@ -648,7 +648,7 @@ export function Home() {
                 A different institution.
               </h2>
               <p className="mt-5 text-base leading-relaxed text-slate-300 sm:text-lg">
-                Colours, type, radius and words come from the industry pack. Click any sector below to watch Aegis morph instantly into your world.
+                Colours, type, radius and words come from the industry pack. Click any sector below to watch Workforce Development &amp; Continuity morph instantly into your world.
               </p>
 
               <div className="mt-8 space-y-3">

@@ -14,7 +14,7 @@ import type { ColorMode, Density } from "@/lib/types";
 const KEYS = ["employee", "manager", "unit", "kpi", "leave", "workspace", "goal"];
 
 const PRESETS = [
-  { name: "Aegis System", primary: "#D76909", accent: "#1F8A4C", secondary: "#172620", sidebar: "#172620" },
+  { name: "TechHub Africa", primary: "#D76909", accent: "#11924D", secondary: "#0E7A40", sidebar: "#0E7A40" },
   { name: "Forest Grove", primary: "#14804A", accent: "#D76909", secondary: "#0F291E", sidebar: "#0F291E" },
   { name: "Executive Blue", primary: "#2563EB", accent: "#16A34A", secondary: "#0B1F3A", sidebar: "#0B1F3A" },
   { name: "Royal Indigo", primary: "#4F46E5", accent: "#0EA5E9", secondary: "#1E1B4B", sidebar: "#1E1B4B" },
@@ -34,9 +34,9 @@ const FONTS = [
 export function BrandScreen() {
   const { data, setData, setMode, orgName, orgLogo, orgCover, tx } = useWorkspace();
   const [primary, setPrimary] = useState(data.tenant.brand.primary ?? "#D76909");
-  const [accent, setAccent] = useState(data.tenant.brand.accent ?? "#1F8A4C");
-  const [secondary, setSecondary] = useState(data.tenant.brand.secondary ?? "#172620");
-  const [sidebarColor, setSidebarColor] = useState(data.tenant.brand.sidebarColor ?? "#172620");
+  const [accent, setAccent] = useState(data.tenant.brand.accent ?? "#11924D");
+  const [secondary, setSecondary] = useState(data.tenant.brand.secondary ?? "#0E7A40");
+  const [sidebarColor, setSidebarColor] = useState(data.tenant.brand.sidebarColor ?? "#0E7A40");
   const [name, setName] = useState(data.tenant.brand.brandName || data.tenant.name);
   const [welcome, setWelcome] = useState(data.tenant.welcome);
   const [radius, setRadius] = useState(data.tenant.brand.radius ?? "16px");

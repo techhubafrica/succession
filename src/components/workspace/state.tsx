@@ -243,7 +243,7 @@ export function WorkspaceProvider({
   const fallbackLogo = data.tenant.id === "ten-meridian" ? "/brand/meridian-mark.jpg" : undefined;
   const fallbackCover = data.tenant.id === "ten-meridian" ? "/brand/meridian-hq.jpg" : undefined;
   const orgLogo = isPlatform
-    ? "/brand/system-logo.jpg"
+    ? "/brand/system-logo.jpg?v=4"
     : (rawBrand.logoDataUrl || linkedPlatformOrg?.logoUrl || fallbackLogo);
   const orgCover = isPlatform
     ? undefined
@@ -255,8 +255,10 @@ export function WorkspaceProvider({
   }, [locale]);
 
   useEffect(() => {
-    if (!isPlatform && orgName) {
-      document.title = `${orgName} · Workspace`;
+    if (isPlatform) {
+      document.title = "Platform Control · Workforce Development & Continuity";
+    } else if (orgName) {
+      document.title = `${orgName} · Workforce Development & Continuity`;
     }
   }, [isPlatform, orgName]);
 
@@ -268,12 +270,12 @@ export function WorkspaceProvider({
   const customDisplayFont = !isPlatform ? rawBrand.fontDisplay : undefined;
   const customBodyFont = !isPlatform ? rawBrand.fontBody : undefined;
 
-  const activePrimary = customPrimary || (theme.mode === "dark" ? "#3B82F6" : "#1E63F5");
-  const activeSecondary = customSecondary || (theme.mode === "dark" ? "#CBD5E1" : "#0D1B3E");
-  const activeAccent = customAccent || (theme.mode === "dark" ? "#22C55E" : "#16A34A");
-  const activeRail = customSidebar || (theme.mode === "dark" ? "#070E20" : "#0D1B3E");
+  const activePrimary = customPrimary || (theme.mode === "dark" ? "#EA9121" : "#D76909");
+  const activeSecondary = customSecondary || (theme.mode === "dark" ? "#11924D" : "#0E7A40");
+  const activeAccent = customAccent || (theme.mode === "dark" ? "#22C55E" : "#11924D");
+  const activeRail = customSidebar || (theme.mode === "dark" ? "#094F2A" : "#0E7A40");
   const onPrimary = contrastRatio(activePrimary, "#FFFFFF") >= 3 ? "#ffffff" : "#0F172A";
-  const railInk = contrastRatio(activeRail, "#FFFFFF") >= 3.5 ? "#F1F5F9" : "#0F172A";
+  const railInk = contrastRatio(activeRail, "#FFFFFF") >= 3.5 ? "#FFFFFF" : "#0F172A";
 
   const consolePalette = theme.mode === "dark"
     ? {

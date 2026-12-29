@@ -12,12 +12,12 @@ export default function Page() {
     >
       <h2 className="display text-2xl">1. Platform Governance</h2>
       <p>
-        Aegis provides succession planning, performance appraisals, leave approval routing, organisational structure management, live Brand Studio theming, and human-gated AutoPilot recommendations. Institutions retain full authority over all staffing, leave, and promotion decisions.
+        Workforce Development &amp; Continuity provides succession planning, performance appraisals, leave approval routing, organisational structure management, live Brand Studio theming, and human-gated AutoPilot recommendations. Institutions retain full authority over all staffing, leave, and promotion decisions.
       </p>
 
       <h2 className="display text-2xl">2. Human Responsibility & Statutory Leave</h2>
       <p>
-        While Aegis models configurable statutory leave entitlements, weekend exclusions, and approval hierarchies, organisations should verify statutory minimums and employment policies with qualified legal counsel for their jurisdiction before relying on automated calculations.
+        While Workforce Development &amp; Continuity models configurable statutory leave entitlements, weekend exclusions, and approval hierarchies, organisations should verify statutory minimums and employment policies with qualified legal counsel for their jurisdiction before relying on automated calculations.
       </p>
 
       <h2 className="display text-2xl">3. Account Security</h2>

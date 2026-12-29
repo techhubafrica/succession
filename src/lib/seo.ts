@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 
 export const SITE_URL = "https://succession.techhubafrica.org";
-export const OG_IMAGE_URL = `${SITE_URL}/brand/og-techhubafrica.jpg?v=3`;
-export const BRAND_ICON_URL = `${SITE_URL}/brand/techhubafrica-icon.jpg?v=3`;
+export const OG_IMAGE_URL = `${SITE_URL}/brand/og-techhubafrica.jpg?v=4`;
+export const BRAND_ICON_URL = `${SITE_URL}/brand/techhubafrica-icon.jpg?v=4`;
 
 const ALLOWED_PROD_HOSTS = new Set<string>([
   "succession.techhubafrica.org",
@@ -78,13 +78,13 @@ export function techHubMetadata(options: {
   const ogTitle = options.ogTitle ?? options.title;
   const description =
     options.description ??
-    "TechHubAfrica — Succession planning, performance management, task tracking, and leave governance for every institution.";
+    "Workforce Development & Continuity by TechHubAfrica — Succession planning, performance management, task tracking, and leave governance for every institution.";
   return {
     title: options.title,
     description,
     openGraph: {
       type: "website",
-      siteName: "TechHubAfrica",
+      siteName: "Workforce Development & Continuity · TechHubAfrica",
       title: ogTitle,
       description,
       images: [
@@ -94,7 +94,7 @@ export function techHubMetadata(options: {
           width: 1200,
           height: 630,
           type: "image/jpeg",
-          alt: "TechHubAfrica — Succession, Performance & Leave Platform",
+          alt: "Workforce Development & Continuity — TechHubAfrica",
         },
       ],
     },
