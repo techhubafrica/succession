@@ -984,10 +984,14 @@ function LeadershipDashboard() {
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35 }}
-          className="grid gap-4 lg:grid-cols-2"
+          className={
+            myPendingLeaves.length > 0 && pendingAi.length > 0
+              ? "grid w-full gap-4 lg:grid-cols-2"
+              : "grid w-full grid-cols-1 gap-4"
+          }
         >
           {myPendingLeaves.length > 0 && (
-            <Panel title="Action Required · Leave Queue" extra={<Link href="/app/leave">Open Leave Desk</Link>}>
+            <Panel title="Action Required · Leave Queue" className="w-full" extra={<Link href="/app/leave">Open Leave Desk</Link>}>
               <div className="space-y-2.5">
                 {myPendingLeaves.slice(0, 4).map((request) => {
                   const owner = data.people.find((p) => p.id === request.personId);
@@ -1025,10 +1029,18 @@ function LeadershipDashboard() {
             </Panel>
           )}
           {pendingAi.length > 0 && (
-            <Panel title="AutoPilot Drafts Waiting" extra={<Link href="/app/inbox">Review All</Link>}>
-              <div className="space-y-2.5">
+            <Panel title="AutoPilot Drafts Waiting" className="w-full" extra={<Link href="/app/inbox">Review All</Link>}>
+              <div
+                className={
+                  myPendingLeaves.length === 0 && pendingAi.length > 1
+                    ? pendingAi.length >= 3
+                      ? "grid gap-3 md:grid-cols-2 xl:grid-cols-3"
+                      : "grid gap-3 md:grid-cols-2"
+                    : "space-y-2.5"
+                }
+              >
                 {pendingAi.map((item) => (
-                  <div key={item.id} className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3 text-sm">
+                  <div key={item.id} className="flex flex-col justify-between rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-3 text-sm">
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <p className="font-semibold">{item.title}</p>
