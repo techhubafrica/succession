@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { superiorUserIdsForUnit, syncOrgRelationships } from "@/lib/org-sync";
+import { isDatabaseConfigured } from "@/lib/db";
 import { inferSexFromName } from "@/lib/gender-avatar";
 import { hashPassword } from "@/lib/password";
+import { lookupInviteOrgIdInPg } from "@/lib/pg-store";
 import { portalCodeFor } from "@/lib/portal";
 import { checkRateLimit, clientIpFromRequest } from "@/lib/rate-limit";
 import { clearSession } from "@/lib/session";
@@ -64,6 +66,7 @@ export async function POST(request: Request) {
     }
 
     let portalCode = "";
+    const inviteOrgId = isDatabaseConfigured() ? await lookupInviteOrgIdInPg(parsed.data.token) : undefined;
 
     await updateStore((draft) => {
       const invite = (draft.invites ?? []).find((item) => item.token === parsed.data.token);
@@ -221,10 +224,10 @@ export async function POST(request: Request) {
         entity: `person:${personId}`,
         after: `${invite.email} → ${unit.name} (${invite.role})`,
       });
-    });
+    }, inviteOrgId);
 
-    // Clear any existing session so the newly created user signs in freshly on their login page
-    await clearSession();
+    // Clear any existing workspace session so the newly created user signs in freshly on their login page
+    await clearSession("workspace");
     const redirectTo = portalCode
       ? `/portal/${portalCode}?joined=1&username=${encodeURIComponent(cleanUsername)}`
       : `/login?joined=1&username=${encodeURIComponent(cleanUsername)}`;

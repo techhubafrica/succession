@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { JoinView } from "@/components/auth/join-view";
+import { isDatabaseConfigured } from "@/lib/db";
+import { lookupInviteOrgIdInPg } from "@/lib/pg-store";
 import { techHubMetadata } from "@/lib/seo";
 import { readStore } from "@/lib/store";
 
@@ -13,7 +15,8 @@ export const dynamic = "force-dynamic";
 
 export default async function Page({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const snapshot = await readStore();
+  const inviteOrgId = isDatabaseConfigured() ? await lookupInviteOrgIdInPg(token) : undefined;
+  const snapshot = await readStore(inviteOrgId);
   const invite = snapshot.invites?.find((item) => item.token === token);
   if (!invite) notFound();
   const orgName = snapshot.tenant.brand.brandName || snapshot.tenant.name;

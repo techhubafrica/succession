@@ -979,6 +979,7 @@ test("dynamic subscription plans support adding custom cards with enforced entit
   assert.equal(requiredEntitlementForPath("/app/succession")?.key, "succession_ai");
   assert.equal(requiredEntitlementForPath("/app/inbox")?.key, "ai_autopilot");
   assert.equal(requiredEntitlementForPath("/app/white-label")?.key, "white_label_domain");
+  assert.equal(requiredEntitlementForPath("/app/invites"), null);
   assert.equal(requiredEntitlementForPath("/app"), null);
 
   const payCfg = {

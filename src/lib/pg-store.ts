@@ -86,6 +86,20 @@ export async function lookupUserOrgIdInPg(userId: string): Promise<string | unde
   return row.linked_org_id || row.org_id || undefined;
 }
 
+/**
+ * Resolves which organisation owns an invitation token so unauthenticated
+ * /join/[token] visits and acceptances always target the exact inviting organisation.
+ */
+export async function lookupInviteOrgIdInPg(token: string): Promise<string | undefined> {
+  if (!token) return undefined;
+  await ensurePgReady();
+  const res = await getPool().query<{ organization_id: string | null }>(
+    `SELECT organization_id FROM invites WHERE token = $1 LIMIT 1`,
+    [token],
+  );
+  return res.rows[0]?.organization_id ?? undefined;
+}
+
 const DEFAULT_ORG_LEAVE_TYPES: Snapshot["leaveTypes"] = [
   { key: "annual", name: "Annual", paid: true, requiresAttachment: false, entitlement: 21, accrual: "monthly", carryMax: 5, carryAllowed: true, probationRestricted: true, excludeWeekends: true, minNoticeDays: 7, maxDaysPerRequest: 15, minServiceMonths: 0, requiresReliever: true, protected: false },
   { key: "sick", name: "Sick", paid: true, requiresAttachment: true, entitlement: 14, accrual: "annual", carryMax: 0, carryAllowed: false, probationRestricted: false, excludeWeekends: true, minNoticeDays: 0, maxDaysPerRequest: 14, minServiceMonths: 0, requiresReliever: false, protected: true },

@@ -134,12 +134,12 @@ export type PlanEntitlementDefinition = {
 export const ALL_PLAN_ENTITLEMENTS: PlanEntitlementDefinition[] = [
   {
     key: "core_workspace",
-    label: "Core Workspace & Directory",
+    label: "Core Workspace, Directory & Invites",
     shortLabel: "Core Directory",
-    description: "Dashboard, organisation profile, structure, employees, notifications, support, and settings.",
+    description: "Dashboard, organisation profile, structure, employees, employee invitations, notifications, support, and settings.",
     alwaysIncluded: true,
-    routes: ["/app", "/app/organisation", "/app/org", "/app/people", "/app/notifications", "/app/support", "/app/settings", "/app/admin"],
-    navKeys: ["mod.dashboard", "mod.organisation", "mod.structure", "mod.employees", "mod.notices", "mod.support", "mod.settings", "app.admin"],
+    routes: ["/app", "/app/organisation", "/app/org", "/app/people", "/app/invites", "/app/notifications", "/app/support", "/app/settings", "/app/admin"],
+    navKeys: ["mod.dashboard", "mod.organisation", "mod.structure", "mod.employees", "app.invites", "mod.notices", "mod.support", "mod.settings", "app.admin"],
   },
   {
     key: "leave_management",
@@ -207,11 +207,11 @@ export const ALL_PLAN_ENTITLEMENTS: PlanEntitlementDefinition[] = [
   },
   {
     key: "messaging_invites",
-    label: "Direct Messaging & Workforce Invites",
-    shortLabel: "Messaging & Invites",
-    description: "Targeted single/multi-recipient internal messages and bulk employee invitations.",
-    routes: ["/app/messages", "/app/invites"],
-    navKeys: ["app.messages", "app.invites"],
+    label: "Direct Internal Messaging",
+    shortLabel: "Direct Messaging",
+    description: "Targeted single and multi-recipient internal direct messages across branches and teams.",
+    routes: ["/app/messages"],
+    navKeys: ["app.messages"],
   },
   {
     key: "institution_email",
@@ -370,7 +370,7 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlanCard[] = [
     features: [
       "Hosted on succession.techhubafrica.org",
       "Up to 50 staff seats included",
-      "Organization structure, employees & leave workflows",
+      "Organization structure, employees, invitations & leave workflows",
       "Company Setup (brand colours, logo & terminology)",
       "Analytics & CSV / Excel (.xlsx) exports",
     ],
