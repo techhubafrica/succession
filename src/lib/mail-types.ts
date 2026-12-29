@@ -163,6 +163,20 @@ export function normalizeGmailAppPassword(raw: string): string {
   return String(raw || "").replace(/\s+/g, "");
 }
 
+/**
+ * Cleans a copied mail server hostname from cPanel / hosting panels (strips accidental
+ * protocol prefixes like https:// or mail://, paths, trailing ports, and whitespace).
+ */
+export function normalizeMailHost(raw: string): string {
+  const trimmed = String(raw || "").trim().toLowerCase();
+  if (!trimmed) return "";
+  return trimmed
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+    .replace(/\/.*$/, "")
+    .replace(/:\d+$/, "")
+    .trim();
+}
+
 export function isGmailAddress(email: string): boolean {
   const dom = emailDomainOf(email);
   return dom === "gmail.com" || dom === "googlemail.com";

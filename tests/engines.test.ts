@@ -75,6 +75,7 @@ import {
   isGmailAddress,
   isPublicMailboxDomain,
   normalizeGmailAppPassword,
+  normalizeMailHost,
   resolveConfiguredFromEmail,
   toPublicMailConfig,
   type StoredMailConfig,
@@ -885,12 +886,15 @@ test("IMAP host inference and RFC 822 / MIME / IMAP literal parser handle replie
   assert.equal(parsed.inReplyTo, "<aegis-123@meridianbank.org>");
   assert.ok(parsed.bodyText.includes("Thanks! I have accepted the invitation."));
 
-  // Quick Gmail setup helpers: strips spaces from Google's grouped 16-char App Passwords
+  // Quick Gmail & cPanel setup helpers
   assert.equal(normalizeGmailAppPassword("abcd efgh ijkl mnop"), "abcdefghijklmnop");
   assert.equal(normalizeGmailAppPassword("  xyzw 1234\nabcd 5678  "), "xyzw1234abcd5678");
   assert.equal(isGmailAddress("hope.clinic@gmail.com"), true);
   assert.equal(isGmailAddress("admin@googlemail.com"), true);
   assert.equal(isGmailAddress("info@meridianbank.org"), false);
+  assert.equal(normalizeMailHost("  mail.techhubafrica.org  "), "mail.techhubafrica.org");
+  assert.equal(normalizeMailHost("https://server.kingadutechsolutions.com:993/"), "server.kingadutechsolutions.com");
+  assert.equal(normalizeMailHost("imap://MAIL.Example.org:465"), "mail.example.org");
 });
 
 test("social media platform auto-detection and public contact defaults work cleanly", () => {

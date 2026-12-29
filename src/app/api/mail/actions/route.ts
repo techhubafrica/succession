@@ -6,6 +6,7 @@ import {
   deleteMailMessageAction,
   disconnectSmtpAction,
   markMailReadAction,
+  quickConnectCpanelAction,
   quickConnectGmailAction,
   saveAndVerifySmtpAction,
   saveMailIdentityAction,
@@ -21,6 +22,7 @@ export const dynamic = "force-dynamic";
 const RATE_LIMITED_MAIL_ACTIONS = new Set([
   "connectSmtp",
   "quickConnectGmail",
+  "quickConnectCpanel",
   "testImap",
   "sendTest",
   "compose",
@@ -59,6 +61,9 @@ export async function POST(request: Request) {
         break;
       case "quickConnectGmail":
         result = await quickConnectGmailAction(scope, payload);
+        break;
+      case "quickConnectCpanel":
+        result = await quickConnectCpanelAction(scope, payload);
         break;
       case "testImap":
         result = await testImapConnectionAction(scope, payload);

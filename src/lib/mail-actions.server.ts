@@ -26,6 +26,7 @@ import {
   isPublicMailboxDomain,
   isValidEmail,
   normalizeGmailAppPassword,
+  normalizeMailHost,
   type DomainDnsCheckResult,
   type MailCounts,
   type MailDeliveryMode,
@@ -232,7 +233,7 @@ export async function saveAndVerifySmtpAction(
     const auth = await authorizeMailScope(scope, true);
     const current = await readMailConfig(auth.scopeKey, scope, auth.defaults);
 
-    const host = input.host.trim();
+    const host = normalizeMailHost(input.host);
     const port = Number(input.port) || 587;
     const encryption: MailEncryption = input.encryption === "ssl" || input.encryption === "none" ? input.encryption : "tls";
     const username = input.username.trim();
@@ -278,7 +279,7 @@ export async function saveAndVerifySmtpAction(
     const nextDeliveryMode: MailDeliveryMode =
       scope === "platform" ? "platform" : input.activateOwnMode !== false ? "own" : current.deliveryMode;
 
-    const imapHost = input.imapHost !== undefined ? input.imapHost.trim() : current.imapHost;
+    const imapHost = input.imapHost !== undefined ? normalizeMailHost(input.imapHost) : current.imapHost;
     if (imapHost) {
       const imapHostCheck = await assertSafeExternalHost(imapHost, "IMAP host");
       if (!imapHostCheck.ok) {
@@ -435,6 +436,190 @@ export async function quickConnectGmailAction(
   }
 }
 
+export async function quickConnectCpanelAction(
+  scope: MailScope,
+  input: {
+    senderName: string;
+    username: string;
+    incomingServer: string;
+    password?: string;
+    useCustomPorts?: boolean;
+    smtpPort?: number;
+    smtpEncryption?: MailEncryption;
+    imapPort?: number;
+    imapEncryption?: MailEncryption;
+    autoSendInvites?: boolean;
+    allowSharedRelay?: boolean;
+  },
+): Promise<
+  | {
+      ok: true;
+      config: PublicMailConfig;
+      smtpPort: number;
+      smtpEncryption: MailEncryption;
+      imapVerified: boolean;
+      imapNote: string;
+    }
+  | { ok: false; error: string }
+> {
+  try {
+    const auth = await authorizeMailScope(scope, true);
+    const current = await readMailConfig(auth.scopeKey, scope, auth.defaults);
+
+    const senderName = input.senderName.trim() || auth.defaults.senderName;
+    const username = input.username.trim().toLowerCase();
+    const incomingServer = normalizeMailHost(input.incomingServer);
+    const password =
+      input.password && input.password.length > 0 ? input.password : current.smtpPassword;
+
+    if (senderName.length < 2) {
+      return { ok: false, error: "Enter the sender name recipients will see in their inbox." };
+    }
+    if (!isValidEmail(username)) {
+      return {
+        ok: false,
+        error: "Enter your full cPanel email address / username (for example info@yourdomain.com).",
+      };
+    }
+    if (!incomingServer) {
+      return {
+        ok: false,
+        error: "Enter the cPanel Incoming Server (for example mail.yourdomain.com or server.yourhost.com).",
+      };
+    }
+    if (!password) {
+      return {
+        ok: false,
+        error: "Enter the password for this cPanel email account.",
+      };
+    }
+
+    const hostCheck = await assertSafeExternalHost(incomingServer, "cPanel Incoming Server");
+    if (!hostCheck.ok) {
+      return { ok: false, error: hostCheck.error };
+    }
+
+    let chosenSmtpPort = input.useCustomPorts ? Number(input.smtpPort) || 465 : 465;
+    let chosenSmtpEncryption: MailEncryption =
+      input.useCustomPorts && (input.smtpEncryption === "tls" || input.smtpEncryption === "none" || input.smtpEncryption === "ssl")
+        ? input.smtpEncryption
+        : "ssl";
+
+    let smtpCheck = await verifySmtpConnection({
+      host: incomingServer,
+      port: chosenSmtpPort,
+      encryption: chosenSmtpEncryption,
+      username,
+      password,
+    });
+
+    // When using cPanel defaults (465 SSL/TLS), automatically fall back to 587 STARTTLS
+    // if 465 fails for a non-authentication reason (e.g. firewall/TLS mismatch).
+    if (!smtpCheck.ok && !input.useCustomPorts) {
+      const lowerErr = smtpCheck.error.toLowerCase();
+      const isAuthFailure = lowerErr.includes("535") || lowerErr.includes("authentication") || lowerErr.includes("rejected the username");
+      if (!isAuthFailure) {
+        const fallbackCheck = await verifySmtpConnection({
+          host: incomingServer,
+          port: 587,
+          encryption: "tls",
+          username,
+          password,
+        });
+        if (fallbackCheck.ok) {
+          smtpCheck = fallbackCheck;
+          chosenSmtpPort = 587;
+          chosenSmtpEncryption = "tls";
+        }
+      }
+    }
+
+    if (!smtpCheck.ok) {
+      await writeMailConfig({
+        ...current,
+        lastError: smtpCheck.error,
+        updatedBy: auth.session.displayName,
+      });
+      return { ok: false, error: smtpCheck.error };
+    }
+
+    const chosenImapPort = input.useCustomPorts ? Number(input.imapPort) || 993 : 993;
+    const chosenImapEncryption: MailEncryption =
+      input.useCustomPorts && (input.imapEncryption === "tls" || input.imapEncryption === "none" || input.imapEncryption === "ssl")
+        ? input.imapEncryption
+        : "ssl";
+
+    const imapCheck = await verifyImapConnection({
+      host: incomingServer,
+      port: chosenImapPort,
+      encryption: chosenImapEncryption,
+      username,
+      password,
+    });
+
+    const now = new Date().toISOString();
+    await writeMailConfig({
+      ...current,
+      deliveryMode: scope === "platform" ? "platform" : "own",
+      senderName,
+      fromEmail: username,
+      replyToEmail: username,
+      receiveEmail: username,
+      noreplyEmail: "",
+      provider: "webmail",
+      smtpHost: incomingServer,
+      smtpPort: chosenSmtpPort,
+      smtpEncryption: chosenSmtpEncryption,
+      smtpUsername: username,
+      smtpPassword: password,
+      imapHost: incomingServer,
+      imapPort: chosenImapPort,
+      imapEncryption: chosenImapEncryption,
+      imapUsername: username,
+      imapPassword: "",
+      enabled: true,
+      allowSharedRelay: scope === "platform" ? input.allowSharedRelay !== false : current.allowSharedRelay,
+      autoSendInvites: scope === "institution" ? input.autoSendInvites !== false : current.autoSendInvites,
+      verifiedAt: now,
+      lastError: undefined,
+      lastSyncError: imapCheck.ok ? undefined : imapCheck.error,
+      updatedBy: auth.session.displayName,
+    });
+
+    await updateStore((draft) => {
+      if (scope === "platform") {
+        const currentCfg = resolvePlatformConfig(draft.platformConfig);
+        draft.platformConfig = {
+          ...currentCfg,
+          supportEmail: username,
+        };
+      } else if (draft.tenant.settings) {
+        draft.tenant.settings.contactEmail = username;
+      }
+      appendAudit(draft, {
+        actor: auth.session.displayName,
+        action: scope === "platform" ? "PLATFORM_CPANEL_CONNECTED" : "INSTITUTION_CPANEL_CONNECTED",
+        entity: "mail_config",
+        after: `Quick cPanel setup verified for ${senderName} <${username}> on ${incomingServer} (SMTP ${chosenSmtpPort}/${chosenSmtpEncryption}${imapCheck.ok ? `, IMAP ${chosenImapPort}/${chosenImapEncryption} verified` : ""})`,
+      });
+    });
+
+    const config = await getPublicMailConfig(auth.scopeKey, scope, auth.defaults);
+    return {
+      ok: true,
+      config,
+      smtpPort: chosenSmtpPort,
+      smtpEncryption: chosenSmtpEncryption,
+      imapVerified: imapCheck.ok,
+      imapNote: imapCheck.ok
+        ? imapCheck.message
+        : `Outgoing SMTP verified, but IMAP check returned: ${imapCheck.error}`,
+    };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not connect cPanel email account." };
+  }
+}
+
 export async function disconnectSmtpAction(
   scope: MailScope,
 ): Promise<{ ok: true; config: PublicMailConfig } | { ok: false; error: string }> {
@@ -495,8 +680,8 @@ export async function testImapConnectionAction(
     const auth = await authorizeMailScope(scope, true);
     const stored = await readMailConfig(auth.scopeKey, scope, auth.defaults);
     const provider = input?.provider || stored.provider;
-    const smtpHost = input?.smtpHost?.trim() || stored.smtpHost;
-    const explicitImap = input?.imapHost !== undefined ? input.imapHost.trim() : stored.imapHost;
+    const smtpHost = normalizeMailHost(input?.smtpHost || stored.smtpHost);
+    const explicitImap = input?.imapHost !== undefined ? normalizeMailHost(input.imapHost) : stored.imapHost;
     const imapHost = inferImapHost(provider, smtpHost, explicitImap);
     const imapPort = Number(input?.imapPort || stored.imapPort || 993);
     const imapEncryption: MailEncryption =

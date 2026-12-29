@@ -62,7 +62,13 @@ type MailConfigPanelProps = {
 };
 
 type MailPanelTab = "config" | "sent" | "received";
-type SetupMode = "gmail" | "advanced";
+type SetupMode = "cpanel" | "gmail" | "advanced";
+
+const CPANEL_GUIDE_IDS = new Set(["cpanel-general", "namecheap-cpanel", "godaddy-cpanel"]);
+
+function isRelayHostName(host: string): boolean {
+  return /sendgrid|brevo|sendinblue|mailgun|postmark|amazonaws\.com|sparkpost|mailjet|resend\.com/i.test(host);
+}
 
 function initialsOf(name: string): string {
   const parts = String(name || "A").trim().split(/\s+/).filter(Boolean);
@@ -105,7 +111,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
   const mailHref = isPlatform ? "/app/platform/configuration?tab=email" : "/app/settings?tab=email";
 
   const [activeTab, setActiveTab] = useState<MailPanelTab>("config");
-  const [setupMode, setSetupMode] = useState<SetupMode>("gmail");
+  const [setupMode, setSetupMode] = useState<SetupMode>("cpanel");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -127,6 +133,14 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
   const [showGmailPass, setShowGmailPass] = useState(false);
   const [connectingGmail, setConnectingGmail] = useState(false);
   const [gmailMsg, setGmailMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+
+  // Quick cPanel Setup state
+  const [cpanelServer, setCpanelServer] = useState("");
+  const [cpanelPassword, setCpanelPassword] = useState("");
+  const [showCpanelPass, setShowCpanelPass] = useState(false);
+  const [cpanelCustomPorts, setCpanelCustomPorts] = useState(false);
+  const [connectingCpanel, setConnectingCpanel] = useState(false);
+  const [cpanelMsg, setCpanelMsg] = useState<{ tone: "ok" | "err" | "info"; text: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [config, setConfig] = useState<PublicMailConfig | null>(null);
@@ -181,6 +195,9 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
     if (setupMode === "gmail") {
       setGuideCategory("free");
       setSelectedGuideId("free-gmail");
+    } else if (setupMode === "cpanel") {
+      setGuideCategory("domain");
+      setSelectedGuideId("cpanel-general");
     } else if (guideCategory === "free" && selectedGuideId === "free-gmail") {
       setGuideCategory("domain");
       setSelectedGuideId("godaddy-m365");
@@ -241,15 +258,21 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       if (!SMTP_PROVIDERS.find((p) => p.id === detected)?.primary) {
         setShowOtherProviders(true);
       }
-      // Choose Quick Gmail view if Gmail is connected or no custom non-Gmail server is configured yet
-      if (cfg.ownReady && detected !== "google") {
-        setSetupMode("advanced");
-      } else if (detected === "google" || isGmailAddress(cfg.fromEmail) || !cfg.smtpHost) {
+      // Choose the matching quick-setup view based on the saved provider/domain
+      if (detected === "google" || (!cfg.smtpHost && isGmailAddress(cfg.fromEmail))) {
         setSetupMode("gmail");
-      } else {
+      } else if (detected === "webmail" && cfg.smtpHost && !isRelayHostName(cfg.smtpHost)) {
+        setSetupMode("cpanel");
+      } else if (cfg.ownReady) {
         setSetupMode("advanced");
+      } else if (cfg.fromEmail && !isPublicMailboxDomain(emailDomainOf(cfg.fromEmail))) {
+        setSetupMode("cpanel");
+      } else {
+        setSetupMode("gmail");
       }
       setGmailAppPassword("");
+      setCpanelPassword("");
+      setCpanelServer(cfg.imapHost || cfg.smtpHost || "");
       setSmtpHost(cfg.smtpHost || "");
       setSmtpPort(String(cfg.smtpPort || 587));
       setSmtpEncryption(cfg.smtpEncryption || "tls");
@@ -388,6 +411,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
   function applySetupGuide(guide: MailSetupGuide) {
     setSmtpMsg(null);
     setImapTestMsg(null);
+    setCpanelMsg(null);
     if (guide.id === "free-gmail") {
       setSetupMode("gmail");
       setProvider("google");
@@ -399,12 +423,31 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       setImapEncryption(guide.imapEncryption);
       return;
     }
+    const domainGuess = fromDomain && !isPublicMailboxDomain(fromDomain) ? `mail.${fromDomain}` : "";
+    if (CPANEL_GUIDE_IDS.has(guide.id)) {
+      setSetupMode("cpanel");
+      setProvider("webmail");
+      const suggestedHost = guide.imapHost || guide.smtpHost || domainGuess;
+      if (suggestedHost) {
+        setCpanelServer(suggestedHost);
+        setSmtpHost(suggestedHost);
+        setImapHost(suggestedHost);
+      }
+      setSmtpPort(String(guide.smtpPort || 465));
+      setSmtpEncryption(guide.smtpEncryption || "ssl");
+      setImapPort(String(guide.imapPort || 993));
+      setImapEncryption(guide.imapEncryption || "ssl");
+      setCpanelMsg({
+        tone: "info",
+        text: `Switched to Quick cPanel Setup (${guide.name}). Paste your cPanel Username, Incoming Server, and Password below, then click Verify & Connect cPanel Email.`,
+      });
+      return;
+    }
     setSetupMode("advanced");
     setProvider(guide.providerId);
     if (!SMTP_PROVIDERS.find((p) => p.id === guide.providerId)?.primary) {
       setShowOtherProviders(true);
     }
-    const domainGuess = fromDomain && !isPublicMailboxDomain(fromDomain) ? `mail.${fromDomain}` : "";
     setSmtpHost(guide.smtpHost || domainGuess);
     setSmtpPort(String(guide.smtpPort));
     setSmtpEncryption(guide.smtpEncryption);
@@ -427,7 +470,13 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
     });
   }
 
-  async function handleTestImap() {
+  async function handleTestImap(override?: {
+    host?: string;
+    port?: number;
+    encryption?: MailEncryption;
+    username?: string;
+    password?: string;
+  }) {
     if (!canEdit || testingImap) return;
     setTestingImap(true);
     setImapTestMsg(null);
@@ -435,17 +484,29 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       const res = await callMailApi<{ ok: true; totalInMailbox: number; message: string } | { ok: false; error: string }>(
         scope,
         "testImap",
-        {
-          provider,
-          smtpHost,
-          smtpUsername,
-          smtpPassword,
-          imapHost: showImapOverride ? imapHost : "",
-          imapPort: Number(imapPort) || 993,
-          imapEncryption,
-          imapUsername: showImapOverride ? imapUsername : "",
-          imapPassword: showImapOverride ? imapPassword : "",
-        },
+        override
+          ? {
+              provider: "webmail",
+              smtpHost: override.host ?? cpanelServer,
+              smtpUsername: override.username ?? fromEmail,
+              smtpPassword: override.password ?? cpanelPassword,
+              imapHost: override.host ?? cpanelServer,
+              imapPort: override.port ?? (Number(imapPort) || 993),
+              imapEncryption: override.encryption ?? imapEncryption,
+              imapUsername: override.username ?? fromEmail,
+              imapPassword: override.password ?? cpanelPassword,
+            }
+          : {
+              provider,
+              smtpHost,
+              smtpUsername,
+              smtpPassword,
+              imapHost: showImapOverride ? imapHost : "",
+              imapPort: Number(imapPort) || 993,
+              imapEncryption,
+              imapUsername: showImapOverride ? imapUsername : "",
+              imapPassword: showImapOverride ? imapPassword : "",
+            },
       );
       if (!res.ok) {
         setImapTestMsg({ tone: "err", text: res.error });
@@ -634,11 +695,63 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
     }
   }
 
+  async function handleQuickConnectCpanel(event: React.FormEvent) {
+    event.preventDefault();
+    if (!canEdit || connectingCpanel) return;
+    setConnectingCpanel(true);
+    setCpanelMsg(null);
+    setImapTestMsg(null);
+    try {
+      const res = await callMailApi<
+        | {
+            ok: true;
+            config: PublicMailConfig;
+            smtpPort: number;
+            smtpEncryption: MailEncryption;
+            imapVerified: boolean;
+            imapNote: string;
+          }
+        | { ok: false; error: string }
+      >(scope, "quickConnectCpanel", {
+        senderName: senderName || orgName,
+        username: fromEmail,
+        incomingServer: cpanelServer,
+        password: cpanelPassword,
+        useCustomPorts: cpanelCustomPorts,
+        smtpPort: cpanelCustomPorts ? Number(smtpPort) || 465 : undefined,
+        smtpEncryption: cpanelCustomPorts ? smtpEncryption : undefined,
+        imapPort: cpanelCustomPorts ? Number(imapPort) || 993 : undefined,
+        imapEncryption: cpanelCustomPorts ? imapEncryption : undefined,
+        autoSendInvites: !isPlatform ? autoSendInvites : undefined,
+        allowSharedRelay: isPlatform ? allowSharedRelay : undefined,
+      });
+      if (!res.ok) {
+        setCpanelMsg({ tone: "err", text: res.error });
+        return;
+      }
+      hydrateFromConfig(res.config);
+      setSetupMode("cpanel");
+      setTestTo((prev) => prev || res.config.effectiveFrom);
+      const encLabel = res.smtpEncryption === "ssl" ? "SSL/TLS" : res.smtpEncryption === "tls" ? "STARTTLS" : "Plain";
+      setCpanelMsg({
+        tone: res.imapVerified ? "ok" : "info",
+        text: res.imapVerified
+          ? `cPanel email connected! Outgoing SMTP (${res.config.smtpHost}:${res.smtpPort} ${encLabel}) and Incoming IMAP (${res.config.resolvedImapHost}:${res.config.imapPort}) are both verified for ${res.config.effectiveFrom}.`
+          : `cPanel outgoing SMTP connected (${res.config.smtpHost}:${res.smtpPort} ${encLabel}) for ${res.config.effectiveFrom}. ${res.imapNote}`,
+      });
+    } catch (err) {
+      setCpanelMsg({ tone: "err", text: err instanceof Error ? err.message : "Could not connect cPanel email." });
+    } finally {
+      setConnectingCpanel(false);
+    }
+  }
+
   async function handleDisconnectSmtp() {
     if (!canEdit || disconnecting) return;
     setDisconnecting(true);
     setSmtpMsg(null);
     setGmailMsg(null);
+    setCpanelMsg(null);
     try {
       const res = await callMailApi<{ ok: true; config: PublicMailConfig } | { ok: false; error: string }>(
         scope,
@@ -647,6 +760,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       if (!res.ok) {
         setSmtpMsg({ tone: "err", text: res.error });
         setGmailMsg({ tone: "err", text: res.error });
+        setCpanelMsg({ tone: "err", text: res.error });
         return;
       }
       hydrateFromConfig(res.config);
@@ -655,10 +769,12 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
         : "Institution mail server disconnected and credentials cleared.";
       setSmtpMsg({ tone: "ok", text: okText });
       setGmailMsg({ tone: "ok", text: okText });
+      setCpanelMsg({ tone: "ok", text: okText });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not disconnect.";
       setSmtpMsg({ tone: "err", text: msg });
       setGmailMsg({ tone: "err", text: msg });
+      setCpanelMsg({ tone: "err", text: msg });
     } finally {
       setDisconnecting(false);
     }
@@ -1098,18 +1214,41 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
       {/* ==================== TAB 1: CONFIGURATION ==================== */}
       {activeTab === "config" && (
         <div className="space-y-5">
-          {/* Setup Method Switcher: Quick Gmail Setup vs Custom / cPanel / Domain SMTP */}
+          {/* Setup Method Switcher: Quick cPanel Setup vs Quick Gmail Setup vs Other SMTP */}
           <section className="panel space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-[var(--ink)] sm:text-base">Choose How You Want to Set Up Email</h3>
                 <p className="text-xs text-[var(--muted)]">
-                  Don&apos;t have cPanel or a custom domain email? Use <strong>Quick Gmail Setup</strong> — just your Gmail address and a Google App Password.
+                  Use <strong>Quick cPanel Setup</strong> to paste just your cPanel Username, Incoming Server, and Password — or choose <strong>Quick Gmail Setup</strong> or <strong>Other SMTP</strong>.
                 </p>
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 lg:grid-cols-3">
+              <button
+                type="button"
+                onClick={() => setSetupMode("cpanel")}
+                className={`flex items-start gap-3 rounded-2xl border p-4 text-left transition ${
+                  setupMode === "cpanel"
+                    ? "border-[var(--primary)] bg-[var(--primary)]/8 ring-1 ring-[var(--primary)]/25"
+                    : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--primary)]/40"
+                }`}
+              >
+                <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--primary)]/14 text-[var(--primary)]">
+                  <Server size={17} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center justify-between gap-1.5">
+                    <strong className="text-sm font-bold text-[var(--ink)]">Quick cPanel Setup</strong>
+                    <span className="pill ok">3 Fields Only</span>
+                  </span>
+                  <span className="mt-1 block text-xs text-[var(--muted)]">
+                    Copy your cPanel <strong>Username</strong>, <strong>Incoming Server</strong>, and <strong>Password</strong> from Connect Devices. Outgoing SMTP &amp; Incoming IMAP connect automatically.
+                  </span>
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setSetupMode("gmail")}
@@ -1125,10 +1264,10 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center justify-between gap-1.5">
                     <strong className="text-sm font-bold text-[var(--ink)]">Quick Gmail Setup</strong>
-                    <span className="pill ok">No cPanel needed</span>
+                    <span className="pill muted">No cPanel needed</span>
                   </span>
                   <span className="mt-1 block text-xs text-[var(--muted)]">
-                    Connect any Gmail or Google Workspace email in 60 seconds. Sending (SMTP) and receiving replies (IMAP) are configured automatically.
+                    Connect any Gmail or Google Workspace email with a 16-character Google App Password. Sending (SMTP) and receiving replies (IMAP) are auto-configured.
                   </span>
                 </span>
               </button>
@@ -1143,15 +1282,15 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                 }`}
               >
                 <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--ink)]/10 text-[var(--ink)]">
-                  <Server size={17} />
+                  <Globe size={17} />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center justify-between gap-1.5">
-                    <strong className="text-sm font-bold text-[var(--ink)]">Own Domain / cPanel / GoDaddy / Namecheap / Other SMTP</strong>
-                    <span className="pill muted">Custom Domain &amp; Relays</span>
+                    <strong className="text-sm font-bold text-[var(--ink)]">Other Domain / Custom SMTP</strong>
+                    <span className="pill muted">M365, Zoho, Relays</span>
                   </span>
                   <span className="mt-1 block text-xs text-[var(--muted)]">
-                    Use GoDaddy, Namecheap, cPanel/Hostinger, Google Workspace, Microsoft 365, Zoho, Yahoo, iCloud, Brevo, Mailgun, or SES with full SPF/DKIM/DMARC verification.
+                    Use Microsoft 365, GoDaddy, Zoho, Yahoo, iCloud, Brevo, Mailgun, or Amazon SES with separate sender, reply-to, and relay settings.
                   </span>
                 </span>
               </button>
@@ -1182,6 +1321,9 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                   if (nextOpen && setupMode === "gmail") {
                     setGuideCategory("free");
                     setSelectedGuideId("free-gmail");
+                  } else if (nextOpen && setupMode === "cpanel") {
+                    setGuideCategory("domain");
+                    setSelectedGuideId("cpanel-general");
                   } else if (nextOpen && setupMode === "advanced" && guideCategory === "free") {
                     setGuideCategory("domain");
                     setSelectedGuideId("godaddy-m365");
@@ -1193,9 +1335,11 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
                 <span>
                   {guideOpen
                     ? "Hide Setup Guide"
-                    : setupMode === "gmail"
-                      ? "Open Gmail Setup Guide"
-                      : "Open Domain Setup Guide"}
+                    : setupMode === "cpanel"
+                      ? "Open cPanel Setup Guide"
+                      : setupMode === "gmail"
+                        ? "Open Gmail Setup Guide"
+                        : "Open Domain Setup Guide"}
                 </span>
                 {guideOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               </button>
@@ -1405,6 +1549,395 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
               </div>
             )}
           </section>
+
+          {/* ========== QUICK CPANEL SETUP WIZARD (USERNAME, INCOMING SERVER & PASSWORD) ========== */}
+          {setupMode === "cpanel" && (
+            <section className="panel space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Server size={16} className="text-[var(--primary)]" />
+                    <h3 className="text-sm font-bold text-[var(--ink)] sm:text-base">
+                      Quick cPanel Email Setup (Sending &amp; Receiving)
+                    </h3>
+                  </div>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    Copy your <strong>Username</strong>, <strong>Incoming Server</strong>, and <strong>Password</strong> from cPanel → Email Accounts → Connect Devices. cPanel uses the same server for both incoming and outgoing mail.
+                  </p>
+                </div>
+                <span className={`pill ${config?.ownReady && config.provider === "webmail" ? "ok" : "wait"}`}>
+                  {config?.ownReady && config.provider === "webmail" ? "cPanel Connected" : "Not Connected"}
+                </span>
+              </div>
+
+              {/* 3-Step Visual Guide matching cPanel Connect Devices */}
+              <div className="grid gap-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_55%,var(--surface))] p-4 md:grid-cols-3">
+                <div className="space-y-1.5">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--primary)] text-xs font-bold text-white">
+                    1
+                  </span>
+                  <p className="text-xs font-bold text-[var(--ink)]">Open cPanel → Email Accounts</p>
+                  <p className="text-[0.72rem] text-[var(--muted)]">
+                    Sign in to your hosting cPanel and open <strong>Email Accounts</strong>, then find the mailbox you want to connect.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--primary)] text-xs font-bold text-white">
+                    2
+                  </span>
+                  <p className="text-xs font-bold text-[var(--ink)]">Click Connect Devices</p>
+                  <p className="text-[0.72rem] text-[var(--muted)]">
+                    Under <strong>Mail Client Manual Settings (Secure SSL/TLS)</strong>, copy the <strong>Username</strong> and <strong>Incoming Server</strong>.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--primary)] text-xs font-bold text-white">
+                    3
+                  </span>
+                  <p className="text-xs font-bold text-[var(--ink)]">Paste &amp; Connect Below</p>
+                  <p className="text-[0.72rem] text-[var(--muted)]">
+                    Enter those 3 details below. We verify Outgoing SMTP (465 SSL / 587 STARTTLS) and Incoming IMAP (993 SSL) automatically.
+                  </p>
+                </div>
+              </div>
+
+              {/* Live Inbox Preview */}
+              <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_60%,var(--surface))] p-3.5">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                  <span>How Your Emails Will Appear</span>
+                  <span className="inline-flex items-center gap-1 font-semibold normal-case tracking-normal">
+                    <Inbox size={12} /> Replies arrive at: {fromEmail.trim() || "info@yourdomain.com"}
+                  </span>
+                </div>
+                <div className="flex items-start gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
+                  <div
+                    className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full text-sm font-bold text-white"
+                    style={{ background: brandColor || "var(--primary)" }}
+                  >
+                    {orgLogo ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img src={orgLogo} alt={previewName} className="h-full w-full object-cover" />
+                    ) : (
+                      initialsOf(previewName)
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-bold text-[var(--ink)]">
+                      {previewName}{" "}
+                      <span className="font-normal text-[var(--muted)]">
+                        &lt;{fromEmail.trim() || "info@yourdomain.com"}&gt;
+                      </span>
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-[var(--muted)]">
+                      Server: <code className="font-mono">{cpanelServer.trim() || "mail.yourdomain.com"}</code> · Outgoing SMTP &amp; Incoming IMAP connected directly
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Streamlined cPanel Form */}
+              <form onSubmit={handleQuickConnectCpanel} className="space-y-4">
+                <div className="grid gap-3.5 sm:grid-cols-2">
+                  <label className="field-label">
+                    {isPlatform ? "Platform Sender Name" : "Institution / Sender Name"}
+                    <input
+                      className="field"
+                      required
+                      minLength={2}
+                      disabled={!canEdit}
+                      placeholder={orgName}
+                      value={senderName}
+                      onChange={(e) => setSenderName(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="field-label">
+                    cPanel Username (Email Address)
+                    <input
+                      className="field"
+                      type="email"
+                      required
+                      disabled={!canEdit}
+                      placeholder="succession@yourdomain.org"
+                      value={fromEmail}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFromEmail(val);
+                        setReplyToEmail(val);
+                        setReceiveEmail(val);
+                        setSmtpUsername(val);
+                        const dom = emailDomainOf(val);
+                        if (dom && !isPublicMailboxDomain(dom)) {
+                          setDnsDomain((prev) => prev || dom);
+                        }
+                      }}
+                    />
+                  </label>
+
+                  <label className="field-label">
+                    cPanel Incoming Server
+                    <input
+                      className="field font-mono"
+                      required
+                      disabled={!canEdit}
+                      placeholder="mail.yourdomain.org or server.yourhost.com"
+                      value={cpanelServer}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCpanelServer(val);
+                        setSmtpHost(val);
+                        setImapHost(val);
+                      }}
+                    />
+                    <span className="mt-1 block text-[0.7rem] font-normal text-[var(--muted)]">
+                      Paste the exact <strong>Incoming Server</strong> shown in cPanel (used for both Incoming IMAP and Outgoing SMTP).
+                    </span>
+                  </label>
+
+                  <label className="field-label">
+                    <span className="inline-flex items-center gap-1.5">
+                      <KeyRound size={13} className="text-[var(--primary)]" />
+                      cPanel Email Password
+                    </span>
+                    <div className="relative">
+                      <input
+                        className="field pr-10"
+                        type={showCpanelPass ? "text" : "password"}
+                        required={!(config?.hasPassword && config.provider === "webmail")}
+                        disabled={!canEdit}
+                        autoComplete="new-password"
+                        placeholder={
+                          config?.hasPassword && config.provider === "webmail"
+                            ? "Saved securely — leave blank to keep current password"
+                            : "Enter your cPanel email account password"
+                        }
+                        value={cpanelPassword}
+                        onChange={(e) => setCpanelPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        aria-label={showCpanelPass ? "Hide password" : "Show password"}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-[var(--muted)] hover:text-[var(--ink)]"
+                        onClick={() => setShowCpanelPass((v) => !v)}
+                      >
+                        {showCpanelPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
+                    <span className="mt-1 block text-[0.7rem] font-normal text-[var(--muted)]">
+                      Encrypted on the server. Use the password created for this email account in cPanel.
+                    </span>
+                  </label>
+                </div>
+
+                {/* Optional Port Override (Collapsed by Default) */}
+                <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <strong className="text-[var(--ink)]">Ports &amp; Security:</strong>{" "}
+                      <span className="text-[var(--muted)]">
+                        {cpanelCustomPorts
+                          ? `Custom — SMTP ${smtpPort} (${smtpEncryption.toUpperCase()}) · IMAP ${imapPort} (${imapEncryption.toUpperCase()})`
+                          : "Auto cPanel SSL/TLS — Outgoing SMTP 465 (auto-fallback 587 STARTTLS) · Incoming IMAP 993"}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--primary)] hover:underline"
+                      onClick={() => {
+                        setCpanelCustomPorts((v) => {
+                          const next = !v;
+                          if (next && (!smtpPort || smtpPort === "587") && smtpEncryption === "tls") {
+                            setSmtpPort("465");
+                            setSmtpEncryption("ssl");
+                          }
+                          return next;
+                        });
+                      }}
+                    >
+                      {cpanelCustomPorts ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      {cpanelCustomPorts ? "Use Auto cPanel Ports" : "Customize Ports (Optional)"}
+                    </button>
+                  </div>
+
+                  {cpanelCustomPorts && (
+                    <div className="mt-3 grid gap-3 sm:grid-cols-4">
+                      <label className="field-label">
+                        Outgoing SMTP Port
+                        <input
+                          className="field"
+                          type="number"
+                          min={1}
+                          max={65535}
+                          disabled={!canEdit}
+                          value={smtpPort}
+                          onChange={(e) => setSmtpPort(e.target.value)}
+                        />
+                      </label>
+                      <label className="field-label">
+                        SMTP Security
+                        <select
+                          className="field"
+                          disabled={!canEdit}
+                          value={smtpEncryption}
+                          onChange={(e) => {
+                            const next = e.target.value as MailEncryption;
+                            setSmtpEncryption(next);
+                            if (next === "ssl" && smtpPort === "587") setSmtpPort("465");
+                            if (next === "tls" && smtpPort === "465") setSmtpPort("587");
+                          }}
+                        >
+                          <option value="ssl">SSL/TLS (465)</option>
+                          <option value="tls">STARTTLS (587)</option>
+                          <option value="none">None (25)</option>
+                        </select>
+                      </label>
+                      <label className="field-label">
+                        Incoming IMAP Port
+                        <input
+                          className="field"
+                          type="number"
+                          min={1}
+                          max={65535}
+                          disabled={!canEdit}
+                          value={imapPort}
+                          onChange={(e) => setImapPort(e.target.value)}
+                        />
+                      </label>
+                      <label className="field-label">
+                        IMAP Security
+                        <select
+                          className="field"
+                          disabled={!canEdit}
+                          value={imapEncryption}
+                          onChange={(e) => {
+                            const next = e.target.value as MailEncryption;
+                            setImapEncryption(next);
+                            if (next === "ssl" && imapPort === "143") setImapPort("993");
+                            if ((next === "tls" || next === "none") && imapPort === "993") setImapPort("143");
+                          }}
+                        >
+                          <option value="ssl">SSL/TLS (993)</option>
+                          <option value="tls">STARTTLS (143)</option>
+                          <option value="none">None (143)</option>
+                        </select>
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 text-xs">
+                  {isPlatform ? (
+                    <label className="flex cursor-pointer items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-4 w-4 rounded accent-[var(--primary)]"
+                        checked={allowSharedRelay}
+                        disabled={!canEdit}
+                        onChange={(e) => setAllowSharedRelay(e.target.checked)}
+                      />
+                      <span>
+                        <strong className="block font-semibold text-[var(--ink)]">
+                          Allow institutions to use this platform cPanel relay as a shared fallback
+                        </strong>
+                        <span className="text-[var(--muted)]">
+                          Institutions can still connect their own cPanel, Gmail, or domain mail server anytime.
+                        </span>
+                      </span>
+                    </label>
+                  ) : (
+                    <label className="flex cursor-pointer items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-4 w-4 rounded accent-[var(--primary)]"
+                        checked={autoSendInvites}
+                        disabled={!canEdit}
+                        onChange={(e) => setAutoSendInvites(e.target.checked)}
+                      />
+                      <span>
+                        <strong className="block font-semibold text-[var(--ink)]">
+                          Automatically email staff invitations from this cPanel email address
+                        </strong>
+                        <span className="text-[var(--muted)]">
+                          All sent invites and incoming replies appear in your Sent Emails &amp; Received Emails tabs.
+                        </span>
+                      </span>
+                    </label>
+                  )}
+                </div>
+
+                {cpanelMsg && (
+                  <div
+                    className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm ${
+                      cpanelMsg.tone === "ok"
+                        ? "border-[var(--success)]/30 bg-[var(--success)]/10 text-[var(--success)]"
+                        : cpanelMsg.tone === "info"
+                          ? "border-amber-500/35 bg-amber-500/10 text-[var(--ink)]"
+                          : "border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]"
+                    }`}
+                  >
+                    {cpanelMsg.tone === "ok" ? (
+                      <CheckCircle2 size={15} className="mt-0.5 shrink-0" />
+                    ) : (
+                      <AlertCircle size={15} className="mt-0.5 shrink-0" />
+                    )}
+                    <span>{cpanelMsg.text}</span>
+                  </div>
+                )}
+
+                {imapTestMsg && (
+                  <div
+                    className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm ${
+                      imapTestMsg.tone === "ok"
+                        ? "border-[var(--success)]/30 bg-[var(--success)]/10 text-[var(--success)]"
+                        : "border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]"
+                    }`}
+                  >
+                    {imapTestMsg.tone === "ok" ? <CheckCircle2 size={15} className="mt-0.5 shrink-0" /> : <AlertCircle size={15} className="mt-0.5 shrink-0" />}
+                    <span>{imapTestMsg.text}</span>
+                  </div>
+                )}
+
+                {canEdit && (
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button type="submit" className="btn" disabled={connectingCpanel}>
+                      {connectingCpanel ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />}
+                      {connectingCpanel ? "Verifying cPanel SMTP & IMAP..." : "Verify & Connect cPanel Email"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      disabled={testingImap}
+                      onClick={() =>
+                        void handleTestImap({
+                          host: cpanelServer,
+                          port: cpanelCustomPorts ? Number(imapPort) || 993 : 993,
+                          encryption: cpanelCustomPorts ? imapEncryption : "ssl",
+                          username: fromEmail,
+                          password: cpanelPassword,
+                        })
+                      }
+                    >
+                      {testingImap ? <Loader2 size={15} className="animate-spin" /> : <Inbox size={15} />}
+                      {testingImap ? "Testing IMAP..." : "Test Receiving (IMAP)"}
+                    </button>
+                    {config?.ownReady && config.provider === "webmail" && (
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        disabled={disconnecting}
+                        onClick={() => void handleDisconnectSmtp()}
+                      >
+                        {disconnecting ? <Loader2 size={15} className="animate-spin" /> : <Unplug size={15} />}
+                        Disconnect cPanel
+                      </button>
+                    )}
+                  </div>
+                )}
+              </form>
+            </section>
+          )}
 
           {/* ========== QUICK GMAIL SETUP WIZARD (NO CPANEL NEEDED) ========== */}
           {setupMode === "gmail" && (
@@ -2344,7 +2877,7 @@ export function MailConfigPanel({ scope, subtitle }: MailConfigPanelProps) {
           </section>
 
           {/* Card 4: Domain & Deliverability (SPF / DKIM / DMARC / MX) */}
-          {setupMode === "advanced" && (
+          {(setupMode === "cpanel" || setupMode === "advanced") && (
           <section className="panel space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
