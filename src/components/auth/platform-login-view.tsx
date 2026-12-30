@@ -99,7 +99,7 @@ export function PlatformLoginView({
         return;
       }
       const welcomeBase =
-        "redirectTo" in result && typeof result.redirectTo === "string" && result.redirectTo
+        "redirectTo" in result && typeof result.redirectTo === "string" && result.redirectTo.startsWith("/app/platform")
           ? result.redirectTo
           : "/app/platform/welcome";
       const target =

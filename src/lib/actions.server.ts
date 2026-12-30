@@ -255,6 +255,31 @@ export async function loginAction(formData: FormData) {
     return { ok: false, error: "This organisation's workspace is currently suspended. Contact platform support." };
   }
   const isPlatformStaff = Boolean(user.platformRole);
+  // Strictly isolate Platform Admin sign-in (/admin, /login/platform) from Organisation workspace accounts
+  if (door === "platform" && !isPlatformStaff) {
+    await updateStore((draft) => {
+      draft.sessions = draft.sessions ?? [];
+      draft.sessions.unshift({
+        id: `ses-${Date.now()}`,
+        userId: user.id,
+        at: new Date().toISOString(),
+        result: "failed",
+        note: "Sign-in refused: organisation account attempted login via Platform Admin portal.",
+      });
+      draft.sessions = draft.sessions.slice(0, 40);
+    });
+    return {
+      ok: false,
+      error: "Access denied. Organisations cannot sign in through the Platform Admin login. Please use your organisation workspace sign-in page.",
+    };
+  }
+  if (door !== "platform" && isPlatformStaff) {
+    return {
+      ok: false,
+      error: "Platform administrator accounts must sign in through the Platform Admin portal.",
+    };
+  }
+
   // Enforce strict unique portal link isolation: a user cannot sign into their dashboard via another user's or company's unique link
   const rawLoginOrigin = sanitizeLoginOrigin(formData.get("loginOrigin"));
   const portalCodeFromOrigin = rawLoginOrigin?.startsWith("/portal/") ? rawLoginOrigin.slice("/portal/".length) : "";
@@ -274,12 +299,6 @@ export async function loginAction(formData: FormData) {
         draft.sessions = draft.sessions.slice(0, 40);
       });
       return { ok: false, error: binding.error };
-    }
-    if (door === "platform" && !isPlatformStaff) {
-      return { ok: false, error: "Restricted access. Platform administrator or monitor credentials required." };
-    }
-    if (door !== "platform" && isPlatformStaff) {
-      return { ok: false, error: "Those credentials do not match a workspace account. Use the Platform Admin portal." };
     }
   }
   const otp = normalizeOtpInput(String(formData.get("otp") ?? ""));
@@ -962,7 +981,9 @@ export async function saveBrandAction(input: z.infer<typeof brandSchema>) {
       coverDataUrl: parsed.data.coverDataUrl !== undefined ? (parsed.data.coverDataUrl || undefined) : draft.tenant.brand.coverDataUrl,
     };
     const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
-    const platOrg = draft.platformOrgs?.find((org) => org.id === primaryOrgId);
+    const platOrg = draft.platformOrgs?.find(
+      (org) => org.id === session.orgId || org.id === primaryOrgId || org.id === draft.tenant.id,
+    );
     if (platOrg) {
       if (cleanName) platOrg.name = cleanName;
       if (parsed.data.logoDataUrl !== undefined) platOrg.logoUrl = parsed.data.logoDataUrl || undefined;

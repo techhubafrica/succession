@@ -252,12 +252,12 @@ export function InboxScreen() {
             />
           ) : (
             <AssistantPanel
-              kicker="Ask Aegis AI"
-              contextBadge="AutoPilot Inbox"
+              kicker="THA Assistant"
+              contextBadge="AI Inbox"
               scopeBadge={`Locked to ${data.tenant.brand?.brandName || data.tenant.name} · Confidential`}
               userName={user.displayName}
-              title={`${data.tenant.brand?.brandName || data.tenant.name} AI Assistant`}
-              hint="Chat naturally like ChatGPT or ask Aegis AI to analyze your workspace, check succession gaps, or find leave cover."
+              title="THA Assistant"
+              hint="Chat naturally or ask THA Assistant to analyze your workspace, check succession gaps, or find leave cover."
               prompts={getContextualPrompts(user, "/app/inbox")}
               reply={(question, history) =>
                 answerAssistantQuery(

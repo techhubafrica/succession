@@ -282,7 +282,7 @@ export function AssistantPanel({
             </span>
             <span
               className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[var(--surface)] bg-emerald-500"
-              title="Ask Aegis AI Online"
+              title="THA Assistant Online"
             />
           </div>
           <div className="min-w-0">
@@ -445,7 +445,7 @@ export function AssistantPanel({
                     )}
 
                     <div className="flex items-center justify-between gap-2 pt-0.5 text-[0.65rem] text-[var(--muted)]">
-                      <span>Aegis AI · {line.at}</span>
+                      <span>THA Assistant · {line.at}</span>
                       <button
                         type="button"
                         onClick={() => void copyReply(line.id, line.text)}
@@ -518,7 +518,7 @@ export function AssistantPanel({
             rows={1}
             className="max-h-[120px] min-h-[24px] flex-1 resize-none bg-transparent text-sm leading-6 text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
             value={q}
-            placeholder="Message Ask Aegis AI… (say hi or ask about this dashboard)"
+            placeholder="Message THA Assistant… (say hi or ask about this dashboard)"
             aria-label={title}
             onChange={(event) => {
               setQ(event.target.value);

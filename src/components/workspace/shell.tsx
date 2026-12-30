@@ -594,12 +594,22 @@ export function Shell({ children }: { children: ReactNode }) {
           ) : (
             <>
               <div className="account-chip mt-2.5 px-1">
-                <Face
-                  name={user.displayName}
-                  src={account?.avatarDataUrl || myPerson?.avatarDataUrl || (!myPerson ? (orgLogo || "/brand/techhubafrica-icon.jpg?v=4") : undefined)}
-                  sex={myPerson?.sex ?? account?.sex}
-                  size={32}
-                />
+                {user.role === "institution_admin" || (!account?.avatarDataUrl && !myPerson?.avatarDataUrl) ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    key={orgLogo || "default-org-logo"}
+                    src={orgLogo || "/brand/techhubafrica-icon.jpg?v=4"}
+                    alt={orgName}
+                    className="h-8 w-8 shrink-0 rounded-full border border-white/25 bg-white object-contain p-0.5 shadow-xs"
+                  />
+                ) : (
+                  <Face
+                    name={user.displayName}
+                    src={account?.avatarDataUrl || myPerson?.avatarDataUrl}
+                    sex={myPerson?.sex ?? account?.sex}
+                    size={32}
+                  />
+                )}
                 <div className="min-w-0">
                   <p className="truncate text-xs font-semibold">{user.displayName}</p>
                 </div>
@@ -798,18 +808,18 @@ export function Shell({ children }: { children: ReactNode }) {
                 className="btn ghost slim relative h-[2.15rem] w-[2.15rem] !rounded-full !p-0 sm:h-auto sm:w-auto sm:!px-3 sm:!py-1.5"
                 onClick={() => setAssist((value) => !value)}
                 aria-expanded={assist}
-                aria-label={copy("ui.assistant")}
+                aria-label="THA Assistant"
                 title={
                   user.role !== "super_admin" && data.tenant.settings?.whiteLabel?.hidePlatformBranding
-                    ? `Open ${orgName} AI Assistant (Alt+A)`
-                    : "Open Workforce Development & Continuity AI Assistant (Alt+A)"
+                    ? `Open ${orgName} THA Assistant (Alt+A)`
+                    : "Open THA Assistant (Alt+A)"
                 }
               >
                 <Sparkles size={15} className="text-[var(--primary)]" />
                 <span className="hidden sm:inline font-semibold">
                   {user.role !== "super_admin" && data.tenant.settings?.whiteLabel?.hidePlatformBranding
-                    ? `${orgName} AI`
-                    : "AI Assistant"}
+                    ? `${orgName} THA Assistant`
+                    : "THA Assistant"}
                 </span>
                 {pendingAiCount > 0 && <span className="badge absolute -right-1 -top-1">{pendingAiCount}</span>}
               </button>
@@ -825,7 +835,12 @@ export function Shell({ children }: { children: ReactNode }) {
               <button type="button" className={user.role === "super_admin" ? "who-btn" : "avatar-btn"} aria-label="Account" aria-expanded={accountOpen} onClick={() => setAccountOpen((value) => !value)}>
                 {user.role === "super_admin" ? (
                   <>
-                    <span className="who-mark" style={{ background: "linear-gradient(135deg, var(--primary), var(--accent))" }}>SA</span>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="/brand/techhubafrica-icon.jpg?v=4"
+                      alt="TechHub Africa"
+                      className="h-9 w-9 shrink-0 rounded-full border border-[var(--line)] bg-white object-contain p-0.5 shadow-xs"
+                    />
                     <span className="who-copy">
                       <b>{platformDuty || tx("Super Administrator")}</b>
                       <small>{user.displayName}</small>
@@ -834,12 +849,22 @@ export function Shell({ children }: { children: ReactNode }) {
                   </>
                 ) : (
                   <>
-                    <Face
-                      name={user.displayName}
-                      src={account?.avatarDataUrl || myPerson?.avatarDataUrl || (!myPerson ? (orgLogo || "/brand/techhubafrica-icon.jpg?v=4") : undefined)}
-                      sex={myPerson?.sex ?? account?.sex}
-                      size={34}
-                    />
+                    {user.role === "institution_admin" || (!account?.avatarDataUrl && !myPerson?.avatarDataUrl) ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        key={orgLogo || "default-org-logo-hdr"}
+                        src={orgLogo || "/brand/techhubafrica-icon.jpg?v=4"}
+                        alt={orgName}
+                        className="h-[34px] w-[34px] shrink-0 rounded-full border border-[var(--line)] bg-white object-contain p-0.5 shadow-xs"
+                      />
+                    ) : (
+                      <Face
+                        name={user.displayName}
+                        src={account?.avatarDataUrl || myPerson?.avatarDataUrl}
+                        sex={myPerson?.sex ?? account?.sex}
+                        size={34}
+                      />
+                    )}
                     <i className="presence" />
                   </>
                 )}
@@ -1256,10 +1281,10 @@ export function Shell({ children }: { children: ReactNode }) {
             <AssistantPanel
               kicker={
                 user.role === "super_admin"
-                  ? "Control Plane AI Assistant"
+                  ? "Control Plane · THA Assistant"
                   : data.tenant.settings?.whiteLabel?.hidePlatformBranding
-                    ? `Ask ${orgName} AI`
-                    : "Workforce Development & Continuity AI"
+                    ? `${orgName} · THA Assistant`
+                    : "Workforce Development & Continuity"
               }
               contextBadge={aiContextLabel}
               scopeBadge={
@@ -1268,7 +1293,7 @@ export function Shell({ children }: { children: ReactNode }) {
                   : `Locked to ${orgName} · Confidential to your scope`
               }
               userName={user.displayName}
-              title={user.role === "super_admin" ? "Platform AI Assistant" : `${orgName} AI Assistant`}
+              title="THA Assistant"
               hint={
                 user.role === "super_admin"
                   ? "Chat naturally like ChatGPT or ask for an executive briefing, organisation details, renewal risks, support cases, or security status."

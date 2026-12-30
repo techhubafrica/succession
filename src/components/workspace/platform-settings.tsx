@@ -955,7 +955,7 @@ const FEATURE_META: { key: keyof PlatformFeatureFlags; title: string; descriptio
   },
   {
     key: "aiAssistant",
-    title: "AI Assistant & AutoPilot",
+    title: "THA Assistant & AutoPilot",
     description: "Enable contextual AI insights and human-in-the-loop AutoPilot drafts across workspaces.",
   },
   {

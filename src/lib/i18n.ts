@@ -104,7 +104,7 @@ const en: Record<string, string> = {
   "footer.schools": "Schools",
   "cookie.body": "Workforce Development & Continuity stores one preference on this device for language and this notice. No advertising trackers.",
   "cookie.accept": "Accept",
-  "ask.title": "Ask Assistant",
+  "ask.title": "THA Assistant",
   "ask.kicker": "Product guide",
   "ask.hint": "Answers from the Workforce Development & Continuity brief. Not a live model.",
   "ask.placeholder": "Ask about leave, succession, price…",

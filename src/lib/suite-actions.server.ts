@@ -128,7 +128,9 @@ export async function saveOrgMediaAction(input: { logoDataUrl?: string; coverDat
       draft.tenant.brand.coverDataUrl = input.coverDataUrl || undefined;
     }
     const activeOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
-    const platOrg = draft.platformOrgs?.find((org) => org.id === activeOrgId || org.id === draft.tenant.id);
+    const platOrg = draft.platformOrgs?.find(
+      (org) => org.id === session.orgId || org.id === activeOrgId || org.id === draft.tenant.id,
+    );
     if (platOrg) {
       if (input.logoDataUrl !== undefined) platOrg.logoUrl = input.logoDataUrl || undefined;
       if (input.coverDataUrl !== undefined) platOrg.coverUrl = input.coverDataUrl || undefined;

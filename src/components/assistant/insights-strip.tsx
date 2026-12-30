@@ -98,7 +98,7 @@ export function AiInsightsStrip({
             className="btn slim"
             onClick={() => openAegisAssistant("Executive briefing")}
           >
-            <Sparkles size={13} /> Ask AI
+            <Sparkles size={13} /> Ask THA Assistant
           </button>
         </div>
       )}
@@ -143,7 +143,7 @@ export function AiInsightsStrip({
                   onClick={() => openAegisAssistant(insight.prompt)}
                   className="inline-flex items-center gap-1 font-semibold text-[var(--primary)] hover:underline"
                 >
-                  <Sparkles size={12} /> Explain With AI
+                  <Sparkles size={12} /> Explain With THA Assistant
                 </button>
                 {insight.href && (
                   <Link

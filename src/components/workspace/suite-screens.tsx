@@ -180,7 +180,7 @@ function useSave() {
 export function OrganisationScreen() {
   const { data, user, orgName, orgLogo, orgCover } = useWorkspace();
   const openProfile = useProfile();
-  const { error, savedMsg, run } = useSave();
+  const { error, savedMsg, busy, run } = useSave();
   const settings: OrgSettings = data.tenant.settings ?? {
     type: "Organisation",
     industry: data.tenant.sectorLabel || "General",
@@ -597,7 +597,7 @@ export function OrganisationScreen() {
                   </span>
                 </li>
                 <li className="compliance-item">
-                  <ShieldCheck size={18} className="shrink-0 text-[#2563EB]" />
+                  <ShieldCheck size={18} className="shrink-0 text-[#0E7A40]" />
                   <span>
                     <b>Session & Audit Protection</b> — Active ({data.platformConfig.sessionMinutes}m timeout · SHA-256 chain)
                   </span>
@@ -1067,45 +1067,195 @@ export function OrganisationScreen() {
         </div>
       )}
       {tab === "settings" && (
-      <form className="panel org-form grid gap-3 md:grid-cols-2" onSubmit={async (event) => {
-        event.preventDefault();
-        const form = new FormData(event.currentTarget);
-        const next: OrgSettings = {
-          type: String(form.get("type")),
-          industry: String(form.get("industry")),
-          contactEmail: String(form.get("email")),
-          contactPhone: String(form.get("phone")),
-          locations: String(form.get("locations")).split(",").map((item) => item.trim()).filter(Boolean),
-          financialYearStart: String(form.get("yearStart")),
-          planningPeriod: String(form.get("period")),
-          approvalOwner: String(form.get("owner")) === "committee" ? "committee" : "executive",
-          retentionYears: Number(form.get("retention")),
-          assessmentMethod: String(form.get("method")).trim() || savedAssessmentMethods[0] || settings.assessmentMethod,
-          assessmentMethods: (() => {
-            const primary = String(form.get("method")).trim();
-            const rest = savedAssessmentMethods.slice(1);
-            return primary ? Array.from(new Set([primary, ...rest])) : savedAssessmentMethods;
-          })(),
-        };
-        await run(await saveOrgSettingsAction(next));
-      }}>
-        <label className="field-label">Organisation type<input className="field" name="type" defaultValue={settings.type} disabled={!edit} /></label>
-        <label className="field-label">Industry<input className="field" name="industry" defaultValue={settings.industry} disabled={!edit} /></label>
-        <label className="field-label">Contact email<input className="field" name="email" defaultValue={settings.contactEmail} disabled={!edit} /></label>
-        <label className="field-label">Phone<input className="field" name="phone" defaultValue={settings.contactPhone} disabled={!edit} /></label>
-        <label className="field-label md:col-span-2">Locations, separated by commas<input className="field" name="locations" defaultValue={settings.locations.join(", ")} disabled={!edit} /></label>
-        <label className="field-label">Financial year starts<input className="field" name="yearStart" defaultValue={settings.financialYearStart} disabled={!edit} /></label>
-        <label className="field-label">Planning period<input className="field" name="period" defaultValue={settings.planningPeriod} disabled={!edit} /></label>
-        <label className="field-label">Who approves succession plans
-          <select className="field" name="owner" defaultValue={settings.approvalOwner} disabled={!edit}>
-            <option value="executive">Executive management</option>
-            <option value="committee">Succession committee</option>
-          </select>
-        </label>
-        <label className="field-label">Retention, years<input className="field" name="retention" type="number" min={1} max={25} defaultValue={settings.retentionYears} disabled={!edit} /></label>
-        <div className="md:col-span-2 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="field-label m-0" htmlFor="org-primary-assessment-method">Primary assessment method</label>
+      <form
+        className="space-y-5"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          const next: OrgSettings = {
+            type: String(form.get("type")),
+            industry: String(form.get("industry")),
+            contactEmail: String(form.get("email")),
+            contactPhone: String(form.get("phone")),
+            locations: String(form.get("locations")).split(",").map((item) => item.trim()).filter(Boolean),
+            financialYearStart: String(form.get("yearStart")),
+            planningPeriod: String(form.get("period")),
+            approvalOwner: String(form.get("owner")) === "committee" ? "committee" : "executive",
+            retentionYears: Number(form.get("retention")),
+            assessmentMethod: String(form.get("method")).trim() || savedAssessmentMethods[0] || settings.assessmentMethod,
+            assessmentMethods: (() => {
+              const primary = String(form.get("method")).trim();
+              const rest = savedAssessmentMethods.slice(1);
+              return primary ? Array.from(new Set([primary, ...rest])) : savedAssessmentMethods;
+            })(),
+          };
+          await run(await saveOrgSettingsAction(next), "Organisation settings saved.");
+        }}
+      >
+        {/* Header Banner */}
+        <div
+          className="relative overflow-hidden rounded-3xl border border-[var(--line)] px-6 py-5 text-white shadow-sm"
+          style={{
+            background:
+              "radial-gradient(420px 200px at 96% 10%, rgba(234, 145, 33, 0.38), transparent 60%), linear-gradient(135deg, #094F2A 0%, #0E7A40 60%, #11924D 100%)",
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[0.7rem] font-extrabold uppercase tracking-[0.16em] text-[#FEF3C7]">
+                Organisation Configuration
+              </p>
+              <h2 className="display mt-1 text-xl font-extrabold text-white sm:text-2xl">
+                {orgName} — Core Settings &amp; Governance
+              </h2>
+              <p className="mt-1 text-xs text-white/85 sm:text-sm">
+                Manage Organisation Identity, Annual Cycle Schedule, Record Storage Rules, and Assessment Methods.
+              </p>
+            </div>
+            {edit && (
+              <button
+                type="submit"
+                className="btn shrink-0 !border-white/25 !bg-[#D76909] !text-white hover:!bg-[#EA9121]"
+                disabled={busy}
+              >
+                <CheckCircle2 size={15} /> {busy ? "Saving…" : "Save Changes"}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Section 1: Organisation Identity & Contact */}
+        <section className="panel space-y-4">
+          <div className="flex items-center gap-3 border-b border-[var(--line)] pb-3.5">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-[#0E7A40]/12 text-[#0E7A40] dark:text-[#4ADE80]">
+              <Building2 size={18} />
+            </span>
+            <div>
+              <h3 className="text-base font-bold text-[var(--ink)]">Organisation Identity &amp; Contact</h3>
+              <p className="text-xs text-[var(--muted)]">
+                Displayed on Official Reports, Succession Briefings, and Employee Directory Profiles.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <label className="field-label">
+              Organisation Type
+              <input className="field" name="type" defaultValue={settings.type} placeholder="e.g. Private Limited, Group of Companies, Public Institution" disabled={!edit} />
+            </label>
+            <label className="field-label">
+              Industry Sector
+              <input className="field" name="industry" defaultValue={settings.industry} placeholder="e.g. Financial Services, Technology, Healthcare" disabled={!edit} />
+            </label>
+            <label className="field-label">
+              Contact Email
+              <input className="field" type="email" name="email" defaultValue={settings.contactEmail} placeholder="info@organisation.com" disabled={!edit} />
+            </label>
+            <label className="field-label">
+              Phone Number
+              <input className="field" type="tel" name="phone" defaultValue={settings.contactPhone} placeholder="+233 ..." disabled={!edit} />
+            </label>
+            <label className="field-label md:col-span-2">
+              Office Locations (Separated by Commas)
+              <input className="field" name="locations" defaultValue={settings.locations.join(", ")} placeholder="Accra, Kumasi, Takoradi" disabled={!edit} />
+            </label>
+          </div>
+        </section>
+
+        {/* Section 2: Annual Cycle, Governance & Data Retention */}
+        <section className="panel space-y-4">
+          <div className="flex items-center gap-3 border-b border-[var(--line)] pb-3.5">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-[#D76909]/12 text-[#D76909] dark:text-[#EA9121]">
+              <ShieldCheck size={18} />
+            </span>
+            <div>
+              <h3 className="text-base font-bold text-[var(--ink)]">Annual Cycle &amp; Record Governance</h3>
+              <p className="text-xs text-[var(--muted)]">
+                Define When Your Operational Year Starts, Which Planning Year Is Active, Who Approves Succession Plans, and How Long Records Are Kept.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--bg)]/45 p-4 space-y-1.5">
+              <label className="field-label">
+                Start Year
+                <input
+                  className="field bg-[var(--surface)]"
+                  name="yearStart"
+                  defaultValue={settings.financialYearStart}
+                  placeholder="e.g. January or 2026"
+                  disabled={!edit}
+                />
+              </label>
+              <p className="text-[0.72rem] leading-relaxed text-[var(--muted)]">
+                When your organisation&apos;s annual operating &amp; leave cycle starts (e.g. <strong>January</strong> or <strong>2026</strong>).
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--bg)]/45 p-4 space-y-1.5">
+              <label className="field-label">
+                Active Planning Cycle
+                <input
+                  className="field bg-[var(--surface)]"
+                  name="period"
+                  defaultValue={settings.planningPeriod}
+                  placeholder="e.g. 2026 or FY2026"
+                  disabled={!edit}
+                />
+              </label>
+              <p className="text-[0.72rem] leading-relaxed text-[var(--muted)]">
+                The label for your current annual review year (e.g. <strong>2026</strong> or <strong>FY2026</strong> — &ldquo;FY&rdquo; means Fiscal/Financial Year). Shown on reports and appraisals.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--bg)]/45 p-4 space-y-1.5">
+              <label className="field-label">
+                Succession Plan Approval Authority
+                <select className="field bg-[var(--surface)]" name="owner" defaultValue={settings.approvalOwner} disabled={!edit}>
+                  <option value="executive">Executive Management</option>
+                  <option value="committee">Succession Committee</option>
+                </select>
+              </label>
+              <p className="text-[0.72rem] leading-relaxed text-[var(--muted)]">
+                Decides whether final succession plans are signed off by <strong>Executive Management</strong> or a dedicated <strong>Succession Committee</strong>.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--bg)]/45 p-4 space-y-1.5">
+              <label className="field-label">
+                Record Storage Duration (Years)
+                <input
+                  className="field bg-[var(--surface)]"
+                  name="retention"
+                  type="number"
+                  min={1}
+                  max={25}
+                  defaultValue={settings.retentionYears}
+                  disabled={!edit}
+                />
+              </label>
+              <p className="text-[0.72rem] leading-relaxed text-[var(--muted)]">
+                How many years employee records, appraisals, leave history, and audit logs are safely archived for compliance (standard is <strong>7 years</strong>).
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Section 3: Assessment Methods */}
+        <section className="panel space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-3.5">
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-[#0E7A40]/12 text-[#0E7A40] dark:text-[#4ADE80]">
+                <ClipboardCheck size={18} />
+              </span>
+              <div>
+                <h3 className="text-base font-bold text-[var(--ink)]">Assessment Methods</h3>
+                <p className="text-xs text-[var(--muted)]">
+                  Define the Evaluation Frameworks Used to Assess Staff Readiness and Competency.
+                </p>
+              </div>
+            </div>
             {edit && (
               <button
                 type="button"
@@ -1116,60 +1266,95 @@ export function OrganisationScreen() {
               </button>
             )}
           </div>
-          <textarea id="org-primary-assessment-method" className="field" name="method" defaultValue={settings.assessmentMethod} disabled={!edit} />
-          {addingMethod && edit && (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--primary)]/30 bg-[color-mix(in_oklab,var(--primary)_5%,var(--surface))] p-2.5">
-              <input
-                className="field min-w-[200px] flex-1"
-                value={newMethodText}
-                onChange={(e) => setNewMethodText(e.target.value)}
-                placeholder="Enter another assessment method (e.g. Competency Panel Interview)"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void addAssessmentMethod();
-                  }
-                }}
+
+          <div className="space-y-3">
+            <label className="field-label" htmlFor="org-primary-assessment-method">
+              Primary Assessment Method
+              <textarea
+                id="org-primary-assessment-method"
+                className="field"
+                rows={2}
+                name="method"
+                defaultValue={settings.assessmentMethod}
+                disabled={!edit}
               />
-              <button
-                type="button"
-                className="btn slim"
-                disabled={methodBusy || !newMethodText.trim()}
-                onClick={() => void addAssessmentMethod()}
-              >
-                <Plus size={13} /> Save Method
-              </button>
-            </div>
-          )}
-          {savedAssessmentMethods.length > 1 && (
-            <div className="space-y-1.5 pt-1">
-              <p className="text-xs font-semibold text-[var(--muted)]">Additional assessment methods</p>
-              <ul className="space-y-1.5">
-                {savedAssessmentMethods.slice(1).map((method, idx) => (
-                  <li key={`set-method-${idx}`} className="flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm">
-                    <span className="inline-flex items-center gap-2">
-                      <ClipboardCheck size={14} className="shrink-0 text-[var(--primary)]" />
-                      {method}
-                    </span>
-                    {edit && (
-                      <button
-                        type="button"
-                        className="icon-btn text-[var(--muted)] hover:text-[var(--danger)]"
-                        title="Remove assessment method"
-                        disabled={methodBusy}
-                        onClick={() => void removeAssessmentMethod(idx + 1)}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-        {edit && <button className="btn md:col-span-2 w-fit">Save organisation settings</button>}
-        {error && <p className="text-sm text-[var(--danger)] md:col-span-2">{error}</p>}
+            </label>
+
+            {addingMethod && edit && (
+              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--primary)]/30 bg-[color-mix(in_oklab,var(--primary)_5%,var(--surface))] p-3">
+                <input
+                  className="field min-w-[200px] flex-1"
+                  value={newMethodText}
+                  onChange={(e) => setNewMethodText(e.target.value)}
+                  placeholder="Enter another assessment method (e.g. Competency Panel Interview)"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void addAssessmentMethod();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn slim"
+                  disabled={methodBusy || !newMethodText.trim()}
+                  onClick={() => void addAssessmentMethod()}
+                >
+                  <Plus size={13} /> Save Method
+                </button>
+              </div>
+            )}
+
+            {savedAssessmentMethods.length > 1 && (
+              <div className="space-y-2 pt-1">
+                <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+                  Additional Assessment Methods ({savedAssessmentMethods.length - 1})
+                </p>
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {savedAssessmentMethods.slice(1).map((method, idx) => (
+                    <li
+                      key={`set-method-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--bg)]/55 px-3.5 py-2.5 text-sm"
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <ClipboardCheck size={14} className="shrink-0 text-[#0E7A40]" />
+                        <span className="truncate font-medium">{method}</span>
+                      </span>
+                      {edit && (
+                        <button
+                          type="button"
+                          className="icon-btn shrink-0 text-[var(--muted)] hover:text-[var(--danger)]"
+                          title="Remove assessment method"
+                          disabled={methodBusy}
+                          onClick={() => void removeAssessmentMethod(idx + 1)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {error && (
+          <p className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2.5 text-sm text-[var(--danger)]">
+            {error}
+          </p>
+        )}
+
+        {edit && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-5 py-3.5 shadow-xs">
+            <p className="text-xs text-[var(--muted)]">
+              Changes apply immediately across {orgName}&apos;s profile, reports, and succession cycles.
+            </p>
+            <button type="submit" className="btn" disabled={busy}>
+              <CheckCircle2 size={15} /> {busy ? "Saving…" : "Save Organisation Settings"}
+            </button>
+          </div>
+        )}
       </form>
       )}
     </div>
@@ -1206,7 +1391,7 @@ export function PositionsScreen() {
       <PageHead
         icon={<Briefcase size={22} />}
         title="Position & Strategic Roles"
-        subtitle="A position can exist without a succession plan. Strategic roles carry their own requirements."
+        subtitle="A Position Can Exist Without a Succession Plan. Strategic Roles Carry Their Own Requirements."
         actions={(
           <>
             <ExportMenu
@@ -1243,7 +1428,7 @@ export function PositionsScreen() {
         { label: "Coverage", value: roles.length ? `${Math.round((covered / roles.length) * 100)}%` : "—", tone: "green" },
         { label: "At Risk", value: String(atRisk), tone: "amber" },
       ]} />
-      <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "all", label: "All positions" }, { id: "strategic", label: "Strategic" }, { id: "risk", label: "At risk" }]} />
+      <LineTabs value={desk} onChange={setDesk} tabs={[{ id: "all", label: "All Positions" }, { id: "strategic", label: "Strategic" }, { id: "risk", label: "At Risk" }]} />
       <div className="filter-row">
         <input className="field max-w-xs" placeholder="Search positions" aria-label="Search positions" value={query} onChange={(event) => setQuery(event.target.value)} />
         <select className="field max-w-xs" aria-label="Criticality" value={criticality} onChange={(event) => setCriticality(event.target.value)}>
@@ -1928,7 +2113,7 @@ export function ReadinessScreen() {
       <PageHead
         icon={<Gauge size={22} />}
         title="Readiness Management"
-        subtitle="Helps To Identify Employees who have met all criteria and are ready to take on a new role."
+        subtitle="Helps to Identify Employees Who Have Met All Criteria and Are Ready to Take on a New Role."
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             <ExportMenu
@@ -2072,7 +2257,7 @@ export function DevelopmentScreen() {
       <PageHead
         icon={<GraduationCap size={22} />}
         title="Development Plans"
-        subtitle="Required — skills, training, mentorship, certifications, and assignments to close readiness gaps."
+        subtitle="Required — Skills, Training, Mentorship, Certifications, and Assignments to Close Readiness Gaps."
         actions={(
           <>
             <ExportMenu
@@ -2461,7 +2646,7 @@ export function TrainingScreen() {
       <PageHead
         icon={<BookOpen size={22} />}
         title="Training Management"
-        subtitle="Browse scheduled learning programmes, enrol in open sessions, and track completion toward your development goals."
+        subtitle="Browse Scheduled Learning Programmes, Enrol in Open Sessions, and Track Completion Toward Your Development Goals."
         actions={(
           <>
             <ExportMenu
@@ -3017,7 +3202,7 @@ export function CareerScreen() {
       <PageHead
         icon={<Route size={22} />}
         title="Career Progression"
-        subtitle="Is the person's career progressing? Track role growth, promotions, completed development, training, and next career progression ladder."
+        subtitle="Is the Person's Career Progressing? Track Role Growth, Promotions, Completed Development, Training, and Next Career Progression Ladder."
         actions={(
           <>
             <ExportMenu
@@ -3350,12 +3535,12 @@ export function SecurityScreen() {
           />
         )}
       />
-      <LineTabs value={securityTab} onChange={setSecurityTab} tabs={[{ id: "roles", label: "Roles" }, { id: "access", label: "Your access" }, { id: "history", label: "Sign-in history" }]} />
+      <LineTabs value={securityTab} onChange={setSecurityTab} tabs={[{ id: "roles", label: "Roles" }, { id: "access", label: "Your Access" }, { id: "history", label: "Sign-In History" }]} />
       <StatTiles items={[
-        { label: "Organisation accounts", value: String(orgUsers.length), tone: "blue" },
-        { label: "Recent sign-ins", value: String(data.sessions.length), tone: "green" },
-        { label: "Retention", value: `${data.tenant.settings?.retentionYears ?? data.platformConfig.retentionYears} years`, tone: "amber" },
-        { label: "Session limit", value: `${data.platformConfig.sessionMinutes} min`, tone: "blue" },
+        { label: "Organisation Accounts", value: String(orgUsers.length), tone: "blue" },
+        { label: "Recent Sign-Ins", value: String(data.sessions.length), tone: "green" },
+        { label: "Retention", value: `${data.tenant.settings?.retentionYears ?? data.platformConfig.retentionYears} Years`, tone: "amber" },
+        { label: "Session Limit", value: `${data.platformConfig.sessionMinutes} Min`, tone: "blue" },
       ]} />
       {securityTab === "roles" && (
       <section className="suite-card overflow-auto">
@@ -3465,7 +3650,7 @@ export function AssessmentDesk() {
   const ASSESSMENT_TABS = [
     {
       id: "qualifications_experience",
-      label: "Qualifications & experience",
+      label: "Qualifications & Experience",
       categories: ["qualifications", "experience"] as const,
       defaultCategory: "qualifications",
       summary: "Verify credentials, academic qualifications, professional licenses, and prior work experience.",
@@ -3492,7 +3677,7 @@ export function AssessmentDesk() {
     },
     {
       id: "leadership",
-      label: "Leadership readiness",
+      label: "Leadership Readiness",
       categories: ["leadership"] as const,
       defaultCategory: "leadership",
       summary: "Assess span of control, succession bench standing, acting-cover readiness, and leadership delivery.",
@@ -3609,7 +3794,7 @@ export function AssessmentDesk() {
       <PageHead
         icon={<ClipboardCheck size={22} />}
         title="Assessment & Evaluation"
-        subtitle="Evaluate active employees based on qualifications, experience, performance, competence, leadership readiness, potential, and development."
+        subtitle="Evaluate Active Employees Based on Qualifications, Experience, Performance, Competence, Leadership Readiness, Potential, and Development."
         actions={(
           <>
             <ExportMenu
@@ -4161,7 +4346,7 @@ export function SuccessionReports() {
       <PageHead
         icon={<BarChart3 size={22} />}
         title="Reports & Analytics"
-        subtitle="Succession coverage, leadership pipeline, and retirement risk across strategic roles."
+        subtitle="Succession Coverage, Leadership Pipeline, and Retirement Risk Across Strategic Roles."
         actions={(
           <>
             <ExportMenu

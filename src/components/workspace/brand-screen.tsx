@@ -170,7 +170,7 @@ export function BrandScreen() {
         { label: "Words", value: String(Object.values(terms).filter((value) => value.trim()).length), tone: "blue" },
         { label: "Sign-in links", value: String(orgAccounts.filter((account) => account.portalCode).length), tone: "green" },
       ]} />
-      <LineTabs value={tab} onChange={setTab} tabs={[{ id: "look", label: "Look" }, { id: "words", label: "Words" }, { id: "links", label: "Sign-in links" }]} />
+      <LineTabs value={tab} onChange={setTab} tabs={[{ id: "look", label: "Look" }, { id: "words", label: "Words" }, { id: "links", label: "Sign-In Links" }]} />
       {error && <p className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-4 py-2.5 text-sm text-[var(--danger)]" role="alert">{error}</p>}
       {notice && <p className="rounded-2xl border border-[var(--success)]/30 bg-[var(--success)]/10 px-4 py-2.5 text-sm font-medium text-[var(--success)]" role="status">{notice}</p>}
       {tab === "look" && (

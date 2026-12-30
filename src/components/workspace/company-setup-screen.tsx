@@ -371,7 +371,7 @@ export function CompanySetupScreen() {
           { id: "profile", label: "Company Profile & Operations" },
           { id: "system", label: "HR & Succession Defaults" },
           { id: "words", label: "Terminology" },
-          { id: "portals", label: "Domain & Sign-in Links" },
+          { id: "portals", label: "Domain & Sign-In Links" },
         ]}
       />
 
@@ -614,8 +614,8 @@ export function CompanySetupScreen() {
                 void saveSettingsBundle("HR & Succession governance defaults updated.");
               }}
             >
-              <label className="field-label">Financial year start (MM-DD)
-                <input className="field" value={financialYearStart} onChange={(e) => setFinancialYearStart(e.target.value)} />
+              <label className="field-label">Start Year
+                <input className="field" value={financialYearStart} onChange={(e) => setFinancialYearStart(e.target.value)} placeholder="e.g. January or 01-01" />
               </label>
               <label className="field-label">Active planning period
                 <input className="field" value={planningPeriod} onChange={(e) => setPlanningPeriod(e.target.value)} />
