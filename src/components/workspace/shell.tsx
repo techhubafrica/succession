@@ -284,10 +284,60 @@ export function Shell({ children }: { children: ReactNode }) {
     );
   }, [data.tickets, user.id, user.impersonation, user.role]);
   const openTickets = data.tickets.filter((ticket) => ticket.status !== "closed").length;
-  const pendingAiCount =
-    user.role !== "super_admin" && can(user.role, "ai.review")
-      ? data.ai.filter((item) => item.status === "pending").length
-      : 0;
+  const pendingAiIds = useMemo(
+    () =>
+      user.role !== "super_admin" && can(user.role, "ai.review")
+        ? data.ai.filter((item) => item.status === "pending").map((item) => item.id)
+        : [],
+    [data.ai, user.role],
+  );
+  const aiSeenStorageKey = `wdc:seen-ai-drafts:${data.tenant.id}:${user.id}`;
+  const [seenAiIds, setSeenAiIds] = useState<string[]>([]);
+  const isInboxOpen = path === "/app/inbox" || path.startsWith("/app/inbox/");
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(aiSeenStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setSeenAiIds(parsed.filter((item): item is string => typeof item === "string"));
+          return;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setSeenAiIds([]);
+  }, [aiSeenStorageKey]);
+
+  useEffect(() => {
+    if (!isInboxOpen || pendingAiIds.length === 0) return;
+    setSeenAiIds((prev) => {
+      const nextSet = new Set(prev);
+      let changed = false;
+      for (const id of pendingAiIds) {
+        if (!nextSet.has(id)) {
+          nextSet.add(id);
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      const next = Array.from(nextSet);
+      try {
+        window.localStorage.setItem(aiSeenStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, [isInboxOpen, pendingAiIds, aiSeenStorageKey]);
+
+  const unseenAiCount = useMemo(() => {
+    if (isInboxOpen || pendingAiIds.length === 0) return 0;
+    const seen = new Set(seenAiIds);
+    return pendingAiIds.filter((id) => !seen.has(id)).length;
+  }, [isInboxOpen, pendingAiIds, seenAiIds]);
   const homeHref = user.role === "super_admin" ? "/app/platform" : "/app";
   const portal = account?.portalCode ? `/portal/${account.portalCode}` : "";
   const aiContextLabel = getAssistantContextLabel(path, user.role);
@@ -559,7 +609,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     <span className="truncate">{copy(item.key)}</span>
                     {planLocked && <Lock size={12} className="ml-auto shrink-0 opacity-70" />}
                     {!planLocked && item.key === "mod.tasks" && openMyTasks > 0 && <span className="badge ml-auto">{openMyTasks}</span>}
-                    {!planLocked && item.key === "app.inbox" && pendingAiCount > 0 && <span className="badge ml-auto">{pendingAiCount}</span>}
+                    {!planLocked && item.key === "app.inbox" && unseenAiCount > 0 && <span className="badge ml-auto">{unseenAiCount}</span>}
                     {!planLocked && item.key === "app.messages" && unreadMail > 0 && <span className="badge ml-auto">{unreadMail}</span>}
                     {!planLocked && item.key === "mod.support" && unreadSupportReplies > 0 && <span className="badge ml-auto">{unreadSupportReplies}</span>}
                     {item.key === "plat.support" && (unreadSupportReplies > 0 || openTickets > 0) && (
