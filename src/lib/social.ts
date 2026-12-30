@@ -193,7 +193,7 @@ export const DEFAULT_PUBLIC_CONTENT: PublicSiteContent = {
   brandSubtitle: "TechHubAfrica",
   announcementEnabled: false,
   announcementText: "",
-  heroBadge: "Succession Planning & Workforce Continuity Platform",
+  heroBadge: "Workforce Development & Continuity",
   heroHeadlineLine1: "Build leadership that lasts.",
   heroHeadlineLine2: "Never leave a strategic role uncovered.",
   heroSubheadline:
