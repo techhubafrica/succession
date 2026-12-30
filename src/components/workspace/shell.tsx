@@ -284,7 +284,10 @@ export function Shell({ children }: { children: ReactNode }) {
     );
   }, [data.tickets, user.id, user.impersonation, user.role]);
   const openTickets = data.tickets.filter((ticket) => ticket.status !== "closed").length;
-  const pendingAiCount = can(user.role, "ai.review") ? data.ai.filter((item) => item.status === "pending").length : 0;
+  const pendingAiCount =
+    user.role !== "super_admin" && can(user.role, "ai.review")
+      ? data.ai.filter((item) => item.status === "pending").length
+      : 0;
   const homeHref = user.role === "super_admin" ? "/app/platform" : "/app";
   const portal = account?.portalCode ? `/portal/${account.portalCode}` : "";
   const aiContextLabel = getAssistantContextLabel(path, user.role);
@@ -556,6 +559,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     <span className="truncate">{copy(item.key)}</span>
                     {planLocked && <Lock size={12} className="ml-auto shrink-0 opacity-70" />}
                     {!planLocked && item.key === "mod.tasks" && openMyTasks > 0 && <span className="badge ml-auto">{openMyTasks}</span>}
+                    {!planLocked && item.key === "app.inbox" && pendingAiCount > 0 && <span className="badge ml-auto">{pendingAiCount}</span>}
                     {!planLocked && item.key === "app.messages" && unreadMail > 0 && <span className="badge ml-auto">{unreadMail}</span>}
                     {!planLocked && item.key === "mod.support" && unreadSupportReplies > 0 && <span className="badge ml-auto">{unreadSupportReplies}</span>}
                     {item.key === "plat.support" && (unreadSupportReplies > 0 || openTickets > 0) && (
@@ -821,7 +825,6 @@ export function Shell({ children }: { children: ReactNode }) {
                     ? `${orgName} THA Assistant`
                     : "THA Assistant"}
                 </span>
-                {pendingAiCount > 0 && <span className="badge absolute -right-1 -top-1">{pendingAiCount}</span>}
               </button>
             )}
             <button

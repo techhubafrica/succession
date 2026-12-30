@@ -829,9 +829,18 @@ input[type="color"] {
   position: absolute;
   right: 0;
   top: calc(100% + 0.55rem);
-  z-index: 30;
+  z-index: 90;
   width: min(22rem, calc(100vw - 2rem));
-  padding: 0.4rem;
+  padding: 0.5rem;
+  background: var(--surface, #FFFFFF) !important;
+  color: var(--ink);
+  border: 1px solid #DCEAE1;
+  border-radius: 18px;
+  box-shadow: 0 20px 50px -12px rgba(9, 79, 42, 0.22), 0 4px 14px rgba(15, 23, 42, 0.08);
+}
+.studio[data-mode="dark"] .notice-pop {
+  background: #0F271B !important;
+  border-color: rgba(196, 242, 222, 0.16);
 }
 .badge {
   display: inline-grid;
@@ -1802,14 +1811,18 @@ input[type="color"] {
   position: absolute;
   right: 0;
   top: calc(100% + 0.45rem);
-  z-index: 40;
-  width: 16rem;
+  z-index: 90;
+  width: 16.5rem;
   padding: 0.75rem;
   background: var(--surface);
   color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.12);
+  border: 1px solid #DCEAE1;
+  border-radius: 18px;
+  box-shadow: 0 20px 50px -12px rgba(9, 79, 42, 0.22), 0 4px 14px rgba(15, 23, 42, 0.08);
+}
+.studio[data-mode="dark"] .account-menu {
+  background: #0F271B;
+  border-color: rgba(196, 242, 222, 0.16);
 }
 .console-page { display: grid; gap: 1rem; min-width: 0; }
 .console-page > * { min-width: 0; }
@@ -2270,7 +2283,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 .studio .studio-page .page-head,
 .studio .studio-page .room-hero {
   position: relative;
-  overflow: hidden;
+  overflow: visible;
   padding: 1.2rem 1.3rem 1.15rem;
   border-radius: 22px;
   border: 1px solid #dbe7fb;
@@ -2520,7 +2533,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 .studio .console-page .desk-head,
 .studio .console-page .room-hero {
   position: relative;
-  overflow: hidden;
+  overflow: visible;
   padding: 1.3rem 1.45rem;
   border-radius: 22px;
   border: 1px solid color-mix(in oklab, var(--primary) 16%, var(--line));
@@ -3017,6 +3030,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 .studio .console-page .page-head.is-plain,
 .studio .page-head {
   position: relative;
+  z-index: 15;
   padding: 1.25rem 1.5rem;
   border: 1px solid rgba(14, 122, 64, 0.28);
   border-radius: 20px;
@@ -3025,7 +3039,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
     linear-gradient(135deg, #094F2A 0%, #0E7A40 58%, #11924D 100%) !important;
   box-shadow: 0 10px 26px rgba(9, 79, 42, 0.14) !important;
   color: #ffffff;
-  overflow: visible;
+  overflow: visible !important;
   align-items: center;
 }
 /* Guarantee clean breathing room beneath PageHead in any layout wrapper */
@@ -3077,12 +3091,54 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 }
 .studio .page-head-actions select.field,
 .studio .page-head-actions input.field {
-  background: rgba(255, 255, 255, 0.95);
+  background: rgba(255, 255, 255, 0.96);
   color: #10241A;
-  border-color: rgba(255, 255, 255, 0.45);
+  border-color: rgba(255, 255, 255, 0.5);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
 }
-.studio .page-head-actions label {
+.studio .page-head-actions select,
+.studio .page-head-actions select option {
+  color: #10241A;
+  background-color: #FFFFFF;
+}
+.studio[data-mode="dark"] .page-head-actions select,
+.studio[data-mode="dark"] .page-head-actions select option {
+  color: #ECFDF5;
+  background-color: #0F271B;
+}
+.studio .page-head-actions label:not([class*="bg-"]) {
   color: rgba(255, 255, 255, 0.92);
+}
+.studio .page-head-actions label[class*="bg-"] {
+  color: #10241A;
+}
+.studio[data-mode="dark"] .page-head-actions label[class*="bg-"] {
+  color: #ECFDF5;
+}
+.studio .page-head-actions .aegis-timeframe-bar {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(255, 255, 255, 0.45);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+}
+.studio .page-head-actions .aegis-timeframe-bar button:not(.on) {
+  color: #334155;
+}
+.studio .page-head-actions .aegis-timeframe-bar button:not(.on):hover {
+  color: #094F2A;
+  background: rgba(14, 122, 64, 0.08);
+}
+.studio[data-mode="dark"] .page-head-actions .aegis-timeframe-bar {
+  background: rgba(15, 39, 27, 0.94);
+  border-color: rgba(196, 242, 222, 0.22);
+}
+.studio[data-mode="dark"] .page-head-actions .aegis-timeframe-bar button:not(.on) {
+  color: #CBD5E1;
+}
+.studio .page-head-actions .icon-btn {
+  color: #10241A;
+}
+.studio[data-mode="dark"] .page-head-actions .icon-btn {
+  color: #ECFDF5;
 }
 .studio .page-head-actions .pill.ok {
   background: rgba(255, 255, 255, 0.16);

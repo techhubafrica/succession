@@ -356,11 +356,11 @@ export function WorkspaceReportsView() {
         subtitle={`Generate and view insightful reports for ${yearSummary.label}. Switch years anytime to inspect historical data and activities.`}
         actions={(
           <div className="flex flex-wrap items-center gap-2.5">
-            <label className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)]">
-              <History size={14} className="text-[var(--primary)]" />
+            <label className="inline-flex items-center gap-1.5 rounded-xl border border-white/40 bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-[#10241A] shadow-xs dark:border-white/20 dark:bg-[#0F271B] dark:text-[#ECFDF5]">
+              <History size={14} className="text-[#0E7A40] dark:text-[#4ADE80]" />
               <select
                 aria-label="Filter reports by year"
-                className="cursor-pointer bg-transparent font-bold outline-none"
+                className="cursor-pointer bg-transparent font-bold text-inherit outline-none"
                 value={String(selectedYear)}
                 onChange={(e) => {
                   const val = e.target.value;
