@@ -40,16 +40,16 @@ import {
 
 const HERO_SLIDES = [
   {
-    src: "https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&fit=crop&w=1920&q=80",
-    alt: "Diverse professional team collaborating together",
+    src: "/brand/hero-slide-1.jpg?v=1",
+    alt: "Black African corporate executives collaborating around a sunlit glass conference table",
   },
   {
-    src: "https://images.unsplash.com/photo-1573164713988-8665fc963095?auto=format&fit=crop&w=1920&q=80",
-    alt: "Modern African tech workspace collaboration",
+    src: "/brand/hero-slide-2.jpg?v=1",
+    alt: "Black African woman CEO leading a strategy and succession planning briefing with team leads",
   },
   {
-    src: "https://images.unsplash.com/photo-1556761175-5973dc0f32e7?auto=format&fit=crop&w=1920&q=80",
-    alt: "Executive leadership and boardroom meeting",
+    src: "/brand/hero-slide-3.jpg?v=1",
+    alt: "Black African senior leaders reviewing dashboards together in a modern executive boardroom",
   },
 ] as const;
 

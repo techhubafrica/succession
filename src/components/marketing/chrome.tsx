@@ -171,7 +171,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
               </div>
             </Link>
 
-            <nav className="relative ml-5 hidden items-center gap-6 text-sm lg:flex">
+            <nav className="site-nav-pill relative ml-4 hidden lg:flex">
               <button
                 type="button"
                 className={menu === "product" ? "site-link on inline-flex items-center gap-1" : "site-link inline-flex items-center gap-1"}
@@ -228,8 +228,17 @@ export function PublicShell({ children }: { children: ReactNode }) {
               <button type="button" className="icon-btn grid" aria-label="Colour mode" onClick={toggle}>
                 {mode === "dark" ? <Sun size={16} /> : <Moon size={16} />}
               </button>
-              <Link href="/login" className="btn ghost slim hidden sm:inline-flex">{copy.t("nav.login")}</Link>
-              <Link href="/register" className="btn slim hidden lg:inline-flex">
+              <Link
+                href="/login"
+                className="btn ghost slim hidden !border-[#0E7A40]/30 !text-[#0E7A40] hover:!bg-[#0E7A40] hover:!text-white dark:!text-[#4ADE80] sm:inline-flex"
+              >
+                {copy.t("nav.login")}
+              </Link>
+              <Link
+                href="/register"
+                className="btn slim hidden !text-white lg:inline-flex"
+                style={{ background: "linear-gradient(135deg, #D76909 0%, #EA9121 100%)" }}
+              >
                 {copy.t("nav.trial")} <ArrowRight size={14} />
               </Link>
               <button type="button" className="icon-btn grid lg:hidden" aria-label="Menu" onClick={() => setOpen((value) => !value)}>

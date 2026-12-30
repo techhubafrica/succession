@@ -177,7 +177,7 @@ function EmployeeDashboard() {
         icon={<UserRound size={22} />}
         title={hello}
         subtitle={user.displayName}
-        subtitleClassName="!mt-1 !text-lg sm:!text-xl !font-extrabold !tracking-tight !text-[var(--ink)]"
+        subtitleClassName="!mt-1 !text-lg sm:!text-xl !font-extrabold !tracking-tight !text-[#FEF3C7]"
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             <Link href="/app/leave" className="btn slim">
@@ -706,7 +706,7 @@ function LeadershipDashboard() {
         icon={<ShieldCheck size={22} />}
         title={hello}
         subtitle={user.displayName}
-        subtitleClassName="!mt-1 !text-lg sm:!text-xl !font-extrabold !tracking-tight !text-[var(--ink)]"
+        subtitleClassName="!mt-1 !text-lg sm:!text-xl !font-extrabold !tracking-tight !text-[#FEF3C7]"
         actions={(
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             {user.role === "institution_admin" && (
