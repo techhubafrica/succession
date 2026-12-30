@@ -588,3 +588,4 @@ export function AnnualHistoryView() {
     </div>
   );
 }
+

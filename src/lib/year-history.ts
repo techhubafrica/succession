@@ -485,3 +485,4 @@ export function buildYearlyOrgSummary(
 export function formatPersonSummaryRow(p: Person, unitName: string) {
   return [p.staffId, fullName(p), p.email, p.title, unitName, p.role, p.hiredOn];
 }
+
