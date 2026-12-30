@@ -36,7 +36,13 @@ import {
 import { branchLines } from "@/lib/briefing";
 import { rolesInScope, visiblePulses } from "@/lib/cascade";
 import { Trend } from "@/components/workspace/command";
-import { decideAiAction, decideLeaveAction, updateTaskStatusAction } from "@/lib/actions";
+import {
+  acknowledgePromotionLetterAction,
+  decideAiAction,
+  decideLeaveAction,
+  respondToAppraisalAction,
+  updateTaskStatusAction,
+} from "@/lib/actions";
 import { closingBalance } from "@/lib/leave-engine";
 import { formatScore, gradeFromScore, weightedScore, rag } from "@/lib/performance-engine";
 import { AiInsightsStrip } from "@/components/assistant/insights-strip";
@@ -44,6 +50,8 @@ import { JoinInstitutionCard } from "@/components/workspace/join-institution-car
 import { Bars, Donut, Face, HqArt, KpiCardGrid, PageHead, Panel, ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { FlashBanner } from "@/components/workspace/flash-banner";
+import { AuditorDashboard } from "@/components/workspace/auditor-dashboard";
+import { EmployeeCvCard, LegacyRetirementAlertsPanel } from "@/components/workspace/retirement-alerts";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { can } from "@/lib/permissions";
 import { fullName, monitoredPeople, peopleInScope, resolvePlacement, todayIso, unitChoices } from "@/lib/scope";
@@ -70,6 +78,9 @@ export function Dashboard() {
   const { user } = useWorkspace();
   if (user.role === "employee") {
     return <EmployeeDashboard />;
+  }
+  if (user.role === "auditor") {
+    return <AuditorDashboard />;
   }
   return <LeadershipDashboard />;
 }
@@ -153,6 +164,24 @@ function EmployeeDashboard() {
 
   const unreadMessages = (data.messages ?? []).filter((m) => m.toUserId === user.id && !m.read).length;
   const myKudos = (data.kudos ?? []).filter((k) => user.personId && k.toId === user.personId).slice(0, 3);
+  const myPendingAppraisals = useMemo(
+    () =>
+      data.appraisals.filter(
+        (a) =>
+          user.personId &&
+          a.personId === user.personId &&
+          a.stage === "finalized" &&
+          a.employeeAcceptance !== "accepted",
+      ),
+    [data.appraisals, user.personId],
+  );
+  const myPromotionLetters = useMemo(
+    () =>
+      (data.promotions ?? []).filter(
+        (p) => user.personId && p.personId === user.personId && (p.sentToEmployeeAt || p.status === "approved"),
+      ),
+    [data.promotions, user.personId],
+  );
   const primaryLeaveDays = myBalances[0]?.days ?? 0;
 
   async function quickTaskStatus(taskId: string, nextStatus: "in_progress" | "completed") {
@@ -194,6 +223,84 @@ function EmployeeDashboard() {
 
       <FlashBanner tone="success" message={statusMsg} onClose={() => setStatusMsg("")} />
       <FlashBanner tone="error" message={errorMsg} onClose={() => setErrorMsg("")} />
+
+      {me && <EmployeeCvCard person={me} canEdit title="My Curriculum Vitae (CV)" />}
+
+      {(myPendingAppraisals.length > 0 || myPromotionLetters.length > 0) && (
+        <div className="grid gap-3 md:grid-cols-2">
+          {myPendingAppraisals.map((ap) => (
+            <div
+              key={ap.id}
+              className="rounded-2xl border border-[#0E7A40]/30 bg-[color-mix(in_oklab,#0E7A40_6%,var(--surface))] p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="pill wait !text-[0.68rem]">Appraisal Awaiting Acceptance</span>
+                <span className="text-xs font-bold text-[var(--ink)]">{ap.cycle}</span>
+              </div>
+              <p className="text-sm font-bold text-[var(--ink)]">
+                Final Rating: {ap.grade || "Finalized"}{ap.finalScore !== undefined ? ` (${ap.finalScore})` : ""}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn slim"
+                  onClick={async () => {
+                    const res = await respondToAppraisalAction({ appraisalId: ap.id, decision: "accepted" });
+                    if (res.ok) {
+                      setData(res.snapshot);
+                      setStatusMsg("Appraisal accepted.");
+                    } else setErrorMsg(res.error || "Could not accept appraisal.");
+                  }}
+                >
+                  <Check size={13} /> Accept Appraisal
+                </button>
+                <Link href="/app/performance" className="btn ghost slim">
+                  Review Details
+                </Link>
+              </div>
+            </div>
+          ))}
+          {myPromotionLetters.map((pr) => (
+            <div
+              key={pr.id}
+              className="rounded-2xl border border-[#D76909]/35 bg-[color-mix(in_oklab,#D76909_6%,var(--surface))] p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="pill info !text-[0.68rem]">Official Promotion Letter from HR</span>
+                <span className="pill ok !text-[0.68rem]">{pr.employeeAcknowledgedAt ? "Acknowledged" : pr.status}</span>
+              </div>
+              <p className="text-sm font-bold text-[var(--ink)]">
+                {pr.fromTitle} → {pr.toTitle}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {!pr.employeeAcknowledgedAt && (
+                  <button
+                    type="button"
+                    className="btn slim"
+                    onClick={async () => {
+                      const res = await acknowledgePromotionLetterAction(pr.id);
+                      if (res.ok) {
+                        setData(res.snapshot);
+                        setStatusMsg("Promotion letter acknowledged.");
+                      } else setErrorMsg(res.error || "Could not acknowledge promotion letter.");
+                    }}
+                  >
+                    <Check size={13} /> Acknowledge Receipt
+                  </button>
+                )}
+                {pr.letterDataUrl && (
+                  <a href={pr.letterDataUrl} download={pr.letterName || "promotion-letter"} className="btn ghost slim">
+                    Download Letter
+                  </a>
+                )}
+                <Link href="/app/career?tab=promotions" className="btn ghost slim">
+                  Open Career
+                </Link>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Personal Placement Strip */}
       <motion.section
@@ -749,6 +856,8 @@ function LeadershipDashboard() {
       />
 
       <JoinInstitutionCard />
+
+      <LegacyRetirementAlertsPanel compact onOpenPerson={openProfile} />
 
       {historicalSummary && (
         <section className="rounded-3xl border border-amber-500/35 bg-[color-mix(in_oklab,#F59E0B_7%,var(--surface))] p-4 shadow-sm sm:p-5">

@@ -2,6 +2,8 @@ import type { OrgUnit, Person } from "./types";
 
 export type ImportField =
   | "staffId"
+  | "ghanaCardNumber"
+  | "dateOfBirth"
   | "fullName"
   | "firstName"
   | "lastName"
@@ -19,6 +21,8 @@ export type ImportField =
 
 export const IMPORT_FIELD_LABELS: Record<ImportField, string> = {
   staffId: "Staff / Employee ID",
+  ghanaCardNumber: "Ghana Card Number",
+  dateOfBirth: "Date of Birth",
   fullName: "Full Name",
   firstName: "First Name",
   lastName: "Last Name",
@@ -38,6 +42,8 @@ export const IMPORT_FIELD_LABELS: Record<ImportField, string> = {
 export type ImportDraft = {
   staffId: string;
   staffIdAuto?: boolean;
+  ghanaCardNumber?: string;
+  dateOfBirth?: string;
   firstName: string;
   lastName: string;
   sex?: "male" | "female";
@@ -386,6 +392,8 @@ export function matchHeaderToField(header: string): ImportField | null {
     .trim();
   if (!lower) return null;
 
+  if (/\b(ghana\s*card|nia\s*(card|id|no|num|number)|national\s*id|ecowas\s*card)\b/.test(lower)) return "ghanaCardNumber";
+  if (/\b(dob|date\s*of\s*birth|birth\s*date|birthday|born\s*on)\b/.test(lower)) return "dateOfBirth";
   if (/\b(e?mail|mail\s*addr)/.test(lower)) return "email";
   if (/\b(first|given|fore)\s*name\b/.test(lower) || lower === "f name") return "firstName";
   if (/\b(last|sur|family)\s*name\b/.test(lower) || lower === "l name") return "lastName";
@@ -947,6 +955,8 @@ export function buildDraftsFromTable(
     const staffId = staffIdAuto ? `IMP-${String(idx + 1).padStart(3, "0")}-${initialsCode}` : rawStaffId;
 
     const hiredOn = raw.hiredOn ? parseExcelDate(raw.hiredOn) : undefined;
+    const dateOfBirth = raw.dateOfBirth ? parseExcelDate(raw.dateOfBirth) : undefined;
+    const ghanaCardNumber = raw.ghanaCardNumber ? raw.ghanaCardNumber.trim().toUpperCase().replace(/\s+/g, "") : undefined;
     const status = normalizeStatus(raw.status);
     const rawSex = raw.sex?.trim().toLowerCase() ?? "";
     const sex: "male" | "female" | undefined =
@@ -967,6 +977,8 @@ export function buildDraftsFromTable(
     drafts.push({
       staffId,
       staffIdAuto,
+      ghanaCardNumber,
+      dateOfBirth,
       firstName,
       lastName,
       sex,

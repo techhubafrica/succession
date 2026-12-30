@@ -280,3 +280,31 @@ export function updateTaskStatusAction(...args: Parameters<typeof ServerMod.upda
 export function deleteTaskAction(...args: Parameters<typeof ServerMod.deleteTaskAction>): ReturnType<typeof ServerMod.deleteTaskAction> {
   return callRpc("actions", "deleteTaskAction", args) as ReturnType<typeof ServerMod.deleteTaskAction>;
 }
+
+export function uploadEmployeeCvAction(...args: Parameters<typeof ServerMod.uploadEmployeeCvAction>): ReturnType<typeof ServerMod.uploadEmployeeCvAction> {
+  return callRpc("actions", "uploadEmployeeCvAction", args) as ReturnType<typeof ServerMod.uploadEmployeeCvAction>;
+}
+
+export function respondToAppraisalAction(...args: Parameters<typeof ServerMod.respondToAppraisalAction>): ReturnType<typeof ServerMod.respondToAppraisalAction> {
+  return callRpc("actions", "respondToAppraisalAction", args) as ReturnType<typeof ServerMod.respondToAppraisalAction>;
+}
+
+export function sendPromotionLetterToEmployeeAction(...args: Parameters<typeof ServerMod.sendPromotionLetterToEmployeeAction>): ReturnType<typeof ServerMod.sendPromotionLetterToEmployeeAction> {
+  return callRpc("actions", "sendPromotionLetterToEmployeeAction", args) as ReturnType<typeof ServerMod.sendPromotionLetterToEmployeeAction>;
+}
+
+export function acknowledgePromotionLetterAction(...args: Parameters<typeof ServerMod.acknowledgePromotionLetterAction>): ReturnType<typeof ServerMod.acknowledgePromotionLetterAction> {
+  return callRpc("actions", "acknowledgePromotionLetterAction", args) as ReturnType<typeof ServerMod.acknowledgePromotionLetterAction>;
+}
+
+export function importHistoricalReportAction(...args: Parameters<typeof ServerMod.importHistoricalReportAction>): ReturnType<typeof ServerMod.importHistoricalReportAction> {
+  return callRpc("actions", "importHistoricalReportAction", args) as ReturnType<typeof ServerMod.importHistoricalReportAction>;
+}
+
+export function deleteImportedReportAction(...args: Parameters<typeof ServerMod.deleteImportedReportAction>): ReturnType<typeof ServerMod.deleteImportedReportAction> {
+  return callRpc("actions", "deleteImportedReportAction", args) as ReturnType<typeof ServerMod.deleteImportedReportAction>;
+}
+
+export function updateAuditAccessAction(...args: Parameters<typeof ServerMod.updateAuditAccessAction>): ReturnType<typeof ServerMod.updateAuditAccessAction> {
+  return callRpc("actions", "updateAuditAccessAction", args) as ReturnType<typeof ServerMod.updateAuditAccessAction>;
+}

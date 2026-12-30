@@ -125,8 +125,9 @@ function normalizeTxRow(row: Record<string, unknown>): PaymentTransactionRecord 
       ? rawProv
       : "paystack";
   const planId: PlanTierId = String(row.plan_id ?? row.planId ?? "premium").trim() || "premium";
+  const rawCycle = String(row.billing_cycle ?? row.billingCycle ?? "").toLowerCase();
   const billingCycle: BillingCycle =
-    String(row.billing_cycle ?? row.billingCycle) === "annual" ? "annual" : "monthly";
+    rawCycle === "annual" ? "annual" : rawCycle === "quarterly" ? "quarterly" : "monthly";
   const rawStatusVal = String(row.status ?? "pending");
   const status: PaymentTransactionRecord["status"] =
     rawStatusVal === "completed" || rawStatusVal === "failed" || rawStatusVal === "cancelled"
@@ -189,6 +190,7 @@ export async function readPaymentConfig(): Promise<StoredPaymentConfig> {
                     tagline: String(p.tagline ?? ""),
                     badge: String(p.badge ?? ""),
                     monthlyPrice: Number(p.monthly_price ?? 0),
+                    quarterlyPrice: Number(p.quarterly_price ?? 0) || undefined,
                     annualPrice: Number(p.annual_price ?? 0),
                     currency: String(p.currency ?? "GHS"),
                     seats: Number(p.seats ?? 25),
@@ -310,6 +312,7 @@ export async function writePaymentConfig(config: StoredPaymentConfig): Promise<S
       // Sync normalized subscription_plans table (non-blocking if migration 010 hasn't run yet)
       try {
         const pool = getPool();
+        await pool.query(`ALTER TABLE subscription_plans ADD COLUMN IF NOT EXISTS quarterly_price NUMERIC(14, 2) NOT NULL DEFAULT 0`);
         const ids = next.plans.map((p) => p.id);
         if (ids.length > 0) {
           await pool.query(`DELETE FROM subscription_plans WHERE NOT (id = ANY($1::text[]))`, [ids]);
@@ -319,14 +322,15 @@ export async function writePaymentConfig(config: StoredPaymentConfig): Promise<S
           await pool.query(
             `
             INSERT INTO subscription_plans (
-              id, name, tagline, badge, monthly_price, annual_price, currency,
+              id, name, tagline, badge, monthly_price, quarterly_price, annual_price, currency,
               seats, featured, cta_label, features, entitlements, sort_order, updated_at
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14)
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,$14,$15)
             ON CONFLICT (id) DO UPDATE SET
               name = EXCLUDED.name,
               tagline = EXCLUDED.tagline,
               badge = EXCLUDED.badge,
               monthly_price = EXCLUDED.monthly_price,
+              quarterly_price = EXCLUDED.quarterly_price,
               annual_price = EXCLUDED.annual_price,
               currency = EXCLUDED.currency,
               seats = EXCLUDED.seats,
@@ -343,6 +347,7 @@ export async function writePaymentConfig(config: StoredPaymentConfig): Promise<S
               p.tagline,
               p.badge ?? "",
               p.monthlyPrice,
+              p.quarterlyPrice ?? Math.round(p.monthlyPrice * 3 * 0.95),
               p.annualPrice,
               p.currency,
               p.seats,

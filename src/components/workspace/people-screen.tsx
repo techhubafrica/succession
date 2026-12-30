@@ -13,6 +13,7 @@ import { deleteEntriesAction, importPeopleAction, reviewJoinRequestAction, separ
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { can } from "@/lib/permissions";
 import { fullName, peopleInScope, resolvePlacement } from "@/lib/scope";
+import { computeRetirementProfile, DEFAULT_RETIREMENT_AGE } from "@/lib/retirement";
 import { useWorkspace } from "@/components/workspace/state";
 import type { Person, Role } from "@/lib/types";
 
@@ -466,6 +467,7 @@ export function PeopleScreen() {
                 <th>{tx("Photo")}</th>
                 <th>{tx("Name")}</th>
                 <th>{tx("Employee No.")}</th>
+                <th>Age / Retirement</th>
                 <th>{tx("Department")} / Location</th>
                 <th>{tx("Position")}</th>
                 <th>Account</th>
@@ -520,12 +522,35 @@ export function PeopleScreen() {
                       <button type="button" className="text-left font-semibold text-[var(--ink)] transition hover:text-[var(--primary)]" onClick={() => openProfile(person.id)}>
                         {fullName(person)}
                       </button>
+                      {person.cvFileName && (
+                        <span className="mt-0.5 block text-[0.68rem] font-semibold text-[#0E7A40] dark:text-[#4ADE80]">
+                          CV on file
+                        </span>
+                      )}
                     </td>
                     <td className="font-mono text-xs font-medium text-[var(--muted)]">
                       <div>{person.staffId}</div>
                       {person.ghanaCardNumber && (
                         <div className="mt-0.5 text-[0.68rem] text-[var(--ink)]/75">{person.ghanaCardNumber}</div>
                       )}
+                    </td>
+                    <td className="text-xs">
+                      {(() => {
+                        const ret = computeRetirementProfile(person.dateOfBirth, data.tenant.settings?.retirementAge ?? DEFAULT_RETIREMENT_AGE);
+                        if (!ret) return <span className="text-[var(--muted)]">—</span>;
+                        const badgeClass =
+                          ret.urgency === "overdue" || ret.urgency === "imminent"
+                            ? "pill bad !text-[0.66rem]"
+                            : ret.urgency === "approaching"
+                              ? "pill wait !text-[0.66rem]"
+                              : "pill ok !text-[0.66rem]";
+                        return (
+                          <div>
+                            <div className="font-semibold text-[var(--ink)]">{ret.ageYears} yrs</div>
+                            <span className={`${badgeClass} mt-0.5 inline-block`}>Ret. {ret.retirementLabel}</span>
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="font-medium">
                       {(() => {
@@ -697,6 +722,7 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
     const email = String(form.get("email") ?? "").trim();
     const staffId = String(form.get("staffId") ?? "").trim();
     const ghanaCardNumber = String(form.get("ghanaCardNumber") ?? "").trim().toUpperCase().replace(/\s+/g, "");
+    const dateOfBirth = String(form.get("dateOfBirth") ?? "").trim() || undefined;
     const title = String(form.get("title") ?? "").trim();
     const unitId = String(form.get("unitId") ?? "").trim();
     const role = String(form.get("role") ?? "employee") as Role;
@@ -724,6 +750,7 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
           rows: [{
             staffId: staffId || undefined,
             ghanaCardNumber,
+            dateOfBirth,
             firstName,
             lastName,
             sex,
@@ -744,6 +771,7 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
         const fallback = await importPeopleAction([{
           staffId: staffId || undefined,
           ghanaCardNumber,
+          dateOfBirth,
           firstName,
           lastName,
           sex,
@@ -805,6 +833,10 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
             <option value="female">Female</option>
           </select>
         </label>
+        <label className="field-label">
+          Date of Birth (for Age &amp; Retirement)
+          <input className="field" name="dateOfBirth" type="date" max={new Date().toISOString().slice(0, 10)} />
+        </label>
         <label className="field-label">Position<input className="field" name="title" required minLength={2} placeholder="Teller" /></label>
         <label className="field-label">Department
           {activeUnits.length > 0 ? (
@@ -822,6 +854,7 @@ function AddEmployee({ onClose, onAdded }: { onClose: () => void; onAdded: (mess
             <option value="branch_manager">Branch manager</option>
             <option value="regional_director">Regional director</option>
             <option value="hr">HR</option>
+            <option value="auditor">Company Auditor (Read-Only Audit &amp; Tracking)</option>
           </select>
         </label>
         <label className="field-label">Reports to

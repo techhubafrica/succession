@@ -20,8 +20,11 @@ import { useWorkspace } from "@/components/workspace/state";
 import {
   ALL_PLAN_ENTITLEMENTS,
   DISPLAY_CURRENCIES,
+  billingCycleLabel,
+  billingCycleSuffix,
   convertCurrencyAmount,
   formatMoney,
+  planPriceForCycle,
   type BillingCycle,
   type DisplayCurrency,
   type PaymentProvider,
@@ -43,7 +46,7 @@ export function SubscriptionUpgradePanel({ compact = false }: { compact?: boolea
   const { data, user, orgName, activePlan } = useWorkspace();
   const [billing, setBilling] = useState<PublicBillingSummary | null>(null);
   const [loading, setLoading] = useState(true);
-  const [annual, setAnnual] = useState(false);
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>("monthly");
   const [displayCurrency, setDisplayCurrency] = useState<DisplayCurrency>("GHS");
   const [activatingId, setActivatingId] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -117,7 +120,7 @@ export function SubscriptionUpgradePanel({ compact = false }: { compact?: boolea
 
   async function handleSelectPlan(tier: SubscriptionPlanCard) {
     if (!isAdmin) return;
-    const rawAmount = annual ? tier.annualPrice : tier.monthlyPrice;
+    const rawAmount = planPriceForCycle(tier, billingCycle);
     if (rawAmount > 0 && hasLiveGateway) {
       setPayError("");
       setCheckoutPlan(tier);
@@ -138,7 +141,7 @@ export function SubscriptionUpgradePanel({ compact = false }: { compact?: boolea
         cache: "no-store",
         body: JSON.stringify({
           planId: tier.id,
-          billingCycle: annual ? "annual" : "monthly",
+          billingCycle,
         }),
       });
       const json = await res.json().catch(() => null);
@@ -162,7 +165,7 @@ export function SubscriptionUpgradePanel({ compact = false }: { compact?: boolea
     if (!checkoutPlan || paying) return;
     setPaying(true);
     setPayError("");
-    const cycle: BillingCycle = annual ? "annual" : "monthly";
+    const cycle: BillingCycle = billingCycle;
     try {
       const res = await fetch("/api/payments/initialize", {
         method: "POST",
@@ -193,7 +196,7 @@ export function SubscriptionUpgradePanel({ compact = false }: { compact?: boolea
     }
   }
 
-  const checkoutRawAmount = checkoutPlan ? (annual ? checkoutPlan.annualPrice : checkoutPlan.monthlyPrice) : 0;
+  const checkoutRawAmount = checkoutPlan ? planPriceForCycle(checkoutPlan, billingCycle) : 0;
   const selectedGatewayCurrency = billing?.providers[provider]?.currency || "USD";
   const checkoutSettlementAmount =
     checkoutPlan && billing
@@ -249,24 +252,18 @@ export function SubscriptionUpgradePanel({ compact = false }: { compact?: boolea
         extra={(
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--bg)] p-1">
-              <button
-                type="button"
-                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
-                  !annual ? "bg-[var(--primary)] text-white" : "text-[var(--muted)]"
-                }`}
-                onClick={() => setAnnual(false)}
-              >
-                Monthly
-              </button>
-              <button
-                type="button"
-                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
-                  annual ? "bg-[var(--primary)] text-white" : "text-[var(--muted)]"
-                }`}
-                onClick={() => setAnnual(true)}
-              >
-                Annual
-              </button>
+              {(["monthly", "quarterly", "annual"] as BillingCycle[]).map((cycle) => (
+                <button
+                  key={cycle}
+                  type="button"
+                  className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                    billingCycle === cycle ? "bg-[var(--primary)] text-white" : "text-[var(--muted)]"
+                  }`}
+                  onClick={() => setBillingCycle(cycle)}
+                >
+                  {billingCycleLabel(cycle)}
+                </button>
+              ))}
             </div>
 
             {billing?.fx.allowVisitorSwitch && (
@@ -299,10 +296,10 @@ export function SubscriptionUpgradePanel({ compact = false }: { compact?: boolea
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {billing.plans.map((plan) => {
               const isCurrent = plan.id.toLowerCase() === currentPlanId;
-              const rawPrice = annual ? plan.annualPrice : plan.monthlyPrice;
+              const rawPrice = planPriceForCycle(plan, billingCycle);
               const converted = convertCurrencyAmount(rawPrice, plan.currency, activeCurrency, billing.fx);
               const priceLabel = rawPrice <= 0 ? "Free" : formatMoney(converted, activeCurrency);
-              const isUpgrade = (annual ? plan.annualPrice : plan.monthlyPrice) > (annual ? activePlan.annualPrice : activePlan.monthlyPrice);
+              const isUpgrade = planPriceForCycle(plan, billingCycle) > planPriceForCycle(activePlan, billingCycle);
               const busyThis = activatingId === plan.id;
 
               return (
@@ -330,7 +327,7 @@ export function SubscriptionUpgradePanel({ compact = false }: { compact?: boolea
                     <div className="mt-4 flex items-baseline gap-1.5">
                       <span className="text-3xl font-extrabold tracking-tight text-[var(--ink)]">{priceLabel}</span>
                       {rawPrice > 0 && (
-                        <span className="text-xs text-[var(--muted)]">/ {annual ? "year" : "month"}</span>
+                        <span className="text-xs text-[var(--muted)]">{billingCycleSuffix(billingCycle)}</span>
                       )}
                     </div>
                     <p className="mt-1 text-xs font-medium text-[var(--muted)]">
@@ -392,7 +389,7 @@ export function SubscriptionUpgradePanel({ compact = false }: { compact?: boolea
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-wider text-[var(--primary)]">
-                    {annual ? "Annual Subscription" : "Monthly Subscription"}
+                    {billingCycleLabel(billingCycle)} Subscription
                   </p>
                   <h3 className="text-lg font-bold text-[var(--ink)]">{checkoutPlan.name}</h3>
                 </div>

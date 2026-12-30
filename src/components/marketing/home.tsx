@@ -32,8 +32,12 @@ import {
   ALL_PLAN_ENTITLEMENTS,
   DEFAULT_FX_SETTINGS,
   DEFAULT_SUBSCRIPTION_PLANS,
+  billingCycleLabel,
+  billingCycleSuffix,
   convertCurrencyAmount,
   formatMoney,
+  planPriceForCycle,
+  type BillingCycle,
   type PaymentProvider,
   type PublicBillingSummary,
 } from "@/lib/payment-types";
@@ -222,7 +226,7 @@ export function Home() {
   const [heroSlideResetKey, setHeroSlideResetKey] = useState(0);
   const [morphIndex, setMorphIndex] = useState(1);
   const [morphPaused, setMorphPaused] = useState(false);
-  const [annual, setAnnual] = useState(false);
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>("monthly");
 
   // Live subscription plans, Platform Admin display currency & enabled payment gateways
   const [billing, setBilling] = useState<PublicBillingSummary>({
@@ -864,31 +868,23 @@ export function Home() {
               {content.pricingSubtitle}
             </p>
 
-            {/* Monthly-first billing toggle */}
+            {/* Monthly / Quarterly / Annual billing toggle */}
             <div className="mt-7 flex flex-col items-center gap-3">
               <div className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-sm">
-                <button
-                  type="button"
-                  onClick={() => setAnnual(false)}
-                  className="rounded-full px-5 py-2 text-xs font-bold transition"
-                  style={{
-                    background: !annual ? "var(--primary)" : "transparent",
-                    color: !annual ? "#ffffff" : "var(--muted)",
-                  }}
-                >
-                  Monthly billing
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAnnual(true)}
-                  className="rounded-full px-5 py-2 text-xs font-bold transition"
-                  style={{
-                    background: annual ? "var(--primary)" : "transparent",
-                    color: annual ? "#ffffff" : "var(--muted)",
-                  }}
-                >
-                  Annual billing
-                </button>
+                {(["monthly", "quarterly", "annual"] as BillingCycle[]).map((cycle) => (
+                  <button
+                    key={cycle}
+                    type="button"
+                    onClick={() => setBillingCycle(cycle)}
+                    className="rounded-full px-4 py-2 text-xs font-bold transition"
+                    style={{
+                      background: billingCycle === cycle ? "var(--primary)" : "transparent",
+                      color: billingCycle === cycle ? "#ffffff" : "var(--muted)",
+                    }}
+                  >
+                    {billingCycleLabel(cycle)}
+                  </button>
+                ))}
               </div>
 
               {hasLiveGateway && (
@@ -926,7 +922,7 @@ export function Home() {
             }`}
           >
             {billing.plans.map((tier, idx) => {
-              const rawAmount = annual ? tier.annualPrice : tier.monthlyPrice;
+              const rawAmount = planPriceForCycle(tier, billingCycle);
               const shownAmount = convertCurrencyAmount(rawAmount, tier.currency, activeCurrency, billing.fx);
               const isConverted = rawAmount > 0 && tier.currency.toUpperCase() !== activeCurrency.toUpperCase();
               const featured = tier.featured;
@@ -967,7 +963,7 @@ export function Home() {
                         {formatMoney(shownAmount, activeCurrency)}
                       </span>
                       <span className={`text-xs font-medium ${featured ? "text-slate-400" : "text-[var(--muted)]"}`}>
-                        {rawAmount <= 0 ? "/ free sandbox" : annual ? "/ year" : "/ month"}
+                        {rawAmount <= 0 ? "/ free sandbox" : billingCycleSuffix(billingCycle)}
                       </span>
                     </div>
 

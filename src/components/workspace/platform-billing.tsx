@@ -37,13 +37,17 @@ import { platformOrgAction } from "@/lib/suite-actions";
 import { todayIso } from "@/lib/scope";
 import {
   ALL_PLAN_ENTITLEMENTS,
+  billingCycleLabel,
+  billingCycleSuffix,
   convertCurrencyAmount,
   convertPlanCardCurrency,
   DEFAULT_FX_SETTINGS,
   DEFAULT_SUBSCRIPTION_PLANS,
   DISPLAY_CURRENCIES,
   formatMoney,
+  planPriceForCycle,
   slugifyPlanId,
+  type BillingCycle,
   type DisplayCurrency,
   type FxSettings,
   type PaymentProvider,
@@ -162,7 +166,7 @@ export function PlatformBillingHub({
 }) {
   const today = todayIso();
   const [tab, setTab] = useState<BillingTab>(initialTab);
-  const [annualPreview, setAnnualPreview] = useState(false);
+  const [previewCycle, setPreviewCycle] = useState<BillingCycle>("monthly");
   const [editingPlans, setEditingPlans] = useState(false);
 
   const [loading, setLoading] = useState(true);
@@ -594,6 +598,7 @@ export function PlatformBillingHub({
       tagline: "Tailored institutional plan with custom seat capacity and module access.",
       badge: "New Tier",
       monthlyPrice: 750,
+      quarterlyPrice: 2100,
       annualPrice: 7500,
       currency: "GHS",
       seats: 300,
@@ -874,22 +879,20 @@ export function PlatformBillingHub({
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] p-1">
-              <button
-                type="button"
-                onClick={() => setAnnualPreview(false)}
-                className="rounded-full px-4 py-1.5 text-xs font-bold transition"
-                style={{ background: !annualPreview ? "var(--primary)" : "transparent", color: !annualPreview ? "#fff" : "var(--muted)" }}
-              >
-                Monthly
-              </button>
-              <button
-                type="button"
-                onClick={() => setAnnualPreview(true)}
-                className="rounded-full px-4 py-1.5 text-xs font-bold transition"
-                style={{ background: annualPreview ? "var(--primary)" : "transparent", color: annualPreview ? "#fff" : "var(--muted)" }}
-              >
-                Annual
-              </button>
+              {(["monthly", "quarterly", "annual"] as BillingCycle[]).map((cycle) => (
+                <button
+                  key={cycle}
+                  type="button"
+                  onClick={() => setPreviewCycle(cycle)}
+                  className="rounded-full px-4 py-1.5 text-xs font-bold transition"
+                  style={{
+                    background: previewCycle === cycle ? "var(--primary)" : "transparent",
+                    color: previewCycle === cycle ? "#fff" : "var(--muted)",
+                  }}
+                >
+                  {billingCycleLabel(cycle)}
+                </button>
+              ))}
             </div>
 
             {canEditBilling && (
@@ -1110,7 +1113,7 @@ export function PlatformBillingHub({
           {/* Dynamic Subscription Plan Cards */}
           <div className={`grid gap-5 ${plans.length >= 4 ? "md:grid-cols-2 xl:grid-cols-4" : "lg:grid-cols-3"}`}>
             {plans.map((card, idx) => {
-              const rawPrice = annualPreview ? card.annualPrice : card.monthlyPrice;
+              const rawPrice = planPriceForCycle(card, previewCycle);
               const shownCurrency = fx.displayCurrency || card.currency;
               const shownPrice = convertCurrencyAmount(rawPrice, card.currency, shownCurrency, fx);
               const isConverted = shownCurrency !== card.currency.toUpperCase() && rawPrice > 0;
@@ -1162,7 +1165,7 @@ export function PlatformBillingHub({
                         {formatMoney(shownPrice, shownCurrency)}
                       </span>
                       <span className="text-xs text-[var(--muted)]">
-                        {shownPrice <= 0 ? "Free trial" : annualPreview ? "/ year" : "/ month"}
+                        {shownPrice <= 0 ? "Free trial" : billingCycleSuffix(previewCycle)}
                       </span>
                     </div>
                     {isConverted && (
@@ -1323,7 +1326,7 @@ export function PlatformBillingHub({
                         />
                       </label>
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-3 gap-2">
                       <label className="field-label">
                         Monthly Price
                         <input
@@ -1335,6 +1338,21 @@ export function PlatformBillingHub({
                           onChange={(e) =>
                             setPlans((prev) =>
                               prev.map((p, i) => (i === index ? { ...p, monthlyPrice: Number(e.target.value) } : p)),
+                            )
+                          }
+                        />
+                      </label>
+                      <label className="field-label">
+                        Quarterly Price
+                        <input
+                          className="field"
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          value={planPriceForCycle(card, "quarterly")}
+                          onChange={(e) =>
+                            setPlans((prev) =>
+                              prev.map((p, i) => (i === index ? { ...p, quarterlyPrice: Number(e.target.value) } : p)),
                             )
                           }
                         />

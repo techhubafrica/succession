@@ -186,6 +186,7 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
     configRes,
     announcementsRes,
     assignedTasksRes,
+    importedReportsRes,
   ] = await Promise.all([
     pool.query(`SELECT * FROM org_units ORDER BY sort_order ASC, id ASC`),
     pool.query(`SELECT * FROM people WHERE organization_id = $1 ORDER BY id ASC`, [orgId]),
@@ -235,6 +236,7 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
     pool.query(`SELECT * FROM platform_config WHERE id = 'default'`),
     pool.query(`SELECT * FROM platform_announcements ORDER BY COALESCE(published_at, created_at) DESC`),
     pool.query(`SELECT * FROM assigned_tasks WHERE organization_id = $1 ORDER BY created_at DESC`, [orgId]).catch(() => ({ rows: [] })),
+    pool.query(`SELECT * FROM imported_reports WHERE organization_id = $1 ORDER BY uploaded_at DESC`, [orgId]).catch(() => ({ rows: [] })),
   ]);
 
   const rawBrand = (activeRow.brand && typeof activeRow.brand === "object" ? { ...activeRow.brand } : {}) as Tenant["brand"];
@@ -295,6 +297,7 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
     id: p.id,
     staffId: p.staff_id,
     ghanaCardNumber: p.ghana_card_number ?? undefined,
+    dateOfBirth: p.date_of_birth ?? undefined,
     firstName: p.first_name,
     lastName: p.last_name,
     sex: p.sex === "male" || p.sex === "female" ? p.sex : undefined,
@@ -307,6 +310,7 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
     hiredOn: p.hired_on,
     probationEnds: p.probation_ends ?? undefined,
     status: p.status,
+    separatedAt: p.separated_at ?? undefined,
     potential: asNum(p.potential, 2) as 1 | 2 | 3,
     skills: p.skills ?? [],
     credentials: p.credentials ?? [],
@@ -315,6 +319,10 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
     aspirations: p.aspirations ?? undefined,
     mobility: p.mobility ?? undefined,
     avatarDataUrl: p.avatar_data_url ?? undefined,
+    cvFileName: p.cv_file_name ?? undefined,
+    cvDataUrl: p.cv_data_url ?? undefined,
+    cvMimeType: p.cv_mime_type ?? undefined,
+    cvUploadedAt: p.cv_uploaded_at ?? undefined,
     education: p.education?.length ? p.education : undefined,
     priorEmployment: p.prior_employment?.length ? p.prior_employment : undefined,
     documents: p.documents?.length ? p.documents : undefined,
@@ -569,6 +577,12 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
       executiveComments: r.executive_comments ?? undefined,
       finalScore: asOptNum(r.final_score),
       grade: r.grade ?? undefined,
+      employeeAcceptance:
+        r.employee_acceptance === "accepted" || r.employee_acceptance === "review_requested" || r.employee_acceptance === "pending"
+          ? r.employee_acceptance
+          : undefined,
+      employeeAcceptedAt: r.employee_accepted_at ?? undefined,
+      employeeAcceptanceNote: r.employee_acceptance_note ?? undefined,
     })),
     checkins: checkinsRes.rows.map((r) => ({
       id: r.id,
@@ -728,6 +742,8 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
       submittedByUserId: r.submitted_by_user_id ?? undefined,
       reviewedBy: r.reviewed_by ?? undefined,
       reviewedAt: r.reviewed_at ?? undefined,
+      sentToEmployeeAt: r.sent_to_employee_at ?? undefined,
+      employeeAcknowledgedAt: r.employee_acknowledged_at ?? undefined,
     })),
     talentPool: talentRes.rows.map((r) => ({
       personId: r.person_id,
@@ -915,6 +931,23 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
       createdAt: r.created_at,
       createdBy: r.created_by,
       acknowledgedBy: Array.isArray(r.acknowledged_by) ? r.acknowledged_by : [],
+    })),
+    importedReports: importedReportsRes.rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      fileName: r.file_name,
+      fileFormat: r.file_format || "csv",
+      sheetName: r.sheet_name ?? undefined,
+      reportYear: typeof r.report_year === "number" ? r.report_year : r.report_year ? Number(r.report_year) : undefined,
+      detectedYears: Array.isArray(r.detected_years) ? r.detected_years : [],
+      rowCount: asNum(r.row_count, 0),
+      headers: Array.isArray(r.headers) ? r.headers : [],
+      columnsMeta: Array.isArray(r.columns_meta) ? r.columns_meta : [],
+      rows: Array.isArray(r.rows) ? r.rows : [],
+      insights: Array.isArray(r.insights) ? r.insights : [],
+      uploadedBy: r.uploaded_by,
+      uploadedAt: r.uploaded_at,
+      notes: r.notes ?? undefined,
     })),
   };
 
@@ -1147,37 +1180,48 @@ export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string
 
     // 3. People (delete removed people first so unique (organization_id, email / staff_id) never collides when re-adding)
     await client.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS ghana_card_number TEXT`);
+    await client.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS date_of_birth TEXT`);
+    await client.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS cv_file_name TEXT`);
+    await client.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS cv_data_url TEXT`);
+    await client.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS cv_mime_type TEXT`);
+    await client.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS cv_uploaded_at TEXT`);
+    await client.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS separated_at TEXT`);
     const personIds = snapshot.people.map((p) => p.id);
     await deleteMissing(client, "people", personIds, "organization_id = $1", [primaryId]);
     for (const p of snapshot.people) {
       await client.query(
         `INSERT INTO people (
-          id, organization_id, staff_id, ghana_card_number, first_name, last_name, sex, email, title, unit_id, role,
-          supervisor_id, reviewer_id, hired_on, probation_ends, status, potential,
+          id, organization_id, staff_id, ghana_card_number, date_of_birth, first_name, last_name, sex, email, title, unit_id, role,
+          supervisor_id, reviewer_id, hired_on, probation_ends, status, separated_at, potential,
           skills, credentials, history, phone, aspirations, mobility, avatar_data_url,
+          cv_file_name, cv_data_url, cv_mime_type, cv_uploaded_at,
           education, prior_employment, documents, leadership_potential, grade_id
         ) VALUES (
-          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29
+          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35
         )
         ON CONFLICT (id) DO UPDATE SET
           organization_id=EXCLUDED.organization_id, staff_id=EXCLUDED.staff_id,
-          ghana_card_number=EXCLUDED.ghana_card_number,
+          ghana_card_number=EXCLUDED.ghana_card_number, date_of_birth=EXCLUDED.date_of_birth,
           first_name=EXCLUDED.first_name, last_name=EXCLUDED.last_name, sex=EXCLUDED.sex, email=EXCLUDED.email,
           title=EXCLUDED.title, unit_id=EXCLUDED.unit_id, role=EXCLUDED.role,
           supervisor_id=EXCLUDED.supervisor_id, reviewer_id=EXCLUDED.reviewer_id,
           hired_on=EXCLUDED.hired_on, probation_ends=EXCLUDED.probation_ends,
-          status=EXCLUDED.status, potential=EXCLUDED.potential, skills=EXCLUDED.skills,
+          status=EXCLUDED.status, separated_at=EXCLUDED.separated_at, potential=EXCLUDED.potential, skills=EXCLUDED.skills,
           credentials=EXCLUDED.credentials, history=EXCLUDED.history, phone=EXCLUDED.phone,
           aspirations=EXCLUDED.aspirations, mobility=EXCLUDED.mobility,
-          avatar_data_url=EXCLUDED.avatar_data_url, education=EXCLUDED.education,
+          avatar_data_url=EXCLUDED.avatar_data_url,
+          cv_file_name=EXCLUDED.cv_file_name, cv_data_url=EXCLUDED.cv_data_url,
+          cv_mime_type=EXCLUDED.cv_mime_type, cv_uploaded_at=EXCLUDED.cv_uploaded_at,
+          education=EXCLUDED.education,
           prior_employment=EXCLUDED.prior_employment, documents=EXCLUDED.documents,
           leadership_potential=EXCLUDED.leadership_potential, grade_id=EXCLUDED.grade_id`,
         [
-          p.id, primaryId, p.staffId, p.ghanaCardNumber ?? null, p.firstName, p.lastName, p.sex ?? null, p.email, p.title, p.unitId, p.role,
+          p.id, primaryId, p.staffId, p.ghanaCardNumber ?? null, p.dateOfBirth ?? null, p.firstName, p.lastName, p.sex ?? null, p.email, p.title, p.unitId, p.role,
           p.supervisorId ?? null, p.reviewerId ?? null, p.hiredOn, p.probationEnds ?? null,
-          p.status, p.potential, JSON.stringify(p.skills ?? []), JSON.stringify(p.credentials ?? []),
+          p.status, p.separatedAt ?? null, p.potential, JSON.stringify(p.skills ?? []), JSON.stringify(p.credentials ?? []),
           JSON.stringify(p.history ?? []), p.phone ?? null, p.aspirations ?? null, p.mobility ?? null,
-          p.avatarDataUrl ?? null, JSON.stringify(p.education ?? []), JSON.stringify(p.priorEmployment ?? []),
+          p.avatarDataUrl ?? null, p.cvFileName ?? null, p.cvDataUrl ?? null, p.cvMimeType ?? null, p.cvUploadedAt ?? null,
+          JSON.stringify(p.education ?? []), JSON.stringify(p.priorEmployment ?? []),
           JSON.stringify(p.documents ?? []), p.leadershipPotential ?? null, p.gradeId ?? null,
         ],
       );
@@ -1354,20 +1398,27 @@ export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string
       );
     }
 
+    await client.query(`ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS employee_acceptance TEXT`);
+    await client.query(`ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS employee_accepted_at TEXT`);
+    await client.query(`ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS employee_acceptance_note TEXT`);
     await deleteMissing(client, "appraisals", snapshot.appraisals.map((a) => a.id), "organization_id = $1", [primaryId]);
     for (const a of snapshot.appraisals) {
       await client.query(
         `INSERT INTO appraisals (
           id, organization_id, person_id, cycle, stage, self_score, self_comments,
           manager_score, manager_comments, reviewer_score, reviewer_comments,
-          hr_comments, executive_comments, final_score, grade
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+          hr_comments, executive_comments, final_score, grade,
+          employee_acceptance, employee_accepted_at, employee_acceptance_note
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
         ON CONFLICT (id) DO UPDATE SET
           stage=EXCLUDED.stage, self_score=EXCLUDED.self_score, self_comments=EXCLUDED.self_comments,
           manager_score=EXCLUDED.manager_score, manager_comments=EXCLUDED.manager_comments,
           reviewer_score=EXCLUDED.reviewer_score, reviewer_comments=EXCLUDED.reviewer_comments,
           hr_comments=EXCLUDED.hr_comments, executive_comments=EXCLUDED.executive_comments,
-          final_score=EXCLUDED.final_score, grade=EXCLUDED.grade`,
+          final_score=EXCLUDED.final_score, grade=EXCLUDED.grade,
+          employee_acceptance=EXCLUDED.employee_acceptance,
+          employee_accepted_at=EXCLUDED.employee_accepted_at,
+          employee_acceptance_note=EXCLUDED.employee_acceptance_note`,
         [
           a.id, primaryId, a.personId, a.cycle, a.stage,
           a.selfScore ?? null, a.selfComments ?? null,
@@ -1375,6 +1426,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string
           a.reviewerScore ?? null, a.reviewerComments ?? null,
           a.hrComments ?? null, a.executiveComments ?? null,
           a.finalScore ?? null, a.grade ?? null,
+          a.employeeAcceptance ?? null, a.employeeAcceptedAt ?? null, a.employeeAcceptanceNote ?? null,
         ],
       );
     }
@@ -1590,13 +1642,16 @@ export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string
     await client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS submitted_by_user_id TEXT`);
     await client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS reviewed_by TEXT`);
     await client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS reviewed_at TEXT`);
+    await client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS sent_to_employee_at TEXT`);
+    await client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS employee_acknowledged_at TEXT`);
     await deleteMissing(client, "promotions", snapshot.promotions.map((p) => p.id), "organization_id = $1", [primaryId]);
     for (const p of snapshot.promotions) {
       await client.query(
         `INSERT INTO promotions (
           id, organization_id, person_id, from_title, to_title, status, eligibility, notes,
-          letter_name, letter_data_url, letter_body, submitted_at, submitted_by_user_id, reviewed_by, reviewed_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+          letter_name, letter_data_url, letter_body, submitted_at, submitted_by_user_id, reviewed_by, reviewed_at,
+          sent_to_employee_at, employee_acknowledged_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
         ON CONFLICT (id) DO UPDATE SET
           status=EXCLUDED.status,
           eligibility=EXCLUDED.eligibility,
@@ -1607,11 +1662,70 @@ export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string
           submitted_at=EXCLUDED.submitted_at,
           submitted_by_user_id=EXCLUDED.submitted_by_user_id,
           reviewed_by=EXCLUDED.reviewed_by,
-          reviewed_at=EXCLUDED.reviewed_at`,
+          reviewed_at=EXCLUDED.reviewed_at,
+          sent_to_employee_at=EXCLUDED.sent_to_employee_at,
+          employee_acknowledged_at=EXCLUDED.employee_acknowledged_at`,
         [
           p.id, primaryId, p.personId, p.fromTitle, p.toTitle, p.status, p.eligibility, p.notes,
           p.letterName ?? null, p.letterDataUrl ?? null, p.letterBody ?? null,
           p.submittedAt ?? null, p.submittedByUserId ?? null, p.reviewedBy ?? null, p.reviewedAt ?? null,
+          p.sentToEmployeeAt ?? null, p.employeeAcknowledgedAt ?? null,
+        ],
+      );
+    }
+
+    // Imported historical reports & analytics (schema-free)
+    await client.query(
+      `CREATE TABLE IF NOT EXISTS imported_reports (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        file_format TEXT NOT NULL DEFAULT 'csv',
+        sheet_name TEXT,
+        report_year INTEGER,
+        detected_years JSONB NOT NULL DEFAULT '[]'::jsonb,
+        row_count INTEGER NOT NULL DEFAULT 0,
+        headers JSONB NOT NULL DEFAULT '[]'::jsonb,
+        columns_meta JSONB NOT NULL DEFAULT '[]'::jsonb,
+        rows JSONB NOT NULL DEFAULT '[]'::jsonb,
+        insights JSONB NOT NULL DEFAULT '[]'::jsonb,
+        uploaded_by TEXT NOT NULL,
+        uploaded_at TEXT NOT NULL,
+        notes TEXT
+      )`,
+    );
+    const importedReports = snapshot.importedReports ?? [];
+    await deleteMissing(client, "imported_reports", importedReports.map((r) => r.id), "organization_id = $1", [primaryId]);
+    for (const r of importedReports) {
+      await client.query(
+        `INSERT INTO imported_reports (
+          id, organization_id, title, file_name, file_format, sheet_name, report_year,
+          detected_years, row_count, headers, columns_meta, rows, insights, uploaded_by, uploaded_at, notes
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+        ON CONFLICT (id) DO UPDATE SET
+          title=EXCLUDED.title, file_name=EXCLUDED.file_name, file_format=EXCLUDED.file_format,
+          sheet_name=EXCLUDED.sheet_name, report_year=EXCLUDED.report_year,
+          detected_years=EXCLUDED.detected_years, row_count=EXCLUDED.row_count,
+          headers=EXCLUDED.headers, columns_meta=EXCLUDED.columns_meta, rows=EXCLUDED.rows,
+          insights=EXCLUDED.insights, uploaded_by=EXCLUDED.uploaded_by, uploaded_at=EXCLUDED.uploaded_at, notes=EXCLUDED.notes`,
+        [
+          r.id,
+          primaryId,
+          r.title,
+          r.fileName,
+          r.fileFormat || "csv",
+          r.sheetName ?? null,
+          r.reportYear ?? null,
+          JSON.stringify(r.detectedYears ?? []),
+          r.rowCount ?? 0,
+          JSON.stringify(r.headers ?? []),
+          JSON.stringify(r.columnsMeta ?? []),
+          JSON.stringify(r.rows ?? []),
+          JSON.stringify(r.insights ?? []),
+          r.uploadedBy,
+          r.uploadedAt,
+          r.notes ?? null,
         ],
       );
     }

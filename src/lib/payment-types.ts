@@ -1,5 +1,5 @@
 export type PaymentProvider = "rushpay" | "paystack" | "stripe" | "paypal" | "flutterwave";
-export type BillingCycle = "monthly" | "annual";
+export type BillingCycle = "monthly" | "quarterly" | "annual";
 export type PlanTierId = string;
 export type DisplayCurrency = "GHS" | "USD" | "EUR" | "GBP";
 
@@ -87,7 +87,7 @@ export function convertCurrencyAmount(
 }
 
 /**
- * Converts a SubscriptionPlanCard's stored monthly & annual prices into targetCurrency.
+ * Converts a SubscriptionPlanCard's stored monthly, quarterly & annual prices into targetCurrency.
  */
 export function convertPlanCardCurrency(
   plan: SubscriptionPlanCard,
@@ -100,8 +100,38 @@ export function convertPlanCardCurrency(
     ...plan,
     currency: targetCurrency,
     monthlyPrice: convertCurrencyAmount(plan.monthlyPrice, from, targetCurrency, fx),
+    quarterlyPrice: convertCurrencyAmount(planPriceForCycle(plan, "quarterly"), from, targetCurrency, fx),
     annualPrice: convertCurrencyAmount(plan.annualPrice, from, targetCurrency, fx),
   };
+}
+
+export function planPriceForCycle(plan: SubscriptionPlanCard, cycle: BillingCycle): number {
+  if (cycle === "annual") return plan.annualPrice;
+  if (cycle === "quarterly") {
+    if (typeof plan.quarterlyPrice === "number" && plan.quarterlyPrice > 0) return plan.quarterlyPrice;
+    return Math.round(plan.monthlyPrice * 3 * 0.95);
+  }
+  return plan.monthlyPrice;
+}
+
+export function billingCycleSuffix(cycle: BillingCycle): string {
+  if (cycle === "annual") return "/ year";
+  if (cycle === "quarterly") return "/ quarter";
+  return "/ month";
+}
+
+export function billingCycleLabel(cycle: BillingCycle): string {
+  if (cycle === "annual") return "Annual";
+  if (cycle === "quarterly") return "Quarterly";
+  return "Monthly";
+}
+
+export function normalizeBillingCycle(raw: unknown, fallback: BillingCycle = "monthly"): BillingCycle {
+  const val = String(raw ?? "").trim().toLowerCase();
+  if (val === "annual" || val === "yearly") return "annual";
+  if (val === "quarterly" || val === "quarter") return "quarterly";
+  if (val === "monthly" || val === "month") return "monthly";
+  return fallback;
 }
 
 export type PlanDomainTier = "shared" | "subdomain" | "custom_domain";
@@ -248,6 +278,7 @@ export type SubscriptionPlanCard = {
   tagline: string;
   badge?: string;
   monthlyPrice: number;
+  quarterlyPrice?: number;
   annualPrice: number;
   currency: string;
   seats: number;
@@ -395,6 +426,7 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlanCard[] = [
     tagline: "For growing institutions needing a branded subdomain under techhubafrica.org (e.g. sam.techhubafrica.org) plus full succession & performance.",
     badge: "Most Popular",
     monthlyPrice: 450,
+    quarterlyPrice: 1250,
     annualPrice: 4500,
     currency: "GHS",
     seats: 250,
@@ -427,6 +459,7 @@ export const DEFAULT_SUBSCRIPTION_PLANS: SubscriptionPlanCard[] = [
     tagline: "Full white-label suite where organisations connect their own custom domain (e.g. samsuccession.com) fully managed by TechHubAfrica.",
     badge: "White Label",
     monthlyPrice: 1250,
+    quarterlyPrice: 3500,
     annualPrice: 12500,
     currency: "GHS",
     seats: 1000,
@@ -517,6 +550,9 @@ export function sanitizeSubscriptionPlans(raw?: unknown): SubscriptionPlanCard[]
     const tagline = String(rec.tagline ?? base?.tagline ?? "Custom institutional plan.").trim();
     const badge = rec.badge !== undefined ? String(rec.badge).trim() : base?.badge ?? "";
     const monthlyPrice = Math.max(0, Number(rec.monthlyPrice ?? base?.monthlyPrice ?? 0) || 0);
+    const defaultQuarterly = base?.quarterlyPrice ?? (monthlyPrice > 0 ? Math.round(monthlyPrice * 3 * 0.95) : 0);
+    const rawQuarterly = rec.quarterlyPrice !== undefined && Number(rec.quarterlyPrice) > 0 ? Number(rec.quarterlyPrice) : defaultQuarterly;
+    const quarterlyPrice = Math.max(0, rawQuarterly || 0);
     const annualPrice = Math.max(0, Number(rec.annualPrice ?? base?.annualPrice ?? monthlyPrice * 10) || 0);
     const seats = Math.max(1, Math.min(100000, Math.round(Number(rec.seats ?? base?.seats ?? 50) || 50)));
     const currency = String(rec.currency ?? base?.currency ?? "GHS").trim().toUpperCase().slice(0, 5) || "GHS";
@@ -536,6 +572,7 @@ export function sanitizeSubscriptionPlans(raw?: unknown): SubscriptionPlanCard[]
       tagline,
       badge,
       monthlyPrice,
+      quarterlyPrice,
       annualPrice,
       currency,
       seats,

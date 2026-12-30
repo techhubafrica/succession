@@ -52,7 +52,7 @@ function normalizeSnapshot(parsed: Snapshot): { snapshot: Snapshot; dirty: boole
     "promotions", "talentPool", "wellbeing", "ai", "notices", "audit", "leads",
     "invites", "messages", "families", "grades", "competencies", "cycles",
     "courses", "paths", "readinessLog", "platformOrgs", "tickets", "hats",
-    "noticePrefs", "sessions", "announcements",
+    "noticePrefs", "sessions", "announcements", "importedReports",
   ] as const;
   for (const field of arrayFields) {
     if (!Array.isArray(parsed[field])) {

@@ -2,7 +2,15 @@
 
 import { useState } from "react";
 import { Target } from "lucide-react";
-import { addFeedbackAction, addGoalAction, advanceAppraisalAction, deleteEntriesAction, deleteEntryAction, updateKpiAction } from "@/lib/actions";
+import {
+  addFeedbackAction,
+  addGoalAction,
+  advanceAppraisalAction,
+  deleteEntriesAction,
+  deleteEntryAction,
+  respondToAppraisalAction,
+  updateKpiAction,
+} from "@/lib/actions";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { formatScore, gradeFromScore, prorateForLeave, rag, weightedScore } from "@/lib/performance-engine";
@@ -28,6 +36,8 @@ export function PerformanceScreen() {
   const [activeAppraisalId, setActiveAppraisalId] = useState<string | null>(null);
   const [appraisalScore, setAppraisalScore] = useState<string>("4");
   const [appraisalNote, setAppraisalNote] = useState<string>("");
+  const [acceptNoteMap, setAcceptNoteMap] = useState<Record<string, string>>({});
+  const [acceptBusyId, setAcceptBusyId] = useState<string | null>(null);
   const paused = data.requests.filter((r) => people.some((p) => p.id === r.personId) && r.pauseKpi && ["approved", "in_progress", "completed"].includes(r.status)).reduce((sum, r) => sum + r.days, 0);
   const scored = people.map((person) => weightedScore(data.kpis.filter((kpi) => kpi.personId === person.id))).filter((score) => score > 0);
   const average = scored.length ? scored.reduce((sum, score) => sum + score, 0) / scored.length : 0;
@@ -292,11 +302,90 @@ export function PerformanceScreen() {
             || (appraisal.stage === "reviewer" && subject?.reviewerId === user.personId)
             || (appraisal.stage === "hr" && can(user.role, "appraisal.hr"))
             || (appraisal.stage === "executive" && can(user.role, "appraisal.finalize"));
+          const isEmployeeSubject = Boolean(user.personId && user.personId === appraisal.personId);
+          const acceptance = appraisal.employeeAcceptance ?? (appraisal.stage === "finalized" ? "pending" : undefined);
           return (
-            <article key={appraisal.id} className="glass p-4 text-sm">
-              <p className="font-semibold">{fullName(subject)} · {appraisal.cycle}</p>
-              <p className="text-[var(--muted)]">Stage: {appraisal.stage}{appraisal.grade ? ` · ${appraisal.grade} (${appraisal.finalScore})` : ""}</p>
-              {appraisal.selfComments && <p className="mt-2">{appraisal.selfComments}</p>}
+            <article key={appraisal.id} className="glass space-y-2.5 p-4 text-sm">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="font-semibold">{fullName(subject)} · {appraisal.cycle}</p>
+                  <p className="text-[var(--muted)]">
+                    Stage: <strong className="capitalize text-[var(--ink)]">{appraisal.stage}</strong>
+                    {appraisal.grade ? ` · ${appraisal.grade} (${appraisal.finalScore})` : ""}
+                  </p>
+                </div>
+                {acceptance && (
+                  <span
+                    className={`pill ${
+                      acceptance === "accepted" ? "ok" : acceptance === "review_requested" ? "bad" : "wait"
+                    }`}
+                  >
+                    {acceptance === "accepted"
+                      ? `Accepted by Employee${appraisal.employeeAcceptedAt ? ` · ${appraisal.employeeAcceptedAt.slice(0, 10)}` : ""}`
+                      : acceptance === "review_requested"
+                        ? "Employee Requested Review"
+                        : "Pending Employee Acceptance"}
+                  </span>
+                )}
+              </div>
+              {appraisal.selfComments && <p className="text-xs text-[var(--muted)]">Self review: {appraisal.selfComments}</p>}
+              {appraisal.managerComments && <p className="text-xs text-[var(--muted)]">Manager review: {appraisal.managerComments}</p>}
+              {appraisal.hrComments && <p className="text-xs text-[var(--muted)]">HR review: {appraisal.hrComments}</p>}
+              {appraisal.executiveComments && <p className="text-xs text-[var(--muted)]">Executive comments: {appraisal.executiveComments}</p>}
+              {appraisal.employeeAcceptanceNote && (
+                <p className="rounded-xl border border-[var(--line)] bg-[var(--bg)]/50 px-3 py-2 text-xs text-[var(--ink)]">
+                  <strong>Employee Acceptance Note:</strong> {appraisal.employeeAcceptanceNote}
+                </p>
+              )}
+              {isEmployeeSubject && appraisal.stage === "finalized" && acceptance !== "accepted" && (
+                <div className="rounded-2xl border border-[#0E7A40]/25 bg-[#0E7A40]/5 p-3.5 space-y-2.5">
+                  <p className="text-xs font-bold text-[#0E7A40] dark:text-[#4ADE80]">
+                    Your appraisal has been finalized. Please confirm acceptance or request a review.
+                  </p>
+                  <input
+                    className="field text-xs"
+                    placeholder="Optional comment or acknowledgement note…"
+                    value={acceptNoteMap[appraisal.id] ?? ""}
+                    onChange={(e) => setAcceptNoteMap((prev) => ({ ...prev, [appraisal.id]: e.target.value }))}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="btn slim"
+                      disabled={acceptBusyId === appraisal.id}
+                      onClick={async () => {
+                        setAcceptBusyId(appraisal.id);
+                        const res = await respondToAppraisalAction({
+                          appraisalId: appraisal.id,
+                          decision: "accepted",
+                          note: acceptNoteMap[appraisal.id]?.trim() || undefined,
+                        });
+                        setAcceptBusyId(null);
+                        await apply(res, "Appraisal accepted and recorded.");
+                      }}
+                    >
+                      Accept Appraisal
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost slim"
+                      disabled={acceptBusyId === appraisal.id}
+                      onClick={async () => {
+                        setAcceptBusyId(appraisal.id);
+                        const res = await respondToAppraisalAction({
+                          appraisalId: appraisal.id,
+                          decision: "review_requested",
+                          note: acceptNoteMap[appraisal.id]?.trim() || "Requested follow-up discussion with HR / Manager.",
+                        });
+                        setAcceptBusyId(null);
+                        await apply(res, "Appraisal review request sent to HR and your manager.");
+                      }}
+                    >
+                      Request Review
+                    </button>
+                  </div>
+                </div>
+              )}
               {mine && appraisal.stage !== "finalized" && (
                 activeAppraisalId === appraisal.id ? (
                   <form

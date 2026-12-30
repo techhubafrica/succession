@@ -3,7 +3,13 @@ import { clearSession, getSession } from "@/lib/session";
 import { appendAudit, readStore, updateStore } from "@/lib/store";
 import { isAccountExpired, resolvePlatformConfig } from "@/lib/suite";
 import { readPaymentConfig } from "@/lib/payment-store";
-import { toPublicPaymentConfig, type BillingCycle, type PlanTierId } from "@/lib/payment-types";
+import {
+  normalizeBillingCycle,
+  planPriceForCycle,
+  toPublicPaymentConfig,
+  type BillingCycle,
+  type PlanTierId,
+} from "@/lib/payment-types";
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +43,7 @@ export async function POST(request: Request) {
 
     const body = await request.json().catch(() => ({}));
     const planId: PlanTierId = String(body?.planId ?? "standard").trim().toLowerCase();
-    const billingCycle: BillingCycle = body?.billingCycle === "monthly" ? "monthly" : "annual";
+    const billingCycle: BillingCycle = normalizeBillingCycle(body?.billingCycle, "annual");
 
     const cfg = await readPaymentConfig();
     const pub = toPublicPaymentConfig(cfg);
@@ -46,7 +52,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: "Selected subscription plan was not found." }, { status: 400 });
     }
 
-    const amount = billingCycle === "annual" ? plan.annualPrice : plan.monthlyPrice;
+    const amount = planPriceForCycle(plan, billingCycle);
     const hasLiveGateway =
       pub.rushpayReady || pub.paystackReady || pub.stripeReady || pub.paypalReady || pub.flutterwaveReady;
     if (amount > 0 && hasLiveGateway) {

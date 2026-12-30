@@ -22,8 +22,11 @@ import { ShieldMark, useColorMode } from "@/components/marketing/chrome";
 import {
   ALL_PLAN_ENTITLEMENTS,
   DISPLAY_CURRENCIES,
+  billingCycleLabel,
+  billingCycleSuffix,
   convertCurrencyAmount,
   formatMoney,
+  planPriceForCycle,
   type BillingCycle,
   type DisplayCurrency,
   type PaymentProvider,
@@ -58,7 +61,7 @@ type Props = {
 
 export function SubscribeView({ billing, userName, userEmail, orgName, orgId, nextPath }: Props) {
   const { mode } = useColorMode();
-  const [annual, setAnnual] = useState(false);
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>("monthly");
   const [displayCurrency, setDisplayCurrency] = useState<DisplayCurrency>(billing.fx.displayCurrency);
   const [activatingId, setActivatingId] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -88,7 +91,7 @@ export function SubscribeView({ billing, userName, userEmail, orgName, orgId, ne
   }, [billing.plans, hasLiveGateway]);
 
   const safeNext = nextPath.startsWith("/app") ? nextPath : "/app";
-  const checkoutRawAmount = checkoutPlan ? (annual ? checkoutPlan.annualPrice : checkoutPlan.monthlyPrice) : 0;
+  const checkoutRawAmount = checkoutPlan ? planPriceForCycle(checkoutPlan, billingCycle) : 0;
   const selectedGatewayCurrency = billing.providers[provider]?.currency || "USD";
   const checkoutSettlementAmount = checkoutPlan
     ? convertCurrencyAmount(checkoutRawAmount, checkoutPlan.currency, selectedGatewayCurrency, billing.fx)
@@ -105,7 +108,7 @@ export function SubscribeView({ billing, userName, userEmail, orgName, orgId, ne
         cache: "no-store",
         body: JSON.stringify({
           planId: tier.id,
-          billingCycle: annual ? "annual" : "monthly",
+          billingCycle,
         }),
       });
       const data = await res.json().catch(() => null);
@@ -126,7 +129,7 @@ export function SubscribeView({ billing, userName, userEmail, orgName, orgId, ne
     if (!checkoutPlan || paying) return;
     setPaying(true);
     setPayError("");
-    const cycle: BillingCycle = annual ? "annual" : "monthly";
+    const cycle: BillingCycle = billingCycle;
     try {
       const res = await fetch("/api/payments/initialize", {
         method: "POST",
@@ -219,22 +222,20 @@ export function SubscribeView({ billing, userName, userEmail, orgName, orgId, ne
           <div className="mt-7 flex flex-col items-center gap-3">
             <div className="flex flex-wrap items-center justify-center gap-3">
               <div className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-sm">
-                <button
-                  type="button"
-                  onClick={() => setAnnual(false)}
-                  className="rounded-full px-5 py-2 text-xs font-bold transition"
-                  style={{ background: !annual ? "var(--primary)" : "transparent", color: !annual ? "#ffffff" : "var(--muted)" }}
-                >
-                  Monthly billing
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAnnual(true)}
-                  className="rounded-full px-5 py-2 text-xs font-bold transition"
-                  style={{ background: annual ? "var(--primary)" : "transparent", color: annual ? "#ffffff" : "var(--muted)" }}
-                >
-                  Annual billing
-                </button>
+                {(["monthly", "quarterly", "annual"] as BillingCycle[]).map((cycle) => (
+                  <button
+                    key={cycle}
+                    type="button"
+                    onClick={() => setBillingCycle(cycle)}
+                    className="rounded-full px-4 py-2 text-xs font-bold transition"
+                    style={{
+                      background: billingCycle === cycle ? "var(--primary)" : "transparent",
+                      color: billingCycle === cycle ? "#ffffff" : "var(--muted)",
+                    }}
+                  >
+                    {billingCycleLabel(cycle)}
+                  </button>
+                ))}
               </div>
 
               {billing.fx.allowVisitorSwitch && (
@@ -298,7 +299,7 @@ export function SubscribeView({ billing, userName, userEmail, orgName, orgId, ne
         {/* Dynamic Subscription Plan Cards */}
         <div className={`mt-10 grid gap-6 ${billing.plans.length >= 4 ? "md:grid-cols-2 xl:grid-cols-4" : billing.plans.length === 2 ? "mx-auto max-w-4xl md:grid-cols-2" : "lg:grid-cols-3"}`}>
           {billing.plans.map((tier, index) => {
-            const rawAmount = annual ? tier.annualPrice : tier.monthlyPrice;
+            const rawAmount = planPriceForCycle(tier, billingCycle);
             const shownAmount = convertCurrencyAmount(rawAmount, tier.currency, activeCurrency, billing.fx);
             const isFree = rawAmount <= 0;
             const isConverted = !isFree && tier.currency.toUpperCase() !== activeCurrency.toUpperCase();
@@ -341,7 +342,7 @@ export function SubscribeView({ billing, userName, userEmail, orgName, orgId, ne
                   <div className="mt-4 flex items-baseline gap-2">
                     <p className="display text-4xl font-bold sm:text-5xl">{formatMoney(shownAmount, activeCurrency)}</p>
                     <span className="text-xs font-medium text-[var(--muted)]">
-                      {isFree ? "Free trial" : annual ? "/ year" : "/ month"}
+                      {isFree ? "Free trial" : billingCycleSuffix(billingCycle)}
                     </span>
                   </div>
                   {isConverted && (
@@ -442,7 +443,7 @@ export function SubscribeView({ billing, userName, userEmail, orgName, orgId, ne
                   {checkoutPlan.name} · {formatMoney(checkoutSettlementAmount, selectedGatewayCurrency)}
                 </h2>
                 <p className="text-xs text-[var(--muted)]">
-                  {annual ? "Annual billing" : "Monthly billing"} · Up to {checkoutPlan.seats.toLocaleString()} seats
+                  {billingCycleLabel(billingCycle)} billing · Up to {checkoutPlan.seats.toLocaleString()} seats
                   {checkoutPlan.currency.toUpperCase() !== selectedGatewayCurrency.toUpperCase()
                     ? ` · Base: ${formatMoney(checkoutRawAmount, checkoutPlan.currency)}`
                     : ""}

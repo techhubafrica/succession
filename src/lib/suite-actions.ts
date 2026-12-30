@@ -242,3 +242,15 @@ export function platformUnlockUserAction(...args: Parameters<typeof ServerMod.pl
 export function platformCleanupAction(...args: Parameters<typeof ServerMod.platformCleanupAction>): ReturnType<typeof ServerMod.platformCleanupAction> {
   return callRpc("suite", "platformCleanupAction", args) as ReturnType<typeof ServerMod.platformCleanupAction>;
 }
+
+export function platformListTrashAction(...args: Parameters<typeof ServerMod.platformListTrashAction>): ReturnType<typeof ServerMod.platformListTrashAction> {
+  return callRpc("suite", "platformListTrashAction", args) as ReturnType<typeof ServerMod.platformListTrashAction>;
+}
+
+export function platformRestoreTrashItemAction(...args: Parameters<typeof ServerMod.platformRestoreTrashItemAction>): ReturnType<typeof ServerMod.platformRestoreTrashItemAction> {
+  return callRpc("suite", "platformRestoreTrashItemAction", args) as ReturnType<typeof ServerMod.platformRestoreTrashItemAction>;
+}
+
+export function platformPurgeTrashItemAction(...args: Parameters<typeof ServerMod.platformPurgeTrashItemAction>): ReturnType<typeof ServerMod.platformPurgeTrashItemAction> {
+  return callRpc("suite", "platformPurgeTrashItemAction", args) as ReturnType<typeof ServerMod.platformPurgeTrashItemAction>;
+}

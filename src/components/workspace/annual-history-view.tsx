@@ -26,6 +26,7 @@ import {
   PageHead,
   Panel,
 } from "@/components/workspace/console";
+import { HistoricalReportsSection } from "@/components/workspace/historical-reports-importer";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { useWorkspace } from "@/components/workspace/state";
 import { exportAsCsv, type ExportDataset } from "@/lib/export";
@@ -585,6 +586,8 @@ export function AnnualHistoryView() {
           </div>
         )}
       </Panel>
+
+      <HistoricalReportsSection selectedYear={selectedYear} />
     </div>
   );
 }

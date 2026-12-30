@@ -222,6 +222,10 @@ export function getAvailableYears(data: Snapshot, referenceYear = new Date().get
   }
   for (const rl of data.readinessLog) recordYear(rl.at);
   for (const inv of data.invites) recordYear(inv.createdAt);
+  for (const rep of data.importedReports ?? []) {
+    if (rep.reportYear) recordYear(rep.reportYear);
+    for (const y of rep.detectedYears ?? []) recordYear(y);
+  }
 
   const founded = extractYear(data.tenant.settings?.foundedYear);
   if (founded !== null && founded <= referenceYear && founded >= referenceYear - 10) {

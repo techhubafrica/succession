@@ -1082,6 +1082,7 @@ export function OrganisationScreen() {
             planningPeriod: String(form.get("period")),
             approvalOwner: String(form.get("owner")) === "committee" ? "committee" : "executive",
             retentionYears: Number(form.get("retention")),
+            retirementAge: Math.max(45, Math.min(80, Number(form.get("retirementAge")) || 60)),
             assessmentMethod: String(form.get("method")).trim() || savedAssessmentMethods[0] || settings.assessmentMethod,
             assessmentMethods: (() => {
               const primary = String(form.get("method")).trim();
@@ -1237,6 +1238,24 @@ export function OrganisationScreen() {
               </label>
               <p className="text-[0.72rem] leading-relaxed text-[var(--muted)]">
                 How many years employee records, appraisals, leave history, and audit logs are safely archived for compliance (standard is <strong>7 years</strong>).
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--bg)]/45 p-4 space-y-1.5 md:col-span-2">
+              <label className="field-label">
+                Statutory Retirement Age (Years)
+                <input
+                  className="field bg-[var(--surface)] max-w-[14rem]"
+                  name="retirementAge"
+                  type="number"
+                  min={45}
+                  max={80}
+                  defaultValue={settings.retirementAge ?? 60}
+                  disabled={!edit}
+                />
+              </label>
+              <p className="text-[0.72rem] leading-relaxed text-[var(--muted)]">
+                Used to automatically calculate each employee&apos;s retirement month &amp; year from their Date of Birth and trigger early alerts for legacy holders approaching retirement (standard in Ghana is <strong>60 years</strong>).
               </p>
             </div>
           </div>
@@ -3301,6 +3320,7 @@ export function CareerScreen() {
                   row={row}
                   person={data.people.find((p) => p.id === row.personId)}
                   canDecide={hr}
+                  isRecipient={Boolean(user.personId && row.personId === user.personId)}
                   onDecided={(snapshot, message) => {
                     setPromoErr("");
                     setPromoMsg(message);

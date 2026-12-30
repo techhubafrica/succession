@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion, useScroll, useSpring } from "framer-motion";
 import {
   AlertTriangle, Award, BarChart3, Bell, BookOpen, Briefcase, Building2, CalendarDays, Check, CheckCircle2, ClipboardCheck, Copy, ExternalLink, FileBarChart2, FileText, Flag, Gauge, GitBranch, Globe2, GraduationCap, HeartPulse,
-  ChevronDown, CreditCard, Inbox, Info, KeyRound, LayoutDashboard, Library, LifeBuoy, ListChecks, Lock, LogOut, Mail, MapPin, Megaphone, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, ShieldAlert, SlidersHorizontal, Sparkles, Sun, UserCheck, Users, Workflow, Wrench, X,
+  ChevronDown, CreditCard, Inbox, Info, KeyRound, LayoutDashboard, Library, LifeBuoy, ListChecks, Lock, LogOut, Mail, MapPin, Megaphone, Menu, MessageSquare, Moon, Network, Palette, PanelLeft, Route, Scale, ScrollText, Search, Settings, Shield, ShieldAlert, SlidersHorizontal, Sparkles, Sun, Trash2, UserCheck, Users, Workflow, Wrench, X,
 } from "lucide-react";
 import { AssistantPanel } from "@/components/assistant/panel";
 import { ProfileHost } from "@/components/workspace/person-sheet";
@@ -64,6 +64,7 @@ const ICONS: Record<string, typeof LayoutDashboard> = {
   "plat.staff": Users,
   "plat.config": SlidersHorizontal,
   "plat.audit": ScrollText,
+  "plat.trash": Trash2,
   "app.inbox": Inbox,
   "app.leave": CalendarDays,
   "app.okr": Flag,
@@ -116,6 +117,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
     { href: "/app/okr", key: "app.okr", perm: "kpi.view" },
     { href: "/app/wellbeing", key: "app.wellbeing" },
     { href: "/app/governance", key: "app.governance", perm: "governance.view" },
+    { href: "/app/audit", key: "plat.audit", perm: "audit.view" },
     { href: "/app/admin", key: "app.admin", perm: "people.edit" },
   ]},
 ];
@@ -158,6 +160,7 @@ const PLATFORM: { label: string; items: Item[] }[] = [
     { href: "/app/platform/usage", key: "plat.usage", platformPerm: "platform.usage" },
     { href: "/app/platform/reports", key: "plat.reports", platformPerm: "platform.usage" },
     { href: "/app/platform/audit", key: "plat.audit", platformPerm: "platform.audit" },
+    { href: "/app/platform/trash", key: "plat.trash", platformPerm: "platform.orgs.manage" },
     { href: "/app/platform/staff", key: "plat.staff", platformPerm: "platform.staff.manage" },
     { href: "/app/platform/configuration", key: "plat.config", platformPerm: "platform.config" },
   ]},
@@ -247,11 +250,22 @@ export function Shell({ children }: { children: ReactNode }) {
     () => (user.role === "super_admin" ? null : resolvePlacement(data, myPerson, pack)),
     [data, myPerson, pack, user.role],
   );
+  const hasDelegatedAudit =
+    user.role !== "super_admin" &&
+    (data.tenant.settings?.auditAccessUserIds ?? []).includes(user.id);
   const source =
     user.role === "super_admin"
       ? PLATFORM
       : user.role === "employee"
-        ? EMPLOYEE_GROUPS
+        ? hasDelegatedAudit
+          ? [
+              ...EMPLOYEE_GROUPS,
+              {
+                label: "Audit & Compliance",
+                items: [{ href: "/app/audit", key: "plat.audit" }],
+              },
+            ]
+          : EMPLOYEE_GROUPS
         : GROUPS;
   const nav = source
     .map((group) => ({
@@ -268,6 +282,7 @@ export function Shell({ children }: { children: ReactNode }) {
           if (!item.platformPerm) return true;
           return hasPlatformPermission(account, item.platformPerm);
         }
+        if (item.href === "/app/audit" && hasDelegatedAudit) return true;
         return allowed(user.role, item);
       }),
     }))

@@ -1,6 +1,7 @@
 import { randomBytes } from "crypto";
 import { z } from "zod";
 import { appendAudit, readStore, resetStore, updateStore } from "./store";
+import { archiveToTrashBin } from "./trash-store";
 import { clearSession, getSession, setSession } from "./session";
 import { hashPassword, verifyPassword } from "./password";
 import { inferSexFromName } from "./gender-avatar";
@@ -400,9 +401,24 @@ export async function requestPasswordResetAction(input: {
     return { ok: false, error: `Too many reset requests. Try again in ${rl.retryAfterSec}s.` };
   }
   const snapshot = await readStore();
-  const user = snapshot.users.find(
+  let user = snapshot.users.find(
     (u) => u.email.toLowerCase() === email || u.username.toLowerCase() === email,
   );
+  // Also allow looking up by the institution's setup/contact email directly
+  if (!user) {
+    const matchedOrg = (snapshot.platformOrgs ?? []).find(
+      (org) => org.contact && org.contact.trim().toLowerCase() === email,
+    );
+    if (matchedOrg) {
+      const primaryOrgAnchor = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
+      user = snapshot.users.find(
+        (u) =>
+          !u.platformRole &&
+          u.role === "institution_admin" &&
+          (u.linkedOrgId === matchedOrg.id || (matchedOrg.id === primaryOrgAnchor && !u.linkedOrgId)),
+      );
+    }
+  }
   if (!user) {
     // Uniform anti-enumeration response so attackers cannot discover valid emails
     return { ok: true, email };
@@ -426,9 +442,14 @@ export async function requestPasswordResetAction(input: {
   const resetUrl = `${baseOrigin}/reset-password/${rawToken}`;
 
   const isPlatformStaff = Boolean(user.platformRole);
+  const primaryOrgId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
+  const userOrgId = !isPlatformStaff ? (user.linkedOrgId || primaryOrgId) : "";
+  const userOrg = !isPlatformStaff
+    ? (snapshot.platformOrgs ?? []).find((o) => o.id === userOrgId)
+    : undefined;
   const orgName = isPlatformStaff
-    ? "Aegis Platform"
-    : snapshot.tenant.brand.brandName || snapshot.tenant.name;
+    ? "Workforce Development & Continuity"
+    : userOrg?.name || snapshot.tenant.brand.brandName || snapshot.tenant.name;
   const emailBody = buildPasswordResetEmail({
     orgName,
     recipientName: user.displayName,
@@ -436,20 +457,37 @@ export async function requestPasswordResetAction(input: {
     ttlMinutes: 30,
   });
 
+  // Resolve the institution's setup email (used when registering/configuring the organisation)
+  const setupEmailRaw = !isPlatformStaff
+    ? (userOrg?.contact || (userOrgId === primaryOrgId ? snapshot.tenant.settings?.contactEmail : "") || "").trim().toLowerCase()
+    : "";
+  const institutionSetupEmail = isValidEmail(setupEmailRaw) ? setupEmailRaw : "";
+
   const pCfg = resolvePlatformConfig(snapshot.platformConfig);
-  const platformDefaults = { senderName: "Aegis Platform", contactEmail: pCfg.supportEmail };
+  const platformDefaults = { senderName: "Workforce Development & Continuity", contactEmail: pCfg.supportEmail };
   const instDefaults = {
-    senderName: snapshot.tenant.brand.brandName || snapshot.tenant.name,
-    contactEmail: snapshot.tenant.settings?.contactEmail || "",
+    senderName: orgName,
+    contactEmail: institutionSetupEmail || snapshot.tenant.settings?.contactEmail || "",
   };
 
-  // Strict isolation: Platform staff use Platform Admin mail; institution users use ONLY their own institution's mail
+  // Deliver to the institution's setup email (and user email if different)
+  const recipients: string[] = [];
+  if (isPlatformStaff) {
+    recipients.push(user.email);
+  } else {
+    if (institutionSetupEmail) recipients.push(institutionSetupEmail);
+    if (isValidEmail(user.email) && !recipients.includes(user.email.toLowerCase())) {
+      recipients.push(user.email.toLowerCase());
+    }
+  }
+  if (!recipients.length) recipients.push(user.email);
+
   let sentResult: { ok: boolean; error?: string } = { ok: false, error: "Email delivery is not configured yet." };
   if (isPlatformStaff) {
     sentResult = await sendMailForScope({
       scopeKey: "platform",
       scope: "platform",
-      to: user.email,
+      to: recipients[0],
       subject: emailBody.subject,
       html: emailBody.html,
       text: emailBody.text,
@@ -457,24 +495,29 @@ export async function requestPasswordResetAction(input: {
       defaults: platformDefaults,
     });
   } else {
-    const instScopeKey = institutionMailScopeKey(snapshot.tenant.id);
+    const instScopeKey = institutionMailScopeKey(userOrgId || snapshot.tenant.id);
     const instCfg = await getPublicMailConfig(instScopeKey, "institution", instDefaults);
-    if (instCfg.ready) {
-      sentResult = await sendMailForScope({
-        scopeKey: instScopeKey,
-        scope: "institution",
-        to: user.email,
+    const useInstitutionSmtp = instCfg.ready;
+    const scopeKey = useInstitutionSmtp ? instScopeKey : "platform";
+    const scope = useInstitutionSmtp ? ("institution" as const) : ("platform" as const);
+    const defaults = useInstitutionSmtp ? instDefaults : platformDefaults;
+
+    for (const recipient of recipients) {
+      const attempt = await sendMailForScope({
+        scopeKey,
+        scope,
+        to: recipient,
         subject: emailBody.subject,
         html: emailBody.html,
         text: emailBody.text,
         sentBy: "Password Reset",
-        defaults: instDefaults,
+        defaults,
       });
-    } else {
-      sentResult = {
-        ok: false,
-        error: "Your institution has not connected its Email & SMTP (or Quick Gmail) configuration yet. Please ask your institution administrator to set it up under Settings → Email & SMTP.",
-      };
+      if (attempt.ok) {
+        sentResult = attempt;
+      } else if (!sentResult.ok) {
+        sentResult = attempt;
+      }
     }
   }
 
@@ -490,11 +533,11 @@ export async function requestPasswordResetAction(input: {
       actor: user.displayName,
       action: "PASSWORD_RESET_REQUESTED",
       entity: user.id,
-      after: `Reset link emailed to ${user.email}`,
+      after: `Reset link emailed to ${recipients.join(", ")}`,
     });
   });
 
-  return { ok: true, email: user.email };
+  return { ok: true, email: recipients[0] };
 }
 
 export async function verifyResetTokenAction(token: string): Promise<
@@ -812,12 +855,77 @@ export async function advanceAppraisalAction(appraisalId: string, score: number 
         const fromKpis = kpis.length ? weightedScore(kpis) : appraisal.reviewerScore ?? appraisal.managerScore ?? appraisal.selfScore ?? 0;
         appraisal.finalScore = Math.round((((appraisal.reviewerScore ?? appraisal.managerScore ?? fromKpis) + fromKpis) / 2) * 100) / 100;
         appraisal.grade = gradeFromScore(appraisal.finalScore);
+        appraisal.employeeAcceptance = "pending";
+        const empUser = draft.users.find((u) => u.personId === appraisal.personId && !u.blocked);
+        if (empUser) {
+          notice(
+            draft,
+            empUser.id,
+            "Appraisal Ready for Your Acceptance",
+            `Your ${appraisal.cycle} appraisal has been finalized (${appraisal.grade} · ${appraisal.finalScore}). Please review and accept it.`,
+            "/app/performance",
+          );
+        }
       }
       appendAudit(draft, { actor: session.displayName, action: "APPRAISAL_ADVANCED", entity: `appraisal:${appraisal.id}`, after: appraisal.stage });
     });
     return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not advance." };
+  }
+}
+
+export async function respondToAppraisalAction(input: {
+  appraisalId: string;
+  decision: "accepted" | "review_requested";
+  note?: string;
+}) {
+  const session = await actor();
+  try {
+    const snapshot = await updateStore((draft) => {
+      const appraisal = draft.appraisals.find((a) => a.id === input.appraisalId);
+      if (!appraisal) throw new Error("Appraisal not found.");
+      if (appraisal.personId !== session.personId) {
+        throw new Error("Only the appraised employee can accept or request a review on their appraisal.");
+      }
+      const decision = input.decision === "review_requested" ? "review_requested" : "accepted";
+      const note = String(input.note ?? "").trim().slice(0, 1000);
+      const nowIso = new Date().toISOString();
+      appraisal.employeeAcceptance = decision;
+      appraisal.employeeAcceptedAt = nowIso;
+      appraisal.employeeAcceptanceNote = note || undefined;
+
+      const subject = draft.people.find((p) => p.id === appraisal.personId);
+      const notifyIds = new Set<string>();
+      if (subject?.supervisorId) {
+        const supUser = draft.users.find((u) => u.personId === subject.supervisorId && !u.blocked);
+        if (supUser) notifyIds.add(supUser.id);
+      }
+      for (const u of draft.users) {
+        if (!u.platformRole && !u.blocked && (u.role === "hr" || u.role === "institution_admin")) {
+          notifyIds.add(u.id);
+        }
+      }
+      notifyIds.delete(session.id);
+      for (const uid of notifyIds) {
+        notice(
+          draft,
+          uid,
+          decision === "accepted" ? "Appraisal Accepted by Employee" : "Appraisal Review Requested",
+          `${session.displayName} ${decision === "accepted" ? "accepted" : "requested a review on"} their ${appraisal.cycle} appraisal${note ? `: ${note}` : "."}`,
+          "/app/performance",
+        );
+      }
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: decision === "accepted" ? "APPRAISAL_EMPLOYEE_ACCEPTED" : "APPRAISAL_REVIEW_REQUESTED",
+        entity: `appraisal:${appraisal.id}`,
+        after: note ? `${decision} — ${note}` : decision,
+      });
+    });
+    return { ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
   }
 }
 
@@ -1671,6 +1779,7 @@ const importRow = z.object({
   staffId: z.string().optional(),
   staffIdAuto: z.boolean().optional(),
   ghanaCardNumber: z.string().optional(),
+  dateOfBirth: z.string().optional(),
   firstName: z.string().min(1),
   lastName: z.string().optional().default(""),
   sex: z.enum(["male", "female"]).optional(),
@@ -1993,6 +2102,7 @@ export async function importPeopleAction(
       ...row,
       sex: normalizedSex,
       ghanaCardNumber: normalizedGhanaCard,
+      dateOfBirth: row.dateOfBirth?.trim() || undefined,
       email: row.email?.trim().toLowerCase(),
       staffId: row.staffId?.trim() || undefined,
       firstName: row.firstName?.trim(),
@@ -2146,6 +2256,7 @@ export async function importPeopleAction(
           id,
           staffId,
           ...(row.ghanaCardNumber ? { ghanaCardNumber: row.ghanaCardNumber } : {}),
+          ...(row.dateOfBirth && /^\d{4}-\d{2}-\d{2}$/.test(row.dateOfBirth) ? { dateOfBirth: row.dateOfBirth } : {}),
           firstName: row.firstName,
           lastName: row.lastName,
           ...(resolvedImportSex ? { sex: resolvedImportSex } : {}),
@@ -3261,6 +3372,7 @@ export async function submitPromotionLetterAction(input: {
   letterBody?: string;
   letterName?: string;
   letterDataUrl?: string;
+  sendToEmployee?: boolean;
 }) {
   const session = await actor();
   if (!can(session.role, "appraisal.hr") && !can(session.role, "appraisal.finalize")) {
@@ -3340,7 +3452,21 @@ export async function submitPromotionLetterAction(input: {
         letterBody: letterBody || undefined,
         submittedAt,
         submittedByUserId: session.id,
+        sentToEmployeeAt: input.sendToEmployee !== false ? submittedAt : undefined,
       });
+
+      if (input.sendToEmployee !== false) {
+        const targetUser = draft.users.find((u) => u.personId === target.id && !u.blocked);
+        if (targetUser && targetUser.id !== session.id) {
+          notice(
+            draft,
+            targetUser.id,
+            "Promotion Letter Received from HR",
+            `${session.displayName} sent you an official promotion letter (${target.title || "Current Role"} → ${toTitle}). Open Career Progression to view and acknowledge.`,
+            "/app/career?tab=promotions",
+          );
+        }
+      }
 
       const approverIds = new Set<string>();
       for (const uid of superiorUserIdsForUnit(draft, target.unitId, {
@@ -3418,6 +3544,224 @@ export async function decidePromotionAction(id: string, status: "approved" | "de
     appendAudit(draft, { actor: session.displayName, action: status === "approved" ? "PROMOTION_APPROVED" : "PROMOTION_DECLINED", entity: `promotion:${id}`, after: `${row.fromTitle} → ${row.toTitle}` });
   });
   return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+}
+
+export async function sendPromotionLetterToEmployeeAction(promotionId: string) {
+  const session = await actor();
+  if (!can(session.role, "appraisal.hr") && !can(session.role, "appraisal.finalize")) {
+    return { ok: false as const, error: "Only HR or Executive leadership can send promotion letters to employees." };
+  }
+  try {
+    const snapshot = await updateStore((draft) => {
+      const row = draft.promotions.find((p) => p.id === promotionId);
+      if (!row) throw new Error("Promotion letter not found.");
+      const target = draft.people.find((p) => p.id === row.personId);
+      if (!target) throw new Error("Employee record not found.");
+      row.sentToEmployeeAt = new Date().toISOString();
+      const targetUser = draft.users.find((u) => u.personId === target.id && !u.blocked);
+      if (targetUser) {
+        notice(
+          draft,
+          targetUser.id,
+          "Official Promotion Letter from HR",
+          `${session.displayName} sent your promotion letter (${row.fromTitle} → ${row.toTitle}). Open Career Progression to review and acknowledge.`,
+          "/app/career?tab=promotions",
+        );
+      }
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PROMOTION_LETTER_SENT",
+        entity: `promotion:${row.id}`,
+        after: `Sent promotion letter to ${target.firstName} ${target.lastName} (${row.fromTitle} → ${row.toTitle})`,
+      });
+    });
+    return { ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function acknowledgePromotionLetterAction(promotionId: string) {
+  const session = await actor();
+  try {
+    const snapshot = await updateStore((draft) => {
+      const row = draft.promotions.find((p) => p.id === promotionId);
+      if (!row) throw new Error("Promotion letter not found.");
+      if (row.personId !== session.personId) {
+        throw new Error("You can only acknowledge your own promotion letter.");
+      }
+      row.employeeAcknowledgedAt = new Date().toISOString();
+      for (const u of draft.users) {
+        if (!u.platformRole && !u.blocked && (u.role === "hr" || u.role === "institution_admin")) {
+          notice(
+            draft,
+            u.id,
+            "Promotion Letter Acknowledged",
+            `${session.displayName} acknowledged receipt of their promotion letter (${row.fromTitle} → ${row.toTitle}).`,
+            "/app/career?tab=promotions",
+          );
+        }
+      }
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PROMOTION_LETTER_ACKNOWLEDGED",
+        entity: `promotion:${row.id}`,
+        after: `Employee acknowledged promotion (${row.fromTitle} → ${row.toTitle})`,
+      });
+    });
+    return { ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function importHistoricalReportAction(input: {
+  title: string;
+  fileName: string;
+  fileFormat: string;
+  sheetName?: string;
+  reportYear?: number;
+  detectedYears: number[];
+  rowCount: number;
+  headers: string[];
+  columnsMeta: Snapshot["importedReports"] extends (infer T)[] | undefined
+    ? T extends { columnsMeta: infer C }
+      ? C
+      : never
+    : never;
+  rows: Record<string, string>[];
+  insights: string[];
+  notes?: string;
+}) {
+  const session = await actor();
+  if (
+    !can(session.role, "insights.view") &&
+    !can(session.role, "people.import") &&
+    session.role !== "institution_admin" &&
+    session.role !== "hr"
+  ) {
+    return { ok: false as const, error: "Only administrators, HR, or managers can import historical reports." };
+  }
+  const title = String(input.title ?? "").trim().slice(0, 160);
+  const fileName = String(input.fileName ?? "").trim().slice(0, 180);
+  if (!title || !fileName) {
+    return { ok: false as const, error: "Provide a report title and file name." };
+  }
+  if (!Array.isArray(input.headers) || input.headers.length === 0) {
+    return { ok: false as const, error: "No columns could be detected in that file." };
+  }
+  try {
+    const snapshot = await updateStore((draft) => {
+      const list = draft.importedReports ?? [];
+      const id = `rep-${Date.now()}-${randomBytes(3).toString("hex")}`;
+      const safeHeaders = input.headers.slice(0, 120).map((h) => String(h).slice(0, 120));
+      const safeRows = (input.rows ?? []).slice(0, 1500).map((r) => {
+        const clean: Record<string, string> = {};
+        for (const h of safeHeaders) {
+          clean[h] = String(r?.[h] ?? "").slice(0, 500);
+        }
+        return clean;
+      });
+      const safeYear =
+        typeof input.reportYear === "number" && input.reportYear >= 1980 && input.reportYear <= 2040
+          ? Math.round(input.reportYear)
+          : undefined;
+      list.unshift({
+        id,
+        title,
+        fileName,
+        fileFormat: String(input.fileFormat || "csv").slice(0, 32),
+        sheetName: input.sheetName ? String(input.sheetName).slice(0, 80) : undefined,
+        reportYear: safeYear,
+        detectedYears: Array.isArray(input.detectedYears)
+          ? input.detectedYears.filter((y) => Number.isInteger(y) && y >= 1980 && y <= 2040).slice(0, 10)
+          : [],
+        rowCount: safeRows.length,
+        headers: safeHeaders,
+        columnsMeta: Array.isArray(input.columnsMeta) ? input.columnsMeta.slice(0, 120) : [],
+        rows: safeRows,
+        insights: Array.isArray(input.insights) ? input.insights.map((s) => String(s).slice(0, 300)).slice(0, 12) : [],
+        uploadedBy: session.displayName,
+        uploadedAt: new Date().toISOString(),
+        notes: input.notes ? String(input.notes).trim().slice(0, 600) : undefined,
+      });
+      draft.importedReports = list;
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "HISTORICAL_REPORT_IMPORTED",
+        entity: `report:${id}`,
+        after: `${title} (${fileName}, ${safeRows.length} rows, ${safeHeaders.length} columns${safeYear ? `, year ${safeYear}` : ""})`,
+      });
+    });
+    return { ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteImportedReportAction(reportId: string) {
+  const session = await actor();
+  if (session.role !== "institution_admin" && session.role !== "hr" && !can(session.role, "org.settings")) {
+    return { ok: false as const, error: "Only administrators or HR can delete imported reports." };
+  }
+  try {
+    const snapshot = await updateStore((draft) => {
+      const existing = (draft.importedReports ?? []).find((r) => r.id === reportId);
+      if (!existing) throw new Error("Imported report not found.");
+      draft.importedReports = (draft.importedReports ?? []).filter((r) => r.id !== reportId);
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "HISTORICAL_REPORT_DELETED",
+        entity: `report:${reportId}`,
+        after: `${existing.title} (${existing.fileName})`,
+      });
+    });
+    return { ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function updateAuditAccessAction(userIds: string[]) {
+  const session = await actor();
+  if (session.role !== "institution_admin" && session.role !== "hr") {
+    return { ok: false as const, error: "Only Institution Administrators or HR can manage audit access." };
+  }
+  try {
+    const snapshot = await updateStore((draft) => {
+      const validIds = new Set(
+        draft.users.filter((u) => !u.platformRole && !u.blocked).map((u) => u.id),
+      );
+      const nextIds = [...new Set(userIds.filter((id) => validIds.has(id)))];
+      if (!draft.tenant.settings) {
+        draft.tenant.settings = {
+          type: "Organisation",
+          industry: draft.tenant.sectorLabel || "Enterprise",
+          contactEmail: "",
+          contactPhone: "",
+          locations: ["Headquarters"],
+          financialYearStart: "01-01",
+          planningPeriod: "FY2026",
+          approvalOwner: "executive",
+          retentionYears: 7,
+          assessmentMethod: "Evidence-based position readiness assessment.",
+        };
+      }
+      draft.tenant.settings.auditAccessUserIds = nextIds;
+      const names = nextIds
+        .map((id) => draft.users.find((u) => u.id === id)?.displayName || id)
+        .join(", ");
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "AUDIT_ACCESS_UPDATED",
+        entity: `org:${draft.tenant.id}`,
+        after: nextIds.length ? `Granted audit access to: ${names}` : "Cleared delegated audit access list",
+      });
+    });
+    return { ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
 }
 
 export async function moveNineBoxAction(personId: string, performance: "low" | "medium" | "high", potential: "low" | "medium" | "high") {
@@ -3604,6 +3948,7 @@ export async function updatePersonAction(input: {
   firstName?: string;
   lastName?: string;
   ghanaCardNumber?: string;
+  dateOfBirth?: string;
   sex?: PersonSex | "";
   title?: string;
   email?: string;
@@ -3646,6 +3991,16 @@ export async function updatePersonAction(input: {
       }
       if (input.sex !== undefined) {
         target.sex = input.sex === "male" || input.sex === "female" ? input.sex : undefined;
+      }
+      if (input.dateOfBirth !== undefined) {
+        const cleanDob = input.dateOfBirth.trim().slice(0, 10);
+        if (!cleanDob) {
+          target.dateOfBirth = undefined;
+        } else if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDob)) {
+          target.dateOfBirth = cleanDob;
+        } else {
+          throw new Error("Enter a valid Date of Birth (YYYY-MM-DD).");
+        }
       }
       if (input.title?.trim()) target.title = input.title.trim();
       if (input.phone !== undefined) target.phone = input.phone.trim() || undefined;
@@ -3919,6 +4274,76 @@ export async function regenerateBackupCodesAction(input: { password: string }) {
   }
 }
 
+const EMPLOYEE_CV_MIME_RE =
+  /^data:(application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|image\/png|image\/jpeg|image\/webp|text\/plain);base64,[A-Za-z0-9+/=]+$/i;
+
+export async function uploadEmployeeCvAction(input: {
+  personId?: string;
+  fileName: string;
+  dataUrl: string;
+  mimeType?: string;
+  remove?: boolean;
+}) {
+  const session = await actor();
+  try {
+    const snapshot = await updateStore((draft) => {
+      const targetId = input.personId?.trim() || session.personId || "";
+      if (!targetId) throw new Error("Employee record not found.");
+      const isSelf = Boolean(session.personId && session.personId === targetId);
+      const canManageOthers =
+        can(session.role, "people.edit") ||
+        can(session.role, "people.import") ||
+        session.role === "institution_admin" ||
+        session.role === "hr";
+      if (!isSelf && !canManageOthers) {
+        throw new Error("You can only upload or update your own CV.");
+      }
+      const target = draft.people.find((p) => p.id === targetId);
+      if (!target) throw new Error("Employee not found in the directory.");
+
+      if (input.remove) {
+        const oldName = target.cvFileName || "CV";
+        target.cvFileName = undefined;
+        target.cvDataUrl = undefined;
+        target.cvMimeType = undefined;
+        target.cvUploadedAt = undefined;
+        appendAudit(draft, {
+          actor: session.displayName,
+          action: "EMPLOYEE_CV_REMOVED",
+          entity: `person:${target.id}`,
+          after: `Removed CV (${oldName}) for ${target.firstName} ${target.lastName}`,
+        });
+        return;
+      }
+
+      const fileName = String(input.fileName ?? "").trim().slice(0, 180);
+      const dataUrl = String(input.dataUrl ?? "").trim();
+      if (!fileName || !dataUrl) throw new Error("Choose a CV file to upload.");
+      if (dataUrl.length > 5_600_000) {
+        throw new Error("CV file is too large (maximum ~4 MB).");
+      }
+      if (!EMPLOYEE_CV_MIME_RE.test(dataUrl)) {
+        throw new Error("Unsupported CV format. Please upload PDF, DOC, DOCX, PNG, JPG, or TXT.");
+      }
+      const mimeMatch = /^data:([^;]+);base64,/i.exec(dataUrl);
+      target.cvFileName = fileName;
+      target.cvDataUrl = dataUrl;
+      target.cvMimeType = input.mimeType?.trim() || mimeMatch?.[1] || "application/pdf";
+      target.cvUploadedAt = new Date().toISOString();
+
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "EMPLOYEE_CV_UPLOADED",
+        entity: `person:${target.id}`,
+        after: `Uploaded CV "${fileName}" for ${target.firstName} ${target.lastName}`,
+      });
+    });
+    return { ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
 export async function separatePersonAction(personId: string, reason?: string) {
   const session = await actor();
   if (!can(session.role, "people.remove")) return { ok: false, error: "You cannot remove people from this role." };
@@ -3936,9 +4361,49 @@ export async function separatePersonAction(personId: string, reason?: string) {
       if ((target.role === "institution_admin" || target.role === "super_admin") && !["institution_admin", "super_admin", "hr"].includes(session.role)) {
         throw new Error("Only HR or an institution admin can remove an executive.");
       }
+      const heldCriticalRoles = draft.roles.filter((r) => r.holderId === target.id);
+      const nowIso = new Date().toISOString();
+      target.separatedAt = nowIso;
+      const personSnapshotForTrash = structuredClone(target);
+      const linkedUsersForTrash = draft.users
+        .filter((u) => !u.platformRole && (u.personId === target.id || u.email.toLowerCase() === target.email.toLowerCase()))
+        .map((u) => structuredClone(u));
+      const trashOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+      const trashOrgName = draft.tenant.brand?.brandName || draft.tenant.name || "Organisation";
+      void archiveToTrashBin({
+        itemType: "person",
+        itemId: target.id,
+        orgId: trashOrgId,
+        orgName: trashOrgName,
+        title: `${target.firstName} ${target.lastName} (${target.title})`,
+        summary: `Deleted employee from ${trashOrgName} · ${target.email}${reason ? ` · Reason: ${reason}` : ""}`,
+        deletedBy: session.displayName,
+        payload: {
+          person: personSnapshotForTrash,
+          users: linkedUsersForTrash,
+          orgId: trashOrgId,
+        },
+      }).catch(() => null);
       const exitRec = recordEmployeeExit(draft, target, session.displayName, reason);
       purgePersonFromDraft(draft, target.id, session.id);
       syncOrgRelationships(draft);
+      if (heldCriticalRoles.length > 0) {
+        const monthYear = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(new Date(nowIso));
+        const roleNames = heldCriticalRoles.map((r) => r.title).join(", ");
+        for (const u of draft.users) {
+          if (!u.platformRole && !u.blocked && (u.role === "hr" || u.role === "institution_admin")) {
+            draft.notices.unshift({
+              id: `nt-${Date.now()}-${randomBytes(2).toString("hex")}`,
+              userId: u.id,
+              title: `Legacy Holder Departed (${monthYear})`,
+              body: `${exitRec.name} left the company in ${monthYear} and held strategic role(s): ${roleNames}. Review succession readiness immediately.`,
+              at: nowIso,
+              read: false,
+              href: "/app/succession",
+            });
+          }
+        }
+      }
       const summary = `${exitRec.name} (${exitRec.email}) · ${exitRec.title} · ${exitRec.unitName}${exitRec.reason ? ` — ${exitRec.reason}` : ""}`;
       appendAudit(draft, { actor: session.displayName, action: "PERSON_REMOVED", entity: `person:${target.id}`, after: summary });
     });

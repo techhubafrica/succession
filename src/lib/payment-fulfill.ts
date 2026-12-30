@@ -18,11 +18,11 @@ const inFlightVerifications = new Map<
   Promise<{ ok: true; paid: boolean; transaction: PaymentTransactionRecord } | { ok: false; error: string }>
 >();
 
-function addPeriodIso(cycle: "monthly" | "annual"): string {
+function addPeriodIso(cycle: "monthly" | "quarterly" | "annual"): string {
   const d = new Date();
-  const year = d.getUTCFullYear() + (cycle === "annual" ? 1 : 0);
-  const rawMonth = d.getUTCMonth() + (cycle === "monthly" ? 1 : 0);
-  const targetYear = year + Math.floor(rawMonth / 12);
+  const monthsToAdd = cycle === "annual" ? 12 : cycle === "quarterly" ? 3 : 1;
+  const rawMonth = d.getUTCMonth() + monthsToAdd;
+  const targetYear = d.getUTCFullYear() + Math.floor(rawMonth / 12);
   const targetMonth = rawMonth % 12;
   const maxDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
   const safeDay = Math.min(d.getUTCDate(), maxDay);

@@ -50,6 +50,7 @@ import { SupportDesk } from "@/components/workspace/support-screen";
 import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { PlatformSettingsHub, PlatformTeamManager } from "@/components/workspace/platform-settings";
+import { PlatformTrashPanel } from "@/components/workspace/platform-trash-panel";
 import { PlatformStructureView } from "@/components/workspace/platform-structure";
 import { DashboardPaymentMethodsWidget, PlatformBillingHub } from "@/components/workspace/platform-billing";
 import { PlatformAccountsHub } from "@/components/workspace/platform-accounts";
@@ -74,7 +75,7 @@ const PLAN_LABEL: Record<string, string> = { standard: "Standard", premium: "Pre
 function planLabelOf(plan: string) {
   return PLAN_LABEL[plan] ?? plan.replaceAll("-", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
-const SECTIONS = ["organisations", "accounts", "network", "subscriptions", "support", "usage", "reports", "staff", "configuration", "audit", "notifications"] as const;
+const SECTIONS = ["organisations", "accounts", "network", "subscriptions", "support", "usage", "reports", "staff", "configuration", "audit", "trash", "notifications"] as const;
 type Section = "operations" | (typeof SECTIONS)[number];
 type Runner = (pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }>) => Promise<boolean>;
 
@@ -348,6 +349,9 @@ export function PlatformScreen() {
       )}
       {section === "audit" && (
         canAudit ? <AuditScreen scope="platform" /> : <AccessRestricted section="Audit Logs" />
+      )}
+      {section === "trash" && (
+        canWriteOrgs ? <PlatformTrashPanel /> : <AccessRestricted section="Trash Can" />
       )}
       {section === "notifications" && <NoticesScreen />}
     </div>
@@ -1315,14 +1319,21 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
         title="Organisations"
         subtitle="Directory, details, and registration. Open an organisation to see its image, regions, branches, and the people named on each unit."
         actions={(
-          <ExportMenu
-            getData={() => ({
-              filename: "platform-organisations",
-              sheetName: "Organisations",
-              headers: ["Name", "Type", "Industry", "Country", "Plan", "Status", "Used Seats", "Purchased Seats", "Renews On", "Contact"],
-              rows: filtered.map((o) => [o.name, o.type, o.industry, o.country, planLabelOf(o.plan), o.status, o.usedSeats, o.seats, o.renewsOn, o.contact]),
-            })}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {canWrite && (
+              <Link href="/app/platform/trash" className="btn ghost slim">
+                <Trash2 size={14} /> 30-Day Trash Can
+              </Link>
+            )}
+            <ExportMenu
+              getData={() => ({
+                filename: "platform-organisations",
+                sheetName: "Organisations",
+                headers: ["Name", "Type", "Industry", "Country", "Plan", "Status", "Used Seats", "Purchased Seats", "Renews On", "Contact"],
+                rows: filtered.map((o) => [o.name, o.type, o.industry, o.country, planLabelOf(o.plan), o.status, o.usedSeats, o.seats, o.renewsOn, o.contact]),
+              })}
+            />
+          </div>
         )}
       />
       <StatTiles items={[
@@ -1364,7 +1375,9 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
         <OrgTable orgs={filtered} onOpen={setOpenId} />
         {canWrite && deletable.length > 0 && (
           <div className="mt-4 border-t border-[var(--line)] pt-3">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Remove organisations (single or multi-select)</p>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
+              One-click wipe company data (moves complete backup to 30-day Trash Can)
+            </p>
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {deletable.map((org) => (
                 <div key={org.id} className="row-link text-sm">
@@ -1379,15 +1392,22 @@ function Organisations({ orgs, primaryOrgId, canWrite, onRun }: { orgs: Platform
                   </label>
                   <button
                     type="button"
-                    className="icon-btn grid shrink-0"
-                    aria-label={`Delete ${org.name}`}
+                    className="btn ghost slim !border-[var(--danger)]/35 !py-1 !text-xs !text-[var(--danger)] shrink-0"
+                    aria-label={`Delete all data for ${org.name}`}
                     onClick={async () => {
-                      if (await confirmDialog(`Delete organisation "${org.name}"?`)) {
+                      if (
+                        await confirmDialog({
+                          title: `Delete all data for "${org.name}"?`,
+                          message: `Deletes all active company data, employees, and logins for "${org.name}" in one click. A recoverable backup stays in the Platform Admin Trash Can for 30 days.`,
+                          confirmLabel: "Wipe & Move to Trash",
+                          tone: "danger",
+                        })
+                      ) {
                         void onRun(platformDeleteOrgsAction([org.id]));
                       }
                     }}
                   >
-                    <Trash2 size={13} />
+                    <Trash2 size={12} /> Wipe Data
                   </button>
                 </div>
               ))}

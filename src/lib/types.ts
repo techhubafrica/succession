@@ -148,6 +148,7 @@ export type Person = {
   id: string;
   staffId: string;
   ghanaCardNumber?: string;
+  dateOfBirth?: string;
   firstName: string;
   lastName: string;
   sex?: PersonSex;
@@ -160,6 +161,7 @@ export type Person = {
   hiredOn: string;
   probationEnds?: string;
   status: "active" | "probation" | "leave" | "separated";
+  separatedAt?: string;
   potential: 1 | 2 | 3;
   skills: string[];
   credentials: Credential[];
@@ -168,6 +170,10 @@ export type Person = {
   aspirations?: string;
   mobility?: string;
   avatarDataUrl?: string;
+  cvFileName?: string;
+  cvDataUrl?: string;
+  cvMimeType?: string;
+  cvUploadedAt?: string;
   education?: { qualification: string; institution: string; year: string }[];
   priorEmployment?: { employer: string; title: string; from: string; to: string }[];
   documents?: { name: string; kind: string }[];
@@ -374,6 +380,9 @@ export type Appraisal = {
   executiveComments?: string;
   finalScore?: number;
   grade?: string;
+  employeeAcceptance?: "pending" | "accepted" | "review_requested";
+  employeeAcceptedAt?: string;
+  employeeAcceptanceNote?: string;
 };
 
 export type Checkin = {
@@ -511,6 +520,8 @@ export type Promotion = {
   submittedByUserId?: string;
   reviewedBy?: string;
   reviewedAt?: string;
+  sentToEmployeeAt?: string;
+  employeeAcknowledgedAt?: string;
 };
 export type TalentMember = { personId: string; pool: string; reason: string };
 export type WellbeingNote = { id: string; personId?: string; kind: "pulse" | "indicator" | "anonymous"; body: string; at: string };
@@ -763,6 +774,8 @@ export type OrgSettings = {
   dateFormat?: "DD/MM/YYYY" | "MM/DD/YYYY" | "YYYY-MM-DD";
   probationDays?: number;
   noticePeriodDays?: number;
+  retirementAge?: number;
+  auditAccessUserIds?: string[];
   reviewCadence?: "quarterly" | "biannual" | "annual";
   defaultCycleIndicators?: CycleIndicator[];
   policies?: OrgPolicy[];
@@ -998,6 +1011,49 @@ export type PlatformConfig = {
   publicContent?: PublicSiteContent;
 };
 
+export type ImportedReportColumnMeta = {
+  name: string;
+  kind: "number" | "currency" | "percent" | "date" | "year" | "category" | "text";
+  nonEmptyCount: number;
+  uniqueCount: number;
+  sum?: number;
+  average?: number;
+  min?: number;
+  max?: number;
+  topValues?: { value: string; count: number }[];
+};
+
+export type ImportedReport = {
+  id: string;
+  title: string;
+  fileName: string;
+  fileFormat: string;
+  sheetName?: string;
+  reportYear?: number;
+  detectedYears: number[];
+  rowCount: number;
+  headers: string[];
+  columnsMeta: ImportedReportColumnMeta[];
+  rows: Record<string, string>[];
+  insights: string[];
+  uploadedBy: string;
+  uploadedAt: string;
+  notes?: string;
+};
+
+export type PlatformTrashItem = {
+  id: string;
+  itemType: "organization" | "person" | "record";
+  itemId: string;
+  orgId?: string;
+  orgName?: string;
+  title: string;
+  summary?: string;
+  deletedBy: string;
+  deletedAt: string;
+  expiresAt: string;
+};
+
 export type Snapshot = {
   version: number;
   tenant: Tenant;
@@ -1051,6 +1107,7 @@ export type Snapshot = {
   sessions: SessionLog[];
   platformConfig: PlatformConfig;
   announcements?: SystemAnnouncement[];
+  importedReports?: ImportedReport[];
 };
 
 export type SupportImpersonation = {

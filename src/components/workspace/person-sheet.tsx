@@ -47,6 +47,8 @@ import {
 import { can } from "@/lib/permissions";
 import { formatScore, gradeFromScore, weightedScore } from "@/lib/performance-engine";
 import { fullName, peopleInScope, resolvePlacement } from "@/lib/scope";
+import { EmployeeCvCard } from "@/components/workspace/retirement-alerts";
+import { computeRetirementProfile, DEFAULT_RETIREMENT_AGE } from "@/lib/retirement";
 import { useWorkspace } from "@/components/workspace/state";
 import type { Role } from "@/lib/types";
 
@@ -109,6 +111,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
   const [editFirst, setEditFirst] = useState(person?.firstName ?? "");
   const [editLast, setEditLast] = useState(person?.lastName ?? "");
   const [editGhanaCard, setEditGhanaCard] = useState(person?.ghanaCardNumber ?? "");
+  const [editDob, setEditDob] = useState(person?.dateOfBirth ?? "");
   const [editSex, setEditSex] = useState<"male" | "female" | "">(person?.sex ?? "");
   const [editTitle, setEditTitle] = useState(person?.title ?? "");
   const [editEmail, setEditEmail] = useState(person?.email ?? "");
@@ -133,6 +136,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
     setEditFirst(person.firstName);
     setEditLast(person.lastName);
     setEditGhanaCard(person.ghanaCardNumber ?? "");
+    setEditDob(person.dateOfBirth ?? "");
     setEditSex(person.sex ?? "");
     setEditTitle(person.title);
     setEditEmail(person.email);
@@ -315,6 +319,7 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
       firstName: editFirst,
       lastName: editLast,
       ghanaCardNumber: editGhanaCard,
+      dateOfBirth: editDob,
       sex: editSex,
       title: editTitle,
       email: editEmail,
@@ -531,11 +536,31 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
                   </span>
                   <p className="mt-1 font-medium">{person.phone ?? "Not recorded"}</p>
                 </div>
-                <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 text-sm sm:col-span-2">
+                <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 text-sm">
                   <span className="flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
                     <ShieldCheck size={12} /> Ghana Card Number
                   </span>
                   <p className="mt-1 font-mono font-semibold">{person.ghanaCardNumber || "Not recorded"}</p>
+                </div>
+                <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 text-sm">
+                  <span className="flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                    <CalendarDays size={12} /> Age &amp; Retirement
+                  </span>
+                  {(() => {
+                    const ret = computeRetirementProfile(person.dateOfBirth, data.tenant.settings?.retirementAge ?? DEFAULT_RETIREMENT_AGE);
+                    if (!ret) return <p className="mt-1 font-medium text-[var(--muted)]">Date of birth not recorded</p>;
+                    return (
+                      <div className="mt-1">
+                        <p className="font-semibold text-[var(--ink)]">
+                          {ret.ageYears} years old · Retiring {ret.retirementLabel}
+                        </p>
+                        <p className="text-xs text-[var(--muted)]">{ret.countdownLabel} (DOB: {person.dateOfBirth})</p>
+                      </div>
+                    );
+                  })()}
+                </div>
+                <div className="sm:col-span-2">
+                  <EmployeeCvCard person={person} canEdit={canEdit || person.id === user.personId} />
                 </div>
                 <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 text-sm sm:col-span-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -885,6 +910,16 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
                   placeholder="GHA-123456789-0"
                   pattern="[Gg][Hh][Aa]-\d{9}-\d"
                   title="Enter a valid Ghana Card number (e.g. GHA-123456789-0)"
+                />
+              </label>
+              <label className="field-label">
+                Date of Birth
+                <input
+                  className="field"
+                  type="date"
+                  value={editDob}
+                  max={new Date().toISOString().slice(0, 10)}
+                  onChange={(e) => setEditDob(e.target.value)}
                 />
               </label>
               <label className="field-label">

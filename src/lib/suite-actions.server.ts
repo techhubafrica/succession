@@ -1,6 +1,14 @@
 import { createHash, randomBytes } from "crypto";
 import { appendAudit, readStore, rechainAudit, updateStore } from "./store";
-import { checkDbHealth, type DbHealth } from "./db";
+import { checkDbHealth, isDatabaseConfigured, type DbHealth } from "./db";
+import { readSnapshotFromPg, writeSnapshotToPg } from "./pg-store";
+import {
+  archiveToTrashBin,
+  deleteTrashBinItem,
+  getTrashBinItem,
+  listTrashBinItems,
+  purgeOrganizationFromPg,
+} from "./trash-store";
 import { clearSession, getSession, setSession } from "./session";
 import { can } from "./permissions";
 import { validateImageDataUrl } from "./media";
@@ -1544,15 +1552,223 @@ export async function platformDeleteOrgsAction(ids: string[]) {
   const session = await gate();
   const uniqueIds = [...new Set(ids.filter(Boolean))];
   if (!uniqueIds.length) return { ok: false as const, error: "Select at least one organisation." };
-  return updateStore((draft) => {
-    platformActor(draft, session.id, "platform.orgs.manage");
-    const primaryOrgId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+  try {
+    const pre = await readStore();
+    platformActor(pre, session.id, "platform.orgs.manage");
+    const primaryOrgId = pre.tenant.id === "ten-meridian" ? "org-meridian" : pre.tenant.id;
     const blocked = uniqueIds.find((id) => id === primaryOrgId);
-    if (blocked) throw new Error("The active primary workspace organisation cannot be deleted.");
-    draft.platformOrgs = draft.platformOrgs.filter((org) => !uniqueIds.includes(org.id));
-    draft.tickets = draft.tickets.filter((t) => !uniqueIds.includes(t.orgId));
-    appendAudit(draft, { actor: session.displayName, action: "PLATFORM_ORG_UPDATED", entity: "platform", after: `Removed ${uniqueIds.length} organisation(s)` });
-  }).then((snapshot) => ({ ok: true as const, snapshot: redactForPlatform(snapshot) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
+    if (blocked) {
+      return { ok: false as const, error: "The active primary workspace organisation cannot be deleted." };
+    }
+
+    // Archive each company's complete workspace & accounts into the 30-day Trash Can BEFORE deleting
+    for (const orgId of uniqueIds) {
+      const orgMeta = pre.platformOrgs.find((o) => o.id === orgId);
+      if (!orgMeta) continue;
+      let orgSnapshot: Snapshot | null = null;
+      if (isDatabaseConfigured()) {
+        try {
+          orgSnapshot = await readSnapshotFromPg(orgId);
+        } catch {
+          orgSnapshot = null;
+        }
+      }
+      const orgUsers = pre.users.filter((u) => !u.platformRole && u.linkedOrgId === orgId);
+      const orgTickets = pre.tickets.filter((t) => t.orgId === orgId);
+      await archiveToTrashBin({
+        itemType: "organization",
+        itemId: orgId,
+        orgId,
+        orgName: orgMeta.name,
+        title: orgMeta.name,
+        summary: `${orgMeta.industry || orgMeta.type || "Organisation"} · ${orgUsers.length} account(s) · ${orgSnapshot?.people.length ?? orgMeta.usedSeats} staff · Moved to 30-day Trash Can`,
+        deletedBy: session.displayName,
+        payload: {
+          platformOrg: orgMeta,
+          users: orgUsers,
+          tickets: orgTickets,
+          snapshot: orgSnapshot,
+        },
+      });
+    }
+
+    // Wipe company data in one click from main store + PostgreSQL tenant tables
+    const snapshot = await updateStore((draft) => {
+      platformActor(draft, session.id, "platform.orgs.manage");
+      draft.platformOrgs = draft.platformOrgs.filter((org) => !uniqueIds.includes(org.id));
+      draft.users = draft.users.filter((u) => u.platformRole || !u.linkedOrgId || !uniqueIds.includes(u.linkedOrgId));
+      draft.tickets = draft.tickets.filter((t) => !uniqueIds.includes(t.orgId));
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PLATFORM_ORG_TRASHED",
+        entity: "platform",
+        after: `Moved ${uniqueIds.length} organisation(s) to 30-day Trash Can and wiped active workspace data`,
+      });
+    });
+
+    for (const orgId of uniqueIds) {
+      await purgeOrganizationFromPg(orgId);
+    }
+
+    return { ok: true as const, snapshot: redactForPlatform(snapshot) };
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "Could not delete organisation." };
+  }
+}
+
+export async function platformListTrashAction() {
+  const session = await gate();
+  try {
+    const stored = await readStore();
+    platformActor(stored, session.id, "platform.orgs.manage");
+    const items = await listTrashBinItems();
+    return { ok: true as const, items };
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "Could not load Trash Can." };
+  }
+}
+
+export async function platformRestoreTrashItemAction(trashId: string) {
+  const session = await gate();
+  try {
+    const stored = await readStore();
+    platformActor(stored, session.id, "platform.orgs.manage");
+    const item = await getTrashBinItem(trashId);
+    if (!item) {
+      return { ok: false as const, error: "Trash item was not found or has expired after 30 days." };
+    }
+
+    if (item.itemType === "organization") {
+      const payload = item.payload as {
+        platformOrg?: PlatformAccount;
+        users?: Snapshot["users"];
+        tickets?: Snapshot["tickets"];
+        snapshot?: Snapshot | null;
+      };
+      const orgMeta = payload.platformOrg;
+      if (!orgMeta) {
+        return { ok: false as const, error: "Archived organisation metadata is missing." };
+      }
+      const restoredSnapshot = await updateStore((draft) => {
+        if (!draft.platformOrgs.some((o) => o.id === orgMeta.id)) {
+          draft.platformOrgs.push(orgMeta);
+        }
+        for (const u of payload.users ?? []) {
+          if (!draft.users.some((existing) => existing.id === u.id || existing.username.toLowerCase() === u.username.toLowerCase())) {
+            draft.users.push(u);
+          }
+        }
+        for (const t of payload.tickets ?? []) {
+          if (!draft.tickets.some((existing) => existing.id === t.id)) {
+            draft.tickets.push(t);
+          }
+        }
+        appendAudit(draft, {
+          actor: session.displayName,
+          action: "PLATFORM_TRASH_RESTORED",
+          entity: `org:${orgMeta.id}`,
+          after: `Recovered deleted organisation "${orgMeta.name}" from 30-day Trash Can`,
+        });
+      });
+      if (payload.snapshot && isDatabaseConfigured()) {
+        try {
+          await writeSnapshotToPg(payload.snapshot, orgMeta.id);
+        } catch {
+          // best-effort full workspace restore
+        }
+      }
+      await deleteTrashBinItem(trashId);
+      const items = await listTrashBinItems();
+      return { ok: true as const, snapshot: redactForPlatform(restoredSnapshot), items, message: `Recovered organisation "${orgMeta.name}" and all its data.` };
+    }
+
+    if (item.itemType === "person") {
+      const payload = item.payload as {
+        person?: Snapshot["people"][number];
+        users?: Snapshot["users"];
+        orgId?: string;
+      };
+      if (!payload.person) {
+        return { ok: false as const, error: "Archived employee record is missing." };
+      }
+      const restoredPerson = { ...payload.person, status: "active" as const, separatedAt: undefined };
+      const targetOrgId = payload.orgId || item.orgId;
+      if (targetOrgId && isDatabaseConfigured()) {
+        try {
+          const orgSnap = await readSnapshotFromPg(targetOrgId);
+          if (orgSnap) {
+            if (!orgSnap.people.some((p) => p.id === restoredPerson.id)) {
+              orgSnap.people.push(restoredPerson);
+            }
+            for (const u of payload.users ?? []) {
+              if (!orgSnap.users.some((ex) => ex.id === u.id)) {
+                orgSnap.users.push({ ...u, blocked: false, blockedReason: undefined });
+              }
+            }
+            appendAudit(orgSnap, {
+              actor: session.displayName,
+              action: "PLATFORM_TRASH_RESTORED",
+              entity: `person:${restoredPerson.id}`,
+              after: `Platform Admin recovered deleted employee ${restoredPerson.firstName} ${restoredPerson.lastName}`,
+            });
+            await writeSnapshotToPg(orgSnap, targetOrgId);
+          }
+        } catch {
+          // fallback handled below
+        }
+      }
+      const refreshed = await updateStore((draft) => {
+        const activePrimaryId = draft.tenant.id === "ten-meridian" ? "org-meridian" : draft.tenant.id;
+        if (!targetOrgId || targetOrgId === activePrimaryId) {
+          if (!draft.people.some((p) => p.id === restoredPerson.id)) {
+            draft.people.push(restoredPerson);
+          }
+        }
+        for (const u of payload.users ?? []) {
+          if (!draft.users.some((ex) => ex.id === u.id || ex.username.toLowerCase() === u.username.toLowerCase())) {
+            draft.users.push({ ...u, blocked: false, blockedReason: undefined });
+          }
+        }
+        appendAudit(draft, {
+          actor: session.displayName,
+          action: "PLATFORM_TRASH_RESTORED",
+          entity: `person:${restoredPerson.id}`,
+          after: `Recovered deleted employee "${item.title}" from 30-day Trash Can`,
+        });
+      });
+      await deleteTrashBinItem(trashId);
+      const items = await listTrashBinItems();
+      return { ok: true as const, snapshot: redactForPlatform(refreshed), items, message: `Recovered employee "${item.title}".` };
+    }
+
+    await deleteTrashBinItem(trashId);
+    const items = await listTrashBinItems();
+    return { ok: true as const, items, message: `Recovered "${item.title}".` };
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "Could not recover item." };
+  }
+}
+
+export async function platformPurgeTrashItemAction(trashId: string) {
+  const session = await gate();
+  try {
+    const stored = await readStore();
+    platformActor(stored, session.id, "platform.orgs.manage");
+    const item = await getTrashBinItem(trashId);
+    await deleteTrashBinItem(trashId);
+    const snapshot = await updateStore((draft) => {
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "PLATFORM_TRASH_PURGED",
+        entity: `trash:${trashId}`,
+        after: item ? `Permanently purged "${item.title}" from Trash Can` : `Permanently purged item ${trashId}`,
+      });
+    });
+    const items = await listTrashBinItems();
+    return { ok: true as const, snapshot: redactForPlatform(snapshot), items };
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "Could not permanently delete item." };
+  }
 }
 
 export async function getDbHealthAction(): Promise<DbHealth> {

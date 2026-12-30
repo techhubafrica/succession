@@ -14,7 +14,10 @@ import {
 } from "@/lib/payment-gateways";
 import { readPaymentConfig, savePaymentTransaction } from "@/lib/payment-store";
 import {
+  billingCycleLabel,
   convertCurrencyAmount,
+  normalizeBillingCycle,
+  planPriceForCycle,
   toPublicPaymentConfig,
   type BillingCycle,
   type PaymentProvider,
@@ -39,7 +42,7 @@ export async function POST(request: Request) {
     const rawProv = String(body?.provider ?? "paystack").toLowerCase() as PaymentProvider;
     const provider: PaymentProvider = VALID_PROVIDERS.includes(rawProv) ? rawProv : "paystack";
     const planId: PlanTierId = String(body?.planId ?? "premium").trim().toLowerCase() || "premium";
-    const billingCycle: BillingCycle = body?.billingCycle === "annual" ? "annual" : "monthly";
+    const billingCycle: BillingCycle = normalizeBillingCycle(body?.billingCycle, "monthly");
     const customerEmail = String(body?.email ?? "").trim().toLowerCase();
     const customerName = String(body?.name ?? "").trim();
     const orgNameInput = String(body?.orgName ?? "").trim();
@@ -55,7 +58,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: "Selected subscription plan was not found." }, { status: 400 });
     }
 
-    const rawAmount = billingCycle === "annual" ? plan.annualPrice : plan.monthlyPrice;
+    const rawAmount = planPriceForCycle(plan, billingCycle);
     if (rawAmount <= 0) {
       return NextResponse.json(
         { ok: false, error: "This plan is free — activate it directly without online checkout." },
@@ -97,7 +100,7 @@ export async function POST(request: Request) {
 
     const returnUrl = `${origin}/billing/callback?provider=${provider}&ref=${encodeURIComponent(reference)}`;
     const cancelUrl = session ? `${origin}/subscribe?cancelled=1` : `${origin}/pricing?cancelled=1`;
-    const description = `Aegis ${plan.name} Plan (${billingCycle === "annual" ? "Annual" : "Monthly"})`;
+    const description = `Workforce Development & Continuity ${plan.name} Plan (${billingCycleLabel(billingCycle)})`;
 
     const init =
       provider === "rushpay"

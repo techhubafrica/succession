@@ -34,8 +34,11 @@ import {
   DEFAULT_FX_SETTINGS,
   DEFAULT_SUBSCRIPTION_PLANS,
   DISPLAY_CURRENCIES,
+  billingCycleLabel,
+  billingCycleSuffix,
   convertCurrencyAmount,
   formatMoney,
+  planPriceForCycle,
   type BillingCycle,
   type DisplayCurrency,
   type PaymentProvider,
@@ -432,7 +435,7 @@ const GATEWAY_META: Record<PaymentProvider, { label: string; subtitle: string; f
 const PROVIDER_ORDER: PaymentProvider[] = ["paystack", "rushpay", "stripe", "paypal", "flutterwave"];
 
 export function PricingPageView() {
-  const [annual, setAnnual] = useState(false);
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>("monthly");
   const [billing, setBilling] = useState<PublicBillingSummary>({
     plans: DEFAULT_SUBSCRIPTION_PLANS,
     showPlansOnPublicSite: true,
@@ -497,7 +500,7 @@ export function PricingPageView() {
     if (!checkoutPlan || paying) return;
     setPaying(true);
     setPayError("");
-    const cycle: BillingCycle = annual ? "annual" : "monthly";
+    const cycle: BillingCycle = billingCycle;
     try {
       const res = await fetch("/api/payments/initialize", {
         method: "POST",
@@ -539,7 +542,7 @@ export function PricingPageView() {
     ["Dedicated Postgres, SSO & residency SLA", false, false, true],
   ] as const;
 
-  const checkoutRawAmount = checkoutPlan ? (annual ? checkoutPlan.annualPrice : checkoutPlan.monthlyPrice) : 0;
+  const checkoutRawAmount = checkoutPlan ? planPriceForCycle(checkoutPlan, billingCycle) : 0;
   const selectedGatewayCurrency = billing.providers[provider]?.currency || "USD";
   const checkoutSettlementAmount = checkoutPlan
     ? convertCurrencyAmount(checkoutRawAmount, checkoutPlan.currency, selectedGatewayCurrency, billing.fx)
@@ -586,22 +589,20 @@ export function PricingPageView() {
             <div className="mb-10 flex flex-col items-center gap-3">
               <div className="flex flex-wrap items-center justify-center gap-3">
                 <div className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-sm">
-                  <button
-                    type="button"
-                    onClick={() => setAnnual(false)}
-                    className="rounded-full px-5 py-2 text-xs font-bold transition"
-                    style={{ background: !annual ? "var(--primary)" : "transparent", color: !annual ? "#ffffff" : "var(--muted)" }}
-                  >
-                    Monthly billing
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAnnual(true)}
-                    className="rounded-full px-5 py-2 text-xs font-bold transition"
-                    style={{ background: annual ? "var(--primary)" : "transparent", color: annual ? "#ffffff" : "var(--muted)" }}
-                  >
-                    Annual billing
-                  </button>
+                  {(["monthly", "quarterly", "annual"] as BillingCycle[]).map((cycle) => (
+                    <button
+                      key={cycle}
+                      type="button"
+                      onClick={() => setBillingCycle(cycle)}
+                      className="rounded-full px-4 py-2 text-xs font-bold transition"
+                      style={{
+                        background: billingCycle === cycle ? "var(--primary)" : "transparent",
+                        color: billingCycle === cycle ? "#ffffff" : "var(--muted)",
+                      }}
+                    >
+                      {billingCycleLabel(cycle)}
+                    </button>
+                  ))}
                 </div>
 
                 {billing.fx.allowVisitorSwitch && (
@@ -658,7 +659,7 @@ export function PricingPageView() {
             {/* Dynamic Subscription Plan Cards */}
             <div className={`grid gap-6 ${billing.plans.length >= 4 ? "md:grid-cols-2 xl:grid-cols-4" : billing.plans.length === 2 ? "md:grid-cols-2 max-w-4xl mx-auto" : "lg:grid-cols-3"}`}>
               {billing.plans.map((tier) => {
-                const rawAmount = annual ? tier.annualPrice : tier.monthlyPrice;
+                const rawAmount = planPriceForCycle(tier, billingCycle);
                 const shownAmount = convertCurrencyAmount(rawAmount, tier.currency, activeCurrency, billing.fx);
                 const isConverted = rawAmount > 0 && tier.currency.toUpperCase() !== activeCurrency.toUpperCase();
                 return (
@@ -693,7 +694,7 @@ export function PricingPageView() {
                       <div className="mt-4 flex items-baseline gap-2">
                         <p className="display text-4xl font-bold sm:text-5xl">{formatMoney(shownAmount, activeCurrency)}</p>
                         <span className="text-xs font-medium text-[var(--muted)]">
-                          {rawAmount <= 0 ? "Free exploration" : annual ? "/ year" : "/ month"}
+                          {rawAmount <= 0 ? "Free exploration" : billingCycleSuffix(billingCycle)}
                         </span>
                       </div>
                       {isConverted && (
@@ -738,7 +739,7 @@ export function PricingPageView() {
                   <div className="flex items-start justify-between gap-3 border-b border-[var(--line)] pb-4">
                     <div>
                       <p className="text-xs font-bold uppercase tracking-[0.14em] text-[var(--primary)]">
-                        {checkoutPlan.name} Plan · {annual ? "Annual" : "Monthly"}
+                        {checkoutPlan.name} Plan · {billingCycleLabel(billingCycle)}
                       </p>
                       <h3 className="display mt-1 text-2xl font-bold">
                         {formatMoney(checkoutSettlementAmount, selectedGatewayCurrency)}

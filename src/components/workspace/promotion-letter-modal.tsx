@@ -2,7 +2,12 @@
 
 import { useState } from "react";
 import { Check, Download, FileText, Paperclip, Send, Upload, X } from "lucide-react";
-import { decidePromotionAction, submitPromotionLetterAction } from "@/lib/actions";
+import {
+  acknowledgePromotionLetterAction,
+  decidePromotionAction,
+  sendPromotionLetterToEmployeeAction,
+  submitPromotionLetterAction,
+} from "@/lib/actions";
 import { Face, Modal, ago } from "@/components/workspace/console";
 import { fullName } from "@/lib/scope";
 import type { Person, Promotion, Snapshot } from "@/lib/types";
@@ -31,6 +36,7 @@ export function PromotionLetterModal({
   const [letterBody, setLetterBody] = useState("");
   const [letterName, setLetterName] = useState("");
   const [letterDataUrl, setLetterDataUrl] = useState("");
+  const [sendToEmployee, setSendToEmployee] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -92,6 +98,7 @@ export function PromotionLetterModal({
       letterBody: letterBody.trim() || undefined,
       letterName: letterName || undefined,
       letterDataUrl: letterDataUrl || undefined,
+      sendToEmployee,
     });
     setBusy(false);
     if (!result.ok || !result.snapshot) {
@@ -99,7 +106,10 @@ export function PromotionLetterModal({
       return;
     }
     resetForm();
-    onSubmitted(result.snapshot, "Promotion letter submitted for approval.");
+    onSubmitted(
+      result.snapshot,
+      sendToEmployee ? "Promotion letter sent to employee and logged for approval." : "Promotion letter submitted for approval.",
+    );
     onClose();
   }
 
@@ -203,6 +213,16 @@ export function PromotionLetterModal({
           />
         </label>
 
+        <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#0E7A40]/25 bg-[#0E7A40]/5 px-3 py-2 text-xs font-semibold text-[var(--ink)]">
+          <input
+            type="checkbox"
+            className="h-4 w-4 rounded accent-[#0E7A40]"
+            checked={sendToEmployee}
+            onChange={(e) => setSendToEmployee(e.target.checked)}
+          />
+          Send promotion letter directly to the employee now (notifies employee in their workspace)
+        </label>
+
         {error && (
           <p className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3 py-2 text-xs font-medium text-[var(--danger)]">
             {error}
@@ -226,12 +246,14 @@ export function PromotionCard({
   row,
   person,
   canDecide,
+  isRecipient = false,
   onDecided,
   onError,
 }: {
   row: Promotion;
   person?: Person;
   canDecide: boolean;
+  isRecipient?: boolean;
   onDecided: (snapshot: Snapshot, message: string) => void;
   onError: (message: string) => void;
 }) {
@@ -252,6 +274,28 @@ export function PromotionCard({
       return;
     }
     onDecided(result.snapshot, status === "approved" ? "Promotion approved." : "Promotion declined.");
+  }
+
+  async function sendToEmployeeNow() {
+    setBusy(true);
+    const result = await sendPromotionLetterToEmployeeAction(row.id);
+    setBusy(false);
+    if (!result.ok) {
+      onError(result.error ?? "Could not send promotion letter to employee.");
+      return;
+    }
+    onDecided(result.snapshot, `Promotion letter sent to ${fullName(person)}.`);
+  }
+
+  async function acknowledgeNow() {
+    setBusy(true);
+    const result = await acknowledgePromotionLetterAction(row.id);
+    setBusy(false);
+    if (!result.ok) {
+      onError(result.error ?? "Could not acknowledge promotion letter.");
+      return;
+    }
+    onDecided(result.snapshot, "Promotion letter acknowledged.");
   }
 
   return (
@@ -311,26 +355,60 @@ export function PromotionCard({
         </div>
       )}
 
-      {canDecide && row.status === "pending" && (
-        <div className="flex flex-wrap gap-2 pt-1">
-          <button
-            type="button"
-            className="btn slim"
-            disabled={busy}
-            onClick={() => void decide("approved")}
-          >
-            <Check size={13} /> Approve
-          </button>
-          <button
-            type="button"
-            className="btn ghost slim"
-            disabled={busy}
-            onClick={() => void decide("declined")}
-          >
-            <X size={13} /> Decline
-          </button>
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {row.sentToEmployeeAt ? (
+            <span className="pill info !text-[0.68rem]">Sent to employee · {ago(row.sentToEmployeeAt)}</span>
+          ) : (
+            canDecide && <span className="text-[var(--muted)]">Not sent to employee yet</span>
+          )}
+          {row.employeeAcknowledgedAt && (
+            <span className="pill ok !text-[0.68rem]">Employee Acknowledged · {ago(row.employeeAcknowledgedAt)}</span>
+          )}
         </div>
-      )}
+        <div className="flex flex-wrap gap-2">
+          {canDecide && !row.sentToEmployeeAt && row.status !== "declined" && (
+            <button
+              type="button"
+              className="btn ghost slim"
+              disabled={busy}
+              onClick={() => void sendToEmployeeNow()}
+            >
+              <Send size={13} /> Send Letter to Employee
+            </button>
+          )}
+          {isRecipient && !row.employeeAcknowledgedAt && (row.sentToEmployeeAt || row.status === "approved") && (
+            <button
+              type="button"
+              className="btn slim"
+              disabled={busy}
+              onClick={() => void acknowledgeNow()}
+            >
+              <Check size={13} /> Acknowledge Promotion Letter
+            </button>
+          )}
+          {canDecide && row.status === "pending" && (
+            <>
+              <button
+                type="button"
+                className="btn slim"
+                disabled={busy}
+                onClick={() => void decide("approved")}
+              >
+                <Check size={13} /> Approve
+              </button>
+              <button
+                type="button"
+                className="btn ghost slim"
+                disabled={busy}
+                onClick={() => void decide("declined")}
+              >
+                <X size={13} /> Decline
+              </button>
+            </>
+          )}
+        </div>
+      </div>
     </article>
   );
 }

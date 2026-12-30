@@ -19,6 +19,7 @@ import {
   toggleTransferAction,
 } from "@/lib/actions";
 import { can } from "@/lib/permissions";
+import { LegacyRetirementAlertsPanel } from "@/components/workspace/retirement-alerts";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { activePeopleInScope, fullName } from "@/lib/scope";
 import { rolesInScope, visiblePulses } from "@/lib/cascade";
@@ -327,6 +328,7 @@ export function SuccessionScreen() {
       )}
       <FlashBanner tone="success" message={savedMsg} onClose={() => setSavedMsg("")} />
       <FlashBanner tone="error" message={error} onClose={() => setError("")} />
+      <LegacyRetirementAlertsPanel onOpenPerson={openProfile} />
       <div className="stepper">
         {["Nominate", "Assess", "Evaluate", "Approve"].map((label, index) => (
           <span key={label} className={index + 1 < stage ? "done" : index + 1 === stage ? "now" : ""}>{index + 1 < stage ? "✓" : index + 1} {label}</span>

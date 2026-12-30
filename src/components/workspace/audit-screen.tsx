@@ -28,6 +28,8 @@ import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { Face, KpiCardGrid, PageHead, Panel } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { AuditAccessManager, EmployeeAuditTracker } from "@/components/workspace/auditor-dashboard";
+import { useProfile } from "@/components/workspace/person-sheet";
 import { useWorkspace } from "@/components/workspace/state";
 import { deleteAuditLogsAction } from "@/lib/suite-actions";
 import { matchesYear } from "@/lib/year-history";
@@ -131,6 +133,7 @@ function severityTone(sev: Severity) {
 
 export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "platform" }) {
   const { data, setData, user, orgName, currentYear, selectedYear, setSelectedYear, availableYears } = useWorkspace();
+  const openProfile = useProfile();
 
   const [draftRange, setDraftRange] = useState("all");
   const [draftUser, setDraftUser] = useState("all");
@@ -413,6 +416,13 @@ export function AuditScreen({ scope = "workspace" }: { scope?: "workspace" | "pl
           },
         ]}
       />
+
+      {scope === "workspace" && (
+        <>
+          <AuditAccessManager />
+          <EmployeeAuditTracker onOpenPerson={openProfile} />
+        </>
+      )}
 
       <motion.section
         initial={{ opacity: 0, y: 10 }}

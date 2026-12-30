@@ -81,6 +81,7 @@ const en: Record<string, string> = {
   "plat.help": "Help & Support",
   "plat.config": "Settings",
   "plat.audit": "Audit Logs",
+  "plat.trash": "Trash Can",
   "ui.group.people": "Employees",
   "ui.group.org": "Organisation",
   "ui.group.succession": "Succession",
