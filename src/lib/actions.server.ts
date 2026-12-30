@@ -1794,6 +1794,7 @@ const importRow = z.object({
   hiredOn: z.string().optional(),
   status: z.enum(["active", "probation", "leave"]).optional(),
   skills: z.array(z.string()).optional(),
+  customFields: z.record(z.string(), z.string()).optional(),
 });
 
 const IMPORT_ROLES = new Set<Role>(["employee", "supervisor", "branch_manager", "regional_director", "hr"]);
@@ -2090,18 +2091,33 @@ export async function importPeopleAction(
           ? "female"
           : undefined;
     const normalizedGhanaCard = normalizeGhanaCard(row.ghanaCardNumber);
-    if (options?.requireGhanaCard && !normalizedGhanaCard) {
-      errors.push(`Row ${index + 2}: Ghana Card number is required (e.g. GHA-123456789-0).`);
-      return;
+    let finalGhanaCard: string | undefined = normalizedGhanaCard;
+    const extraFields: Record<string, string> = {};
+    if (row.customFields && typeof row.customFields === "object") {
+      for (const [k, v] of Object.entries(row.customFields).slice(0, 100)) {
+        const key = String(k).trim().slice(0, 100);
+        const val = String(v ?? "").trim().slice(0, 500);
+        if (key && val) extraFields[key] = val;
+      }
     }
-    if (normalizedGhanaCard && !GHANA_CARD_REGEX.test(normalizedGhanaCard)) {
-      errors.push(`Row ${index + 2}: Enter a valid Ghana Card number in the format GHA-123456789-0.`);
-      return;
+    if (options?.requireGhanaCard) {
+      if (!normalizedGhanaCard) {
+        errors.push(`Row ${index + 2}: Ghana Card number is required (e.g. GHA-123456789-0).`);
+        return;
+      }
+      if (!GHANA_CARD_REGEX.test(normalizedGhanaCard)) {
+        errors.push(`Row ${index + 2}: Enter a valid Ghana Card number in the format GHA-123456789-0.`);
+        return;
+      }
+    } else if (normalizedGhanaCard && !GHANA_CARD_REGEX.test(normalizedGhanaCard)) {
+      // Non-rigid bulk import: preserve any custom ID format without rejecting the row
+      extraFields["ID / National Card"] = String(row.ghanaCardNumber ?? "").trim();
+      finalGhanaCard = undefined;
     }
     const parsed = importRow.safeParse({
       ...row,
       sex: normalizedSex,
-      ghanaCardNumber: normalizedGhanaCard,
+      ghanaCardNumber: finalGhanaCard,
       dateOfBirth: row.dateOfBirth?.trim() || undefined,
       email: row.email?.trim().toLowerCase(),
       staffId: row.staffId?.trim() || undefined,
@@ -2113,6 +2129,7 @@ export async function importPeopleAction(
       phone: row.phone?.trim() || undefined,
       hiredOn: row.hiredOn?.trim() || undefined,
       supervisorName: row.supervisorName?.trim() || undefined,
+      customFields: Object.keys(extraFields).length ? extraFields : undefined,
     });
     if (!parsed.success) {
       errors.push(`Row ${index + 2} is incomplete. It needs at least a name and valid email.`);
@@ -2272,6 +2289,7 @@ export async function importPeopleAction(
           skills: row.skills ?? [],
           credentials: [],
           ...(row.phone ? { phone: row.phone } : {}),
+          ...(row.customFields && Object.keys(row.customFields).length ? { customFields: row.customFields } : {}),
           history: [{ title: row.title || "Team Member", unit: found.unit.name, from: hiredOn }],
         };
         draft.people.push(createdPerson);

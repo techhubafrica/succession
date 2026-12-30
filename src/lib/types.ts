@@ -177,6 +177,7 @@ export type Person = {
   education?: { qualification: string; institution: string; year: string }[];
   priorEmployment?: { employer: string; title: string; from: string; to: string }[];
   documents?: { name: string; kind: string }[];
+  customFields?: Record<string, string>;
   leadershipPotential?: "high" | "medium" | "low";
   gradeId?: string;
 };

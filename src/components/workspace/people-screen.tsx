@@ -74,16 +74,54 @@ export function PeopleScreen() {
     if (!needle) return true;
     const placement = resolvePlacement(data, person, pack);
     const reg = registrationInfoFor(person);
-    return [person.firstName, person.lastName, person.title, person.email, person.staffId, person.ghanaCardNumber ?? "", placement.pathText, placement.country, placement.region, placement.branch, placement.department, reg.label, ...person.skills].join(" ").toLowerCase().includes(needle);
+    return [
+      person.firstName,
+      person.lastName,
+      person.title,
+      person.email,
+      person.staffId,
+      person.ghanaCardNumber ?? "",
+      person.dateOfBirth ?? "",
+      placement.pathText,
+      placement.country,
+      placement.region,
+      placement.branch,
+      placement.department,
+      reg.label,
+      ...person.skills,
+      ...Object.values(person.customFields ?? {}),
+    ].join(" ").toLowerCase().includes(needle);
   };
   const active = people.filter((person) => person.status !== "separated" && matches(person));
   const former = people.filter((person) => person.status === "separated" && matches(person));
 
   function directoryDataset() {
+    const extraKeys: string[] = [];
+    for (const person of roster) {
+      for (const key of Object.keys(person.customFields ?? {})) {
+        if (!extraKeys.includes(key)) extraKeys.push(key);
+      }
+    }
     return {
       filename: `${orgName}-employees`,
       sheetName: "Employees",
-      headers: ["Staff ID", "Ghana Card Number", "First Name", "Last Name", "Email", "Title", "Country", "Region", "Branch", "Department", "Role", "Status", "Account Registration"],
+      headers: [
+        "Staff ID",
+        "Ghana Card Number",
+        "Date of Birth",
+        "First Name",
+        "Last Name",
+        "Email",
+        "Title",
+        "Country",
+        "Region",
+        "Branch",
+        "Department",
+        "Role",
+        "Status",
+        "Account Registration",
+        ...extraKeys,
+      ],
       rows: roster.map((person) => {
         const placement = resolvePlacement(data, person, pack);
         const unit = data.units.find((item) => item.id === person.unitId)?.name ?? person.unitId;
@@ -91,6 +129,7 @@ export function PeopleScreen() {
         return [
           person.staffId,
           person.ghanaCardNumber || "—",
+          person.dateOfBirth || "—",
           person.firstName,
           person.lastName,
           person.email,
@@ -102,6 +141,7 @@ export function PeopleScreen() {
           person.role,
           person.status,
           reg.label,
+          ...extraKeys.map((k) => person.customFields?.[k] ?? "—"),
         ];
       }),
     };

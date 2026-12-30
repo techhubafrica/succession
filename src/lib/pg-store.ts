@@ -326,6 +326,10 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
     education: p.education?.length ? p.education : undefined,
     priorEmployment: p.prior_employment?.length ? p.prior_employment : undefined,
     documents: p.documents?.length ? p.documents : undefined,
+    customFields:
+      p.custom_fields && typeof p.custom_fields === "object" && Object.keys(p.custom_fields).length
+        ? (p.custom_fields as Record<string, string>)
+        : undefined,
     leadershipPotential: p.leadership_potential ?? undefined,
     gradeId: p.grade_id ?? undefined,
   }));
@@ -1186,6 +1190,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string
     await client.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS cv_mime_type TEXT`);
     await client.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS cv_uploaded_at TEXT`);
     await client.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS separated_at TEXT`);
+    await client.query(`ALTER TABLE people ADD COLUMN IF NOT EXISTS custom_fields JSONB NOT NULL DEFAULT '{}'::jsonb`);
     const personIds = snapshot.people.map((p) => p.id);
     await deleteMissing(client, "people", personIds, "organization_id = $1", [primaryId]);
     for (const p of snapshot.people) {
@@ -1195,9 +1200,9 @@ export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string
           supervisor_id, reviewer_id, hired_on, probation_ends, status, separated_at, potential,
           skills, credentials, history, phone, aspirations, mobility, avatar_data_url,
           cv_file_name, cv_data_url, cv_mime_type, cv_uploaded_at,
-          education, prior_employment, documents, leadership_potential, grade_id
+          education, prior_employment, documents, custom_fields, leadership_potential, grade_id
         ) VALUES (
-          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35
+          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36
         )
         ON CONFLICT (id) DO UPDATE SET
           organization_id=EXCLUDED.organization_id, staff_id=EXCLUDED.staff_id,
@@ -1214,6 +1219,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string
           cv_mime_type=EXCLUDED.cv_mime_type, cv_uploaded_at=EXCLUDED.cv_uploaded_at,
           education=EXCLUDED.education,
           prior_employment=EXCLUDED.prior_employment, documents=EXCLUDED.documents,
+          custom_fields=EXCLUDED.custom_fields,
           leadership_potential=EXCLUDED.leadership_potential, grade_id=EXCLUDED.grade_id`,
         [
           p.id, primaryId, p.staffId, p.ghanaCardNumber ?? null, p.dateOfBirth ?? null, p.firstName, p.lastName, p.sex ?? null, p.email, p.title, p.unitId, p.role,
@@ -1222,7 +1228,7 @@ export async function writeSnapshotToPg(snapshot: Snapshot, targetOrgId?: string
           JSON.stringify(p.history ?? []), p.phone ?? null, p.aspirations ?? null, p.mobility ?? null,
           p.avatarDataUrl ?? null, p.cvFileName ?? null, p.cvDataUrl ?? null, p.cvMimeType ?? null, p.cvUploadedAt ?? null,
           JSON.stringify(p.education ?? []), JSON.stringify(p.priorEmployment ?? []),
-          JSON.stringify(p.documents ?? []), p.leadershipPotential ?? null, p.gradeId ?? null,
+          JSON.stringify(p.documents ?? []), JSON.stringify(p.customFields ?? {}), p.leadershipPotential ?? null, p.gradeId ?? null,
         ],
       );
     }

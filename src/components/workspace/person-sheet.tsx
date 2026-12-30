@@ -562,6 +562,21 @@ export function PersonSheet({ personId, onClose }: { personId: string; onClose: 
                 <div className="sm:col-span-2">
                   <EmployeeCvCard person={person} canEdit={canEdit || person.id === user.personId} />
                 </div>
+                {person.customFields && Object.keys(person.customFields).length > 0 && (
+                  <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 text-sm sm:col-span-2">
+                    <span className="flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[#0E7A40] dark:text-[#4ADE80]">
+                      <Briefcase size={12} /> Imported File Columns ({Object.keys(person.customFields).length})
+                    </span>
+                    <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                      {Object.entries(person.customFields).map(([k, v]) => (
+                        <div key={k} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs">
+                          <span className="block text-[0.66rem] font-bold uppercase tracking-wide text-[var(--muted)]">{k}</span>
+                          <span className="mt-0.5 block font-semibold text-[var(--ink)]">{v}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_50%,var(--surface))] p-3.5 text-sm sm:col-span-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-[0.12em] text-[var(--primary)]">

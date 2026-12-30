@@ -57,6 +57,7 @@ export type ImportDraft = {
   status?: "active" | "probation" | "leave";
   supervisorName?: string;
   skills?: string[];
+  customFields?: Record<string, string>;
   sourceRow?: number;
   warnings?: string[];
 };
@@ -849,6 +850,7 @@ export type BuildDraftsOptions = {
   defaultUnit?: string;
   orgDomain?: string;
   headerRowIndex?: number;
+  headers?: string[];
 };
 
 export function buildDraftsFromTable(
@@ -859,6 +861,7 @@ export function buildDraftsFromTable(
   const defaultUnit = options?.defaultUnit?.trim() || "General";
   const orgDomain = (options?.orgDomain?.trim().toLowerCase().replace(/^@/, "") || "directory.local").replace(/[^a-z0-9.-]/g, "") || "directory.local";
   const baseRowOffset = (options?.headerRowIndex ?? 0) + 2;
+  const headers = options?.headers ?? [];
 
   const drafts: ImportDraft[] = [];
   let skippedEmpty = 0;
@@ -870,10 +873,17 @@ export function buildDraftsFromTable(
     }
 
     const raw: Partial<Record<ImportField, string>> = {};
-    mapping.forEach((field, col) => {
-      if (!field) return;
-      const val = line[col]?.trim();
-      if (val && !raw[field]) raw[field] = val;
+    const customFields: Record<string, string> = {};
+    line.forEach((cell, col) => {
+      const val = String(cell ?? "").trim();
+      if (!val) return;
+      const field = mapping[col];
+      if (field) {
+        if (!raw[field]) raw[field] = val;
+      } else {
+        const headerLabel = (headers[col] ?? "").trim() || `Column ${col + 1}`;
+        customFields[headerLabel] = val;
+      }
     });
 
     // Determine name
@@ -916,7 +926,18 @@ export function buildDraftsFromTable(
       lastName = fromEmail.lastName;
     }
 
-    // Skip rows that have neither a name nor a valid email
+    // Flexible fallback: if file uses completely custom headers with no matched name/email,
+    // use the first non-empty text cell in the row so NO valid record is ever blocked by rigid rules.
+    if (!firstName && !lastName && !isLikelyEmail(email)) {
+      const firstText = line.map((c) => String(c ?? "").trim()).find((c) => c.length >= 2 && /[a-zA-Z]/.test(c));
+      if (firstText) {
+        const split = splitFullName(firstText);
+        firstName = split.firstName;
+        lastName = split.lastName;
+      }
+    }
+
+    // Skip rows that are completely blank
     if (!firstName && !lastName && !isLikelyEmail(email)) {
       skippedEmpty += 1;
       return;
@@ -992,6 +1013,7 @@ export function buildDraftsFromTable(
       status,
       supervisorName,
       skills,
+      ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
       sourceRow: baseRowOffset + idx,
       warnings: warnings.length ? warnings : undefined,
     });
@@ -1006,6 +1028,7 @@ export function rowsToPeople(rows: string[][], options?: BuildDraftsOptions): Im
   const { drafts } = buildDraftsFromTable(detected.dataRows, detected.mapping, {
     ...options,
     headerRowIndex: detected.headerRowIndex,
+    headers: detected.headers,
   });
   if (!drafts.length) {
     throw new Error("No employee records could be read from this file. Check that it has names or email addresses.");

@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Download,
   FileSpreadsheet,
   SlidersHorizontal,
   Sparkles,
@@ -18,7 +17,6 @@ import {
   buildDraftsFromTable,
   buildParsedSheet,
   compareEmployeeAgainstDirectory,
-  employeeTemplate,
   parseEmployeeFileRaw,
   type ImportDraft,
   type ImportField,
@@ -28,7 +26,7 @@ import { useWorkspace } from "@/components/workspace/state";
 import type { Person } from "@/lib/types";
 
 const FIELD_OPTIONS: { value: ImportField | ""; label: string }[] = [
-  { value: "", label: "Ignore column" },
+  { value: "", label: "Keep as Extra Column (Auto-Fetched)" },
   ...(Object.entries(IMPORT_FIELD_LABELS) as [ImportField, string][]).map(([value, label]) => ({
     value,
     label,
@@ -93,8 +91,21 @@ export function ImportPanel() {
       defaultUnit: resolvedDefaultUnitName,
       orgDomain,
       headerRowIndex: parsed.headerRowIndex,
+      headers: parsed.headers,
     });
   }, [parsed, mapping, resolvedDefaultUnitName, orgDomain]);
+
+  const extraColumnNames = useMemo(() => {
+    if (!parsed) return [] as string[];
+    const cols: string[] = [];
+    parsed.headers.forEach((h, idx) => {
+      if (!mapping[idx]) {
+        const label = h.trim() || `Column ${idx + 1}`;
+        if (!cols.includes(label)) cols.push(label);
+      }
+    });
+    return cols;
+  }, [parsed, mapping]);
 
   // Evaluate every parsed row against the existing directory AND previous rows in this same file
   const evaluatedRows = useMemo<EvaluatedRow[]>(() => {
@@ -267,16 +278,6 @@ export function ImportPanel() {
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
-  function downloadTemplate() {
-    const blob = new Blob([employeeTemplate()], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "aegis-employees.csv";
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
   async function submitImport() {
     if (!drafts.length) return;
     setPending(true);
@@ -351,16 +352,13 @@ export function ImportPanel() {
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="kicker">Directory</p>
+          <p className="kicker">Smart File Import · No Template Required</p>
           <h2 className="mt-1 text-xl font-semibold">{copy("ui.importTitle")}</h2>
           <p className="mt-1 max-w-2xl text-sm text-[var(--muted)]">
-            Drop any employee spreadsheet, CSV, TSV, Excel (.xlsx), OpenDocument (.ods), JSON, or Word (.docx) file.
-            Columns are detected automatically — no rigid template required — and existing employees are compared and skipped automatically.
+            Upload any employee spreadsheet or file in your organisation&apos;s own layout (CSV, Excel .xlsx, TSV, ODS, JSON, HTML, or Word .docx).
+            There is no template or rigid format — the system automatically fetches all columns and data from your file, maps standard fields, and saves every extra column directly onto each employee record.
           </p>
         </div>
-        <button type="button" className="btn ghost slim" onClick={downloadTemplate}>
-          <Download size={15} /> {copy("ui.template")}
-        </button>
       </div>
 
       <div
@@ -573,6 +571,11 @@ export function ImportPanel() {
                   {newUnitsToCreate.length > 3 ? ` +${newUnitsToCreate.length - 3}` : ""}
                 </span>
               )}
+              {extraColumnNames.length > 0 && (
+                <span className="chip text-[#0E7A40] dark:text-[#4ADE80]">
+                  +{extraColumnNames.length} extra column{extraColumnNames.length === 1 ? "" : "s"} auto-fetched ({extraColumnNames.slice(0, 4).join(", ")}{extraColumnNames.length > 4 ? ` +${extraColumnNames.length - 4}` : ""})
+                </span>
+              )}
               {skippedEmpty > 0 && (
                 <span className="text-[var(--muted)]">({skippedEmpty} blank/summary row{skippedEmpty === 1 ? "" : "s"} ignored)</span>
               )}
@@ -590,6 +593,11 @@ export function ImportPanel() {
                   <th className="py-2 pr-3">Title</th>
                   <th className="py-2 pr-3">Unit</th>
                   <th className="py-2 pr-3">Email</th>
+                  {extraColumnNames.map((colName) => (
+                    <th key={colName} className="py-2 pr-3 whitespace-nowrap text-[#0E7A40] dark:text-[#4ADE80]">
+                      {colName}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -633,6 +641,11 @@ export function ImportPanel() {
                         <p className="text-[11px] text-[var(--muted)]">Auto-generated (no email in file)</p>
                       )}
                     </td>
+                    {extraColumnNames.map((colName) => (
+                      <td key={colName} className="py-2 pr-3 align-top text-xs text-[var(--ink)]">
+                        {row.customFields?.[colName] || "—"}
+                      </td>
+                    ))}
                   </tr>
                 ))}
               </tbody>
