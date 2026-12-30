@@ -26,7 +26,7 @@ import {
   Wallet,
   Zap,
 } from "lucide-react";
-import { useCopy } from "@/components/marketing/chrome";
+import { usePublicSiteInfo } from "@/components/marketing/chrome";
 import { getPack } from "@/lib/packs";
 import {
   ALL_PLAN_ENTITLEMENTS,
@@ -182,11 +182,11 @@ const HOME_GATEWAY_META: Record<PaymentProvider, { label: string; foreign: boole
 const HOME_PROVIDER_ORDER: PaymentProvider[] = ["paystack", "rushpay", "stripe", "paypal", "flutterwave"];
 
 const TRUST_BADGES = [
-  { label: "GDPR Ready", color: "text-[var(--primary)]" },
-  { label: "Ghana Act 843", color: "text-[var(--accent)]" },
-  { label: "SOC 2 Controls", color: "text-emerald-600" },
-  { label: "ISO 27001 Aligned", color: "text-amber-600" },
-  { label: "Hash-Chained Audit", color: "text-teal-600" },
+  { label: "GDPR Ready", color: "text-[#0E7A40]" },
+  { label: "Ghana Act 843", color: "text-[#D76909]" },
+  { label: "SOC 2 Controls", color: "text-[#11924D]" },
+  { label: "ISO 27001 Aligned", color: "text-[#EA9121]" },
+  { label: "Hash-Chained Audit", color: "text-[#0E7A40]" },
 ] as const;
 
 const LAUNCH_STEPS = [
@@ -217,7 +217,7 @@ const LAUNCH_STEPS = [
 ] as const;
 
 export function Home() {
-  const { t } = useCopy();
+  const { content } = usePublicSiteInfo();
   const [heroSlide, setHeroSlide] = useState(0);
   const [heroSlideResetKey, setHeroSlideResetKey] = useState(0);
   const [morphIndex, setMorphIndex] = useState(1);
@@ -295,8 +295,8 @@ export function Home() {
 
   return (
     <main className="overflow-x-clip">
-      {/* ==================== 1. FULL-BLEED CINEMATIC HERO SLIDER ==================== */}
-      <section className="relative min-h-[680px] overflow-hidden bg-slate-900 text-white lg:min-h-[820px]">
+      {/* ==================== 1. FULL-BLEED CINEMATIC TECHHUB AFRICA HERO SLIDER ==================== */}
+      <section className="relative min-h-[680px] overflow-hidden bg-[#062C18] text-white lg:min-h-[820px]">
         {/* Automatic smooth-fading Unsplash image carousel */}
         <div className="pointer-events-none absolute inset-0" aria-hidden="true">
           {HERO_SLIDES.map((slide, idx) => (
@@ -314,8 +314,20 @@ export function Home() {
                   heroSlide === idx ? "scale-105" : "scale-100"
                 }`}
               />
-              <div className="absolute inset-0 bg-gradient-to-r from-slate-950/95 via-slate-900/75 to-slate-900/25" />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-slate-950/35" />
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    "linear-gradient(102deg, rgba(6, 44, 24, 0.96) 0%, rgba(9, 79, 42, 0.84) 48%, rgba(14, 122, 64, 0.42) 100%)",
+                }}
+              />
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    "radial-gradient(640px 360px at 88% 18%, rgba(234, 145, 33, 0.28), transparent 62%), linear-gradient(to top, rgba(6, 44, 24, 0.85), transparent 55%)",
+                }}
+              />
             </div>
           ))}
         </div>
@@ -328,11 +340,11 @@ export function Home() {
                 initial={{ opacity: 0, y: -14 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-                className="mb-7 inline-flex items-center gap-2.5 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-white backdrop-blur-md"
+                className="mb-7 inline-flex items-center gap-2.5 rounded-full border border-[#EA9121]/45 bg-white/12 px-4 py-2 text-white backdrop-blur-md shadow-sm"
               >
-                <span className="h-2.5 w-2.5 rounded-full bg-[var(--primary)] animate-pulse shadow-[0_0_12px_var(--primary)]" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[#EA9121] animate-pulse shadow-[0_0_12px_#EA9121]" />
                 <span className="text-xs font-semibold tracking-wide sm:text-sm">
-                  AI-Powered Succession Planning &amp; Workforce Continuity
+                  {content.heroBadge}
                 </span>
               </motion.div>
 
@@ -342,10 +354,10 @@ export function Home() {
                 transition={{ duration: 0.65, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
                 className="display text-4xl font-extrabold leading-[1.06] tracking-tight text-white sm:text-6xl lg:text-7xl"
               >
-                Build leadership that lasts.
+                {content.heroHeadlineLine1}
                 <br />
-                <span className="bg-gradient-to-r from-amber-400 via-[#F59E0B] to-emerald-300 bg-clip-text text-transparent">
-                  Never leave a strategic role uncovered.
+                <span className="bg-gradient-to-r from-[#FDE68A] via-[#EA9121] to-[#86EFAC] bg-clip-text text-transparent">
+                  {content.heroHeadlineLine2}
                 </span>
               </motion.h1>
 
@@ -353,9 +365,9 @@ export function Home() {
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.65, delay: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                className="mt-6 max-w-2xl text-base leading-relaxed text-slate-200 sm:text-xl"
+                className="mt-6 max-w-2xl text-base leading-relaxed text-emerald-50/90 sm:text-xl"
               >
-                {t("hero.sub")}
+                {content.heroSubheadline}
               </motion.p>
 
               <motion.div
@@ -366,16 +378,17 @@ export function Home() {
               >
                 <Link
                   href="/register"
-                  className="inline-flex min-h-[56px] items-center justify-center gap-2.5 rounded-full bg-[var(--primary)] px-8 py-3.5 text-center text-base font-bold !text-white shadow-xl shadow-black/30 transition-all duration-300 hover:scale-[1.03] hover:brightness-110 sm:text-lg"
+                  className="inline-flex min-h-[56px] items-center justify-center gap-2.5 rounded-full px-8 py-3.5 text-center text-base font-bold !text-white shadow-xl shadow-black/30 transition-all duration-300 hover:scale-[1.03] hover:brightness-110 sm:text-lg"
+                  style={{ background: "linear-gradient(135deg, #D76909 0%, #EA9121 100%)" }}
                 >
-                  {t("nav.trial")} <ArrowRight size={18} />
+                  {content.heroPrimaryCta} <ArrowRight size={18} />
                 </Link>
                 <a
                   href="#morph"
-                  className="inline-flex min-h-[56px] items-center justify-center gap-2.5 rounded-full border-2 border-white/45 bg-slate-950/55 px-8 py-3.5 text-center text-base font-semibold !text-white shadow-lg shadow-black/20 backdrop-blur-md transition-all duration-300 hover:scale-[1.02] hover:border-white hover:bg-white hover:!text-slate-900 sm:text-lg"
+                  className="inline-flex min-h-[56px] items-center justify-center gap-2.5 rounded-full border-2 border-white/60 bg-white/10 px-8 py-3.5 text-center text-base font-semibold !text-white shadow-lg shadow-black/15 backdrop-blur-md transition-all duration-300 hover:scale-[1.02] hover:border-white hover:bg-white hover:!text-[#094F2A] sm:text-lg"
                 >
                   <PlayCircle size={20} className="shrink-0" />
-                  <span>{t("hero.watch")}</span>
+                  <span>{content.heroSecondaryCta}</span>
                 </a>
               </motion.div>
 
@@ -388,15 +401,15 @@ export function Home() {
               >
                 {[
                   { value: "9-Step", label: "Succession lifecycle" },
-                  { value: "Cross-Dept", label: "AI successor matching" },
+                  { value: "Cross-Dept", label: "Successor matching" },
                   { value: "100%", label: "Human-approved decisions" },
                 ].map((stat) => (
                   <div
                     key={stat.label}
-                    className="rounded-2xl border border-white/15 bg-slate-950/50 px-3.5 py-3 backdrop-blur-md sm:px-4"
+                    className="rounded-2xl border border-white/20 bg-[#062C18]/65 px-3.5 py-3 backdrop-blur-md sm:px-4"
                   >
-                    <p className="display text-2xl font-bold text-amber-400 sm:text-3xl">{stat.value}</p>
-                    <p className="mt-0.5 text-[0.7rem] font-medium text-slate-300 sm:text-xs">{stat.label}</p>
+                    <p className="display text-2xl font-bold text-[#FDBA74] sm:text-3xl">{stat.value}</p>
+                    <p className="mt-0.5 text-[0.7rem] font-medium text-emerald-100/85 sm:text-xs">{stat.label}</p>
                   </div>
                 ))}
               </motion.div>
@@ -406,7 +419,7 @@ export function Home() {
 
         {/* Interactive Slider Navigation Dots (bottom center) */}
         <div
-          className="absolute bottom-7 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-full border border-white/15 bg-slate-950/55 px-4 py-2.5 backdrop-blur-md"
+          className="absolute bottom-7 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-full border border-white/20 bg-[#062C18]/70 px-4 py-2.5 backdrop-blur-md"
           role="tablist"
           aria-label="Hero background slides"
         >
@@ -421,7 +434,7 @@ export function Home() {
                 aria-label={`Go to slide ${idx + 1}: ${slide.alt}`}
                 onClick={() => selectHeroSlide(idx)}
                 className={`h-2.5 rounded-full transition-all duration-300 ${
-                  active ? "w-8 bg-white shadow-sm" : "w-2.5 bg-white/40 hover:bg-white/75"
+                  active ? "w-8 bg-[#EA9121] shadow-sm" : "w-2.5 bg-white/45 hover:bg-white/80"
                 }`}
               />
             );
@@ -432,8 +445,8 @@ export function Home() {
       {/* ==================== 2. TRUST & COMPLIANCE BAR ==================== */}
       <section id="security" className="border-b border-[var(--line)] bg-[var(--surface)] py-11">
         <div className="pub-wrap">
-          <p className="mb-6 text-center text-xs font-bold uppercase tracking-[0.2em] text-[var(--muted)]">
-            Built for regulated institutions. Trusted by design.
+          <p className="mb-6 text-center text-xs font-bold uppercase tracking-[0.2em] text-[#0E7A40] dark:text-[#4ADE80]">
+            {content.trustBarTitle}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-6 md:gap-12">
             {TRUST_BADGES.map((badge, idx) => (
@@ -443,9 +456,9 @@ export function Home() {
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, amount: 0.4 }}
                 transition={{ duration: 0.4, delay: idx * 0.06 }}
-                className="group flex items-center gap-2.5 rounded-full border border-transparent px-3 py-1.5 text-sm font-bold text-[var(--ink)] opacity-80 transition-all duration-300 hover:-translate-y-0.5 hover:border-[var(--line)] hover:opacity-100"
+                className="group flex items-center gap-2.5 rounded-full border border-[var(--line)] bg-[var(--bg)]/60 px-4 py-2 text-sm font-bold text-[var(--ink)] transition-all duration-300 hover:-translate-y-0.5 hover:border-[#0E7A40]/40 hover:shadow-xs"
               >
-                <Layers size={18} className={`${badge.color} transition-transform duration-300 group-hover:scale-110`} />
+                <Layers size={17} className={`${badge.color} transition-transform duration-300 group-hover:scale-110`} />
                 <span>{badge.label}</span>
               </motion.div>
             ))}
@@ -463,12 +476,12 @@ export function Home() {
             transition={{ duration: 0.55 }}
             className="mx-auto mb-16 max-w-3xl text-center"
           >
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-[var(--primary)]">The Operating Suite</p>
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#0E7A40] dark:text-[#4ADE80]">{content.suiteKicker}</p>
             <h2 className="display mt-3 text-3xl font-bold text-[var(--ink)] sm:text-5xl">
-              Five rooms. One operating picture.
+              {content.suiteTitle}
             </h2>
             <p className="mt-4 text-base text-[var(--muted)] sm:text-lg">
-              Everything you need to map readiness, cascade goals, and ensure zero-gap coverage when it matters most.
+              {content.suiteSubtitle}
             </p>
           </motion.div>
 
@@ -578,7 +591,7 @@ export function Home() {
                 style={{ background: "var(--primary)" }}
               />
               <div className="relative flex flex-col gap-6 md:flex-row md:items-start">
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-600 transition-transform duration-300 group-hover:scale-110">
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[#D76909]/15 text-[#D76909] transition-transform duration-300 group-hover:scale-110">
                   <Zap size={26} />
                 </div>
                 <div className="flex-1">
@@ -614,22 +627,26 @@ export function Home() {
       </section>
 
       {/* ==================== 4. LIVE INDUSTRY MORPH SHOWCASE ==================== */}
-      <section id="morph" className="relative overflow-hidden bg-slate-900 py-24 text-white">
+      <section
+        id="morph"
+        className="relative overflow-hidden py-24 text-white"
+        style={{ background: "linear-gradient(155deg, #07331C 0%, #094F2A 52%, #0B5D32 100%)" }}
+      >
         {/* Subtle dot grid pattern */}
         <div
-          className="pointer-events-none absolute inset-0 opacity-25"
+          className="pointer-events-none absolute inset-0 opacity-20"
           style={{
-            backgroundImage: "radial-gradient(rgba(255, 255, 255, 0.16) 1px, transparent 1px)",
+            backgroundImage: "radial-gradient(rgba(255, 255, 255, 0.22) 1px, transparent 1px)",
             backgroundSize: "30px 30px",
           }}
         />
         <div
-          className="pointer-events-none absolute -left-24 top-1/3 h-80 w-80 rounded-full opacity-20 blur-3xl"
-          style={{ background: "var(--primary)" }}
+          className="pointer-events-none absolute -left-24 top-1/3 h-80 w-80 rounded-full opacity-25 blur-3xl"
+          style={{ background: "#D76909" }}
         />
         <div
-          className="pointer-events-none absolute -right-24 bottom-10 h-80 w-80 rounded-full opacity-20 blur-3xl"
-          style={{ background: "var(--accent)" }}
+          className="pointer-events-none absolute -right-24 bottom-10 h-80 w-80 rounded-full opacity-25 blur-3xl"
+          style={{ background: "#22C55E" }}
         />
 
         <div className="pub-wrap relative z-10">
@@ -641,14 +658,12 @@ export function Home() {
               viewport={{ once: true, amount: 0.25 }}
               transition={{ duration: 0.6 }}
             >
-              <p className="text-xs font-bold uppercase tracking-[0.2em] text-amber-400">Live Industry Morph</p>
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#FDBA74]">{content.morphKicker}</p>
               <h2 className="display mt-3 text-3xl font-bold leading-tight text-white sm:text-5xl">
-                The same product.
-                <br />
-                A different institution.
+                {content.morphTitle}
               </h2>
-              <p className="mt-5 text-base leading-relaxed text-slate-300 sm:text-lg">
-                Colours, type, radius and words come from the industry pack. Click any sector below to watch Workforce Development &amp; Continuity morph instantly into your world.
+              <p className="mt-5 text-base leading-relaxed text-emerald-50/85 sm:text-lg">
+                {content.morphSubtitle}
               </p>
 
               <div className="mt-8 space-y-3">
@@ -665,13 +680,13 @@ export function Home() {
                       }}
                       className={`group flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300 ${
                         active
-                          ? "border-amber-400/50 bg-white/10 shadow-lg shadow-black/25"
-                          : "border-white/10 bg-white/[0.04] hover:border-white/25 hover:bg-white/[0.08]"
+                          ? "border-[#EA9121]/70 bg-white/14 shadow-lg shadow-black/25"
+                          : "border-white/14 bg-white/[0.05] hover:border-white/30 hover:bg-white/[0.1]"
                       }`}
                     >
                       <div
                         className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl transition-transform duration-300 group-hover:scale-110 ${
-                          active ? `${item.badgeBg} text-white shadow-md` : "bg-white/10 text-slate-200"
+                          active ? "bg-[#D76909] text-white shadow-md" : "bg-white/12 text-white"
                         }`}
                       >
                         <Icon size={21} />
@@ -680,12 +695,12 @@ export function Home() {
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-bold text-white">{item.title}</span>
                           {active && (
-                            <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[0.65rem] font-bold uppercase tracking-wider text-amber-300">
+                            <span className="rounded-full bg-[#D76909]/85 px-2.5 py-0.5 text-[0.65rem] font-bold uppercase tracking-wider text-white">
                               Viewing
                             </span>
                           )}
                         </div>
-                        <p className="mt-0.5 text-xs text-slate-400 sm:text-sm">{item.subtitle}</p>
+                        <p className="mt-0.5 text-xs text-emerald-100/75 sm:text-sm">{item.subtitle}</p>
                       </div>
                     </button>
                   );
@@ -695,13 +710,13 @@ export function Home() {
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <Link
                   href="/register"
-                  className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3.5 text-sm font-bold !text-slate-900 shadow-lg transition hover:bg-slate-100"
+                  className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3.5 text-sm font-bold !text-[#094F2A] shadow-lg transition hover:bg-emerald-50"
                 >
                   Configure your institution <ArrowRight size={15} />
                 </Link>
                 <Link
                   href={`/industries/${activeMorph.sectorSlug}`}
-                  className="inline-flex items-center gap-1.5 text-sm font-semibold !text-slate-300 transition hover:!text-white"
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold !text-emerald-100 transition hover:!text-[#FDBA74]"
                 >
                   Explore {activeMorph.title} pack <ArrowUpRight size={15} />
                 </Link>
@@ -717,8 +732,8 @@ export function Home() {
               className="relative"
             >
               <div
-                className="pointer-events-none absolute -inset-4 rounded-3xl opacity-25 blur-2xl"
-                style={{ background: "linear-gradient(135deg, var(--primary), var(--accent))" }}
+                className="pointer-events-none absolute -inset-4 rounded-3xl opacity-30 blur-2xl"
+                style={{ background: "linear-gradient(135deg, #D76909, #22C55E)" }}
               />
               <AnimatePresence mode="wait">
                 <motion.div
@@ -727,9 +742,9 @@ export function Home() {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -12, scale: 0.98 }}
                   transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                  className="relative rounded-3xl border border-slate-700/80 bg-slate-800/95 p-6 shadow-2xl backdrop-blur-md sm:p-7"
+                  className="relative rounded-3xl border border-white/20 bg-[#062B17]/95 p-6 shadow-2xl backdrop-blur-md sm:p-7"
                 >
-                  <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-slate-700 pb-4">
+                  <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-white/15 pb-4">
                     <div className="flex items-center gap-3">
                       <div
                         className={`flex h-11 w-11 items-center justify-center rounded-full ${activeMorph.badgeBg} text-lg font-extrabold text-white shadow-md`}
@@ -738,40 +753,40 @@ export function Home() {
                       </div>
                       <div>
                         <p className="font-bold text-white">{activeMorph.orgTitle}</p>
-                        <p className="text-xs text-slate-400">{activeMorph.family}</p>
+                        <p className="text-xs text-emerald-100/75">{activeMorph.family}</p>
                       </div>
                     </div>
-                    <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${activeMorph.pillClass}`}>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#EA9121]/45 bg-[#D76909]/25 px-3 py-1 text-xs font-semibold text-[#FDE68A]">
                       <Sparkles size={12} /> Live Morph Active
                     </span>
                   </div>
 
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between rounded-xl bg-slate-900/65 px-4 py-3">
-                      <span className="text-sm text-slate-400">Live pack unit</span>
+                    <div className="flex items-center justify-between rounded-xl bg-white/[0.07] px-4 py-3">
+                      <span className="text-sm text-emerald-100/80">Live pack unit</span>
                       <span className="font-semibold text-white">{activePack.terminology.unit || "Unit"} · {activeMorph.livePack}</span>
                     </div>
-                    <div className="flex items-center justify-between rounded-xl bg-slate-900/65 px-4 py-3">
-                      <span className="text-sm text-slate-400">{activePack.terminology.leave || "Leave"} balance</span>
+                    <div className="flex items-center justify-between rounded-xl bg-white/[0.07] px-4 py-3">
+                      <span className="text-sm text-emerald-100/80">{activePack.terminology.leave || "Leave"} balance</span>
                       <span className="font-semibold text-white">
-                        {activeMorph.leaveStat} <span className="ml-2 text-xs text-slate-400">{activeMorph.leaveSub}</span>
+                        {activeMorph.leaveStat} <span className="ml-2 text-xs text-emerald-200/75">{activeMorph.leaveSub}</span>
                       </span>
                     </div>
-                    <div className="flex items-center justify-between rounded-xl bg-slate-900/65 px-4 py-3">
-                      <span className="text-sm text-slate-400">Performance pillar</span>
+                    <div className="flex items-center justify-between rounded-xl bg-white/[0.07] px-4 py-3">
+                      <span className="text-sm text-emerald-100/80">Performance pillar</span>
                       <span className="font-semibold text-white">
-                        {activeMorph.pillarStat} <span className="ml-2 text-xs text-emerald-400">{activeMorph.pillarSub}</span>
+                        {activeMorph.pillarStat} <span className="ml-2 text-xs text-[#86EFAC]">{activeMorph.pillarSub}</span>
                       </span>
                     </div>
-                    <div className="flex items-center justify-between rounded-xl bg-slate-900/65 px-4 py-3">
-                      <span className="text-sm text-slate-400">{activePack.terminology.successor || "Successor"} chair</span>
+                    <div className="flex items-center justify-between rounded-xl bg-white/[0.07] px-4 py-3">
+                      <span className="text-sm text-emerald-100/80">{activePack.terminology.successor || "Successor"} chair</span>
                       <span className="font-semibold text-white">
-                        {activeMorph.chairStat} <span className={`ml-2 text-xs ${activeMorph.accentText}`}>{activeMorph.chairSub}</span>
+                        {activeMorph.chairStat} <span className="ml-2 text-xs text-[#FDBA74]">{activeMorph.chairSub}</span>
                       </span>
                     </div>
 
-                    <div className={`mt-4 rounded-2xl border p-4 ${activeMorph.promptBoxClass}`}>
-                      <p className={`mb-1 text-[0.68rem] font-bold uppercase tracking-wider ${activeMorph.promptLabelClass}`}>
+                    <div className="mt-4 rounded-2xl border border-[#EA9121]/35 bg-[#D76909]/15 p-4">
+                      <p className="mb-1 text-[0.68rem] font-bold uppercase tracking-wider text-[#FDE68A]">
                         Built-in handover prompt
                       </p>
                       <p className="text-sm italic text-white">&ldquo;{activeMorph.handoverPrompt}&rdquo;</p>
@@ -841,12 +856,12 @@ export function Home() {
             transition={{ duration: 0.5 }}
             className="mx-auto mb-14 max-w-3xl text-center"
           >
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-[var(--primary)]">Pricing</p>
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#0E7A40] dark:text-[#4ADE80]">Pricing</p>
             <h2 className="display mt-3 text-3xl font-bold text-[var(--ink)] sm:text-5xl">
-              Start on the sample. Grow into the institution.
+              {content.pricingTitle}
             </h2>
             <p className="mt-4 text-base text-[var(--muted)] sm:text-lg">
-              Flexible subscription plans with local (Ghana Cedis / Mobile Money) and foreign-currency checkout.
+              {content.pricingSubtitle}
             </p>
 
             {/* Monthly-first billing toggle */}
@@ -925,8 +940,8 @@ export function Home() {
                   transition={{ duration: 0.5, delay: idx * 0.09 }}
                   className={
                     featured
-                      ? "relative flex flex-col justify-between rounded-3xl border border-slate-800 bg-slate-900 p-8 text-white shadow-2xl transition-all duration-300 hover:shadow-[0_28px_64px_rgba(15,23,42,0.38)] lg:-translate-y-4"
-                      : "relative flex flex-col justify-between rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-8 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-xl"
+                      ? "relative flex flex-col justify-between rounded-3xl border border-[#0E7A40] bg-gradient-to-br from-[#07381E] via-[#094F2A] to-[#0E7A40] p-8 text-white shadow-2xl transition-all duration-300 hover:shadow-[0_28px_64px_rgba(9,79,42,0.42)] lg:-translate-y-4"
+                      : "relative flex flex-col justify-between rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-8 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-[#0E7A40]/40 hover:shadow-xl"
                   }
                 >
                   {featured && (
@@ -1022,10 +1037,10 @@ export function Home() {
                     href={`/register?plan=${encodeURIComponent(tier.id)}`}
                     className={
                       featured
-                        ? "mt-8 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary)] px-5 py-3.5 text-center text-sm font-bold !text-white shadow-lg transition hover:brightness-110"
+                        ? "mt-8 flex w-full items-center justify-center gap-2 rounded-xl bg-[#D76909] px-5 py-3.5 text-center text-sm font-bold !text-white shadow-lg transition hover:bg-[#EA9121]"
                         : rawAmount <= 0
-                          ? "mt-8 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--bg)] px-5 py-3.5 text-center text-sm font-bold !text-[var(--ink)] transition hover:border-[var(--primary)]/50 hover:!text-[var(--primary)]"
-                          : "mt-8 flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3.5 text-center text-sm font-bold !text-white transition hover:bg-slate-800"
+                          ? "mt-8 flex w-full items-center justify-center gap-2 rounded-xl border border-[#0E7A40]/35 bg-[var(--bg)] px-5 py-3.5 text-center text-sm font-bold !text-[#0E7A40] transition hover:bg-[#0E7A40] hover:!text-white"
+                          : "mt-8 flex w-full items-center justify-center gap-2 rounded-xl bg-[#0E7A40] px-5 py-3.5 text-center text-sm font-bold !text-white transition hover:bg-[#094F2A]"
                     }
                   >
                     {tier.ctaLabel} <ArrowRight size={15} />
@@ -1047,18 +1062,21 @@ export function Home() {
       </section>
       )}
 
-      {/* ==================== 7. BOLD FINAL CTA SECTION ==================== */}
-      <section className="relative overflow-hidden bg-slate-900 py-24 text-white">
+      {/* ==================== 7. BOLD FINAL TECHHUB AFRICA CTA SECTION ==================== */}
+      <section
+        className="relative overflow-hidden py-24 text-white"
+        style={{ background: "linear-gradient(145deg, #062E19 0%, #094F2A 52%, #0E7A40 100%)" }}
+      >
         <div
-          className="pointer-events-none absolute inset-0 opacity-25"
+          className="pointer-events-none absolute inset-0 opacity-20"
           style={{
-            backgroundImage: "radial-gradient(rgba(255, 255, 255, 0.2) 1.5px, transparent 1.5px)",
+            backgroundImage: "radial-gradient(rgba(255, 255, 255, 0.22) 1.5px, transparent 1.5px)",
             backgroundSize: "40px 40px",
           }}
         />
         <div
-          className="pointer-events-none absolute left-1/2 top-1/2 h-[420px] w-[620px] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-25 blur-3xl"
-          style={{ background: "radial-gradient(circle, var(--primary), var(--accent), transparent)" }}
+          className="pointer-events-none absolute left-1/2 top-1/2 h-[420px] w-[620px] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-30 blur-3xl"
+          style={{ background: "radial-gradient(circle, #EA9121, #0E7A40, transparent)" }}
         />
 
         <motion.div
@@ -1069,23 +1087,24 @@ export function Home() {
           className="pub-wrap relative z-10 max-w-4xl text-center"
         >
           <h2 className="display text-3xl font-extrabold text-white sm:text-5xl">
-            Put a name next to every critical chair.
+            {content.finalCtaTitle}
           </h2>
-          <p className="mx-auto mt-5 max-w-2xl text-base text-slate-200 sm:text-xl">
-            Create your institution&apos;s workspace in under two minutes or step directly into the Meridian Bank sample environment.
+          <p className="mx-auto mt-5 max-w-2xl text-base text-emerald-50/90 sm:text-xl">
+            {content.finalCtaBody}
           </p>
           <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
             <Link
               href="/register"
-              className="w-full rounded-full bg-[var(--primary)] px-8 py-4 text-center text-base font-bold !text-white shadow-xl transition-all duration-300 hover:scale-[1.03] hover:brightness-110 sm:w-auto sm:text-lg"
+              className="w-full rounded-full px-8 py-4 text-center text-base font-bold !text-white shadow-xl transition-all duration-300 hover:scale-[1.03] hover:brightness-110 sm:w-auto sm:text-lg"
+              style={{ background: "linear-gradient(135deg, #D76909 0%, #EA9121 100%)" }}
             >
-              Start Free Trial
+              {content.finalCtaPrimary}
             </Link>
             <Link
               href="/login"
-              className="w-full rounded-full border-2 border-white/40 bg-slate-950/40 px-8 py-4 text-center text-base font-bold !text-white backdrop-blur-md transition-all duration-300 hover:border-white hover:bg-white hover:!text-slate-900 sm:w-auto sm:text-lg"
+              className="w-full rounded-full border-2 border-white/60 bg-white/10 px-8 py-4 text-center text-base font-bold !text-white backdrop-blur-md transition-all duration-300 hover:border-white hover:bg-white hover:!text-[#094F2A] sm:w-auto sm:text-lg"
             >
-              Enter the Sample Bank
+              {content.finalCtaSecondary}
             </Link>
           </div>
         </motion.div>

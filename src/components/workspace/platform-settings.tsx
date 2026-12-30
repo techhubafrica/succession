@@ -15,6 +15,7 @@ import {
   Download,
   Edit3,
   Eye,
+  Globe2,
   KeyRound,
   Lock,
   Mail,
@@ -41,6 +42,7 @@ import { Face, Modal, PageHead, Panel, StatTiles, ago } from "@/components/works
 import { AuthenticatorCard } from "@/components/workspace/mfa-card";
 import { MailConfigPanel } from "@/components/workspace/mail-config-panel";
 import { PlatformSocialPanel } from "@/components/workspace/platform-social-panel";
+import { PlatformPublicPagesPanel } from "@/components/workspace/platform-public-pages-panel";
 import { useWorkspace } from "@/components/workspace/state";
 import {
   getDbHealthAction,
@@ -79,7 +81,7 @@ import type {
 
 type Runner = (pending: Promise<{ ok: boolean; error?: string; snapshot?: Snapshot }>) => Promise<boolean>;
 
-type SettingsTab = "general" | "email" | "social" | "team" | "announcements" | "features" | "health";
+type SettingsTab = "general" | "public_pages" | "email" | "social" | "team" | "announcements" | "features" | "health";
 
 const PERMISSION_GROUPS: ("Monitoring" | "Operations" | "Support" | "Governance")[] = [
   "Monitoring",
@@ -1316,13 +1318,14 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
 
   useEffect(() => {
     const param = new URLSearchParams(window.location.search).get("tab");
-    if (param && (["general", "email", "social", "team", "announcements", "features", "health"] as const).includes(param as SettingsTab)) {
+    if (param && (["general", "public_pages", "email", "social", "team", "announcements", "features", "health"] as const).includes(param as SettingsTab)) {
       setTab(param as SettingsTab);
     }
   }, []);
 
   const tabs: { id: SettingsTab; label: string; icon: typeof Settings; visible: boolean; badge?: number }[] = [
     { id: "general", label: "General & Security", icon: Settings, visible: true },
+    { id: "public_pages", label: "Public Pages", icon: Globe2, visible: canConfig || canManageTeam },
     { id: "email", label: "Email & SMTP", icon: Mail, visible: canConfig || canManageTeam },
     { id: "social", label: "Social & Contact", icon: Share2, visible: canConfig || canManageTeam, badge: cfg.socialLinks.filter((s) => s.enabled !== false).length },
     { id: "team", label: "Team & Access Control", icon: Users, visible: canManageTeam || canConfig, badge: data.users.filter((u) => u.platformRole).length },
@@ -1536,6 +1539,7 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
         </div>
       )}
 
+      {tab === "public_pages" && <PlatformPublicPagesPanel canConfig={canConfig} onRun={onRun} />}
       {tab === "email" && <MailConfigPanel scope="platform" />}
       {tab === "social" && <PlatformSocialPanel canConfig={canConfig} onRun={onRun} />}
       {tab === "team" && <PlatformTeamManager onRun={onRun} />}

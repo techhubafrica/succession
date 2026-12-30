@@ -973,7 +973,7 @@ export type NoticePref = {
   subscription: boolean;
 };
 export type SessionLog = { id: string; userId: string; at: string; result: "success" | "failed" | "locked"; note: string };
-import type { PublicContactInfo, SocialLink } from "./social";
+import type { PublicContactInfo, PublicSiteContent, SocialLink } from "./social";
 
 export type PlatformConfig = {
   sessionMinutes: number;
@@ -995,6 +995,7 @@ export type PlatformConfig = {
   features?: PlatformFeatureFlags;
   publicContact?: PublicContactInfo;
   socialLinks?: SocialLink[];
+  publicContent?: PublicSiteContent;
 };
 
 export type Snapshot = {

@@ -10,9 +10,11 @@ import { translate, type Locale } from "@/lib/i18n";
 import { SECTOR_GROUPS, searchSectors } from "@/lib/sectors";
 import {
   DEFAULT_PUBLIC_CONTACT,
+  DEFAULT_PUBLIC_CONTENT,
   DEFAULT_SOCIAL_LINKS,
   telHrefFor,
   type PublicContactInfo,
+  type PublicSiteContent,
   type SocialLink,
 } from "@/lib/social";
 import { ThemeScope } from "@/components/theme";
@@ -70,10 +72,12 @@ export function PublicShell({ children }: { children: ReactNode }) {
   const [siteInfo, setSiteInfo] = useState<{
     contact: PublicContactInfo;
     socialLinks: SocialLink[];
+    content: PublicSiteContent;
     showPlansOnPublicSite: boolean;
   }>({
     contact: DEFAULT_PUBLIC_CONTACT,
     socialLinks: DEFAULT_SOCIAL_LINKS,
+    content: DEFAULT_PUBLIC_CONTENT,
     showPlansOnPublicSite: true,
   });
   const { mode, toggle } = useColorMode();
@@ -88,6 +92,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
           setSiteInfo({
             contact: payload.contact,
             socialLinks: payload.socialLinks,
+            content: payload.content ? { ...DEFAULT_PUBLIC_CONTENT, ...payload.content } : DEFAULT_PUBLIC_CONTENT,
             showPlansOnPublicSite: payload.showPlansOnPublicSite !== false,
           });
         }
@@ -141,10 +146,19 @@ export function PublicShell({ children }: { children: ReactNode }) {
   ] as const;
 
   return (
-    <ThemeScope slug="generic" mode={mode} brand={{ primary: "#D76909", accent: "#1F8A4C", secondary: "#172620" }}>
+    <ThemeScope slug="generic" mode={mode} brand={{ primary: "#D76909", accent: "#0E7A40", secondary: "#094F2A" }}>
       <PublicSiteInfoContext.Provider value={siteInfo}>
       <LocaleContext.Provider value={copy}>
         <div className="noise" aria-hidden />
+
+        {siteInfo.content.announcementEnabled && siteInfo.content.announcementText.trim() && (
+          <div
+            className="relative z-40 px-4 py-2 text-center text-xs font-semibold text-white sm:text-sm"
+            style={{ background: "linear-gradient(90deg, #094F2A 0%, #0E7A40 52%, #D76909 100%)" }}
+          >
+            {siteInfo.content.announcementText}
+          </div>
+        )}
 
         <header className="site-header">
           <div className="site-bar">
@@ -152,8 +166,8 @@ export function PublicShell({ children }: { children: ReactNode }) {
             <Link href="/" className="flex shrink-0 items-center gap-2 font-bold sm:gap-2.5">
               <ShieldMark className="h-8 w-8 sm:h-9 sm:w-9" />
               <div className="leading-none">
-                <span className="display block text-sm sm:text-base font-bold leading-tight">Workforce Development &amp; Continuity</span>
-                <span className="hidden text-[0.58rem] font-semibold uppercase tracking-[0.18em] text-[var(--muted)] sm:block">TechHubAfrica</span>
+                <span className="display block text-sm sm:text-base font-bold leading-tight">{siteInfo.content.brandTitle}</span>
+                <span className="hidden text-[0.58rem] font-semibold uppercase tracking-[0.18em] text-[#0E7A40] dark:text-[#4ADE80] sm:block">{siteInfo.content.brandSubtitle}</span>
               </div>
             </Link>
 
@@ -296,11 +310,11 @@ export function PublicShell({ children }: { children: ReactNode }) {
                 <Link href="/" className="inline-flex items-center gap-3">
                   <ShieldMark className="h-11 w-11" />
                   <div>
-                    <p className="display text-xl leading-tight sm:text-2xl">Workforce Development &amp; Continuity</p>
-                    <p className="mt-1 text-[0.65rem] font-bold uppercase tracking-[0.2em] text-[var(--primary)]">Powered by TechHubAfrica</p>
+                    <p className="display text-xl leading-tight sm:text-2xl">{siteInfo.content.brandTitle}</p>
+                    <p className="mt-1 text-[0.65rem] font-bold uppercase tracking-[0.2em] text-[#0E7A40] dark:text-[#4ADE80]">Powered by {siteInfo.content.brandSubtitle}</p>
                   </div>
                 </Link>
-                <p className="mt-4 max-w-sm text-sm leading-relaxed text-[var(--muted)]">{copy.t("footer.rights")}</p>
+                <p className="mt-4 max-w-sm text-sm leading-relaxed text-[var(--muted)]">{siteInfo.content.footerTagline || copy.t("footer.rights")}</p>
                 <div className="mt-5 flex flex-wrap gap-2">
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--muted)]">
                     <ShieldCheck size={13} className="text-[var(--accent)]" /> Human-in-the-loop AI
@@ -421,10 +435,12 @@ export function useCopy() {
 const PublicSiteInfoContext = createContext<{
   contact: PublicContactInfo;
   socialLinks: SocialLink[];
+  content: PublicSiteContent;
   showPlansOnPublicSite: boolean;
 }>({
   contact: DEFAULT_PUBLIC_CONTACT,
   socialLinks: DEFAULT_SOCIAL_LINKS,
+  content: DEFAULT_PUBLIC_CONTENT,
   showPlansOnPublicSite: true,
 });
 

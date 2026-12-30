@@ -7,7 +7,7 @@ import { validateImageDataUrl } from "./media";
 import { peopleInScope, todayIso } from "./scope";
 import { hashPassword } from "./password";
 import { orgPortalCodeFor, portalCodeFor } from "./portal";
-import { sanitizePublicContact, sanitizeSocialLinks } from "./social";
+import { sanitizePublicContact, sanitizePublicContent, sanitizeSocialLinks } from "./social";
 import { getPublicMailConfig, institutionMailScopeKey } from "./mail-store";
 import { buildComposedEmailHtml, sendMailForScope } from "./mailer";
 import {
@@ -1427,6 +1427,7 @@ export async function platformConfigAction(input: Partial<PlatformConfig>) {
       features: mergedFeatures,
       publicContact: input.publicContact !== undefined ? sanitizePublicContact(input.publicContact) : current.publicContact,
       socialLinks: input.socialLinks !== undefined ? sanitizeSocialLinks(input.socialLinks) : current.socialLinks,
+      publicContent: input.publicContent !== undefined ? sanitizePublicContent(input.publicContent) : current.publicContent,
     };
     appendAudit(draft, {
       actor: session.displayName,

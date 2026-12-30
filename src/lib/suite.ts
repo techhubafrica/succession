@@ -2,8 +2,10 @@ import { can } from "./permissions";
 import { managedUnitIds, peopleInScope } from "./scope";
 import {
   DEFAULT_PUBLIC_CONTACT,
+  DEFAULT_PUBLIC_CONTENT,
   DEFAULT_SOCIAL_LINKS,
   sanitizePublicContact,
+  sanitizePublicContent,
   sanitizeSocialLinks,
 } from "./social";
 import type {
@@ -143,6 +145,7 @@ export function resolvePlatformConfig(config?: Partial<PlatformConfig>): Require
     },
     publicContact: config?.publicContact ? sanitizePublicContact(config.publicContact) : DEFAULT_PUBLIC_CONTACT,
     socialLinks: config?.socialLinks !== undefined ? sanitizeSocialLinks(config.socialLinks) : DEFAULT_SOCIAL_LINKS,
+    publicContent: config?.publicContent ? sanitizePublicContent(config.publicContent) : { ...DEFAULT_PUBLIC_CONTENT },
   };
 }
 
