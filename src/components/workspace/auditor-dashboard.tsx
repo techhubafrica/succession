@@ -333,7 +333,7 @@ export function AuditAccessManager() {
     setErr("");
     const res = await updateAuditAccessAction(selected);
     setBusy(false);
-    if (!res.ok || !res.snapshot) {
+    if (!res.ok) {
       setErr(res.error || "Could not update audit access.");
       return;
     }
