@@ -4511,6 +4511,31 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   to { transform: rotate(360deg); }
 }
 
+@keyframes welcomeSheen {
+  0% { transform: translateX(-140%) skewX(-22deg); }
+  100% { transform: translateX(260%) skewX(-22deg); }
+}
+
+@keyframes welcomeGradientFlow {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+.welcome-btn-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
+  animation: welcomeSheen 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  pointer-events: none;
+}
+
+.welcome-gradient-text {
+  background-size: 200% auto;
+  animation: welcomeGradientFlow 7s ease-in-out infinite;
+}
+
 @keyframes aegisSpinReverse {
   from { transform: rotate(360deg); }
   to { transform: rotate(0deg); }
