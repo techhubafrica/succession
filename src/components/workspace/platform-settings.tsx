@@ -1335,14 +1335,14 @@ export function PlatformSettingsHub({ onRun }: { onRun: Runner }) {
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="console-page">
       <PageHead
         icon={<Settings size={22} />}
         title="Settings"
         subtitle="Configure global security policies, delegate system monitors with access control, publish system-wide announcements, manage feature flags, and verify system health."
       />
 
-      <div className="flex flex-nowrap gap-2 overflow-x-auto border-b border-[var(--line)] pb-3 sm:flex-wrap" role="tablist" aria-label="Platform settings sections">
+      <div className="flex flex-nowrap gap-2 overflow-x-auto border-b border-[var(--line)] pb-3 pt-0.5 sm:flex-wrap" role="tablist" aria-label="Platform settings sections">
         {tabs
           .filter((item) => item.visible)
           .map((item) => {

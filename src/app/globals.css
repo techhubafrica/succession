@@ -2271,7 +2271,6 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 .studio .studio-page .room-hero {
   position: relative;
   overflow: hidden;
-  margin: 0;
   padding: 1.2rem 1.3rem 1.15rem;
   border-radius: 22px;
   border: 1px solid #dbe7fb;
@@ -2298,7 +2297,6 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   gap: 0.3rem;
   width: fit-content;
   max-width: 100%;
-  margin: 0;
   padding: 0.28rem;
   overflow-x: auto;
   border: 1px solid #dbe4f2;
@@ -2514,7 +2512,7 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 
 /* === Elevated Dashboard Tab Design System (Unified Light & Dark) === */
 .studio .console-page {
-  gap: 1.15rem;
+  gap: 1.35rem;
 }
 
 /* Unified elevated page headers across every dashboard tab */
@@ -2523,7 +2521,6 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 .studio .console-page .room-hero {
   position: relative;
   overflow: hidden;
-  margin: 0;
   padding: 1.3rem 1.45rem;
   border-radius: 22px;
   border: 1px solid color-mix(in oklab, var(--primary) 16%, var(--line));
@@ -2554,7 +2551,6 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   gap: 0.28rem;
   width: fit-content;
   max-width: 100%;
-  margin: 0;
   padding: 0.3rem;
   overflow-x: auto;
   border: 1px solid color-mix(in oklab, var(--line) 90%, var(--primary) 10%);
@@ -3021,16 +3017,23 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
 .studio .console-page .page-head.is-plain,
 .studio .page-head {
   position: relative;
-  padding: 1.3rem 1.5rem;
+  padding: 1.25rem 1.5rem;
   border: 1px solid rgba(14, 122, 64, 0.28);
-  border-radius: 24px;
+  border-radius: 20px;
   background:
     radial-gradient(460px 220px at 96% 8%, rgba(234, 145, 33, 0.42), transparent 60%),
     linear-gradient(135deg, #094F2A 0%, #0E7A40 58%, #11924D 100%) !important;
-  box-shadow: 0 14px 34px rgba(9, 79, 42, 0.18) !important;
+  box-shadow: 0 10px 26px rgba(9, 79, 42, 0.14) !important;
   color: #ffffff;
   overflow: visible;
   align-items: center;
+}
+/* Guarantee clean breathing room beneath PageHead in any layout wrapper */
+.studio .page-head:not(:last-child) {
+  margin-bottom: 1.35rem;
+}
+.studio .console-page > .page-head:not(:last-child) {
+  margin-bottom: 0;
 }
 .studio .console-page .page-head.is-plain h1,
 .studio .page-head h1 {
@@ -5136,20 +5139,25 @@ button.unit-line:hover, button.unit-line.on { background: color-mix(in oklab, va
   }
 
   .studio .console-page {
-    gap: 0.85rem;
+    gap: 1rem;
   }
 
   /* Page headers */
   .studio .console-page .page-head,
   .studio .studio-page .page-head,
-  .studio .console-page .desk-head {
-    padding: 0.9rem 0.95rem;
+  .studio .console-page .desk-head,
+  .studio .console-page .page-head.is-plain,
+  .studio .page-head {
+    padding: 1rem 1.05rem;
     border-radius: 16px;
     gap: 0.65rem;
   }
 
-  .studio .console-page .page-head.is-plain {
-    padding: 0.05rem 0 0.15rem;
+  .studio .page-head:not(:last-child) {
+    margin-bottom: 1rem;
+  }
+  .studio .console-page > .page-head:not(:last-child) {
+    margin-bottom: 0;
   }
 
   .page-head-ico {

@@ -758,7 +758,7 @@ export function PlatformBillingHub({
   const paidTxCount = transactions.filter((t) => t.status === "completed").length;
 
   return (
-    <div className="space-y-5">
+    <div className="console-page">
       <PageHead
         icon={<CreditCard size={22} />}
         title="Subscriptions"

@@ -380,7 +380,7 @@ export function PlatformStructureView({
   const validBulk = selectedUnits.filter((id) => deletableUnits.some((u) => u.id === id));
 
   return (
-    <div className="space-y-5">
+    <div className="console-page">
       <PageHead
         icon={<Network size={22} />}
         title="Structure"

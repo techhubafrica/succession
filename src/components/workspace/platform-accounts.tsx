@@ -276,7 +276,7 @@ export function PlatformAccountsHub() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="console-page">
       <PageHead
         icon={<Users size={22} />}
         title="Accounts"
