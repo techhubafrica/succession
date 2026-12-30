@@ -641,7 +641,7 @@ export function PricingPageView() {
                         key={prov}
                         className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-semibold ${
                           meta.foreign
-                            ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
+                            ? "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-300"
                             : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                         }`}
                       >
@@ -781,11 +781,11 @@ export function PricingPageView() {
                               }`}
                             >
                               {meta.foreign ? (
-                                <Globe2 size={17} className="mt-0.5 shrink-0 text-indigo-600" />
+                                <Globe2 size={17} className="mt-0.5 shrink-0 text-orange-600" />
                               ) : prov === "rushpay" ? (
-                                <Wallet size={17} className="mt-0.5 shrink-0 text-emerald-600" />
+                                <Wallet size={17} className="mt-0.5 shrink-0 text-emerald-700" />
                               ) : (
-                                <CreditCard size={17} className="mt-0.5 shrink-0 text-sky-600" />
+                                <CreditCard size={17} className="mt-0.5 shrink-0 text-emerald-600" />
                               )}
                               <span className="min-w-0">
                                 <span className="flex items-center gap-1.5">

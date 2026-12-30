@@ -347,7 +347,7 @@ export async function loginAction(formData: FormData) {
         ? "/admin"
         : "/login";
   await setSession(sessionUser(user, loginOrigin), cfg.sessionMinutes);
-  const redirectTo = isPlatformStaff ? "/app/platform" : "/app";
+  const redirectTo = isPlatformStaff ? "/app/platform/welcome" : "/app/welcome";
   return { ok: true, role: user.role, redirectTo };
 }
 

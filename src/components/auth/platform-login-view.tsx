@@ -98,12 +98,16 @@ export function PlatformLoginView({
         setError(result.error ?? "Authentication failed.");
         return;
       }
-      const target =
+      const welcomeBase =
         "redirectTo" in result && typeof result.redirectTo === "string" && result.redirectTo
-          ? result.redirectTo === "/app/platform"
-            ? destination
-            : result.redirectTo
-          : destination;
+          ? result.redirectTo
+          : "/app/platform/welcome";
+      const target =
+        welcomeBase === "/app/platform/welcome" &&
+        destination !== "/app/platform" &&
+        destination !== "/app/platform/welcome"
+          ? `/app/platform/welcome?next=${encodeURIComponent(destination)}`
+          : welcomeBase;
       window.location.assign(target);
     } catch {
       setPending(false);

@@ -467,6 +467,15 @@ export function Shell({ children }: { children: ReactNode }) {
     if (user.role === "super_admin" && !path.startsWith("/app/platform")) router.replace("/app/platform");
   }, [path, router, user.role]);
 
+  if (path === "/app/welcome" || path === "/app/platform/welcome") {
+    return (
+      <>
+        <IdleSessionGuard />
+        {children}
+      </>
+    );
+  }
+
   return (
     <div className={`${collapsed ? "app-frame is-collapsed" : "app-frame"}${user.role === "super_admin" ? " is-platform" : ""}`}>
       <IdleSessionGuard />

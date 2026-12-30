@@ -1074,9 +1074,9 @@ function LeadershipDashboard() {
             caption="Total Staff"
             legendFormat="count-pct"
             parts={[
-              { name: "Ready Now", value: bands.ready_now, color: "#2563EB" },
-              { name: "1–2 Years", value: bands.ready_1_2, color: "#0EA5E9" },
-              { name: "3–5 Years", value: bands.ready_3_5, color: "#F59E0B" },
+              { name: "Ready Now", value: bands.ready_now, color: "#0E7A40" },
+              { name: "1–2 Years", value: bands.ready_1_2, color: "#D76909" },
+              { name: "3–5 Years", value: bands.ready_3_5, color: "#EA9121" },
               { name: "Not Ready", value: bands.not_ready, color: "#94A3B8" },
             ]}
           />
@@ -1084,11 +1084,11 @@ function LeadershipDashboard() {
         )}
         <Panel title="Performance Distribution" icon={<BarChart3 size={15} />} extra={<span className="text-xs font-semibold text-[var(--muted)]">{settings?.planningPeriod ?? "Current Period"}</span>}>
           <Bars rows={[
-            { label: "A", value: gradeBuckets.A, color: "#1D4ED8" },
-            { label: "B", value: gradeBuckets.B, color: "#2563EB" },
-            { label: "C", value: gradeBuckets.C, color: "#3B82F6" },
-            { label: "D", value: gradeBuckets.D, color: "#60A5FA" },
-            { label: "E", value: gradeBuckets.E, color: "#93C5FD" },
+            { label: "A", value: gradeBuckets.A, color: "#094F2A" },
+            { label: "B", value: gradeBuckets.B, color: "#0E7A40" },
+            { label: "C", value: gradeBuckets.C, color: "#11924D" },
+            { label: "D", value: gradeBuckets.D, color: "#D76909" },
+            { label: "E", value: gradeBuckets.E, color: "#EA9121" },
           ]} />
         </Panel>
         <Panel title="Recent Activities" icon={<Zap size={15} />} extra={<Link href="/app/notifications">View All →</Link>}>

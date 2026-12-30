@@ -18,7 +18,7 @@ export function realisticPortraitFor(name: string, sex?: "male" | "female") {
   return defaultPortraitFor(name, sex);
 }
 
-const COLORS = ["#2563EB", "#0EA5E9", "#16A34A", "#D97706", "#7C3AED", "#DB2777"];
+const COLORS = ["#0E7A40", "#D76909", "#11924D", "#EA9121", "#094F2A", "#F59E0B"];
 const TONE_ICON: Record<string, LucideIcon> = { blue: Users, green: ShieldCheck, amber: Star, red: AlertTriangle };
 
 export function initials(name: string) {
@@ -115,7 +115,7 @@ export function CountUp({
 /** Smooth animated SVG area sparkline for KPI cards. */
 export function Sparkline({
   points,
-  color = "#2563EB",
+  color = "#0E7A40",
   width = 104,
   height = 34,
   fullWidth = false,
@@ -302,8 +302,8 @@ export function StatTiles({
 }) {
   const tx = useOptionalTx();
   const sparkTone: Record<string, string> = {
-    blue: "#2563EB",
-    teal: "#0EA5E9",
+    blue: "#0E7A40",
+    teal: "#D76909",
     green: "#16A34A",
     amber: "#F59E0B",
     red: "#EF4444",
@@ -461,7 +461,7 @@ export function LineTabs({
 export function SparkRing({
   value,
   size = 44,
-  color = "#2563EB",
+  color = "#0E7A40",
   label,
 }: {
   value: number;
@@ -519,7 +519,7 @@ export function ProgressBar({
         initial={{ width: "0%" }}
         animate={{ width: `${clamped}%` }}
         transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-        style={{ background: color ?? "linear-gradient(90deg, #2563EB, #38BDF8)" }}
+        style={{ background: color ?? "linear-gradient(90deg, #0E7A40, #EA9121)" }}
       />
     </span>
   );
@@ -669,8 +669,8 @@ export function HorizontalBarChart({
                     background:
                       row.color ??
                       (clamped >= 90
-                        ? "linear-gradient(90deg, #1D4ED8, #2563EB)"
-                        : "linear-gradient(90deg, #2563EB, #3B82F6)"),
+                        ? "linear-gradient(90deg, #094F2A, #0E7A40)"
+                        : "linear-gradient(90deg, #0E7A40, #11924D)"),
                   }}
                 />
                 <span className="aegis-hchart-pct">{clamped}%</span>
@@ -731,7 +731,7 @@ export function Bars({ rows }: { rows: { label: string; value: number; color?: s
                 animate={{ height: `${pct}%`, opacity: hovered && !isHot ? 0.45 : 1 }}
                 transition={{ duration: 0.65, delay: index * 0.06, ease: [0.22, 1, 0.36, 1] }}
                 style={{
-                  background: row.color ?? "#3B82F6",
+                  background: row.color ?? "#0E7A40",
                   filter: isHot ? "brightness(1.1)" : undefined,
                   boxShadow: isHot ? "0 8px 18px rgba(37, 99, 235, 0.25)" : undefined,
                 }}
@@ -822,7 +822,7 @@ export type KpiCardItem = {
 };
 
 const KPI_SPARK_COLOR: Record<KpiCardItem["tone"], string> = {
-  blue: "#2563EB",
+  blue: "#0E7A40",
   green: "#16A34A",
   purple: "#7C3AED",
   amber: "#F59E0B",
@@ -958,7 +958,7 @@ export function AreaTrendChart({
     <div className="aegis-trend-wrap">
       <div className="mb-2 flex flex-wrap items-center justify-end gap-4 text-xs font-semibold text-[var(--muted)]">
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full border-2 border-[#2563EB] bg-white" />
+          <span className="h-2.5 w-2.5 rounded-full border-2 border-[#0E7A40] bg-white" />
           {seriesLabel}
         </span>
         {hasTarget && (
@@ -972,8 +972,8 @@ export function AreaTrendChart({
         <svg viewBox={`0 0 ${w} ${h}`} className="w-full overflow-visible" role="img" aria-label={seriesLabel}>
           <defs>
             <linearGradient id={`trend-area-${uid}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#2563EB" stopOpacity="0.22" />
-              <stop offset="100%" stopColor="#2563EB" stopOpacity="0.01" />
+              <stop offset="0%" stopColor="#0E7A40" stopOpacity="0.24" />
+              <stop offset="100%" stopColor="#0E7A40" stopOpacity="0.02" />
             </linearGradient>
           </defs>
           {ticks.map((tick) => (
@@ -1013,7 +1013,7 @@ export function AreaTrendChart({
           <motion.path
             d={linePath}
             fill="none"
-            stroke="#2563EB"
+            stroke="#0E7A40"
             strokeWidth="2.6"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -1036,7 +1036,7 @@ export function AreaTrendChart({
                     x2={pt.x}
                     y1={padT}
                     y2={padT + plotH}
-                    stroke="#2563EB"
+                    stroke="#0E7A40"
                     strokeOpacity="0.25"
                     strokeDasharray="3 3"
                   />
@@ -1048,7 +1048,7 @@ export function AreaTrendChart({
                   cx={pt.x}
                   cy={pt.y}
                   r={active ? 6 : 4}
-                  fill="#2563EB"
+                  fill="#0E7A40"
                   stroke="#FFFFFF"
                   strokeWidth="2"
                   initial={{ scale: 0 }}

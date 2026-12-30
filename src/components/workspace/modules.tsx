@@ -112,7 +112,7 @@ export function TalentScreen() {
     const potential: "low" | "medium" | "high" =
       explicitBox?.potential ??
       (person.potential === 3 ? "high" : person.potential === 2 ? "medium" : "low");
-    const color = potential === "high" ? "#2563EB" : potential === "medium" ? "#38BDF8" : "#F59E0B";
+    const color = potential === "high" ? "#0E7A40" : potential === "medium" ? "#D76909" : "#EA9121";
     const metricLabel =
       kpiScore > 0
         ? `KPI ${formatScore(kpiScore)}/5`
@@ -155,9 +155,9 @@ export function TalentScreen() {
     { key: "high" as const, label: "High Performance" },
   ];
   const POT_ROWS = [
-    { key: "high" as const, label: "High Potential", accent: "#2563EB" },
-    { key: "medium" as const, label: "Medium Potential", accent: "#38BDF8" },
-    { key: "low" as const, label: "Under Performing", accent: "#F59E0B" },
+    { key: "high" as const, label: "High Potential", accent: "#0E7A40" },
+    { key: "medium" as const, label: "Medium Potential", accent: "#D76909" },
+    { key: "low" as const, label: "Under Performing", accent: "#EA9121" },
   ];
   return (
     <div className="console-page studio-page">
@@ -260,9 +260,9 @@ export function TalentScreen() {
                 className="field !min-h-[36px] !w-56 !text-xs"
               />
               <div className="talent-legend">
-                <span><b style={{ background: "#2563EB" }} />High potential</span>
-                <span><b style={{ background: "#38BDF8" }} />Potential</span>
-                <span><b style={{ background: "#F59E0B" }} />Under Performing</span>
+                <span><b style={{ background: "#0E7A40" }} />High potential</span>
+                <span><b style={{ background: "#D76909" }} />Potential</span>
+                <span><b style={{ background: "#EA9121" }} />Under Performing</span>
               </div>
             </div>
           </div>
@@ -601,7 +601,7 @@ export function OkrScreen() {
                   <span className="pill muted">{objective.owner} · {objective.year}</span>
                   <h2 className="mt-2 font-semibold leading-snug">{objective.title}</h2>
                 </div>
-                <SparkRing value={pct} size={46} color={pct >= 75 ? "#16A34A" : pct >= 50 ? "#2563EB" : "#F59E0B"} />
+                <SparkRing value={pct} size={46} color={pct >= 75 ? "#0E7A40" : pct >= 50 ? "#D76909" : "#EA9121"} />
               </div>
               <div className="mt-3"><ProgressBar value={pct} /></div>
             </motion.article>
@@ -678,7 +678,7 @@ export function ReportsScreen() {
           rows={grades.map((grade, index) => ({
             label: grade,
             value: counts[index],
-            color: ["#16A34A", "#2563EB", "#38BDF8", "#F59E0B", "#EF4444"][index],
+            color: ["#094F2A", "#0E7A40", "#11924D", "#D76909", "#DC2626"][index],
           }))}
         />
       </Panel>
@@ -699,7 +699,7 @@ export function ReportsScreen() {
                       <td><span className="inline-flex items-center gap-2"><Face name={fullName(row.person)} src={row.person.avatarDataUrl} size={28} /><span className="font-semibold">{fullName(row.person)}</span></span></td>
                       <td className="text-sm text-[var(--muted)]">{row.person.title}</td>
                       <td className="font-semibold">{formatScore(row.score)}</td>
-                      <td style={{ minWidth: 120 }}><ProgressBar value={pct} color={pct >= 80 ? "#16A34A" : pct >= 60 ? "#2563EB" : "#F59E0B"} /></td>
+                      <td style={{ minWidth: 120 }}><ProgressBar value={pct} color={pct >= 80 ? "#0E7A40" : pct >= 60 ? "#D76909" : "#EA9121"} /></td>
                       <td><span className={`pill ${grade === "Outstanding" || grade === "Exceeds" ? "ok" : grade === "—" ? "muted" : "wait"}`}>{grade}</span></td>
                     </tr>
                   );
@@ -759,7 +759,7 @@ export function CalibrationScreen() {
       <LineTabs value={tab} onChange={setTab} tabs={[{ id: "bands", label: "Bands" }, { id: "reviews", label: "Reviews" }]} />
       {tab === "bands" && (
         <Panel title="Score bands" icon={<BarChart3 size={15} />} extra={<span className="text-xs text-[var(--muted)]">Outstanding sits near 5</span>}>
-          <Bars rows={grades.map((grade, index) => ({ label: grade, value: buckets[index], color: ["#1D4ED8", "#3B82F6", "#60A5FA", "#93C5FD", "#BFDBFE"][index] }))} />
+          <Bars rows={grades.map((grade, index) => ({ label: grade, value: buckets[index], color: ["#094F2A", "#0E7A40", "#11924D", "#D76909", "#EA9121"][index] }))} />
           <p className="mt-4 text-sm text-[var(--muted)]">A pile of A grades is a conversation, not a target.</p>
         </Panel>
       )}

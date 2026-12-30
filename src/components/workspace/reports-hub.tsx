@@ -37,7 +37,7 @@ import { activePeopleInScope, fullName } from "@/lib/scope";
 import { rolesInScope } from "@/lib/cascade";
 import { buildYearlyOrgSummary, matchesYear } from "@/lib/year-history";
 
-const CHART_COLORS = ["#2563EB", "#22C55E", "#8B5CF6", "#F59E0B", "#0EA5E9", "#EC4899"];
+const CHART_COLORS = ["#0E7A40", "#D76909", "#11924D", "#EA9121", "#094F2A", "#F59E0B"];
 
 type Timeframe = "30d" | "3m" | "6m" | "1y" | "all";
 
@@ -161,7 +161,7 @@ export function WorkspaceReportsView() {
 
   const statusDistribution = useMemo(() => {
     const buckets: { name: string; value: number; color: string }[] = [
-      { name: "Active", value: people.filter((p) => p.status === "active").length, color: "#2563EB" },
+      { name: "Active", value: people.filter((p) => p.status === "active").length, color: "#0E7A40" },
       { name: "Probation", value: people.filter((p) => p.status === "probation").length, color: "#F59E0B" },
       { name: "On Leave", value: people.filter((p) => p.status === "leave").length, color: "#8B5CF6" },
       { name: "Separated", value: people.filter((p) => p.status === "separated").length, color: "#94A3B8" },
@@ -582,7 +582,7 @@ export function PlatformReportsView() {
   const planParts = useMemo(
     () =>
       [
-        { name: "Comprehensive", value: orgs.filter((o) => o.plan === "comprehensive").length, color: "#2563EB" },
+        { name: "Comprehensive", value: orgs.filter((o) => o.plan === "comprehensive").length, color: "#0E7A40" },
         { name: "Premium", value: orgs.filter((o) => o.plan === "premium").length, color: "#22C55E" },
         { name: "Standard", value: orgs.filter((o) => o.plan === "standard").length, color: "#8B5CF6" },
       ].filter((p) => p.value > 0),

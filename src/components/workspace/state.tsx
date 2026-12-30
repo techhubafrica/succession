@@ -191,9 +191,9 @@ export function WorkspaceProvider({
   }, [effectiveMode]);
   const brand = {
     ...rawBrand,
-    primary: rawBrand.primary || (effectiveMode === "dark" ? "#3B82F6" : "#1E63F5"),
-    accent: rawBrand.accent || (effectiveMode === "dark" ? "#22C55E" : "#16A34A"),
-    secondary: rawBrand.secondary || (effectiveMode === "dark" ? "#CBD5E1" : "#0D1B3E"),
+    primary: rawBrand.primary || (effectiveMode === "dark" ? "#EA9121" : "#D76909"),
+    accent: rawBrand.accent || (effectiveMode === "dark" ? "#22C55E" : "#11924D"),
+    secondary: rawBrand.secondary || (effectiveMode === "dark" ? "#11924D" : "#0E7A40"),
     density: prefs?.density ?? rawBrand.density,
   };
   const theme = resolveTheme(data.tenant.packSlug, effectiveMode, brand);
@@ -279,17 +279,17 @@ export function WorkspaceProvider({
 
   const consolePalette = theme.mode === "dark"
     ? {
-        "--bg": "#091020",
-        "--bg2": "#0E172B",
+        "--bg": "#07140E",
+        "--bg2": "#0B1F15",
         "--ink": "#F8FAFC",
-        "--muted": "#94A3B8",
-        "--surface": "#111B30",
-        "--line": "rgba(148,163,184,0.14)",
+        "--muted": "#9BB3A6",
+        "--surface": "#0F271B",
+        "--line": "rgba(196,242,222,0.14)",
         "--primary": activePrimary,
         "--secondary": activeSecondary,
         "--accent": activeAccent,
         "--success": "#22C55E",
-        "--warning": "#F59E0B",
+        "--warning": "#EA9121",
         "--danger": "#F87171",
         "--rail": activeRail,
         "--rail-ink": railInk,
@@ -297,22 +297,22 @@ export function WorkspaceProvider({
         "--mint": "#0F2922",
       }
     : {
-        "--bg": "#F5F7FB",
-        "--bg2": "#EEF2F8",
-        "--ink": "#0F172A",
-        "--muted": "#64748B",
+        "--bg": "#F7FAF8",
+        "--bg2": "#EDF5F0",
+        "--ink": "#10241A",
+        "--muted": "#52685C",
         "--surface": "#FFFFFF",
-        "--line": "#E6ECF5",
+        "--line": "#DCEAE1",
         "--primary": activePrimary,
         "--secondary": activeSecondary,
         "--accent": activeAccent,
-        "--success": "#16A34A",
-        "--warning": "#D97706",
+        "--success": "#0E7A40",
+        "--warning": "#D76909",
         "--danger": "#DC2626",
         "--rail": activeRail,
         "--rail-ink": railInk,
         "--on-primary": onPrimary,
-        "--mint": "#ECFDF3",
+        "--mint": "#E6F5EC",
       };
 
   const style = {

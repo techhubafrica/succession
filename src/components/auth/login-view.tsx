@@ -121,12 +121,14 @@ export function LoginView({
         setError(result.error ?? "Try again.");
         return;
       }
-      const target =
+      const welcomeBase =
         "redirectTo" in result && typeof result.redirectTo === "string" && result.redirectTo
-          ? result.redirectTo === "/app"
-            ? destination
-            : result.redirectTo
-          : destination;
+          ? result.redirectTo
+          : "/app/welcome";
+      const target =
+        welcomeBase === "/app/welcome" && destination !== "/app" && destination !== "/app/welcome"
+          ? `/app/welcome?next=${encodeURIComponent(destination)}`
+          : welcomeBase;
       window.location.assign(target);
     } catch {
       setPending(false);

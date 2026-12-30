@@ -131,11 +131,11 @@ const MORPH_SECTORS = [
     orgTitle: "Volta Holdings Group",
     family: "Enterprise Group • Corporate family pack",
     badge: "C",
-    badgeBg: "bg-sky-600",
-    accentText: "text-sky-300",
-    pillClass: "bg-sky-500/20 text-sky-300 border-sky-500/30",
-    promptBoxClass: "bg-sky-900/20 border-sky-500/30",
-    promptLabelClass: "text-sky-300",
+    badgeBg: "bg-emerald-700",
+    accentText: "text-emerald-300",
+    pillClass: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
+    promptBoxClass: "bg-emerald-900/20 border-emerald-500/30",
+    promptLabelClass: "text-emerald-300",
     icon: Building2,
     livePack: "Division HQ",
     leaveStat: "16.0d",
@@ -548,9 +548,9 @@ export function Home() {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, amount: 0.2 }}
               transition={{ duration: 0.5, delay: 0.26 }}
-              className="group rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-8 shadow-sm transition-all duration-300 hover:-translate-y-1.5 hover:border-indigo-500/40 hover:shadow-xl"
+              className="group rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-8 shadow-sm transition-all duration-300 hover:-translate-y-1.5 hover:border-emerald-600/40 hover:shadow-xl"
             >
-              <div className="mb-6 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-600 transition-transform duration-300 group-hover:scale-110">
+              <div className="mb-6 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-600/15 text-emerald-700 transition-transform duration-300 group-hover:scale-110">
                 <Network size={26} />
               </div>
               <h3 className="text-xl font-bold text-[var(--ink)]">Organisation</h3>
@@ -886,7 +886,7 @@ export function Home() {
                         key={prov}
                         className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-semibold ${
                           meta.foreign
-                            ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
+                            ? "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-300"
                             : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                         }`}
                       >
