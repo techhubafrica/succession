@@ -661,7 +661,7 @@ function LeadershipDashboard() {
     can(user.role, "leave.request") || can(user.role, "audit.view") ? { href: "/app/leave", label: `Request ${t("leave")}`, icon: CalendarDays } : null,
     can(user.role, "people.view") ? { href: "/app/people", label: t("employees"), icon: Users } : null,
     { href: "/app/succession", label: t("successor"), icon: ShieldAlert },
-    can(user.role, "ai.review") ? { href: "/app/inbox", label: "AI Inbox", icon: Sparkles } : null,
+    can(user.role, "ai.review") || user.role === "institution_admin" ? { href: "/app/inbox", label: "AI Inbox", icon: Sparkles } : null,
   ].filter((item): item is { href: string; label: string; icon: typeof Users } => Boolean(item));
 
   const staffing = branchLines(data, user).map((line) => ({ name: line.name.replace(" Branch", ""), value: line.fill }));
@@ -679,19 +679,18 @@ function LeadershipDashboard() {
   const headcount = people.filter((person) => person.status !== "separated").length;
   const settings = data.tenant.settings;
 
-  // Actionable pending leave queue for this user
-  const myPendingLeaves = data.requests.filter((request) => {
+  // Actionable pending leave queue for this user (Institution Administrators monitor only; HR is the final approver)
+  const myPendingLeaves = user.role === "institution_admin" ? [] : data.requests.filter((request) => {
     if (!["in_review", "submitted"].includes(request.status)) return false;
     const step = request.steps.find((item) => !item.decision && item.order < 90);
     if (!step) return false;
     return (
       step.assigneeId === user.personId ||
-      (user.role === "hr" && (step.role === "hr" || step.role === "regional_hr")) ||
-      (user.role === "institution_admin" && step.role === "executive")
+      (user.role === "hr" && (step.role === "hr" || step.role === "regional_hr" || step.role === "executive"))
     );
   });
 
-  // Pending AutoPilot drafts for HR/Admin
+  // Pending AutoPilot drafts (actionable for HR; Institution Admin monitors via AI Inbox)
   const pendingAi = can(user.role, "ai.review") ? data.ai.filter((item) => item.status === "pending").slice(0, 3) : [];
 
   // Risk radar: Criticality vs Readiness
@@ -943,22 +942,23 @@ function LeadershipDashboard() {
           (u) => !u.platformRole && !u.blocked && u.joinApprovalStatus === "pending",
         );
         if (pendingJoinReqs.length === 0) return null;
+        const canApproveJoin = user.role === "hr";
         return (
           <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-sm">
             <div className="flex items-center gap-2.5">
               <AlertTriangle size={18} className="shrink-0 text-amber-600 dark:text-amber-400" />
               <div>
                 <strong className="text-[var(--ink)]">
-                  {pendingJoinReqs.length} direct registration request{pendingJoinReqs.length === 1 ? "" : "s"} awaiting your approval
+                  {pendingJoinReqs.length} direct registration request{pendingJoinReqs.length === 1 ? "" : "s"} awaiting HR approval
                 </strong>
                 <p className="text-xs text-[var(--muted)]">
                   {pendingJoinReqs.map((u) => u.displayName).slice(0, 3).join(", ")}
-                  {pendingJoinReqs.length > 3 ? ` +${pendingJoinReqs.length - 3} more` : ""} — their dashboard is locked until you verify and approve.
+                  {pendingJoinReqs.length > 3 ? ` +${pendingJoinReqs.length - 3} more` : ""} — their dashboard remains locked until HR verifies and approves.
                 </p>
               </div>
             </div>
             <Link href="/app/people?tab=requests" className="btn slim shrink-0">
-              Review &amp; Approve →
+              {canApproveJoin ? "Review & Approve →" : "Monitor Requests →"}
             </Link>
           </section>
         );

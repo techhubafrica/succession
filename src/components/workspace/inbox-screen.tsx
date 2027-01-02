@@ -161,25 +161,30 @@ export function InboxScreen() {
                   {item.reasoning.map((reason) => <li key={reason}>{reason}</li>)}
                 </ul>
                 <p className="mt-2 text-xs text-[var(--muted)]">Sources: {item.sources.join(", ")}</p>
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   <button className="btn ghost slim" type="button" onClick={() => askAbout(item.id)}>Ask about this</button>
-                  {item.status === "pending" && (
+                  {item.status === "pending" && can(user.role, "ai.review") && (
                     <>
                       <button type="button" className="btn slim" onClick={async () => { const result = await decideAiAction(item.id, "approved"); if (result.snapshot) setData(result.snapshot); else setError(result.error ?? "Failed."); }}>{tx("Approve")}</button>
                       <button type="button" className="btn ghost slim" onClick={async () => { const result = await decideAiAction(item.id, "rejected"); if (result.snapshot) setData(result.snapshot); else setError(result.error ?? "Failed."); }}>{tx("Reject")}</button>
                     </>
                   )}
-                  <button
-                    type="button"
-                    className="btn ghost slim"
-                    onClick={async () => {
-                      const result = await deleteEntryAction("ai", item.id);
-                      if (result.ok && result.snapshot) setData(result.snapshot);
-                      else setError(result.error ?? "Could not delete draft.");
-                    }}
-                  >
-                    <Trash2 size={13} /> {tx("Delete")}
-                  </button>
+                  {item.status === "pending" && user.role === "institution_admin" && (
+                    <span className="chip text-xs">Monitor Only · Awaiting HR Approval</span>
+                  )}
+                  {can(user.role, "ai.review") && (
+                    <button
+                      type="button"
+                      className="btn ghost slim"
+                      onClick={async () => {
+                        const result = await deleteEntryAction("ai", item.id);
+                        if (result.ok && result.snapshot) setData(result.snapshot);
+                        else setError(result.error ?? "Could not delete draft.");
+                      }}
+                    >
+                      <Trash2 size={13} /> {tx("Delete")}
+                    </button>
+                  )}
                 </div>
               </div>
             </motion.article>

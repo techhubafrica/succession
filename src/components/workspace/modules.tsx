@@ -499,7 +499,7 @@ export function TalentScreen() {
           <div>
             <h2 className="font-semibold">Promotions &amp; Approval Letters</h2>
             <p className="text-xs text-[var(--muted)]">
-              Promotions and promotion letters are initiated and decided exclusively by HR and Executive leadership.
+              Promotions and promotion letters are initiated and decided exclusively by HR. Institution Administrators monitor all records.
             </p>
           </div>
           {hr && (

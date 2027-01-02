@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import fs from "fs/promises";
 import path from "path";
 import type { PoolClient } from "pg";
@@ -106,6 +107,135 @@ export async function lookupInviteOrgIdInPg(token: string): Promise<string | und
     [token],
   );
   return res.rows[0]?.organization_id ?? undefined;
+}
+
+export type PgUserMfaContext = {
+  id: string;
+  username: string;
+  email: string;
+  displayName: string;
+  passwordHash: string;
+  platformRole: string | null;
+  mfaEnabled: boolean;
+  organizationId: string | null;
+  orgName: string | null;
+  prefs: Record<string, unknown>;
+};
+
+/**
+ * Fast single-row lookup for authenticator setup/verification (~2ms instead of full 45-table readStore).
+ */
+export async function readUserMfaContextFromPg(userId: string): Promise<PgUserMfaContext | null> {
+  if (!userId) return null;
+  await ensurePgReady();
+  const res = await getPool().query<{
+    id: string;
+    username: string;
+    email: string;
+    display_name: string;
+    password_hash: string;
+    platform_role: string | null;
+    mfa_enabled: boolean;
+    prefs: Record<string, unknown> | null;
+    organization_id: string | null;
+    org_name: string | null;
+    org_brand: Record<string, unknown> | null;
+  }>(
+    `SELECT u.id, u.username, u.email, u.display_name, u.password_hash, u.platform_role,
+            u.mfa_enabled, u.prefs, u.organization_id,
+            o.name AS org_name, o.brand AS org_brand
+       FROM users u
+       LEFT JOIN organizations o
+         ON o.id = COALESCE(u.prefs->>'__linkedOrgId', u.organization_id)
+      WHERE u.id = $1
+      LIMIT 1`,
+    [userId],
+  );
+  const row = res.rows[0];
+  if (!row) return null;
+  const brandName =
+    row.org_brand && typeof row.org_brand.brandName === "string" && row.org_brand.brandName.trim()
+      ? row.org_brand.brandName.trim()
+      : null;
+  return {
+    id: row.id,
+    username: row.username,
+    email: row.email,
+    displayName: row.display_name,
+    passwordHash: row.password_hash,
+    platformRole: row.platform_role,
+    mfaEnabled: Boolean(row.mfa_enabled),
+    organizationId: row.organization_id,
+    orgName: brandName || row.org_name,
+    prefs: row.prefs && typeof row.prefs === "object" ? { ...row.prefs } : {},
+  };
+}
+
+/**
+ * Fast single-row MFA persistence + audit insert (~5ms instead of rewriting all 45+ tables).
+ */
+export async function updateUserMfaInPg(input: {
+  userId: string;
+  mfaEnabled: boolean;
+  mfaSecret?: string;
+  mfaBackupCodes?: string[];
+  actorName: string;
+  isPlatform: boolean;
+  organizationId: string | null;
+  auditAction: string;
+  auditAfter?: string;
+}): Promise<void> {
+  await ensurePgReady();
+  await withTransaction(async (client) => {
+    const existing = await client.query<{ prefs: Record<string, unknown> | null }>(
+      `SELECT prefs FROM users WHERE id = $1 FOR UPDATE`,
+      [input.userId],
+    );
+    if (existing.rows.length === 0) throw new Error("Account not found.");
+    const nextPrefs: Record<string, unknown> =
+      existing.rows[0].prefs && typeof existing.rows[0].prefs === "object"
+        ? { ...existing.rows[0].prefs }
+        : {};
+    if (input.mfaSecret) nextPrefs.__mfaSecret = input.mfaSecret;
+    else delete nextPrefs.__mfaSecret;
+    if (input.mfaBackupCodes && input.mfaBackupCodes.length > 0) {
+      nextPrefs.__mfaBackupCodes = input.mfaBackupCodes;
+    } else {
+      delete nextPrefs.__mfaBackupCodes;
+    }
+
+    await client.query(
+      `UPDATE users SET mfa_enabled = $1, prefs = $2::jsonb WHERE id = $3`,
+      [Boolean(input.mfaEnabled), JSON.stringify(nextPrefs), input.userId],
+    );
+
+    const orgIdForAudit = input.isPlatform ? null : input.organizationId;
+    const prevRes = await client.query<{ hash: string }>(
+      orgIdForAudit
+        ? `SELECT hash FROM audit_entries WHERE organization_id = $1 ORDER BY at DESC LIMIT 1`
+        : `SELECT hash FROM audit_entries WHERE organization_id IS NULL ORDER BY at DESC LIMIT 1`,
+      orgIdForAudit ? [orgIdForAudit] : [],
+    );
+    const prevHash = prevRes.rows[0]?.hash ?? "GENESIS";
+    const id = `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const at = new Date().toISOString();
+    const entity = `user:${input.userId}`;
+    const body = {
+      id,
+      at,
+      actor: input.actorName,
+      action: input.auditAction,
+      entity,
+      before: undefined,
+      after: input.auditAfter,
+    };
+    const hash = createHash("sha256").update(prevHash + JSON.stringify(body)).digest("hex");
+    await client.query(
+      `INSERT INTO audit_entries (id, organization_id, at, actor, action, entity, before_val, after_val, hash, prev_hash)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [id, orgIdForAudit, at, input.actorName, input.auditAction, entity, null, input.auditAfter ?? null, hash, prevHash],
+    );
+  });
 }
 
 const DEFAULT_ORG_LEAVE_TYPES: Snapshot["leaveTypes"] = [

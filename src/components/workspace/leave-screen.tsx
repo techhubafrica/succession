@@ -410,11 +410,11 @@ export function LeaveScreen() {
               const owner = data.people.find((person) => person.id === request.personId);
               const step = request.steps.find((item) => !item.decision && item.order < 90);
               const mine =
+                user.role !== "institution_admin" &&
                 can(user.role, "leave.approve") &&
                 Boolean(
                   step?.assigneeId === user.personId ||
-                    (user.role === "hr" && (step?.role === "hr" || step?.role === "regional_hr")) ||
-                    (user.role === "institution_admin" && step?.role === "executive"),
+                    (user.role === "hr" && (step?.role === "hr" || step?.role === "regional_hr" || step?.role === "executive")),
                 );
               const canConfirmReturn =
                 request.personId === user.personId ||

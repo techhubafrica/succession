@@ -12,8 +12,9 @@ import {
 } from "./trash-store";
 import { clearSession, getSession, setSession } from "./session";
 import { can } from "./permissions";
+import { normalizeApprovalSteps } from "./leave-engine";
 import { validateImageDataUrl } from "./media";
-import { peopleInScope, todayIso } from "./scope";
+import { managedUnitIds, peopleInScope, todayIso } from "./scope";
 import { hashPassword } from "./password";
 import { orgPortalCodeFor, portalCodeFor } from "./portal";
 import { sanitizePublicContact, sanitizePublicContent, sanitizeSocialLinks } from "./social";
@@ -40,9 +41,11 @@ import { buildDnsRecordsForDomain, defaultWhiteLabelConfig, validateCustomDomain
 import type {
   AnnouncementAudience,
   AnnouncementSeverity,
+  BranchApprovalConfig,
   CompetencyItem,
   CriticalRole,
   CycleIndicator,
+  WorkflowRule,
   DecisionMaker,
   NoticePref,
   OrgHat,
@@ -536,20 +539,20 @@ export async function saveCycleAction(input: {
     });
 
     if (!autoApproved) {
-      // Notify HR, Institution Admins, and designated Executive decision makers for approval
+      // Notify HR for final approval (Institution Administrators monitor operations but do not approve)
       const approverUsers = draft.users.filter(
         (u) =>
           !u.blocked &&
           !u.platformRole &&
           u.id !== session.id &&
-          (u.role === "hr" || u.role === "institution_admin"),
+          u.role === "hr",
       );
       for (const approver of approverUsers) {
         notice(
           draft,
           approver.id,
-          "Succession plan awaiting approval",
-          `${session.displayName} (${session.role.replaceAll("_", " ")}) submitted "${name}" for HR/Executive approval.`,
+          "Succession plan awaiting HR approval",
+          `${session.displayName} (${session.role.replaceAll("_", " ")}) submitted "${name}" for final HR approval.`,
           "/app/succession",
         );
       }
@@ -559,7 +562,7 @@ export async function saveCycleAction(input: {
       actor: session.displayName,
       action: autoApproved ? "SUCCESSION_PLAN_APPROVED" : "SUCCESSION_PLAN_SUBMITTED",
       entity: cycleId,
-      after: `${name} (${cleanIndicators.length} indicators · ${autoApproved ? "auto-approved by Admin/HR" : "pending HR/Executive approval"})`,
+      after: `${name} (${cleanIndicators.length} indicators · ${autoApproved ? "approved by HR" : "pending final HR approval"})`,
     });
   }).then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) })).catch((error: Error) => ({ ok: false as const, error: error.message }));
 }
@@ -612,22 +615,144 @@ export async function saveSuccessionChainAction(steps: SuccessionApprovalStep[])
     }
     const settings = ensureTenantSettings(draft);
     const cleaned: SuccessionApprovalStep[] = (steps ?? [])
-      .map((step, idx) => ({
-        id: step.id || `sstep-${Date.now()}-${idx}`,
-        order: idx + 1,
-        label: String(step.label ?? "").trim().slice(0, 80) || `Approval Step ${idx + 1}`,
-        role: step.role || "hr",
-        decisionMakerId: step.decisionMakerId || undefined,
-        approverName: step.approverName?.trim() || undefined,
-      }))
+      .map((step, idx) => {
+        const normalizedRole = step.role === "executive" ? "hr" : (step.role || "hr");
+        return {
+          id: step.id || `sstep-${Date.now()}-${idx}`,
+          order: idx + 1,
+          label: String(step.label ?? "").trim().slice(0, 80) || `Approval Step ${idx + 1}`,
+          role: normalizedRole,
+          decisionMakerId: step.decisionMakerId || undefined,
+          approverName: step.approverName?.trim() || undefined,
+        };
+      })
       .slice(0, 10);
     if (!cleaned.length) throw new Error("Add at least one step to the approval chain.");
-    settings.successionChain = cleaned;
+    if (cleaned[cleaned.length - 1].role !== "hr") {
+      cleaned.push({
+        id: `sstep-hr-${Date.now()}`,
+        order: cleaned.length + 1,
+        label: "HR Final Approval",
+        role: "hr",
+      });
+    }
+    settings.successionChain = cleaned.map((s, idx) => ({ ...s, order: idx + 1 }));
     appendAudit(draft, {
       actor: session.displayName,
       action: "SUCCESSION_CHAIN_UPDATED",
       entity: "workflow",
-      after: cleaned.map((s) => s.label).join(" -> "),
+      after: settings.successionChain.map((s) => s.label).join(" -> "),
+    });
+  })
+    .then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) }))
+    .catch((error: Error) => ({ ok: false as const, error: error.message }));
+}
+
+export async function saveBranchApprovalConfigAction(input: {
+  unitId: string;
+  leaveRules?: WorkflowRule[];
+  successionChain?: SuccessionApprovalStep[];
+  clear?: boolean;
+}) {
+  const session = await gate();
+  return updateStore((draft) => {
+    const unit = draft.units.find((u) => u.id === input.unitId && !u.archived);
+    if (!unit) throw new Error("Select a valid active branch or unit.");
+
+    const isOrgWideManager = session.role === "hr" || session.role === "institution_admin";
+    const isBranchOrRegionLead = session.role === "branch_manager" || session.role === "regional_director";
+    if (!isOrgWideManager && !isBranchOrRegionLead) {
+      throw new Error("Only Branch Managers, Regional Directors, HR, or the Institution Administrator can configure branch approval chains.");
+    }
+    if (!isOrgWideManager) {
+      const allowedUnits = managedUnitIds(draft, session);
+      if (allowedUnits && !allowedUnits.has(unit.id)) {
+        throw new Error(`You can only configure approval chains for your own branch or units under your leadership.`);
+      }
+    }
+
+    const settings = ensureTenantSettings(draft);
+    const existing = settings.branchWorkflows ?? [];
+
+    if (input.clear) {
+      settings.branchWorkflows = existing.filter((entry) => entry.unitId !== unit.id);
+      appendAudit(draft, {
+        actor: session.displayName,
+        action: "BRANCH_APPROVAL_CHAIN_CLEARED",
+        entity: `unit:${unit.id}`,
+        after: `${unit.name} reverted to institution default approval chain`,
+      });
+      return;
+    }
+
+    const cleanedLeaveRules: WorkflowRule[] | undefined =
+      Array.isArray(input.leaveRules) && input.leaveRules.length > 0
+        ? input.leaveRules
+            .map((rule, idx) => ({
+              id: rule.id || `bwf-${unit.id}-${Date.now()}-${idx}`,
+              label: String(rule.label ?? "").trim().slice(0, 90) || `${unit.name} Approval Chain ${idx + 1}`,
+              typeKeys: Array.isArray(rule.typeKeys)
+                ? rule.typeKeys.map((k) => String(k).trim().toLowerCase()).filter(Boolean)
+                : undefined,
+              minDays: rule.minDays != null && Number.isFinite(Number(rule.minDays)) && Number(rule.minDays) > 0 ? Number(rule.minDays) : undefined,
+              maxDays: rule.maxDays != null && Number.isFinite(Number(rule.maxDays)) && Number(rule.maxDays) > 0 ? Number(rule.maxDays) : undefined,
+              steps: normalizeApprovalSteps(rule.steps?.length ? rule.steps : ["supervisor", "branch_manager", "hr"], true),
+              unitId: unit.id,
+              unitName: unit.name,
+            }))
+            .slice(0, 12)
+        : undefined;
+
+    const cleanedSuccessionChain: SuccessionApprovalStep[] | undefined =
+      Array.isArray(input.successionChain) && input.successionChain.length > 0
+        ? (() => {
+            const list: SuccessionApprovalStep[] = input.successionChain
+              .map((step, idx) => ({
+                id: step.id || `bsstep-${unit.id}-${Date.now()}-${idx}`,
+                order: idx + 1,
+                label: String(step.label ?? "").trim().slice(0, 80) || `Approval Step ${idx + 1}`,
+                role: step.role === "executive" ? "hr" : (step.role || "hr"),
+                decisionMakerId: step.decisionMakerId || undefined,
+                approverName: step.approverName?.trim() || undefined,
+              }))
+              .slice(0, 10);
+            if (list[list.length - 1].role !== "hr") {
+              list.push({
+                id: `bsstep-hr-${Date.now()}`,
+                order: list.length + 1,
+                label: "HR Final Approval",
+                role: "hr",
+              });
+            }
+            return list.map((s, i) => ({ ...s, order: i + 1 }));
+          })()
+        : undefined;
+
+    if (!cleanedLeaveRules && !cleanedSuccessionChain) {
+      throw new Error("Add at least one leave rule or succession approval step for this branch.");
+    }
+
+    const nextEntry: BranchApprovalConfig = {
+      unitId: unit.id,
+      unitName: unit.name,
+      leaveRules: cleanedLeaveRules,
+      successionChain: cleanedSuccessionChain,
+      updatedAt: new Date().toISOString(),
+      updatedBy: session.displayName,
+    };
+
+    const idx = existing.findIndex((entry) => entry.unitId === unit.id);
+    if (idx >= 0) {
+      settings.branchWorkflows = existing.map((entry, i) => (i === idx ? nextEntry : entry));
+    } else {
+      settings.branchWorkflows = [...existing, nextEntry];
+    }
+
+    appendAudit(draft, {
+      actor: session.displayName,
+      action: "BRANCH_APPROVAL_CHAIN_UPDATED",
+      entity: `unit:${unit.id}`,
+      after: `${unit.name}: ${cleanedLeaveRules?.length ?? 0} leave chain(s), ${cleanedSuccessionChain?.length ?? 0} succession step(s)`,
     });
   })
     .then((snapshot) => ({ ok: true as const, snapshot: sanitizeSnapshotForClient(snapshot, session) }))
@@ -962,7 +1087,9 @@ export async function saveAssessmentAction(input: { personId: string; roleId?: s
 export async function decideAssessmentAction(id: string, status: "approved" | "draft") {
   const session = await gate();
   return updateStore((draft) => {
-    if (!canReviewPlan(draft, session) && session.role !== "institution_admin") throw new Error("HR approves assessments.");
+    if (session.role === "institution_admin" || !canReviewPlan(draft, session)) {
+      throw new Error("Only HR can approve assessments. Institution Administrators monitor operations.");
+    }
     const row = draft.assessments.find((item) => item.id === id);
     if (!row) throw new Error("That assessment is not on file.");
     row.status = status;

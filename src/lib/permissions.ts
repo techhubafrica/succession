@@ -94,6 +94,7 @@ const MATRIX: Record<Role, Permission[]> = {
     "appraisal.self",
     "appraisal.review",
     "appraisal.hr",
+    "appraisal.finalize",
     "succession.view",
     "succession.edit",
     "org.manage",
@@ -109,7 +110,17 @@ const MATRIX: Record<Role, Permission[]> = {
     "people.remove",
   ],
   auditor: ["people.view", "kpi.view", "succession.view", "insights.view", "audit.view", "governance.view", "messages.use"],
-  institution_admin: ALL.filter((p) => p !== "tenant.manage"),
+  // Institution Administrators monitor and oversee all operations & configuration,
+  // but do NOT approve operational requests (leave, appraisals, promotions, succession, AI drafts). HR is the final approver.
+  institution_admin: ALL.filter(
+    (p) =>
+      p !== "tenant.manage" &&
+      p !== "leave.approve" &&
+      p !== "appraisal.review" &&
+      p !== "appraisal.hr" &&
+      p !== "appraisal.finalize" &&
+      p !== "ai.review",
+  ),
   super_admin: ["tenant.manage", "audit.view", "ai.review"],
 };
 

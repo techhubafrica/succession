@@ -1,4 +1,4 @@
-import type { ApproverRole, IndustryPack, LeaveRequest, LeaveStep, LeaveType, Person, Snapshot } from "./types";
+import type { ApproverRole, IndustryPack, LeaveRequest, LeaveStep, LeaveType, Person, Snapshot, WorkflowRule } from "./types";
 
 export function parseISO(value: string) {
   const [y, m, d] = value.slice(0, 10).split("-").map(Number);
@@ -93,32 +93,92 @@ function findAlongChain(person: Person, people: Person[], units: UnitLink[], rol
   return undefined;
 }
 
+export function normalizeApprovalSteps(steps: ApproverRole[], ensureHrLast = false): ApproverRole[] {
+  const out: ApproverRole[] = [];
+  for (const raw of steps) {
+    // Institution Administrators do not approve; any legacy "executive" step maps to HR (the final approver).
+    const role: ApproverRole = raw === "executive" ? "hr" : raw;
+    if (out[out.length - 1] !== role) out.push(role);
+  }
+  if (ensureHrLast && out.length > 0 && out[out.length - 1] !== "hr") {
+    out.push("hr");
+  }
+  return out.length > 0 ? out : ["hr"];
+}
+
+/**
+ * Resolves the effective leave workflow rules for an employee:
+ * Walks upward from the employee's unit to find the closest branch/unit custom approval chain,
+ * falling back to the institution-wide workflow rules (or pack default).
+ */
+export function resolveWorkflowRulesForPerson(
+  snapshot: Snapshot,
+  pack: IndustryPack,
+  person: Pick<Person, "unitId">,
+): { rules: WorkflowRule[]; sourceUnitId?: string; sourceUnitName?: string } {
+  const branchConfigs = snapshot.tenant.settings?.branchWorkflows ?? [];
+  const institutionRules = (snapshot.tenant.workflow?.length ? snapshot.tenant.workflow : pack.workflow).filter(
+    (r) => !r.unitId,
+  );
+  const unitScopedLegacyRules = (snapshot.tenant.workflow ?? []).filter((r) => Boolean(r.unitId));
+
+  const seen = new Set<string>();
+  let cursor: string | null | undefined = person.unitId;
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const branchCfg = branchConfigs.find((b) => b.unitId === cursor && (b.leaveRules?.length ?? 0) > 0);
+    if (branchCfg?.leaveRules?.length) {
+      const unitName = branchCfg.unitName || snapshot.units.find((u) => u.id === cursor)?.name;
+      return { rules: branchCfg.leaveRules, sourceUnitId: cursor, sourceUnitName: unitName };
+    }
+    const matchingScoped = unitScopedLegacyRules.filter((r) => r.unitId === cursor);
+    if (matchingScoped.length > 0) {
+      const unitName = snapshot.units.find((u) => u.id === cursor)?.name;
+      return { rules: matchingScoped, sourceUnitId: cursor, sourceUnitName: unitName };
+    }
+    cursor = snapshot.units.find((u) => u.id === cursor)?.parentId;
+  }
+
+  return {
+    rules: institutionRules.length > 0 ? institutionRules : pack.workflow,
+  };
+}
+
 export function assigneeFor(role: ApproverRole, person: Person, people: Person[], units: UnitLink[] = []): string | undefined {
   if (role === "supervisor") {
     const named = activePerson(people, person.supervisorId);
-    if (named && named.id !== person.id) return named.id;
+    if (named && named.id !== person.id && named.role !== "institution_admin") return named.id;
     return findAlongChain(person, people, units, "supervisor");
   }
   if (role === "branch_manager") {
     const named = activePerson(people, person.reviewerId);
-    if (named && named.id !== person.id) return named.id;
+    if (named && named.id !== person.id && named.role !== "institution_admin") return named.id;
     return findAlongChain(person, people, units, "branch_manager");
   }
   if (role === "regional_hr") {
     return findAlongChain(person, people, units, "regional_director") ?? people.find((row) => row.role === "hr" && row.status !== "separated" && row.id !== person.id)?.id;
   }
-  if (role === "hr") return people.find((row) => row.role === "hr" && row.status !== "separated" && row.id !== person.id)?.id;
-  if (role === "executive") return people.find((row) => row.role === "institution_admin" && row.status !== "separated" && row.id !== person.id)?.id;
+  // HR is the final approver; Institution Administrator is never assigned as an operational approver.
+  if (role === "hr" || role === "executive") {
+    return people.find((row) => row.role === "hr" && row.status !== "separated" && row.id !== person.id)?.id;
+  }
   return undefined;
 }
 
 export function buildSteps(pack: IndustryPack, person: Person, people: Person[], typeKey: string, days: number, units: UnitLink[] = []): LeaveStep[] {
   const rule = matchWorkflow(pack, typeKey, days);
-  return rule.steps.flatMap((role, index) => {
+  const normalizedRoles = normalizeApprovalSteps(rule.steps);
+  const result: LeaveStep[] = [];
+  for (const role of normalizedRoles) {
     const assigneeId = assigneeFor(role, person, people, units);
-    if (!assigneeId) return [];
-    return [{ order: index + 1, role, assigneeId }];
-  });
+    if (!assigneeId) continue;
+    // Avoid assigning two consecutive steps to the same person
+    if (result.length > 0 && result[result.length - 1].assigneeId === assigneeId && result[result.length - 1].role === role) {
+      continue;
+    }
+    result.push({ order: result.length + 1, role, assigneeId });
+  }
+  return result;
 }
 
 export function overlaps(aStart: string, aEnd: string, bStart: string, bEnd: string) {

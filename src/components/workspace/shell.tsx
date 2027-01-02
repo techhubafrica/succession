@@ -111,7 +111,7 @@ const GROUPS: { label: string; items: Item[] }[] = [
     { href: "/app/leave", key: "app.leave", perm: "leave.request", also: "audit.view" },
     { href: "/app/invites", key: "app.invites", perm: "invites.manage", also: "people.edit" },
     { href: "/app/messages", key: "app.messages", perm: "messages.use" },
-    { href: "/app/inbox", key: "app.inbox", perm: "ai.review" },
+    { href: "/app/inbox", key: "app.inbox", perm: "ai.review", also: "org.settings" },
     { href: "/app/analytics", key: "app.analytics", perm: "insights.view" },
     { href: "/app/calibration", key: "app.calibration", perm: "calibration.view" },
     { href: "/app/okr", key: "app.okr", perm: "kpi.view" },

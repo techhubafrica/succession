@@ -55,6 +55,18 @@ export type WorkflowRule = {
   minDays?: number;
   maxDays?: number;
   steps: ApproverRole[];
+  /** Optional branch/unit scope. When omitted, the rule applies institution-wide. */
+  unitId?: string;
+  unitName?: string;
+};
+
+export type BranchApprovalConfig = {
+  unitId: string;
+  unitName?: string;
+  leaveRules?: WorkflowRule[];
+  successionChain?: SuccessionApprovalStep[];
+  updatedAt?: string;
+  updatedBy?: string;
 };
 
 export type IndustryPack = {
@@ -782,6 +794,8 @@ export type OrgSettings = {
   policies?: OrgPolicy[];
   decisionMakers?: DecisionMaker[];
   successionChain?: SuccessionApprovalStep[];
+  /** Branch/unit-specific approval chain overrides (separate from the institution-wide chains). */
+  branchWorkflows?: BranchApprovalConfig[];
   whiteLabel?: WhiteLabelConfig;
   exitRecords?: EmployeeExitRecord[];
 };

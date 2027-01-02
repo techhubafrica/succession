@@ -162,7 +162,7 @@ export function visibleAnnouncementsForUser(snapshot: Snapshot, user: SessionUse
 }
 
 export const ROLE_HATS: Partial<Record<Role, OrgHat[]>> = {
-  institution_admin: ["org_admin", "executive"],
+  institution_admin: ["org_admin"],
   hr: ["hr_director", "hr_manager", "hr_officer", "assessment_officer", "training_coordinator"],
   branch_manager: ["department_head"],
   regional_director: ["succession_committee"],
@@ -180,26 +180,51 @@ export function hatsFor(snapshot: Snapshot, userId: string): OrgHat[] {
   return ROLE_HATS[user.role] ?? [];
 }
 
+/**
+ * HR is the final operational approver. Institution Administrators monitor all operations
+ * and configure governance, but do not approve succession plans or assessments.
+ */
 export function isDirectSuccessionApprover(snapshot: Snapshot, session: SessionUser) {
-  if (session.role === "super_admin" || session.role === "auditor" || session.role === "employee") return false;
-  if (session.role === "institution_admin" || session.role === "hr") return true;
+  if (
+    session.role === "super_admin" ||
+    session.role === "institution_admin" ||
+    session.role === "auditor" ||
+    session.role === "employee"
+  ) {
+    return false;
+  }
+  if (session.role === "hr") return true;
   const hats = hatsFor(snapshot, session.id);
-  return hats.some((hat) => ["org_admin", "hr_director", "hr_manager", "executive", "succession_committee"].includes(hat));
+  return hats.some((hat) => ["hr_director", "hr_manager", "succession_committee"].includes(hat));
 }
 
 export function canApprovePlan(snapshot: Snapshot, session: SessionUser) {
-  if (session.role === "super_admin" || session.role === "auditor" || session.role === "employee") return false;
+  if (
+    session.role === "super_admin" ||
+    session.role === "institution_admin" ||
+    session.role === "auditor" ||
+    session.role === "employee"
+  ) {
+    return false;
+  }
+  if (session.role === "hr") return true;
   const owner = snapshot.tenant.settings?.approvalOwner ?? "executive";
   const hats = hatsFor(snapshot, session.id);
   if (owner === "committee") return hats.includes("succession_committee");
-  return hats.includes("executive");
+  return hats.includes("hr_director") || hats.includes("hr_manager");
 }
 
 export function canReviewPlan(snapshot: Snapshot, session: SessionUser) {
-  if (session.role === "super_admin" || session.role === "auditor") return false;
-  if (session.role === "institution_admin" || session.role === "hr") return true;
+  if (
+    session.role === "super_admin" ||
+    session.role === "institution_admin" ||
+    session.role === "auditor"
+  ) {
+    return false;
+  }
+  if (session.role === "hr") return true;
   const hats = hatsFor(snapshot, session.id);
-  return hats.some((hat) => hat === "hr_director" || hat === "hr_manager" || hat === "hr_officer" || hat === "assessment_officer" || hat === "executive");
+  return hats.some((hat) => hat === "hr_director" || hat === "hr_manager" || hat === "hr_officer" || hat === "assessment_officer");
 }
 
 export function canEditSuite(snapshot: Snapshot, session: SessionUser) {

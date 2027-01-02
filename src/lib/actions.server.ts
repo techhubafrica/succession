@@ -1,6 +1,8 @@
 import { randomBytes } from "crypto";
 import { z } from "zod";
+import { isDatabaseConfigured } from "./db";
 import { resolveAutoPlanningPeriod } from "./fiscal-year";
+import { readUserMfaContextFromPg, updateUserMfaInPg } from "./pg-store";
 import { appendAudit, readStore, resetStore, updateStore } from "./store";
 import { archiveToTrashBin } from "./trash-store";
 import { clearSession, getSession, setSession } from "./session";
@@ -19,7 +21,9 @@ import { sectorBySlug } from "./sectors";
 import {
   buildSteps,
   currentStep,
+  normalizeApprovalSteps,
   requestStatusAfter,
+  resolveWorkflowRulesForPerson,
   suggestCoverage,
   validateLeave,
 } from "./leave-engine";
@@ -659,7 +663,8 @@ export async function submitLeaveAction(input: z.infer<typeof leaveSchema>) {
     });
     if (!check.ok) throw new Error(check.errors[0]);
     const pack = getPack(draft.tenant.packSlug);
-    const steps = buildSteps({ ...pack, workflow: draft.tenant.workflow?.length ? draft.tenant.workflow : pack.workflow }, self, draft.people, type.key, check.days, draft.units);
+    const resolvedWorkflow = resolveWorkflowRulesForPerson(draft, pack, self);
+    const steps = buildSteps({ ...pack, workflow: resolvedWorkflow.rules }, self, draft.people, type.key, check.days, draft.units);
     createdId = `lv-${Date.now()}`;
     const prompt = pack.handoff[type.key] ?? pack.handoff.default;
     const autoApproved = steps.length === 0;
@@ -719,6 +724,9 @@ export async function submitLeaveAction(input: z.infer<typeof leaveSchema>) {
 
 export async function decideLeaveAction(requestId: string, decision: "approved" | "declined", comment: string) {
   const session = await actor();
+  if (session.role === "institution_admin") {
+    return { ok: false, error: "Institution Administrators monitor operations and do not approve leave requests. HR is the final approver." };
+  }
   if (!can(session.role, "leave.approve")) return { ok: false, error: "You cannot decide leave." };
   if (decision === "declined" && comment.trim().length < 3) return { ok: false, error: "A decline needs a reason the person can act on." };
   try {
@@ -728,7 +736,9 @@ export async function decideLeaveAction(requestId: string, decision: "approved" 
       const step = currentStep(request);
       if (!step) throw new Error("This request has already finished its route.");
       const me = person(draft, session.personId);
-      const allowed = step.assigneeId === session.personId || (session.role === "hr" && (step.role === "hr" || step.role === "regional_hr")) || (session.role === "institution_admin" && step.role === "executive");
+      const allowed =
+        step.assigneeId === session.personId ||
+        (session.role === "hr" && (step.role === "hr" || step.role === "regional_hr" || step.role === "executive"));
       if (!allowed) throw new Error("This step is not yours.");
       step.decision = decision;
       step.decidedAt = new Date().toISOString();
@@ -824,6 +834,9 @@ export async function updateKpiAction(kpiId: string, actual: number) {
 
 export async function advanceAppraisalAction(appraisalId: string, score: number | null, comments: string) {
   const session = await actor();
+  if (session.role === "institution_admin") {
+    return { ok: false, error: "Institution Administrators monitor appraisals and do not approve them. HR is the final approver." };
+  }
   try {
     const snapshot = await updateStore((draft) => {
       const appraisal = draft.appraisals.find((a) => a.id === appraisalId);
@@ -841,12 +854,9 @@ export async function advanceAppraisalAction(appraisalId: string, score: number 
         if (subject?.reviewerId !== session.personId && !can(session.role, "appraisal.review")) throw new Error("Reviewer stage.");
         appraisal.reviewerScore = score ?? appraisal.reviewerScore;
         appraisal.reviewerComments = comments;
-      } else if (appraisal.stage === "hr") {
-        if (!can(session.role, "appraisal.hr")) throw new Error("HR stage.");
+      } else if (appraisal.stage === "hr" || appraisal.stage === "executive") {
+        if (!can(session.role, "appraisal.hr") && !can(session.role, "appraisal.finalize")) throw new Error("Only HR can perform final appraisal approval.");
         appraisal.hrComments = comments;
-      } else if (appraisal.stage === "executive") {
-        if (!can(session.role, "appraisal.finalize")) throw new Error("Executive stage.");
-        appraisal.executiveComments = comments;
       } else throw new Error("This appraisal is already final.");
       const upcoming = nextStage(appraisal.stage);
       if (!upcoming) throw new Error("Nothing further to do.");
@@ -974,9 +984,12 @@ export async function runAutopilotScanAction() {
 
 export async function decideAiAction(id: string, status: "approved" | "rejected") {
   const session = await actor();
+  if (session.role === "institution_admin") {
+    return { ok: false, error: "Institution Administrators monitor operations and do not approve AutoPilot drafts. HR approves drafts." };
+  }
   try {
     const precheck = await readStore();
-    if (!canRunAutopilot(precheck, session)) return { ok: false, error: "AI suggestions wait for HR or an admin." };
+    if (!canRunAutopilot(precheck, session)) return { ok: false, error: "AI suggestions wait for HR approval." };
     const snapshot = await updateStore((draft) => {
       const item = draft.ai.find((entry) => entry.id === id);
       if (!item || item.status !== "pending") throw new Error("That suggestion is no longer waiting.");
@@ -3091,11 +3104,19 @@ export async function markNoticeReadAction(id: string, read = true) {
 
 export async function saveWorkflowAction(rules: WorkflowRule[]) {
   const session = await actor();
-  if (!can(session.role, "workflow.edit")) return { ok: false, error: "Workflows are edited by HR." };
+  if (!can(session.role, "workflow.edit")) return { ok: false, error: "Workflows are edited by HR or the Institution Administrator." };
   if (!rules.length || rules.some((rule) => rule.steps.length === 0)) return { ok: false, error: "Every rule needs at least one approver." };
+  const cleanedRules: WorkflowRule[] = rules.map((rule, idx) => ({
+    ...rule,
+    id: rule.id || `wf-${Date.now()}-${idx}`,
+    label: String(rule.label ?? "").trim() || `Approval Chain ${idx + 1}`,
+    steps: normalizeApprovalSteps(rule.steps, true),
+    unitId: undefined,
+    unitName: undefined,
+  }));
   const snapshot = await updateStore((draft) => {
-    draft.tenant.workflow = rules;
-    appendAudit(draft, { actor: session.displayName, action: "WORKFLOW_PUBLISHED", entity: "leave", after: `${rules.length} rules` });
+    draft.tenant.workflow = cleanedRules;
+    appendAudit(draft, { actor: session.displayName, action: "WORKFLOW_PUBLISHED", entity: "leave", after: `${cleanedRules.length} institution rules (HR final approver)` });
   });
   return { ok: true, snapshot: sanitizeSnapshotForClient(snapshot, session) };
 }
@@ -3105,7 +3126,7 @@ function fail(error: unknown) {
 }
 
 function canApproveSuccession(role: Role) {
-  return role === "hr" || role === "institution_admin";
+  return role === "hr";
 }
 
 export async function nominateSuccessorAction(roleId: string, personId: string, note: string) {
@@ -3394,8 +3415,8 @@ export async function submitPromotionLetterAction(input: {
   sendToEmployee?: boolean;
 }) {
   const session = await actor();
-  if (!can(session.role, "appraisal.hr") && !can(session.role, "appraisal.finalize")) {
-    return { ok: false, error: "Only HR or Executive leadership can submit and decide on promotion letters." };
+  if (session.role === "institution_admin" || (!can(session.role, "appraisal.hr") && !can(session.role, "appraisal.finalize"))) {
+    return { ok: false, error: "Only HR can issue and decide on promotion letters. Institution Administrators monitor operations." };
   }
   const toTitle = String(input.toTitle ?? "").trim();
   const notes = String(input.notes ?? "").trim().slice(0, 1000);
@@ -3527,7 +3548,9 @@ export async function submitPromotionLetterAction(input: {
 
 export async function decidePromotionAction(id: string, status: "approved" | "declined") {
   const session = await actor();
-  if (!can(session.role, "appraisal.hr") && !can(session.role, "appraisal.finalize")) return { ok: false, error: "Promotions wait for HR or an executive." };
+  if (session.role === "institution_admin" || (!can(session.role, "appraisal.hr") && !can(session.role, "appraisal.finalize"))) {
+    return { ok: false, error: "Promotions are approved exclusively by HR. Institution Administrators monitor operations." };
+  }
   const snapshot = await updateStore((draft) => {
     const row = draft.promotions.find((p) => p.id === id);
     if (!row) throw new Error("Recommendation missing.");
@@ -3567,8 +3590,8 @@ export async function decidePromotionAction(id: string, status: "approved" | "de
 
 export async function sendPromotionLetterToEmployeeAction(promotionId: string) {
   const session = await actor();
-  if (!can(session.role, "appraisal.hr") && !can(session.role, "appraisal.finalize")) {
-    return { ok: false as const, error: "Only HR or Executive leadership can send promotion letters to employees." };
+  if (session.role === "institution_admin" || (!can(session.role, "appraisal.hr") && !can(session.role, "appraisal.finalize"))) {
+    return { ok: false as const, error: "Only HR can send promotion letters to employees." };
   }
   try {
     const snapshot = await updateStore((draft) => {
@@ -4170,17 +4193,45 @@ export async function updateProfileAction(input: {
   }
 }
 
+export type MfaStatePatch = {
+  userId: string;
+  mfaEnabled: boolean;
+  hasMfaSecret: boolean;
+  mfaBackupCodeCount: number;
+};
+
 export async function beginMfaSetupAction() {
   try {
     const session = await actor();
-    const snapshot = await readStore();
-    const account = snapshot.users.find((user) => user.id === session.id);
-    if (!account) return { ok: false as const, error: "Account not found." };
+    let email = "";
+    let username = "";
+    let isPlatform = false;
+    let orgName = "";
+
+    if (isDatabaseConfigured()) {
+      const ctx = await readUserMfaContextFromPg(session.id);
+      if (!ctx) return { ok: false as const, error: "Account not found." };
+      email = ctx.email;
+      username = ctx.username;
+      isPlatform = Boolean(ctx.platformRole);
+      orgName = ctx.orgName || "";
+    } else {
+      const snapshot = await readStore();
+      const account = snapshot.users.find((user) => user.id === session.id);
+      if (!account) return { ok: false as const, error: "Account not found." };
+      email = account.email;
+      username = account.username;
+      isPlatform = Boolean(account.platformRole);
+      orgName = snapshot.tenant.brand.brandName || snapshot.tenant.name || "";
+    }
+
     const secret = generateTotpSecret();
-    const issuer = account.platformRole ? "Aegis Platform" : (snapshot.tenant.brand.brandName || snapshot.tenant.name || "Aegis");
+    const issuer = isPlatform
+      ? "Workforce Development & Continuity"
+      : (orgName || "Workforce Development & Continuity");
     const otpauthUri = buildOtpAuthUri({
       secret,
-      accountName: account.email || account.username,
+      accountName: email || username,
       issuer,
     });
     const qrDataUrl = qrToSvgDataUrl(otpauthUri);
@@ -4191,7 +4242,7 @@ export async function beginMfaSetupAction() {
       otpauthUri,
       qrDataUrl,
       issuer,
-      accountName: account.email || account.username,
+      accountName: email || username,
     };
   } catch (error) {
     return fail(error);
@@ -4207,6 +4258,44 @@ export async function enableMfaAction(input: { secret: string; code?: string; pa
     }
     const cleanCode = normalizeOtpInput(input.code ?? "");
     const backupCodes = generateBackupCodes(6);
+
+    if (isDatabaseConfigured()) {
+      const ctx = await readUserMfaContextFromPg(session.id);
+      if (!ctx) return { ok: false as const, error: "Account not found." };
+      const verifiedByCode = cleanCode.length === 6 && verifyTotpCode(cleanSecret, cleanCode);
+      const verifiedByPassword = Boolean(input.password && verifyPassword(input.password, ctx.passwordHash));
+      if (!verifiedByCode && !verifiedByPassword) {
+        if (cleanCode) {
+          return {
+            ok: false as const,
+            error: "That 6-digit authenticator code did not match. Check your app clock or enter your account password.",
+          };
+        }
+        return {
+          ok: false as const,
+          error: "Enter the 6-digit code from your authenticator app, or confirm with your account password.",
+        };
+      }
+      await updateUserMfaInPg({
+        userId: ctx.id,
+        mfaEnabled: true,
+        mfaSecret: cleanSecret,
+        mfaBackupCodes: backupCodes,
+        actorName: ctx.displayName,
+        isPlatform: Boolean(ctx.platformRole),
+        organizationId: ctx.organizationId,
+        auditAction: ctx.platformRole ? "PLATFORM_MFA_ENABLED" : "MFA_ENABLED",
+        auditAfter: "Authenticator verification enabled",
+      });
+      const mfaState: MfaStatePatch = {
+        userId: ctx.id,
+        mfaEnabled: true,
+        hasMfaSecret: true,
+        mfaBackupCodeCount: backupCodes.length,
+      };
+      return { ok: true as const, backupCodes, mfaState };
+    }
+
     const snapshot = await updateStore((draft) => {
       const account = draft.users.find((user) => user.id === session.id);
       if (!account) throw new Error("Account not found.");
@@ -4228,10 +4317,20 @@ export async function enableMfaAction(input: { secret: string; code?: string; pa
         after: "Authenticator verification enabled",
       });
     });
+    const mfaState: MfaStatePatch = {
+      userId: session.id,
+      mfaEnabled: true,
+      hasMfaSecret: true,
+      mfaBackupCodeCount: backupCodes.length,
+    };
     return {
       ok: true as const,
       backupCodes,
-      snapshot: session.role === "super_admin" ? redactForPlatform(snapshot) : snapshot,
+      mfaState,
+      snapshot: sanitizeSnapshotForClient(
+        session.role === "super_admin" ? redactForPlatform(snapshot, session.id) : snapshot,
+        session,
+      ),
     };
   } catch (error) {
     return fail(error);
@@ -4241,6 +4340,33 @@ export async function enableMfaAction(input: { secret: string; code?: string; pa
 export async function disableMfaAction(input: { password: string }) {
   try {
     const session = await actor();
+
+    if (isDatabaseConfigured()) {
+      const ctx = await readUserMfaContextFromPg(session.id);
+      if (!ctx) return { ok: false as const, error: "Account not found." };
+      if (!input.password || !verifyPassword(input.password, ctx.passwordHash)) {
+        return { ok: false as const, error: "Enter your current password to disable authenticator verification." };
+      }
+      await updateUserMfaInPg({
+        userId: ctx.id,
+        mfaEnabled: false,
+        mfaSecret: undefined,
+        mfaBackupCodes: undefined,
+        actorName: ctx.displayName,
+        isPlatform: Boolean(ctx.platformRole),
+        organizationId: ctx.organizationId,
+        auditAction: ctx.platformRole ? "PLATFORM_MFA_DISABLED" : "MFA_DISABLED",
+        auditAfter: "Authenticator verification disabled",
+      });
+      const mfaState: MfaStatePatch = {
+        userId: ctx.id,
+        mfaEnabled: false,
+        hasMfaSecret: false,
+        mfaBackupCodeCount: 0,
+      };
+      return { ok: true as const, mfaState };
+    }
+
     const snapshot = await updateStore((draft) => {
       const account = draft.users.find((user) => user.id === session.id);
       if (!account) throw new Error("Account not found.");
@@ -4257,9 +4383,19 @@ export async function disableMfaAction(input: { password: string }) {
         after: "Authenticator verification disabled",
       });
     });
+    const mfaState: MfaStatePatch = {
+      userId: session.id,
+      mfaEnabled: false,
+      hasMfaSecret: false,
+      mfaBackupCodeCount: 0,
+    };
     return {
       ok: true as const,
-      snapshot: session.role === "super_admin" ? redactForPlatform(snapshot) : snapshot,
+      mfaState,
+      snapshot: sanitizeSnapshotForClient(
+        session.role === "super_admin" ? redactForPlatform(snapshot, session.id) : snapshot,
+        session,
+      ),
     };
   } catch (error) {
     return fail(error);
@@ -4270,6 +4406,34 @@ export async function regenerateBackupCodesAction(input: { password: string }) {
   try {
     const session = await actor();
     const backupCodes = generateBackupCodes(6);
+
+    if (isDatabaseConfigured()) {
+      const ctx = await readUserMfaContextFromPg(session.id);
+      if (!ctx || !ctx.mfaEnabled) return { ok: false as const, error: "Enable authenticator verification first." };
+      if (!input.password || !verifyPassword(input.password, ctx.passwordHash)) {
+        return { ok: false as const, error: "Enter your current password to generate new recovery codes." };
+      }
+      const existingSecret = typeof ctx.prefs.__mfaSecret === "string" ? ctx.prefs.__mfaSecret : undefined;
+      if (!existingSecret) return { ok: false as const, error: "Enable authenticator verification first." };
+      await updateUserMfaInPg({
+        userId: ctx.id,
+        mfaEnabled: true,
+        mfaSecret: existingSecret,
+        mfaBackupCodes: backupCodes,
+        actorName: ctx.displayName,
+        isPlatform: Boolean(ctx.platformRole),
+        organizationId: ctx.organizationId,
+        auditAction: ctx.platformRole ? "PLATFORM_MFA_CODES_ROTATED" : "MFA_CODES_ROTATED",
+      });
+      const mfaState: MfaStatePatch = {
+        userId: ctx.id,
+        mfaEnabled: true,
+        hasMfaSecret: true,
+        mfaBackupCodeCount: backupCodes.length,
+      };
+      return { ok: true as const, backupCodes, mfaState };
+    }
+
     const snapshot = await updateStore((draft) => {
       const account = draft.users.find((user) => user.id === session.id);
       if (!account || !account.mfaEnabled) throw new Error("Enable authenticator verification first.");
@@ -4283,10 +4447,20 @@ export async function regenerateBackupCodesAction(input: { password: string }) {
         entity: `user:${account.id}`,
       });
     });
+    const mfaState: MfaStatePatch = {
+      userId: session.id,
+      mfaEnabled: true,
+      hasMfaSecret: true,
+      mfaBackupCodeCount: backupCodes.length,
+    };
     return {
       ok: true as const,
       backupCodes,
-      snapshot: session.role === "super_admin" ? redactForPlatform(snapshot) : snapshot,
+      mfaState,
+      snapshot: sanitizeSnapshotForClient(
+        session.role === "super_admin" ? redactForPlatform(snapshot, session.id) : snapshot,
+        session,
+      ),
     };
   } catch (error) {
     return fail(error);
@@ -4445,8 +4619,11 @@ export async function reviewJoinRequestAction(input: {
   reason?: string;
 }) {
   const session = await actor();
-  if (!["institution_admin", "hr", "super_admin"].includes(session.role)) {
-    return { ok: false, error: "Only organisation administrators or HR can review join requests." };
+  if (session.role === "institution_admin") {
+    return { ok: false, error: "Institution Administrators monitor operations; HR approves or declines member join requests." };
+  }
+  if (!["hr", "super_admin"].includes(session.role)) {
+    return { ok: false, error: "Only HR can approve or decline member join requests." };
   }
   try {
     const snapshot = await updateStore((draft) => {

@@ -95,7 +95,7 @@ export function SuccessionScreen() {
   const openProfile = useProfile();
   const allowed = can(user.role, "succession.view");
   const edit = can(user.role, "succession.edit") && user.role !== "auditor";
-  const approve = user.role === "hr" || user.role === "institution_admin" || user.role === "super_admin";
+  const approve = user.role === "hr";
   const people = activePeopleInScope(data, user);
   const mine = data.goals.filter((goal) => goal.personId === user.personId && goal.readiness);
   const [step, setStep] = useState<(typeof STEPS)[number]["id"]>("register");

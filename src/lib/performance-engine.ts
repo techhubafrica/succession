@@ -48,10 +48,12 @@ export function performanceBand(score: number): "low" | "medium" | "high" {
   return "low";
 }
 
-export const APPRAISAL_STAGES = ["self", "supervisor", "reviewer", "hr", "executive", "finalized"] as const;
+export const APPRAISAL_STAGES = ["self", "supervisor", "reviewer", "hr", "finalized"] as const;
 
 export function nextStage(stage: Appraisal["stage"]): Appraisal["stage"] | null {
-  const index = APPRAISAL_STAGES.indexOf(stage);
+  // HR is the final approval stage; any legacy "executive" record also completes into "finalized" via HR.
+  if (stage === "hr" || stage === "executive") return "finalized";
+  const index = APPRAISAL_STAGES.indexOf(stage as (typeof APPRAISAL_STAGES)[number]);
   if (index < 0 || index >= APPRAISAL_STAGES.length - 1) return null;
   return APPRAISAL_STAGES[index + 1];
 }

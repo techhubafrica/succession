@@ -1934,9 +1934,9 @@ export function CycleBar() {
                 <p className="font-semibold">{cycle.name}</p>
                 <span className={`pill ${cycle.status === "approved" ? "ok" : cycle.status === "in_review" ? "wait" : "info"}`}>
                   {cycle.status === "approved"
-                    ? "Approved"
+                    ? "Approved by HR"
                     : cycle.status === "in_review"
-                      ? "Pending HR / Exec Approval"
+                      ? "Pending HR Final Approval"
                       : cycle.status.replaceAll("_", " ")}
                 </span>
                 <span className="text-xs text-[var(--muted)]">{cycle.period}</span>
@@ -3295,7 +3295,7 @@ export function CareerScreen() {
           ) : undefined}
         >
           <p className="mb-3 text-xs text-[var(--muted)]">
-            Promotions and promotion letters are initiated, reviewed, and decided by HR and Executive leadership.
+            Promotions and promotion letters are initiated, reviewed, and decided exclusively by HR. Institution Administrators monitor all records.
           </p>
           {visiblePromotions.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">

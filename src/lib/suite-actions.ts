@@ -51,6 +51,10 @@ export function saveSuccessionChainAction(...args: Parameters<typeof ServerMod.s
   return callRpc("suite", "saveSuccessionChainAction", args) as ReturnType<typeof ServerMod.saveSuccessionChainAction>;
 }
 
+export function saveBranchApprovalConfigAction(...args: Parameters<typeof ServerMod.saveBranchApprovalConfigAction>): ReturnType<typeof ServerMod.saveBranchApprovalConfigAction> {
+  return callRpc("suite", "saveBranchApprovalConfigAction", args) as ReturnType<typeof ServerMod.saveBranchApprovalConfigAction>;
+}
+
 export function saveWhiteLabelAction(...args: Parameters<typeof ServerMod.saveWhiteLabelAction>): ReturnType<typeof ServerMod.saveWhiteLabelAction> {
   return callRpc("suite", "saveWhiteLabelAction", args) as ReturnType<typeof ServerMod.saveWhiteLabelAction>;
 }

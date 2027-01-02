@@ -73,6 +73,32 @@ export function AuthenticatorCard({ id = "authenticator" }: { id?: string }) {
     setPassword("");
   }
 
+  function applyMfaPatch(result: {
+    snapshot?: typeof data;
+    mfaState?: { userId: string; mfaEnabled: boolean; hasMfaSecret: boolean; mfaBackupCodeCount: number };
+  }) {
+    if (result.snapshot) {
+      setData(result.snapshot);
+      return;
+    }
+    if (result.mfaState) {
+      const patch = result.mfaState;
+      setData({
+        ...data,
+        users: data.users.map((row) =>
+          row.id === patch.userId
+            ? {
+                ...row,
+                mfaEnabled: patch.mfaEnabled,
+                hasMfaSecret: patch.hasMfaSecret,
+                mfaBackupCodeCount: patch.mfaBackupCodeCount,
+              }
+            : row,
+        ),
+      });
+    }
+  }
+
   async function handleEnable(event: React.FormEvent) {
     event.preventDefault();
     if (!setup) return;
@@ -88,7 +114,7 @@ export function AuthenticatorCard({ id = "authenticator" }: { id?: string }) {
       setError(result.error ?? "Could not enable authenticator verification.");
       return;
     }
-    setData(result.snapshot);
+    applyMfaPatch(result);
     setBackupCodes(result.backupCodes);
     setSetup(null);
     setCode("");
@@ -106,7 +132,7 @@ export function AuthenticatorCard({ id = "authenticator" }: { id?: string }) {
       setError(result.error ?? "Could not disable authenticator verification.");
       return;
     }
-    setData(result.snapshot);
+    applyMfaPatch(result);
     setActionMode("idle");
     setPassword("");
     setBackupCodes(null);
@@ -123,7 +149,7 @@ export function AuthenticatorCard({ id = "authenticator" }: { id?: string }) {
       setError(result.error ?? "Could not generate new recovery codes.");
       return;
     }
-    setData(result.snapshot);
+    applyMfaPatch(result);
     setBackupCodes(result.backupCodes);
     setActionMode("idle");
     setPassword("");

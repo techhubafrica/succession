@@ -23,7 +23,8 @@ export function PeopleScreen() {
   const people = peopleInScope(data, user);
   const mayImport = can(user.role, "people.import") || can(user.role, "people.edit");
   const mayRemove = can(user.role, "people.remove");
-  const mayReviewRequests = user.role === "institution_admin" || user.role === "hr";
+  const canSeeJoinRequests = user.role === "institution_admin" || user.role === "hr";
+  const canApproveJoinRequests = user.role === "hr" || user.role === "super_admin";
   const [showFormer, setShowFormer] = useState(false);
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
@@ -201,7 +202,7 @@ export function PeopleScreen() {
   const defaultApprovalUnitId =
     activeUnits.find((u) => u.kind === "department" || u.kind === "branch")?.id ?? activeUnits[0]?.id ?? "";
 
-  const pendingJoinRequests = mayReviewRequests
+  const pendingJoinRequests = canSeeJoinRequests
     ? data.users.filter((u) => !u.platformRole && !u.blocked && u.joinApprovalStatus === "pending")
     : [];
 
@@ -342,50 +343,56 @@ export function PeopleScreen() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {activeUnits.length > 0 && (
-                      <select
-                        className="field w-full !py-1.5 !text-xs sm:w-auto sm:max-w-[12rem]"
-                        aria-label={`Assign department for ${reqUser.displayName}`}
-                        value={selectedUnit}
-                        onChange={(e) =>
-                          setRequestUnitMap((prev) => ({ ...prev, [reqUser.id]: e.target.value }))
-                        }
-                      >
-                        {activeUnits.map((unit) => (
-                          <option key={unit.id} value={unit.id}>{unit.name}</option>
-                        ))}
-                      </select>
+                    {canApproveJoinRequests ? (
+                      <>
+                        {activeUnits.length > 0 && (
+                          <select
+                            className="field w-full !py-1.5 !text-xs sm:w-auto sm:max-w-[12rem]"
+                            aria-label={`Assign department for ${reqUser.displayName}`}
+                            value={selectedUnit}
+                            onChange={(e) =>
+                              setRequestUnitMap((prev) => ({ ...prev, [reqUser.id]: e.target.value }))
+                            }
+                          >
+                            {activeUnits.map((unit) => (
+                              <option key={unit.id} value={unit.id}>{unit.name}</option>
+                            ))}
+                          </select>
+                        )}
+                        <select
+                          className="field w-full !py-1.5 !text-xs sm:w-auto sm:max-w-[10.5rem]"
+                          aria-label={`Assign role for ${reqUser.displayName}`}
+                          value={selectedRole}
+                          onChange={(e) =>
+                            setRequestRoleMap((prev) => ({ ...prev, [reqUser.id]: e.target.value as Role }))
+                          }
+                        >
+                          <option value="employee">Employee</option>
+                          <option value="supervisor">Supervisor</option>
+                          <option value="branch_manager">Branch Manager</option>
+                          <option value="regional_director">Regional Director</option>
+                          <option value="hr">HR Officer</option>
+                        </select>
+                        <button
+                          type="button"
+                          className="btn slim"
+                          disabled={busy}
+                          onClick={() => void handleReviewRequest(reqUser.id, reqUser.displayName, "approve")}
+                        >
+                          <Check size={14} /> {busy ? "Working…" : "Approve"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost slim !border-[var(--danger)]/40 !text-[var(--danger)]"
+                          disabled={busy}
+                          onClick={() => void handleReviewRequest(reqUser.id, reqUser.displayName, "reject")}
+                        >
+                          <X size={14} /> Decline
+                        </button>
+                      </>
+                    ) : (
+                      <span className="pill wait text-xs">Monitor Only · Awaiting HR Approval</span>
                     )}
-                    <select
-                      className="field w-full !py-1.5 !text-xs sm:w-auto sm:max-w-[10.5rem]"
-                      aria-label={`Assign role for ${reqUser.displayName}`}
-                      value={selectedRole}
-                      onChange={(e) =>
-                        setRequestRoleMap((prev) => ({ ...prev, [reqUser.id]: e.target.value as Role }))
-                      }
-                    >
-                      <option value="employee">Employee</option>
-                      <option value="supervisor">Supervisor</option>
-                      <option value="branch_manager">Branch Manager</option>
-                      <option value="regional_director">Regional Director</option>
-                      <option value="hr">HR Officer</option>
-                    </select>
-                    <button
-                      type="button"
-                      className="btn slim"
-                      disabled={busy}
-                      onClick={() => void handleReviewRequest(reqUser.id, reqUser.displayName, "approve")}
-                    >
-                      <Check size={14} /> {busy ? "Working…" : "Approve"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn ghost slim !border-[var(--danger)]/40 !text-[var(--danger)]"
-                      disabled={busy}
-                      onClick={() => void handleReviewRequest(reqUser.id, reqUser.displayName, "reject")}
-                    >
-                      <X size={14} /> Decline
-                    </button>
                   </div>
                 </div>
               );

@@ -294,14 +294,15 @@ export function PerformanceScreen() {
         );
       })}
       {tab === "Appraisals" && <section className="space-y-3">
-        <h2 className="font-semibold">Review chain · self, supervisor, reviewer, HR, executive</h2>
+        <h2 className="font-semibold">Review chain · self, supervisor, reviewer, HR (final approval)</h2>
         {data.appraisals.filter((a) => people.some((p) => p.id === a.personId)).map((appraisal) => {
           const subject = data.people.find((p) => p.id === appraisal.personId);
-          const mine = (appraisal.stage === "self" && user.personId === appraisal.personId)
+          const mine = user.role !== "institution_admin" && (
+            (appraisal.stage === "self" && user.personId === appraisal.personId)
             || (appraisal.stage === "supervisor" && subject?.supervisorId === user.personId)
             || (appraisal.stage === "reviewer" && subject?.reviewerId === user.personId)
-            || (appraisal.stage === "hr" && can(user.role, "appraisal.hr"))
-            || (appraisal.stage === "executive" && can(user.role, "appraisal.finalize"));
+            || ((appraisal.stage === "hr" || appraisal.stage === "executive") && (can(user.role, "appraisal.hr") || can(user.role, "appraisal.finalize")))
+          );
           const isEmployeeSubject = Boolean(user.personId && user.personId === appraisal.personId);
           const acceptance = appraisal.employeeAcceptance ?? (appraisal.stage === "finalized" ? "pending" : undefined);
           return (
