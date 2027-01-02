@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Check, Clock, Download, MoreVertical, Plus, Search, ShieldAlert, UserMinus, X } from "lucide-react";
+import { Check, Clock, Download, Eye, MoreVertical, Plus, Search, ShieldAlert, UserMinus, X } from "lucide-react";
 import { Face, Modal, PageHead, StatTiles } from "@/components/workspace/console";
 import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { RowActionMenu } from "@/components/workspace/row-action-menu";
 import { FlashBanner } from "@/components/workspace/flash-banner";
 import { ImportPanel } from "@/components/workspace/import-panel";
 import { useProfile } from "@/components/workspace/person-sheet";
@@ -637,17 +638,29 @@ export function PeopleScreen() {
                       <span className={`pill ${tone}`}>{statusText}</span>
                     </td>
                     <td className="text-right">
-                      <details className="row-menu inline-block text-left">
-                        <summary aria-label={`Actions for ${fullName(person)}`}><MoreVertical size={16} /></summary>
-                        <div>
-                          <button type="button" onClick={() => openProfile(person.id)}>View profile</button>
-                          {canPick && (
-                            <button type="button" onClick={() => remove(person)} className="text-[var(--danger)]">
-                              <UserMinus size={14} className="mr-1 inline" /> {copy("ui.remove")}
-                            </button>
-                          )}
-                        </div>
-                      </details>
+                      <div className="inline-flex justify-end">
+                        <RowActionMenu
+                          label={`Actions for ${fullName(person)}`}
+                          trigger={<MoreVertical size={16} />}
+                          items={[
+                            {
+                              label: "View Profile",
+                              icon: <Eye size={14} className="shrink-0 text-[#0E7A40] dark:text-[#4ADE80]" />,
+                              onClick: () => openProfile(person.id),
+                            },
+                            ...(canPick
+                              ? [
+                                  {
+                                    label: copy("ui.remove"),
+                                    icon: <UserMinus size={14} className="shrink-0" />,
+                                    danger: true,
+                                    onClick: () => remove(person),
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        />
+                      </div>
                     </td>
                   </motion.tr>
                 );

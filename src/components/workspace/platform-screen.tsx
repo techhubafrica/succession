@@ -49,6 +49,7 @@ import { PlatformReportsView } from "@/components/workspace/reports-hub";
 import { SupportDesk } from "@/components/workspace/support-screen";
 import { BulkActionBar, NoticeModal } from "@/components/workspace/bulk-bar";
 import { ExportMenu } from "@/components/workspace/export-menu";
+import { RowActionMenu } from "@/components/workspace/row-action-menu";
 import { PlatformSettingsHub, PlatformTeamManager } from "@/components/workspace/platform-settings";
 import { PlatformTrashPanel } from "@/components/workspace/platform-trash-panel";
 import { PlatformStructureView } from "@/components/workspace/platform-structure";
@@ -785,14 +786,15 @@ function Operations({
                         {org.renewsOn ? formatStamp(org.renewsOn) : "—"}
                       </td>
                       <td>
-                        <details className="row-menu">
-                          <summary aria-label={`Actions for ${org.name}`}><MoreHorizontal size={16} /></summary>
-                          <div>
-                            <Link href={`/app/platform/organisations?org=${org.id}`}>Details</Link>
-                            <Link href={`/app/platform/network#${org.id}`}>Structure</Link>
-                            <Link href="/app/platform/subscriptions">Subscription</Link>
-                          </div>
-                        </details>
+                        <RowActionMenu
+                          label={`Actions for ${org.name}`}
+                          trigger={<MoreHorizontal size={16} />}
+                          items={[
+                            { label: "Details", href: `/app/platform/organisations?org=${org.id}` },
+                            { label: "Structure", href: `/app/platform/network#${org.id}` },
+                            { label: "Subscription", href: "/app/platform/subscriptions" },
+                          ]}
+                        />
                       </td>
                     </tr>
                   );
@@ -1131,14 +1133,18 @@ function OrgTable({ orgs, onOpen }: { orgs: PlatformAccount[]; onOpen?: (id: str
               </td>
               <td className="whitespace-nowrap">{org.renewsOn}{org.renewsOn < todayIso() ? " · lapsed" : ""}</td>
               <td onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-                <details className="row-menu view-menu">
-                  <summary>View <ChevronDown size={14} /></summary>
-                  <div>
-                    {onOpen ? <button type="button" onClick={() => onOpen(org.id)}>Details</button> : <Link href={`/app/platform/organisations?org=${org.id}`}>Details</Link>}
-                    <Link href={`/app/platform/network#${org.id}`}>Structure</Link>
-                    <Link href="/app/platform/subscriptions">Subscription</Link>
-                  </div>
-                </details>
+                <RowActionMenu
+                  label={`Actions for ${org.name}`}
+                  trigger={<span className="inline-flex items-center gap-1">View <ChevronDown size={14} /></span>}
+                  triggerClassName="btn ghost slim inline-flex items-center gap-1"
+                  items={[
+                    onOpen
+                      ? { label: "Details", onClick: () => onOpen(org.id) }
+                      : { label: "Details", href: `/app/platform/organisations?org=${org.id}` },
+                    { label: "Structure", href: `/app/platform/network#${org.id}` },
+                    { label: "Subscription", href: "/app/platform/subscriptions" },
+                  ]}
+                />
               </td>
             </tr>
           ))}
