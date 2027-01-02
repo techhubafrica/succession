@@ -1,5 +1,6 @@
 import { randomBytes } from "crypto";
 import { z } from "zod";
+import { resolveAutoPlanningPeriod } from "./fiscal-year";
 import { appendAudit, readStore, resetStore, updateStore } from "./store";
 import { archiveToTrashBin } from "./trash-store";
 import { clearSession, getSession, setSession } from "./session";
@@ -3759,7 +3760,7 @@ export async function updateAuditAccessAction(userIds: string[]) {
           contactPhone: "",
           locations: ["Headquarters"],
           financialYearStart: "01-01",
-          planningPeriod: "FY2026",
+          planningPeriod: resolveAutoPlanningPeriod(undefined),
           approvalOwner: "executive",
           retentionYears: 7,
           assessmentMethod: "Evidence-based position readiness assessment.",

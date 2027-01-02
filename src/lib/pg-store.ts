@@ -3,6 +3,7 @@ import path from "path";
 import type { PoolClient } from "pg";
 import { getPool, withTransaction } from "./db";
 import { syncOrgRelationships } from "./org-sync";
+import { resolveAutoFinancialYearStart, resolveAutoPlanningPeriod } from "./fiscal-year";
 import type {
   AssignedTask,
   OrgUnit,
@@ -187,6 +188,7 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
     announcementsRes,
     assignedTasksRes,
     importedReportsRes,
+    liveCountsRes,
   ] = await Promise.all([
     pool.query(`SELECT * FROM org_units ORDER BY sort_order ASC, id ASC`),
     pool.query(`SELECT * FROM people WHERE organization_id = $1 ORDER BY id ASC`, [orgId]),
@@ -237,6 +239,7 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
     pool.query(`SELECT * FROM platform_announcements ORDER BY COALESCE(published_at, created_at) DESC`),
     pool.query(`SELECT * FROM assigned_tasks WHERE organization_id = $1 ORDER BY created_at DESC`, [orgId]).catch(() => ({ rows: [] })),
     pool.query(`SELECT * FROM imported_reports WHERE organization_id = $1 ORDER BY uploaded_at DESC`, [orgId]).catch(() => ({ rows: [] })),
+    pool.query(`SELECT organization_id, unit_id, COUNT(*)::int AS cnt FROM people WHERE status <> 'separated' GROUP BY organization_id, unit_id`).catch(() => ({ rows: [] })),
   ]);
 
   const rawBrand = (activeRow.brand && typeof activeRow.brand === "object" ? { ...activeRow.brand } : {}) as Tenant["brand"];
@@ -249,7 +252,7 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
     contactPhone: "",
     locations: Array.isArray(activeRow.locations) && activeRow.locations.length ? activeRow.locations : [activeRow.country || "Headquarters"],
     financialYearStart: "01-01",
-    planningPeriod: "FY2026",
+    planningPeriod: resolveAutoPlanningPeriod(undefined),
     approvalOwner: "executive",
     retentionYears: 7,
     assessmentMethod: "Evidence-based position readiness assessment.",
@@ -270,7 +273,14 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
     terms: activeRow.terms ?? {},
     welcome: activeRow.welcome || `Welcome to ${activeRow.name}.`,
     workflow: activeRow.workflow ?? undefined,
-    settings: activeRow.settings ? { ...defaultSettings, ...activeRow.settings } : defaultSettings,
+    settings: activeRow.settings
+      ? {
+          ...defaultSettings,
+          ...activeRow.settings,
+          planningPeriod: resolveAutoPlanningPeriod(activeRow.settings.planningPeriod),
+          financialYearStart: resolveAutoFinancialYearStart(activeRow.settings.financialYearStart),
+        }
+      : defaultSettings,
   };
 
   const units: OrgUnit[] = unitsRes.rows
@@ -434,21 +444,45 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
     };
   });
 
+  const liveOrgCounts = new Map<string, number>();
+  const liveUnitCounts = new Map<string, number>();
+  for (const row of liveCountsRes.rows) {
+    const oId = String(row.organization_id ?? "");
+    const uId = String(row.unit_id ?? "");
+    const cnt = asNum(row.cnt, 0);
+    if (oId) liveOrgCounts.set(oId, (liveOrgCounts.get(oId) ?? 0) + cnt);
+    if (oId && uId) liveUnitCounts.set(`${oId}:${uId}`, cnt);
+  }
+
   const hasWorkspaceUsers = users.some((u) => !u.platformRole && !u.blocked);
   const platformOrgs: PlatformAccount[] = orgRows.rows
     .filter((o) => !(o.id === "ten-aegis" && !hasWorkspaceUsers && people.length === 0))
     .map((o) => {
-    const orgUnits: PlatformUnit[] = unitsRes.rows
-      .filter((u) => u.organization_id === o.id && !u.archived)
-      .map((u) => ({
-        id: u.id,
-        parentId: u.parent_id ?? null,
-        name: u.name,
-        kind: u.kind,
-        headcount: asNum(u.headcount_target, 0),
-        lead: u.lead_name ?? "",
-      }));
+    const rawOrgUnits = unitsRes.rows.filter((u) => u.organization_id === o.id && !u.archived);
+    const childIdsMap = new Map<string, string[]>();
+    for (const u of rawOrgUnits) {
+      if (!u.parent_id) continue;
+      const arr = childIdsMap.get(u.parent_id) ?? [];
+      arr.push(u.id);
+      childIdsMap.set(u.parent_id, arr);
+    }
+    const countSubtree = (uId: string, seen = new Set<string>()): number => {
+      if (seen.has(uId)) return 0;
+      seen.add(uId);
+      const direct = liveUnitCounts.get(`${o.id}:${uId}`) ?? 0;
+      const kids = (childIdsMap.get(uId) ?? []).reduce((s, cid) => s + countSubtree(cid, seen), 0);
+      return direct + kids;
+    };
+    const orgUnits: PlatformUnit[] = rawOrgUnits.map((u) => ({
+      id: u.id,
+      parentId: u.parent_id ?? null,
+      name: u.name,
+      kind: u.kind,
+      headcount: countSubtree(u.id),
+      lead: u.lead_name ?? "",
+    }));
     const members: PlatformMember[] = Array.isArray(o.platform_members) ? o.platform_members : [];
+    const liveUsed = liveOrgCounts.has(o.id) ? (liveOrgCounts.get(o.id) ?? 0) : asNum(o.used_seats, 0);
     return {
       id: o.id,
       name: o.name,
@@ -458,7 +492,7 @@ export async function readSnapshotFromPg(targetOrgId?: string): Promise<Snapshot
       plan: o.plan,
       status: o.status,
       seats: asNum(o.seats, 25),
-      usedSeats: asNum(o.used_seats, 0),
+      usedSeats: liveUsed,
       renewsOn: o.renews_on,
       contact: o.contact,
       locations: o.locations ?? [],

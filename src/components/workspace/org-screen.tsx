@@ -29,6 +29,7 @@ import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { confirmDialog } from "@/components/workspace/confirm-modal";
 import { StructureExtras } from "@/components/workspace/suite-screens";
 import { can } from "@/lib/permissions";
+import { findCeoPerson, sortPeopleExecutiveFirst, sortUnitsExecutiveFirst } from "@/lib/org-order";
 import { fullName } from "@/lib/scope";
 import { useWorkspace } from "@/components/workspace/state";
 import type { OrgUnit, Snapshot } from "@/lib/types";
@@ -91,23 +92,47 @@ export function OrgScreen() {
   }, [active, headUnitId, mergeSource, mergeTarget, newParent, renameId]);
 
   const canManage = can(user.role, "org.manage");
-  const activePeople = useMemo(() => data.people.filter((p) => p.status !== "separated"), [data.people]);
+  const activePeople = useMemo(
+    () => sortPeopleExecutiveFirst(data.people.filter((p) => p.status !== "separated")),
+    [data.people],
+  );
+  const orderedActive = useMemo(
+    () => sortUnitsExecutiveFirst(active, data.people),
+    [active, data.people],
+  );
+  const ceoPerson = useMemo(() => findCeoPerson(data.people), [data.people]);
 
   const roots = useMemo(
-    () => active.filter((unit) => !unit.parentId || !active.some((parent) => parent.id === unit.parentId)),
-    [active],
+    () =>
+      sortUnitsExecutiveFirst(
+        active.filter((unit) => !unit.parentId || !active.some((parent) => parent.id === unit.parentId)),
+        data.people,
+      ),
+    [active, data.people],
   );
   const departmentUnits = useMemo(
-    () => active.filter((u) => ["department", "division", "unit", "office"].includes(u.kind)),
-    [active],
+    () =>
+      sortUnitsExecutiveFirst(
+        active.filter((u) => ["department", "division", "unit", "office"].includes(u.kind)),
+        data.people,
+      ),
+    [active, data.people],
   );
   const regionUnits = useMemo(
-    () => active.filter((u) => ["region", "country", "branch"].includes(u.kind)),
-    [active],
+    () =>
+      sortUnitsExecutiveFirst(
+        active.filter((u) => ["region", "country", "branch"].includes(u.kind)),
+        data.people,
+      ),
+    [active, data.people],
   );
   const teamUnits = useMemo(
-    () => active.filter((u) => u.kind === "team"),
-    [active],
+    () =>
+      sortUnitsExecutiveFirst(
+        active.filter((u) => u.kind === "team"),
+        data.people,
+      ),
+    [active, data.people],
   );
 
   const q = query.trim().toLowerCase();
@@ -151,7 +176,8 @@ export function OrgScreen() {
   }
 
   function renderUnitTable(list: OrgUnit[], emptyMsg: string) {
-    const filtered = list.filter((unit) => {
+    const ordered = sortUnitsExecutiveFirst(list, data.people);
+    const filtered = ordered.filter((unit) => {
       if (!q) return true;
       const head = data.people.find((p) => p.id === unit.headId);
       return `${unit.name} ${unit.kind} ${head ? fullName(head) : ""}`.toLowerCase().includes(q);
@@ -295,7 +321,15 @@ export function OrgScreen() {
             {roots.length > 0 ? (
               <div className="tree-scroll">
                 {roots.map((unit) => (
-                  <TreeBranch key={unit.id} unit={unit} units={active} people={data.people} onOpen={openProfile} />
+                  <TreeBranch
+                    key={unit.id}
+                    unit={unit}
+                    units={orderedActive}
+                    people={data.people}
+                    ceoFallback={ceoPerson}
+                    isRoot
+                    onOpen={openProfile}
+                  />
                 ))}
               </div>
             ) : (
@@ -360,7 +394,7 @@ export function OrgScreen() {
                 Showing functional units with assigned teams. Create dedicated teams using <strong>Add Team</strong>.
               </p>
               <div className="aegis-grid-cards">
-                {active
+                {orderedActive
                   .filter((u) => !q || u.name.toLowerCase().includes(q))
                   .map((unit, idx) => {
                     const head = data.people.find((p) => p.id === unit.headId);
@@ -640,15 +674,24 @@ function TreeBranch({
   unit,
   units,
   people,
+  ceoFallback,
+  isRoot = false,
   onOpen,
 }: {
   unit: OrgUnit;
   units: OrgUnit[];
   people: Snapshot["people"];
+  ceoFallback?: Snapshot["people"][number];
+  isRoot?: boolean;
   onOpen: (id: string) => void;
 }) {
-  const kids = units.filter((item) => item.parentId === unit.id);
-  const head = people.find((person) => person.id === unit.headId);
+  const kids = sortUnitsExecutiveFirst(
+    units.filter((item) => item.parentId === unit.id),
+    people,
+  );
+  const directHead = people.find((person) => person.id === unit.headId && person.status !== "separated");
+  // On the root Executive node, always surface the CEO first if no head is explicitly assigned
+  const head = directHead ?? (isRoot ? ceoFallback : undefined);
   return (
     <div className={kids.length ? "tree-branch has-kids" : "tree-branch"}>
       <button
@@ -665,7 +708,9 @@ function TreeBranch({
       </button>
       {kids.length > 0 && (
         <div className="tree-kids">
-          {kids.map((child) => <TreeBranch key={child.id} unit={child} units={units} people={people} onOpen={onOpen} />)}
+          {kids.map((child) => (
+            <TreeBranch key={child.id} unit={child} units={units} people={people} onOpen={onOpen} />
+          ))}
         </div>
       )}
     </div>

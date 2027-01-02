@@ -19,6 +19,7 @@ import {
   toggleTransferAction,
 } from "@/lib/actions";
 import { can } from "@/lib/permissions";
+import { resolveAutoPlanningPeriod } from "@/lib/fiscal-year";
 import { LegacyRetirementAlertsPanel } from "@/components/workspace/retirement-alerts";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { activePeopleInScope, fullName } from "@/lib/scope";
@@ -292,7 +293,7 @@ export function SuccessionScreen() {
         actions={(
           <>
             <ExportMenu getData={successionDataset} />
-            <span className="pill ok">{cycle?.period ?? data.tenant.settings?.planningPeriod ?? "Current"}</span>
+            <span className="pill ok">{resolveAutoPlanningPeriod(cycle?.period ?? data.tenant.settings?.planningPeriod)}</span>
             {edit && (
               <button type="button" className="btn" onClick={() => setCycleModalOpen(true)}>
                 <Plus size={15} /> {tx("New Cycle")}
@@ -308,7 +309,7 @@ export function SuccessionScreen() {
           people={activePeople}
           savedIndicators={data.tenant.settings?.defaultCycleIndicators ?? []}
           directApprover={directApprover}
-          defaultPeriod={data.tenant.settings?.planningPeriod ?? "FY2026"}
+          defaultPeriod={resolveAutoPlanningPeriod(data.tenant.settings?.planningPeriod)}
           onClose={() => setCycleModalOpen(false)}
           onRoleCreated={(snapshot, newRoleId) => {
             setData(snapshot);

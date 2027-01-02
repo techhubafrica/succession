@@ -27,6 +27,7 @@ import { contrastRatio, term } from "@/lib/packs";
 import { planDomainTier } from "@/lib/payment-types";
 import { ROLE_DISPLAY, orgPortalCodeFor } from "@/lib/portal";
 import { PLATFORM_BASE_DOMAIN, PLATFORM_DEFAULT_HOST, defaultWhiteLabelConfig } from "@/lib/white-label";
+import { resolveAutoFinancialYearStart, resolveAutoPlanningPeriod } from "@/lib/fiscal-year";
 import { useWorkspace } from "@/components/workspace/state";
 import type { ColorMode, CycleIndicator, CycleIndicatorCategory, Density, OrgSettings } from "@/lib/types";
 
@@ -107,8 +108,8 @@ export function CompanySetupScreen() {
     contactEmail: "",
     contactPhone: "",
     locations: [data.tenant.country || "Headquarters"],
-    financialYearStart: "01-01",
-    planningPeriod: "FY2026",
+    financialYearStart: resolveAutoFinancialYearStart(undefined),
+    planningPeriod: resolveAutoPlanningPeriod(undefined),
     approvalOwner: "executive",
     retentionYears: 7,
     assessmentMethod: "Evidence-based position readiness assessment.",
@@ -134,8 +135,8 @@ export function CompanySetupScreen() {
   const [dateFormat, setDateFormat] = useState<"DD/MM/YYYY" | "MM/DD/YYYY" | "YYYY-MM-DD">(settings.dateFormat ?? "DD/MM/YYYY");
 
   // HR & Succession defaults state
-  const [financialYearStart, setFinancialYearStart] = useState(settings.financialYearStart ?? "01-01");
-  const [planningPeriod, setPlanningPeriod] = useState(settings.planningPeriod ?? "FY2026");
+  const [financialYearStart, setFinancialYearStart] = useState(resolveAutoFinancialYearStart(settings.financialYearStart));
+  const [planningPeriod, setPlanningPeriod] = useState(resolveAutoPlanningPeriod(settings.planningPeriod));
   const [approvalOwner, setApprovalOwner] = useState<"committee" | "executive">(settings.approvalOwner ?? "executive");
   const [retentionYears, setRetentionYears] = useState(settings.retentionYears ?? 7);
   const [probationDays, setProbationDays] = useState(settings.probationDays ?? 90);
@@ -251,8 +252,8 @@ export function CompanySetupScreen() {
         workingDays,
         workingHours: workingHours.trim() || "08:00 - 17:00",
         dateFormat,
-        financialYearStart: financialYearStart.trim() || "01-01",
-        planningPeriod: planningPeriod.trim() || "FY2026",
+        financialYearStart: resolveAutoFinancialYearStart(financialYearStart.trim()),
+        planningPeriod: resolveAutoPlanningPeriod(planningPeriod.trim()),
         approvalOwner,
         retentionYears: Number(retentionYears) || 7,
         probationDays: Number(probationDays) || 90,

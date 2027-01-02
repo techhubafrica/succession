@@ -28,6 +28,7 @@ import {
   Zap,
 } from "lucide-react";
 import { ShieldMark } from "@/components/marketing/chrome";
+import { resolveAutoPlanningPeriod } from "@/lib/fiscal-year";
 import { useWorkspace } from "@/components/workspace/state";
 import { closingBalance } from "@/lib/leave-engine";
 import { rolesInScope } from "@/lib/cascade";
@@ -106,7 +107,7 @@ export function WelcomeScreen() {
   const account = data.users.find((u) => u.id === user.id);
   const asOfToday = todayIso();
   const currentYear = Number(asOfToday.slice(0, 4));
-  const planningPeriod = data.tenant.settings?.planningPeriod || `FY${currentYear}`;
+  const planningPeriod = resolveAutoPlanningPeriod(data.tenant.settings?.planningPeriod);
 
   useEffect(() => {
     const updateClock = () => {

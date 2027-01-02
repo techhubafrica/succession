@@ -64,6 +64,8 @@ import { HAT_LABEL, canApprovePlan, canEditSuite, canReviewPlan, competencyGaps,
 import { successionHealth } from "@/lib/succession-engine";
 import { motion } from "framer-motion";
 import { BulkActionBar } from "@/components/workspace/bulk-bar";
+import { EditableOrgCoverFrame } from "@/components/workspace/org-cover-frame";
+import { displayFinancialYear, resolveAutoFinancialYearStart, resolveAutoPlanningPeriod } from "@/lib/fiscal-year";
 import { Bars, Donut, Face, HBars, HqArt, LineTabs, Modal, PageHead, Panel, ProgressBar, SparkRing, StatTiles, initials } from "@/components/workspace/console";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { ExportMenu } from "@/components/workspace/export-menu";
@@ -187,8 +189,8 @@ export function OrganisationScreen() {
     contactEmail: "",
     contactPhone: "",
     locations: [data.tenant.country || "Headquarters"],
-    financialYearStart: "01-01",
-    planningPeriod: "FY2026",
+    financialYearStart: resolveAutoFinancialYearStart(undefined),
+    planningPeriod: resolveAutoPlanningPeriod(undefined),
     approvalOwner: "executive",
     retentionYears: 7,
     assessmentMethod: "Each position keeps its own evidence.",
@@ -425,14 +427,7 @@ export function OrganisationScreen() {
             <h2 className="mt-4 text-3xl font-extrabold tracking-tight">{orgName}</h2>
             <p className="mt-1 text-sm text-[var(--muted)]">{settings.industry}</p>
 
-            <div className="org-cover-frame">
-              {orgCover ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img src={orgCover} alt={`${orgName} headquarters`} />
-              ) : (
-                <HqArt label={`${orgName} headquarters`} />
-              )}
-            </div>
+            <EditableOrgCoverFrame />
 
             {mediaError && <p className="mt-2 text-sm text-[var(--danger)]">{mediaError}</p>}
 
@@ -445,6 +440,7 @@ export function OrganisationScreen() {
             <dl className="profile-meta-dl mt-5">
               <div><dt>Established:</dt><dd>{established}</dd></div>
               <div><dt>Employees:</dt><dd>{staff.length.toLocaleString()}</dd></div>
+              <div><dt>Departments / Units:</dt><dd>{data.units.filter((u) => !u.archived).length.toLocaleString()}</dd></div>
               <div><dt>Headquarters:</dt><dd>{settings.locations[0] ? `${settings.locations[0]}, ${data.tenant.country}` : data.tenant.country}</dd></div>
             </dl>
           </motion.section>
@@ -458,7 +454,7 @@ export function OrganisationScreen() {
             <dl className="profile-meta-dl">
               <div><dt>Industry:</dt><dd>{settings.industry}</dd></div>
               <div><dt>Country:</dt><dd>{data.tenant.country}</dd></div>
-              <div><dt>Financial Year:</dt><dd>{settings.planningPeriod.replace("FY", "")}</dd></div>
+              <div><dt>Financial Year:</dt><dd>{displayFinancialYear(settings.planningPeriod)}</dd></div>
             </dl>
 
             <div className="border-t border-[var(--line)] pt-5">
@@ -1023,12 +1019,7 @@ export function OrganisationScreen() {
       {tab === "branding" && (
         <div className="org-profile">
           <Panel>
-            {orgCover ? (
-              /* eslint-disable-next-line @next/next/no-img-element */
-              <img className="org-cover" src={orgCover} alt="" />
-            ) : (
-              <HqArt label={orgName} />
-            )}
+            <EditableOrgCoverFrame className="!mt-0" imgClassName="!h-48" />
             <div className="profile-identity">
               {orgLogo ? (
                 /* eslint-disable-next-line @next/next/no-img-element */
@@ -1184,29 +1175,29 @@ export function OrganisationScreen() {
                 <input
                   className="field bg-[var(--surface)]"
                   name="yearStart"
-                  defaultValue={settings.financialYearStart}
-                  placeholder="e.g. January or 2026"
+                  defaultValue={resolveAutoFinancialYearStart(settings.financialYearStart)}
+                  placeholder="e.g. January or 2027"
                   disabled={!edit}
                 />
               </label>
               <p className="text-[0.72rem] leading-relaxed text-[var(--muted)]">
-                When your organisation&apos;s annual operating &amp; leave cycle starts (e.g. <strong>January</strong> or <strong>2026</strong>).
+                When your organisation&apos;s annual operating &amp; leave cycle starts. Rolls forward automatically at the start of every new calendar year.
               </p>
             </div>
 
             <div className="rounded-2xl border border-[var(--line)] bg-[var(--bg)]/45 p-4 space-y-1.5">
               <label className="field-label">
-                Active Planning Cycle
+                Active Planning Cycle (Auto-Updates Yearly)
                 <input
                   className="field bg-[var(--surface)]"
                   name="period"
-                  defaultValue={settings.planningPeriod}
-                  placeholder="e.g. 2026 or FY2026"
+                  defaultValue={resolveAutoPlanningPeriod(settings.planningPeriod)}
+                  placeholder={`e.g. ${displayFinancialYear(undefined)} or ${resolveAutoPlanningPeriod(undefined)}`}
                   disabled={!edit}
                 />
               </label>
               <p className="text-[0.72rem] leading-relaxed text-[var(--muted)]">
-                The label for your current annual review year (e.g. <strong>2026</strong> or <strong>FY2026</strong> — &ldquo;FY&rdquo; means Fiscal/Financial Year). Shown on reports and appraisals.
+                Automatically advances to the new financial year every January 1st (currently <strong>{resolveAutoPlanningPeriod(settings.planningPeriod)}</strong>). Shown on dashboards, reports, and appraisals.
               </p>
             </div>
 

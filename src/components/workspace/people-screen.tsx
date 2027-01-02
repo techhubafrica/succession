@@ -14,6 +14,7 @@ import { BulkActionBar } from "@/components/workspace/bulk-bar";
 import { can } from "@/lib/permissions";
 import { fullName, peopleInScope, resolvePlacement } from "@/lib/scope";
 import { computeRetirementProfile, DEFAULT_RETIREMENT_AGE } from "@/lib/retirement";
+import { sortPeopleExecutiveFirst } from "@/lib/org-order";
 import { useWorkspace } from "@/components/workspace/state";
 import type { Person, Role } from "@/lib/types";
 
@@ -92,8 +93,8 @@ export function PeopleScreen() {
       ...Object.values(person.customFields ?? {}),
     ].join(" ").toLowerCase().includes(needle);
   };
-  const active = people.filter((person) => person.status !== "separated" && matches(person));
-  const former = people.filter((person) => person.status === "separated" && matches(person));
+  const active = sortPeopleExecutiveFirst(people.filter((person) => person.status !== "separated" && matches(person)));
+  const former = sortPeopleExecutiveFirst(people.filter((person) => person.status === "separated" && matches(person)));
 
   function directoryDataset() {
     const extraKeys: string[] = [];

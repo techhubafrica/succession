@@ -47,11 +47,14 @@ import { closingBalance } from "@/lib/leave-engine";
 import { formatScore, gradeFromScore, weightedScore, rag } from "@/lib/performance-engine";
 import { AiInsightsStrip } from "@/components/assistant/insights-strip";
 import { JoinInstitutionCard } from "@/components/workspace/join-institution-card";
-import { Bars, Donut, Face, HqArt, KpiCardGrid, PageHead, Panel, ago } from "@/components/workspace/console";
+import { Bars, Donut, Face, KpiCardGrid, PageHead, Panel, ago } from "@/components/workspace/console";
 import { ExportMenu } from "@/components/workspace/export-menu";
 import { FlashBanner } from "@/components/workspace/flash-banner";
 import { AuditorDashboard } from "@/components/workspace/auditor-dashboard";
+import { EditableOrgCoverFrame } from "@/components/workspace/org-cover-frame";
 import { EmployeeCvCard, LegacyRetirementAlertsPanel } from "@/components/workspace/retirement-alerts";
+import { displayFinancialYear, resolveAutoPlanningPeriod } from "@/lib/fiscal-year";
+import { unitExecutiveRank } from "@/lib/org-order";
 import { useProfile } from "@/components/workspace/person-sheet";
 import { can } from "@/lib/permissions";
 import { fullName, monitoredPeople, peopleInScope, resolvePlacement, todayIso, unitChoices } from "@/lib/scope";
@@ -569,7 +572,7 @@ function EmployeeDashboard() {
 }
 
 function LeadershipDashboard() {
-  const { data, setData, user, t, pack, copy, tx, orgName, orgCover, activePlan, currentYear: workspaceCurrentYear, selectedYear, setSelectedYear } = useWorkspace();
+  const { data, setData, user, t, pack, copy, tx, orgName, activePlan, currentYear: workspaceCurrentYear, selectedYear, setSelectedYear } = useWorkspace();
   const [unitFilter, setUnitFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [actionBusy, setActionBusy] = useState<string | null>(null);
@@ -615,9 +618,20 @@ function LeadershipDashboard() {
   const scopedRoles = rolesInScope(data, user).filter((role) => !unitSet || unitSet.has(role.unitId));
   const health = successionHealth(scopedRoles);
   const pulses = visiblePulses(data, user);
-  const ladder = pulses.filter((pulse) =>
-    ["organisation", "country", "region", "branch", "department", "team"].includes(pulse.kind),
-  );
+  const unitsByIdMap = useMemo(() => new Map(data.units.map((u) => [u.id, u])), [data.units]);
+  const peopleByIdMap = useMemo(() => new Map(data.people.map((p) => [p.id, p])), [data.people]);
+  const ladder = pulses
+    .filter((pulse) =>
+      ["organisation", "country", "region", "branch", "department", "team"].includes(pulse.kind),
+    )
+    .sort((a, b) => {
+      const ua = unitsByIdMap.get(a.id);
+      const ub = unitsByIdMap.get(b.id);
+      const ra = ua ? unitExecutiveRank(ua, peopleByIdMap) : 9;
+      const rb = ub ? unitExecutiveRank(ub, peopleByIdMap) : 9;
+      if (ra !== rb) return ra - rb;
+      return a.name.localeCompare(b.name);
+    });
   const focus = ladder[0];
   const gaps = health.failures;
   const kpis = data.kpis.filter((kpi) => people.some((person) => person.id === kpi.personId));
@@ -1191,7 +1205,7 @@ function LeadershipDashboard() {
           />
         </Panel>
         )}
-        <Panel title="Performance Distribution" icon={<BarChart3 size={15} />} extra={<span className="text-xs font-semibold text-[var(--muted)]">{settings?.planningPeriod ?? "Current Period"}</span>}>
+        <Panel title="Performance Distribution" icon={<BarChart3 size={15} />} extra={<span className="text-xs font-semibold text-[var(--muted)]">{resolveAutoPlanningPeriod(settings?.planningPeriod)}</span>}>
           <Bars rows={[
             { label: "A", value: gradeBuckets.A, color: "#094F2A" },
             { label: "B", value: gradeBuckets.B, color: "#0E7A40" },
@@ -1266,14 +1280,7 @@ function LeadershipDashboard() {
 
       <Panel className="spotlight">
         <div className="spotlight-grid">
-          <div className="org-cover-frame !mt-0">
-            {orgCover ? (
-              /* eslint-disable-next-line @next/next/no-img-element */
-              <img className="!h-44" src={orgCover} alt={`${orgName} headquarters`} />
-            ) : (
-              <HqArt label={`${orgName} headquarters`} />
-            )}
-          </div>
+          <EditableOrgCoverFrame className="!mt-0" imgClassName="!h-44" />
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <p className="eyebrow inline-flex items-center gap-1.5"><Building2 size={13} className="text-[var(--primary)]" /> {tx("Organisation Overview")}</p>
@@ -1283,7 +1290,8 @@ function LeadershipDashboard() {
             <ul className="spotlight-facts">
               <li><span>Headquarters</span><b>{settings?.locations?.slice(0, 2).join(", ") || data.tenant.country}</b></li>
               <li><span>Industry</span><b>{settings?.industry ?? data.tenant.sectorLabel}</b></li>
-              <li><span>Planning Year</span><b>{settings?.planningPeriod?.replace("FY", "") ?? String(currentYear)}</b></li>
+              <li><span>Employees</span><b>{data.people.filter((p) => p.status !== "separated").length.toLocaleString()}</b></li>
+              <li><span>Financial Year</span><b>{displayFinancialYear(settings?.planningPeriod)}</b></li>
             </ul>
           </div>
           <Link href="/app/organisation" className="btn">{tx("View Organisation Profile")} →</Link>

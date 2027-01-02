@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "crypto";
+import { resolveAutoPlanningPeriod } from "./fiscal-year";
 import { appendAudit, readStore, rechainAudit, updateStore } from "./store";
 import { checkDbHealth, isDatabaseConfigured, type DbHealth } from "./db";
 import { readSnapshotFromPg, writeSnapshotToPg } from "./pg-store";
@@ -204,7 +205,7 @@ function ensureTenantSettings(draft: Snapshot): OrgSettings {
       contactPhone: "",
       locations: [draft.tenant.country || "Headquarters"],
       financialYearStart: "01-01",
-      planningPeriod: "FY2026",
+      planningPeriod: resolveAutoPlanningPeriod(undefined),
       approvalOwner: "executive",
       retentionYears: 7,
       assessmentMethod: "Evidence-based position readiness assessment.",
@@ -523,7 +524,7 @@ export async function saveCycleAction(input: {
     draft.cycles.unshift({
       id: cycleId,
       name,
-      period: input.period?.trim() || draft.tenant.settings?.planningPeriod || "FY2026",
+      period: input.period?.trim() || resolveAutoPlanningPeriod(draft.tenant.settings?.planningPeriod),
       objective: input.objective?.trim() || "Identify and prepare successors across departments based on competencies.",
       status: autoApproved ? "approved" : "in_review",
       positionIds: (input.positionIds ?? []).filter((id) => draft.roles.some((role) => role.id === id)),

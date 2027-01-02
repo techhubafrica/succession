@@ -1,6 +1,8 @@
 import type { OrgUnit, Person, PlatformMember, PlatformUnit, Snapshot, User } from "./types";
 import { portalCodeFor } from "./portal";
 import { defaultPortraitFor } from "./gender-avatar";
+import { resolveAutoFinancialYearStart, resolveAutoPlanningPeriod } from "./fiscal-year";
+import { sortPlatformMembersExecutiveFirst, sortPlatformUnitsExecutiveFirst } from "./org-order";
 
 const DEFAULT_PORTRAITS: Record<string, string> = {
   "p-selorm": "/portraits/selorm.jpg",
@@ -59,7 +61,7 @@ function buildLivePlatformUnits(snapshot: Snapshot): PlatformUnit[] {
     return total;
   };
 
-  return activeUnits.map((unit) => {
+  const built = activeUnits.map((unit) => {
     const head = unit.headId ? peopleById.get(unit.headId) : undefined;
     const actualCount = countRecursive(unit.id);
     return {
@@ -67,14 +69,15 @@ function buildLivePlatformUnits(snapshot: Snapshot): PlatformUnit[] {
       parentId: unit.parentId,
       name: unit.name,
       kind: unit.kind,
-      headcount: Math.max(actualCount, unit.headcountTarget ?? 0),
+      headcount: actualCount,
       lead: head && head.status !== "separated" ? `${head.firstName} ${head.lastName}` : "",
     };
   });
+  return sortPlatformUnitsExecutiveFirst(built);
 }
 
 function buildLivePlatformMembers(snapshot: Snapshot): PlatformMember[] {
-  return snapshot.people
+  const list = snapshot.people
     .filter((person) => person.status !== "separated")
     .map((person) => {
       const name = `${person.firstName} ${person.lastName}`.trim();
@@ -86,6 +89,7 @@ function buildLivePlatformMembers(snapshot: Snapshot): PlatformMember[] {
         photo: person.avatarDataUrl || defaultPortraitFor(name, person.sex) || DEFAULT_PORTRAITS[person.id],
       };
     });
+  return sortPlatformMembersExecutiveFirst(list);
 }
 
 /**
@@ -241,6 +245,11 @@ export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
   const primaryId = snapshot.tenant.id === "ten-meridian" ? "org-meridian" : snapshot.tenant.id;
   const hasWorkspaceUsers = snapshot.users.some((u) => !u.platformRole && !u.blocked);
   const activeHeadcount = activePeopleIds.size;
+  snapshot.tenant.size = `${activeHeadcount} employee${activeHeadcount === 1 ? "" : "s"}`;
+  if (snapshot.tenant.settings) {
+    snapshot.tenant.settings.planningPeriod = resolveAutoPlanningPeriod(snapshot.tenant.settings.planningPeriod);
+    snapshot.tenant.settings.financialYearStart = resolveAutoFinancialYearStart(snapshot.tenant.settings.financialYearStart);
+  }
   const isEmptyAnchor = primaryId === "ten-aegis" && !hasWorkspaceUsers && activeHeadcount === 0;
 
   if (isEmptyAnchor) {
@@ -301,11 +310,16 @@ export function syncOrgRelationships(snapshot: Snapshot): Snapshot {
       : [{ id: `${org.id}-root`, parentId: null, name: org.name, kind: "organisation", headcount: org.usedSeats || 0, lead: "" }];
     const unitIds = new Set(org.units.map((u) => u.id));
     const orgRoot = org.units.find((u) => !u.parentId)?.id ?? org.units[0].id;
-    org.members = (org.members ?? []).map((member) => ({
-      ...member,
-      unitId: unitIds.has(member.unitId) ? member.unitId : orgRoot,
-    }));
-    org.usedSeats = Math.max(org.usedSeats, org.members.length);
+    org.members = sortPlatformMembersExecutiveFirst(
+      (org.members ?? []).map((member) => ({
+        ...member,
+        unitId: unitIds.has(member.unitId) ? member.unitId : orgRoot,
+      })),
+    );
+    org.units = sortPlatformUnitsExecutiveFirst(org.units, org.members);
+    if (org.usedSeats <= 0 && org.members.length > 0) {
+      org.usedSeats = org.members.length;
+    }
     org.seats = Math.max(org.seats, org.usedSeats);
   }
 
