@@ -8,7 +8,9 @@ import {
   GitFork,
   Globe2,
   Layers,
+  Minus,
   Plus,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -62,6 +64,7 @@ export function OrgScreen() {
   const openProfile = useProfile();
   const active = useMemo(() => data.units.filter((unit) => !unit.archived), [data.units]);
   const [view, setView] = useState<OrgViewTab>("headoffice");
+  const [treeZoom, setTreeZoom] = useState(1);
   const [query, setQuery] = useState("");
   const [manageOpen, setManageOpen] = useState(false);
   const [error, setError] = useState("");
@@ -312,25 +315,65 @@ export function OrgScreen() {
           <Panel
             title="Head office view — Executive Hierarchy"
             icon={<Building2 size={15} />}
-            extra={canManage ? (
-              <button type="button" className="btn ghost slim" onClick={() => setManageOpen(true)}>
-                <SlidersHorizontal size={13} /> Manage Tree
-              </button>
-            ) : undefined}
+            extra={(
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-1.5 py-1 text-xs">
+                  <button
+                    type="button"
+                    className="grid h-6 w-6 place-items-center rounded-lg hover:bg-[var(--bg2)]"
+                    aria-label="Zoom out"
+                    onClick={() => setTreeZoom((z) => Math.max(0.65, Math.round((z - 0.1) * 100) / 100))}
+                  >
+                    <Minus size={12} />
+                  </button>
+                  <span className="min-w-[2.6rem] text-center font-mono text-[0.72rem] font-bold">
+                    {Math.round(treeZoom * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    className="grid h-6 w-6 place-items-center rounded-lg hover:bg-[var(--bg2)]"
+                    aria-label="Zoom in"
+                    onClick={() => setTreeZoom((z) => Math.min(1.2, Math.round((z + 0.1) * 100) / 100))}
+                  >
+                    <Plus size={12} />
+                  </button>
+                  {treeZoom !== 1 && (
+                    <button
+                      type="button"
+                      className="grid h-6 w-6 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--bg2)] hover:text-[var(--ink)]"
+                      aria-label="Reset zoom"
+                      onClick={() => setTreeZoom(1)}
+                    >
+                      <RotateCcw size={11} />
+                    </button>
+                  )}
+                </div>
+                {canManage && (
+                  <button type="button" className="btn ghost slim" onClick={() => setManageOpen(true)}>
+                    <SlidersHorizontal size={13} /> Manage Tree
+                  </button>
+                )}
+              </div>
+            )}
           >
             {roots.length > 0 ? (
               <div className="tree-scroll">
-                {roots.map((unit) => (
-                  <TreeBranch
-                    key={unit.id}
-                    unit={unit}
-                    units={orderedActive}
-                    people={data.people}
-                    ceoFallback={ceoPerson}
-                    isRoot
-                    onOpen={openProfile}
-                  />
-                ))}
+                <div
+                  className="tree-canvas"
+                  style={treeZoom !== 1 ? { zoom: treeZoom } : undefined}
+                >
+                  {roots.map((unit) => (
+                    <TreeBranch
+                      key={unit.id}
+                      unit={unit}
+                      units={orderedActive}
+                      people={data.people}
+                      ceoFallback={ceoPerson}
+                      depth={0}
+                      onOpen={openProfile}
+                    />
+                  ))}
+                </div>
               </div>
             ) : (
               <p className="text-sm text-[var(--muted)]">
@@ -675,16 +718,17 @@ function TreeBranch({
   units,
   people,
   ceoFallback,
-  isRoot = false,
+  depth = 0,
   onOpen,
 }: {
   unit: OrgUnit;
   units: OrgUnit[];
   people: Snapshot["people"];
   ceoFallback?: Snapshot["people"][number];
-  isRoot?: boolean;
+  depth?: number;
   onOpen: (id: string) => void;
 }) {
+  const isRoot = depth === 0;
   const kids = sortUnitsExecutiveFirst(
     units.filter((item) => item.parentId === unit.id),
     people,
@@ -692,24 +736,44 @@ function TreeBranch({
   const directHead = people.find((person) => person.id === unit.headId && person.status !== "separated");
   // On the root Executive node, always surface the CEO first if no head is explicitly assigned
   const head = directHead ?? (isRoot ? ceoFallback : undefined);
+  const subIds = descendants(units, unit.id);
+  const staffCount = people.filter((p) => p.status !== "separated" && subIds.has(p.unitId)).length;
+  const tierClass = isRoot ? "is-root" : depth === 1 ? "is-tier-1" : "is-tier-2";
+
   return (
     <div className={kids.length ? "tree-branch has-kids" : "tree-branch"}>
       <button
         type="button"
-        className="tree-card"
+        className={`tree-card ${tierClass}`}
         onClick={() => head && onOpen(head.id)}
       >
-        <div className="flex justify-center">
-          <Face name={head ? fullName(head) : unit.name} src={head?.avatarDataUrl} mark={head ? "person" : "place"} size={40} />
+        <div className="tree-card-meta">
+          <span className="tree-kind-tag">{isRoot ? "Executive Lead" : unit.kind}</span>
+          <span className="tree-count-tag">{staffCount} staff</span>
         </div>
-        <b>{head?.title ?? unit.kind}</b>
-        <span>{head ? fullName(head) : "Vacant"}</span>
-        <small>{unit.name}</small>
+        <div className="tree-avatar-wrap">
+          <Face
+            name={head ? fullName(head) : unit.name}
+            src={head?.avatarDataUrl}
+            mark={head ? "person" : "place"}
+            size={isRoot ? 52 : 44}
+          />
+        </div>
+        <b className="tree-role-title">{head?.title ?? unit.kind}</b>
+        <span className="tree-person-name">{head ? fullName(head) : "Vacant Position"}</span>
+        <small className="tree-unit-label">{unit.name}</small>
       </button>
       {kids.length > 0 && (
         <div className="tree-kids">
           {kids.map((child) => (
-            <TreeBranch key={child.id} unit={child} units={units} people={people} onOpen={onOpen} />
+            <TreeBranch
+              key={child.id}
+              unit={child}
+              units={units}
+              people={people}
+              depth={depth + 1}
+              onOpen={onOpen}
+            />
           ))}
         </div>
       )}
