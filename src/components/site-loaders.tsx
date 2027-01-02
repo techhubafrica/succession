@@ -36,14 +36,14 @@ export function CircularNavigationOverlay({ label = "Loading page" }: { label?: 
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.18, ease: "easeOut" }}
+      transition={{ duration: 0.12, ease: "easeOut" }}
       className="aegis-nav-blur-overlay fixed inset-0 z-[85] grid place-items-center"
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.88 }}
+        initial={{ opacity: 0, scale: 0.92 }}
         animate={{ opacity: 1, scale: 1 }}
-        exit={{ opacity: 0, scale: 0.92 }}
-        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        exit={{ opacity: 0, scale: 0.96 }}
+        transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
         className="relative grid h-24 w-24 place-items-center sm:h-28 sm:w-28"
       >
         {/* Soft ambient radial halo behind the circular icon */}
@@ -148,8 +148,8 @@ function WebsitePreloader({
           aria-live="polite"
           aria-label="Loading Workforce Development & Continuity platform"
           initial={{ opacity: 1 }}
-          exit={{ opacity: 0, scale: 1.025, filter: "blur(6px)" }}
-          transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
+          exit={{ opacity: 0, scale: 1.015 }}
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
           className="aegis-preloader fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden px-6 text-white"
         >
           {/* Subtle architectural grid & ambient radial light orbs */}
@@ -284,7 +284,8 @@ function WebsitePreloader({
 
 /**
  * Tracks internal page navigations and shows the blurred circular icon overlay
- * until the next route finishes rendering.
+ * only if a transition actually takes longer than a brief threshold, then hides
+ * it immediately as soon as the destination route finishes rendering.
  */
 function NavigationObserver({ suppress }: { suppress: boolean }) {
   const pathname = usePathname();
@@ -292,51 +293,57 @@ function NavigationObserver({ suppress }: { suppress: boolean }) {
   const routeKey = `${pathname}?${searchParams?.toString() ?? ""}`;
 
   const [navigating, setNavigating] = useState(false);
-  const startedAtRef = useRef<number>(0);
+  const showTimerRef = useRef<number | null>(null);
   const safetyTimerRef = useRef<number | null>(null);
-  const hideTimerRef = useRef<number | null>(null);
   const prevRouteRef = useRef<string>(routeKey);
   const suppressRef = useRef(suppress);
   suppressRef.current = suppress;
 
   const clearTimers = useCallback(() => {
+    if (showTimerRef.current !== null) {
+      window.clearTimeout(showTimerRef.current);
+      showTimerRef.current = null;
+    }
     if (safetyTimerRef.current !== null) {
       window.clearTimeout(safetyTimerRef.current);
       safetyTimerRef.current = null;
     }
-    if (hideTimerRef.current !== null) {
-      window.clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = null;
-    }
   }, []);
+
+  const stopNavigation = useCallback(() => {
+    clearTimers();
+    setNavigating(false);
+  }, [clearTimers]);
 
   const beginNavigation = useCallback(() => {
     if (suppressRef.current) return;
     clearTimers();
-    startedAtRef.current = Date.now();
-    setNavigating(true);
-    // Safety cap so a cancelled navigation or file download never traps the overlay
+    // Only reveal the blocking overlay if navigation actually takes > 200ms
+    showTimerRef.current = window.setTimeout(() => {
+      showTimerRef.current = null;
+      setNavigating(true);
+    }, 200);
+    // Safety cap so a cancelled navigation, same-route redirect, or file download never traps the overlay
     safetyTimerRef.current = window.setTimeout(() => {
+      safetyTimerRef.current = null;
+      if (showTimerRef.current !== null) {
+        window.clearTimeout(showTimerRef.current);
+        showTimerRef.current = null;
+      }
       setNavigating(false);
-    }, 8000);
+    }, 3500);
   }, [clearTimers]);
 
-  // Hide smoothly once the route actually completes
+  // Hide immediately once the destination route renders
   useEffect(() => {
     if (prevRouteRef.current === routeKey) return;
     prevRouteRef.current = routeKey;
-    if (!navigating) return;
+    stopNavigation();
+  }, [routeKey, stopNavigation]);
 
-    const elapsed = Date.now() - startedAtRef.current;
-    const minVisibleMs = 260;
-    const remaining = Math.max(0, minVisibleMs - elapsed);
-    clearTimers();
-    hideTimerRef.current = window.setTimeout(() => {
-      setNavigating(false);
-    }, remaining);
-  }, [routeKey, navigating, clearTimers]);
-
-  // Listen to internal link clicks, programmatic history.pushState, and browser back/forward
+  // Listen to internal link clicks and browser back/forward.
+  // Note: Do NOT monkey-patch window.history.pushState to start navigation — Next.js App Router calls
+  // pushState when committing a finished navigation, which previously re-triggered the loader after load.
   useEffect(() => {
     function handleClick(event: MouseEvent) {
       if (event.defaultPrevented) return;
@@ -348,7 +355,13 @@ function NavigationObserver({ suppress }: { suppress: boolean }) {
       if (anchor.hasAttribute("download")) return;
 
       const rawHref = anchor.getAttribute("href") ?? "";
-      if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("mailto:") || rawHref.startsWith("tel:") || rawHref.startsWith("javascript:")) {
+      if (
+        !rawHref ||
+        rawHref.startsWith("#") ||
+        rawHref.startsWith("mailto:") ||
+        rawHref.startsWith("tel:") ||
+        rawHref.startsWith("javascript:")
+      ) {
         return;
       }
 
@@ -368,37 +381,20 @@ function NavigationObserver({ suppress }: { suppress: boolean }) {
       beginNavigation();
     }
 
-    const originalPushState = window.history.pushState.bind(window.history);
-    window.history.pushState = function patchedPushState(
-      data: unknown,
-      unused: string,
-      url?: string | URL | null,
-    ) {
-      if (url) {
-        try {
-          const dest = new URL(String(url), window.location.href);
-          if (
-            dest.origin === window.location.origin &&
-            (dest.pathname !== window.location.pathname || dest.search !== window.location.search)
-          ) {
-            beginNavigation();
-          }
-        } catch {
-          // ignore malformed URL
-        }
-      }
-      return originalPushState(data, unused, url);
-    };
+    function handlePageShow() {
+      stopNavigation();
+    }
 
     document.addEventListener("click", handleClick, true);
     window.addEventListener("popstate", handlePopState);
+    window.addEventListener("pageshow", handlePageShow);
     return () => {
       document.removeEventListener("click", handleClick, true);
       window.removeEventListener("popstate", handlePopState);
-      window.history.pushState = originalPushState;
+      window.removeEventListener("pageshow", handlePageShow);
       clearTimers();
     };
-  }, [beginNavigation, clearTimers]);
+  }, [beginNavigation, stopNavigation, clearTimers]);
 
   return (
     <AnimatePresence>
@@ -429,7 +425,7 @@ export function SiteLoaders() {
     let frameId = 0;
     let finishTimer = 0;
     const started = performance.now();
-    const minDuration = 1280; // Crisp, realistic first-visit feel (~1.3s + smooth fade)
+    const minDuration = 420; // Snappy first-visit entrance
     let pageReady = document.readyState === "complete";
 
     const onLoad = () => {
@@ -453,7 +449,7 @@ export function SiteLoaders() {
       const next = Math.min(cap, Math.max(8, eased * 100));
       setProgress(next);
 
-      if (ratio >= 1 && (pageReady || elapsed >= 2600)) {
+      if (ratio >= 1 && (pageReady || elapsed >= 1200)) {
         setProgress(100);
         finishTimer = window.setTimeout(() => {
           setBooting(false);
@@ -462,7 +458,7 @@ export function SiteLoaders() {
           } catch {
             // ignore
           }
-        }, 220);
+        }, 80);
         return;
       }
       frameId = window.requestAnimationFrame(tick);

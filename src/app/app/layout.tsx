@@ -7,7 +7,7 @@ import { WorkspaceProvider } from "@/components/workspace/state";
 import { isAccountExpired, redactForPlatform, resolvePlatformConfig, sanitizeSnapshotForClient } from "@/lib/suite";
 import { techHubMetadata } from "@/lib/seo";
 import { getSession } from "@/lib/session";
-import { readStore } from "@/lib/store";
+import { readStoreCached } from "@/lib/store";
 import { readPaymentConfig } from "@/lib/payment-store";
 import { resolvePlanForTenant } from "@/lib/payment-types";
 
@@ -21,7 +21,7 @@ async function currentRequestSurface(): Promise<"platform" | "workspace"> {
 
 export async function generateMetadata(): Promise<Metadata> {
   const surface = await currentRequestSurface();
-  const [session, stored] = await Promise.all([getSession(surface), readStore()]);
+  const [session, stored] = await Promise.all([getSession(surface), readStoreCached()]);
   const wl = stored.tenant.settings?.whiteLabel;
   const orgName = stored.tenant.brand.brandName || stored.tenant.name || "Workspace";
   if (session?.role !== "super_admin" && wl && (wl.hidePlatformBranding || wl.customPortalTitle?.trim())) {
@@ -49,7 +49,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
     redirect("/app/platform");
   }
 
-  const [stored, paymentCfg] = await Promise.all([readStore(), readPaymentConfig()]);
+  const [stored, paymentCfg] = await Promise.all([readStoreCached(), readPaymentConfig()]);
   const signedIn = stored.users.find((user) => user.id === session.id);
 
   // Validate active consent-gated assisted support impersonation

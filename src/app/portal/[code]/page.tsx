@@ -4,14 +4,14 @@ import { LoginView } from "@/components/auth/login-view";
 import { PlatformLoginView } from "@/components/auth/platform-login-view";
 import { findPortalProfile } from "@/lib/portal";
 import { techHubMetadata } from "@/lib/seo";
-import { readStore } from "@/lib/store";
+import { readStoreCached } from "@/lib/store";
 import { resolvePlatformConfig } from "@/lib/suite";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: Promise<{ code: string }> }): Promise<Metadata> {
   const { code } = await params;
-  const snapshot = await readStore();
+  const snapshot = await readStoreCached();
   const profile = findPortalProfile(snapshot, code);
   if (!profile) {
     return techHubMetadata({
@@ -53,7 +53,7 @@ export default async function PortalPage({
   const timedOut = qp.timeout === "1";
   const joined = qp.joined === "1";
   const prefillUsername = qp.username?.trim() || "";
-  const snapshot = await readStore();
+  const snapshot = await readStoreCached();
   const profile = findPortalProfile(snapshot, code);
   if (!profile) redirect("/login");
   const cfg = resolvePlatformConfig(snapshot.platformConfig);

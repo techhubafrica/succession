@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { LoginView } from "@/components/auth/login-view";
 import { buildOrgPortalProfile, findPortalProfile, type PortalProfile } from "@/lib/portal";
 import { techHubMetadata } from "@/lib/seo";
-import { readStore } from "@/lib/store";
+import { readStoreCached } from "@/lib/store";
 import { matchWhiteLabelHost } from "@/lib/white-label";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export async function generateMetadata(): Promise<Metadata> {
   const hdrs = await headers();
   const host = hdrs.get("x-forwarded-host") || hdrs.get("host");
-  const snapshot = await readStore();
+  const snapshot = await readStoreCached();
   const matched = matchWhiteLabelHost(snapshot, host);
   if (matched.matched) {
     const orgName = snapshot.tenant.brand.brandName || snapshot.tenant.name || "Organisation";
@@ -33,7 +33,7 @@ export default async function Page({
 }: {
   searchParams: Promise<{ portal?: string; next?: string; closed?: string; expired?: string; rejected?: string; timeout?: string; joined?: string; username?: string }>;
 }) {
-  const [params, hdrs, snapshot] = await Promise.all([searchParams, headers(), readStore()]);
+  const [params, hdrs, snapshot] = await Promise.all([searchParams, headers(), readStoreCached()]);
   let portal: PortalProfile | undefined;
   let closed = params.closed === "1";
   let expired = params.expired === "1";

@@ -60,12 +60,19 @@ export async function ensurePgReady() {
   await migrationsPromise;
 }
 
+let hasAnyOrgCached = false;
+
 export async function hasAnyOrgInPg(): Promise<boolean> {
+  if (hasAnyOrgCached) return true;
   await ensurePgReady();
   const res = await getPool().query<{ exists: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM organizations LIMIT 1) AS exists`,
   );
-  return Boolean(res.rows[0]?.exists);
+  if (res.rows[0]?.exists) {
+    hasAnyOrgCached = true;
+    return true;
+  }
+  return false;
 }
 
 /**

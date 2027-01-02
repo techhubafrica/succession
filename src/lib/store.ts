@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "fs/promises";
 import path from "path";
 import { createHash } from "crypto";
+import { cache } from "react";
 import { isDatabaseConfigured } from "./db";
 import { syncOrgRelationships } from "./org-sync";
 import { hasAnyOrgInPg, lookupUserOrgIdInPg, readSnapshotFromPg, writeSnapshotToPg } from "./pg-store";
@@ -192,6 +193,15 @@ export async function readStore(orgIdOverride?: string) {
   const targetOrgId = orgIdOverride ?? (await resolveRequestOrgId());
   return ensure(targetOrgId);
 }
+
+/**
+ * Request-scoped deduplicated readStore for RSC layouts and pages where both
+ * generateMetadata() and the page/layout component read the snapshot in the
+ * same render pass.
+ */
+export const readStoreCached = cache(async (orgIdOverride?: string) => {
+  return readStore(orgIdOverride);
+});
 
 export async function updateStore(mutate: (draft: Snapshot) => void, orgIdOverride?: string) {
   const targetOrgId = orgIdOverride ?? (await resolveRequestOrgId());

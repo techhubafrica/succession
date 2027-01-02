@@ -4,7 +4,7 @@ import { Home } from "@/components/marketing/home";
 import { PublicShell } from "@/components/marketing/chrome";
 import { LoginView } from "@/components/auth/login-view";
 import { buildOrgPortalProfile } from "@/lib/portal";
-import { readStore } from "@/lib/store";
+import { readStoreCached } from "@/lib/store";
 import { matchWhiteLabelHost } from "@/lib/white-label";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 export async function generateMetadata(): Promise<Metadata> {
   const hdrs = await headers();
   const host = hdrs.get("x-forwarded-host") || hdrs.get("host");
-  const snapshot = await readStore();
+  const snapshot = await readStoreCached();
   const matched = matchWhiteLabelHost(snapshot, host);
   if (!matched.matched) return {};
 
@@ -27,7 +27,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Page() {
   const hdrs = await headers();
   const host = hdrs.get("x-forwarded-host") || hdrs.get("host");
-  const snapshot = await readStore();
+  const snapshot = await readStoreCached();
   const matched = matchWhiteLabelHost(snapshot, host);
 
   if (matched.matched) {
